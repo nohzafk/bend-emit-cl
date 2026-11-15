@@ -1799,7 +1799,10 @@ function cl_def(k: Name): string {
   const { cost: addedCost, callees } = inlineCallsIn(loopBody);
   const loopExpCost = loopBody.length + addedCost;
   const suppressInline = loopExpCost > INLINE_CALLER_MAX && callees.length > 0;
-  const huge = loopBody.length > HUGE_BODY_LEN || loopExpCost > INLINE_CALLER_MAX;
+  // A loop is where the time goes, and SBCL with compilation-speed above speed skips copy
+  // propagation, local inlining and full constraint propagation, so a loop keeps the file's
+  // policy up to INLINE_CALLER_MAX; HUGE_BODY_LEN is for generated tables, which run once.
+  const huge = loopExpCost > INLINE_CALLER_MAX;
   const optDecl = huge ? `(declare (optimize (speed 1) (safety 1) (debug 0) (compilation-speed 2)))\n  ` : "";
   const noInlineDecl = suppressInline ? `(declare (notinline ${callees.join(" ")}))\n  ` : "";
 
