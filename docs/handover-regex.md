@@ -137,21 +137,11 @@ Its description (`fold-search.ts:37`) says "a JavaScript regular expression, cas
 
 `(?i)`, and every other flag group, is a syntax error, as its README says. The package can't be made case-insensitive from outside. Lowercasing the pattern breaks escapes: `\D` becomes `\d`, `\W` becomes `\w`, `\P{Lu}` becomes `\p{lu}`, and `\B` becomes `\b`. So the flag has to be in the engine: classes and literals match a char or any of its case variants.
 
-### Decisions to settle before writing it
+### Decisions (settled by the user)
 
-Ask the user where they are not settled.
-
-- **Where the changed package lives:**
-  - a copy in the host-app repository (`packages/agent/bend/...`), with its own laws;
-  - or a change sent to paymog/bend-kit. That is the user's call, because it is someone else's public repo.
-- **How much syntax:**
-  - only a leading `(?i)`, which is all `fold_search` uses;
-  - or RE2's flag groups, `(?i)` anywhere plus `(?i:...)`.
-- **Which case folding:**
-  - RE2's simple Unicode case folding, as the package follows RE2;
-  - or JavaScript's `i` without `u` (`toUpperCase` canonicalisation).
-
-  They differ on a few chars (for example `ſ` and `K`, the Kelvin sign). Only RE2's has a ready oracle: Go's `regexp`, which the package's laws already use.
+- **Where the changed package lives:** in our fork of bend-kit, `github.com/nohzafk/bend-kit`, cloned at `bend-kit` (`origin` is the fork, `upstream` is paymog's). The change may be offered upstream later. How host-app consumes the fork (a hub import or a copy of `regex.bend`) is not decided yet.
+- **How much syntax:** only a leading `(?i)`, one flag for the whole pattern, which is all `fold_search` uses. `(?i)` anywhere else and `(?i:...)` stay syntax errors.
+- **Which case folding:** RE2's simple Unicode case folding, as the package follows RE2. The oracle is Go's `regexp`, which the package's laws already use. JavaScript's `i` without `u` differs on a few chars (for example `ſ` and `K`, the Kelvin sign), so host-app's TypeScript `fold_search` has to move to this engine too, or the two disagree on them.
 - **Laws:** add fixed examples in the package's style (spans from Go), covering at least:
   - a literal;
   - a class range;
@@ -173,10 +163,10 @@ A standalone emission carries every function of every module it imports. For `t.
 
 Emit a function only if a public function of the entry module reaches it through calls, in a lazy argument or a closure too. The same goes for the types and constructors those functions use. The gain is compile time and file size, not run time.
 
-### Interplay to respect
+### Interplay to respect (settled by the user)
 
-- **With `--iface`, each imported module is emitted once, as its own package, for every importer.** Pruning there would make a module's contents depend on who imports it. Either prune only in standalone mode, or prune a module to what all its importers in one `emit-all` run reach.
-- **host-app emits Base's functions whole, on purpose (`--base`, 271 functions).** Then `base.lisp` doesn't change when a core starts using another Base function, so other cores aren't recompiled. Keep that, or make it an option.
+- **Prune only in standalone mode.** With `--iface`, each imported module is emitted once, as its own package, for every importer; pruning there would make a module's contents depend on who imports it, so `--iface` packages stay whole.
+- **`--base` keeps emitting Base whole (271 functions), as today.** Then `base.lisp` doesn't change when a core starts using another Base function, so other cores aren't recompiled.
 - **The conformance run (`test/conformance.ts`) calls a core's public functions.** Pruning must keep every one of those, and what they reach.
 
 ### Done when
