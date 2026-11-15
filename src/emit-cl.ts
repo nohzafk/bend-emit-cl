@@ -2513,6 +2513,36 @@ function occIdent(text: string, id: string): number {
   return [...text.matchAll(re)].length;
 }
 
+// Replace every call (f a b ...) in text, whose arguments may hold nested forms, by
+// what rep returns for the whole call and the text of its arguments.
+function replaceCalls(text: string, f: string, rep: (whole: string, argStr: string) => string): string {
+  const open = `(${f} `;
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const at = text.indexOf(open, from);
+    if (at < 0) return out + text.slice(from);
+    let depth = 0;
+    let inStr = false;
+    let end = -1;
+    for (let i = at; i < text.length; i++) {
+      const ch = text[i];
+      if (inStr) {
+        if (ch === "\\") i++;
+        else if (ch === '"') inStr = false;
+      } else if (ch === '"') inStr = true;
+      else if (ch === "(") depth++;
+      else if (ch === ")" && --depth === 0) {
+        end = i;
+        break;
+      }
+    }
+    if (end < 0) return out + text.slice(from);
+    out += text.slice(from, at) + rep(text.slice(at, end + 1), text.slice(at + open.length, end));
+    from = end + 1;
+  }
+}
+
 function splitSexpArgs(s: string): string[] {
   const out: string[] = [];
   let cur = "";
@@ -2767,7 +2797,8 @@ function peelCl(defTexts: string[]): string[] {
       const headForm = `(bstr-head ${P})`;
       const tailForm = `(bstr-tail ${P})`;
 
-      // Verify P is only used in alias binding + empty/head/tail
+      // Verify P is only used in alias binding + empty/head/tail, or returned as it is
+      const retForm = `(cl:return ${P})`;
       const afterP = loopBody
         .replace(aliasMatch[0], "")
         .split(emptyForm)
@@ -2775,6 +2806,8 @@ function peelCl(defTexts: string[]): string[] {
         .split(headForm)
         .join("")
         .split(tailForm)
+        .join("")
+        .split(retForm)
         .join("");
       if (occIdent(afterP, P) !== 0) continue;
 
@@ -2787,9 +2820,7 @@ function peelCl(defTexts: string[]): string[] {
       // Verify T is only used in psetq `$v T` and reader calls `($r ... T ...)`
       let testT = loopBody.replace(tailMatch[0], "").replace(psetqAssignRe, "");
       for (const [rf, rpos] of activeReaders) {
-        const rfEsc = rf.replace("$", "\\$");
-        const callRe = new RegExp(`\\(${rfEsc} ([^()]+)\\)`, "g");
-        testT = testT.replace(callRe, (whole, argStr: string) => {
+        testT = replaceCalls(testT, rf, (whole, argStr) => {
           const args = splitSexpArgs(argStr);
           return args[rpos] === T ? "" : whole;
         });
@@ -2811,12 +2842,12 @@ function peelCl(defTexts: string[]): string[] {
         .split(emptyForm)
         .join(`(>= ${Pi} ${vlen})`)
         .split(headForm)
-        .join(`(char-code (schar ${v} ${Pi}))`);
+        .join(`(char-code (schar ${v} ${Pi}))`)
+        .split(retForm)
+        .join(`(cl:return (if (>= ${Pi} ${vlen}) "" (make-bstr-slice ${v} ${Pi} ${vlen})))`);
 
       for (const [rf, rpos] of activeReaders) {
-        const rfEsc = rf.replace("$", "\\$");
-        const callRe = new RegExp(`\\(${rfEsc} ([^()]+)\\)`, "g");
-        rewritten = rewritten.replace(callRe, (whole, argStr: string) => {
+        rewritten = replaceCalls(rewritten, rf, (whole, argStr) => {
           const args = splitSexpArgs(argStr);
           if (args[rpos] !== T) return whole;
           args[rpos] = v;

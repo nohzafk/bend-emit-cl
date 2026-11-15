@@ -173,6 +173,10 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(lispSrc).toContain("(bstr-store _rest_0)");
     expect(lispSrc).toContain("($head_is_a$peel $0 _rest_0_i $0_len)");
     expect(lispSrc).toContain("(multiple-value-bind ($0 $0_i $0_len) (bstr-span $0)");
+    // a reader call whose other arguments are wrapped forms still takes the peeled reader
+    expect(lispSrc).toContain("($head_in$peel $0 (bpass _lo_0) (bpass _hi_0) _t_0_i $0_len)");
+    // a walker that returns its cursor hands back a slice of it
+    expect(lispSrc).toContain("(cl:return (if (>= _s_0_i $1_len) \"\" (make-bstr-slice $1 _s_0_i $1_len)))");
 
     const fasl = emitted.strings.faslPath;
     const script = [
@@ -201,6 +205,18 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "  (assert (= (bend.strings:count-pairs s (char-code #\\a)) 49999))",
       "  (let ((consed (- (sb-ext:get-bytes-consed) before)))",
       "    (assert (< consed 100000000) () \"count-pairs consed ~:D bytes: String.get copies the slice\" consed)))",
+      "(assert (= (bend.strings:skip-range \"xxa\" 97 98) 2))",
+      "(assert (= (bend.strings:skip-range \"xxx\" 97 98) 3))",
+      "(assert (= (bend.strings:skip-range \"\" 97 98) 0))",
+      "(assert (= (bend.strings:drop-len 2 \"hello\") 3))",
+      "(assert (= (bend.strings:drop-len 9 \"hello\") 0))",
+      // peeled, neither walk conses per char: a slice per step is about 3 MB here
+      "(let ((s (make-string 50000 :initial-element #\\x))",
+      "      (before (sb-ext:get-bytes-consed)))",
+      "  (assert (= (bend.strings:skip-range s 97 98) 50000))",
+      "  (assert (= (bend.strings:drop-len 40000 s) 10000))",
+      "  (let ((consed (- (sb-ext:get-bytes-consed) before)))",
+      "    (assert (< consed 1000000) () \"skip-range and drop-len consed ~:D bytes\" consed)))",
       '(write-line "STRINGS_OK")',
     ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [fasl]);

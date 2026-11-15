@@ -90,3 +90,44 @@ def count_pairs.go(s: String, +target: Char, acc: Nat) -> Nat:
 
 def count_pairs(s: String, target: Char) -> Nat:
   count_pairs.go(s, target, 0n)
+
+# Whether the head of s lies in lo..hi; the end counts as in it. lo and hi go unread at
+# the end, so they are lazy and a caller passes them wrapped: (bpass ...).
+def head_in(s: String, +lo: U32, +hi: U32) -> Bool:
+  match s:
+    case SNil{}:
+      True{}
+    case SCon{Chr{+c}, t}:
+      U32.is_le(lo, c) && U32.is_le(c, hi)
+
+# Counts the chars of s before the first one in lo..hi; hit is whether s's head is in it.
+# The walker calls the reader with wrapped arguments and must still be peeled.
+def skip_range.go(s: String, hit: Bool, +lo: U32, +hi: U32, +n: U32) -> U32:
+  match s:
+    case SNil{}:
+      Bool.pick(U32, hit, n, n)
+    case SCon{c, +t}:
+      match hit:
+        case True{}:
+          n
+        case False{}:
+          skip_range.go(t, head_in(t, lo, hi), lo, hi, (n + 1 : U32))
+
+def skip_range(+s: String, +lo: U32, +hi: U32) -> U32:
+  skip_range.go(s, head_in(s, lo, hi), lo, hi, 0)
+
+# Returns its cursor as it stands after n steps: peeled, it reads the slice in place.
+def drop_n(n: Nat, +s: String) -> String:
+  match n:
+    case 0n:
+      s
+    case 1n+p:
+      match s:
+        case SNil{}:
+          SNil{}
+        case SCon{h, +t}:
+          drop_n(p, t)
+
+def drop_len(n: Nat, +s: String) -> Nat:
+  String.length(drop_n(n, s))
+
