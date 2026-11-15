@@ -50,7 +50,7 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots"] as const;
 
 beforeAll(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bend-emit-cl-test-"));
@@ -222,6 +222,80 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const r = await sbclEval(`(progn ${script})`, [fasl]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("STRINGS_OK");
+  });
+
+  test("pairs: a pair returned and taken apart at once is two values, not a tuple", async () => {
+    const lispSrc = fs.readFileSync(emitted.pairs.lispPath, "utf8");
+    // Array.get's pair goes straight into the loop's split parameter
+    expect(lispSrc).toContain("($sum_go$s1 _k_0 $t1 $t2 0 0)");
+    // a function returning a pair has a twin returning two values, for the split parameter of its caller
+    expect(lispSrc).toContain("(defun $peek$mv (");
+    expect(lispSrc).toContain("($peek_sum_go$s1 _k_0 $t1 $t2 0 0)");
+    // a lazy loop-carried pair: the first step forces the thunk, later steps run in the split twin
+    expect(lispSrc).toContain("(cl:return ($lazy_go$s2");
+    expect(lispSrc).toContain("($min_max$mv _a_0 _b_0) ($spread_of$s0 $t1 $t2)");
+
+    const fasl = emitted.pairs.faslPath;
+    const script = [
+      "(assert (= (bend.pairs:array-sum 4 16 10) 165))",
+      "(assert (= (bend.pairs:peek-sum 4 16 10) 220))",
+      "(assert (= (bend.pairs:lazy-sum 4 16 10) 30))",
+      "(assert (= (bend.pairs:spread 7 3) 4))",
+      "(assert (= (bend.pairs:spread 3 7) 4))",
+      "(assert (= (bend.pairs:div-sum 17 5) 5))",
+      "(assert (= (bend.pairs:div-sum 17 0) 17))",
+      // the public function still returns a pair
+      "(let ((m (bend.pairs:min-max 9 2)))",
+      "  (assert (= (bend.pairs::tuple-fst m) 2))",
+      "  (assert (= (bend.pairs::tuple-snd m) 9)))",
+      // a tuple per step is 32 bytes: a million steps would cons 32 MB
+      "(dolist (f (list #'bend.pairs:array-sum #'bend.pairs:peek-sum #'bend.pairs:lazy-sum))",
+      "  (funcall f 2 4 1000)",
+      "  (let ((before (sb-ext:get-bytes-consed)))",
+      "    (funcall f 2 4 1000000)",
+      "    (let ((consed (- (sb-ext:get-bytes-consed) before)))",
+      "      (assert (< consed 100000) () \"~a consed ~:D bytes for a million steps\" f consed))))",
+      '(write-line "PAIRS_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [fasl]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("PAIRS_OK");
+  });
+
+  test("pairs: a mutual loop's slots and names, split as with the pass off", async () => {
+    const lispSrc = fs.readFileSync(emitted.pair_slots.lispPath, "utf8");
+    // slot 1 holds a Nat in second.a's arm: first.a is never split there
+    expect(lispSrc).not.toContain("$first_a$s1");
+    // slot 1 holds a pair in both arms of first.b, and stays split
+    expect(lispSrc).toContain("($first_b$s1 _n_0 2 3)");
+
+    // the same file with the pass off, in a directory of its own
+    const heapDir = path.join(tmpDir, "heap");
+    fs.mkdirSync(heapDir, { recursive: true });
+    const before = process.env.BEND_CL_PAIRS;
+    process.env.BEND_CL_PAIRS = "heap";
+    let heap: { lispPath: string };
+    try {
+      heap = await emitCl(path.join(FIXTURES, "pair_slots.bend"), heapDir);
+    } finally {
+      if (before === undefined) delete process.env.BEND_CL_PAIRS;
+      else process.env.BEND_CL_PAIRS = before;
+    }
+    expect(fs.readFileSync(heap.lispPath, "utf8")).not.toContain("$s1");
+
+    const calls = ["slot-scalar", "slot-shadow"].flatMap((f) => [0, 1, 2, 3, 6].map((n) => `(bend.pair_slots:${f} ${n})`));
+    const run = async (lispPath: string): Promise<string> => {
+      const forms = calls.map((c) => `(format t "~&~a => ~a~%" ${JSON.stringify(c)} (handler-case ${c} (error (e) (type-of e))))`);
+      const r = await sbclEvalForms(["(setf *compile-verbose* nil)", `(load (compile-file ${JSON.stringify(lispPath)} :verbose nil))`, ...forms]);
+      expect(r.code, r.err + "\n" + r.out).toBe(0);
+      return r.out
+        .split("\n")
+        .filter((l) => l.includes(" => "))
+        .join("\n");
+    };
+    const [on, off] = await Promise.all([run(emitted.pair_slots.lispPath), run(heap.lispPath)]);
+    expect(off.split("\n").length).toBe(calls.length);
+    expect(on).toBe(off);
   });
 
   test("symbol hygiene: CL locked names become bend-*, slot p becomes -p-slot, downstream (:use :cl :bend.symbols) works", async () => {
