@@ -172,6 +172,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(lispSrc).toContain("$head_is_a$peel");
     expect(lispSrc).toContain("(bstr-store _rest_0)");
     expect(lispSrc).toContain("($head_is_a$peel $0 _rest_0_i $0_len)");
+    expect(lispSrc).toContain("(multiple-value-bind ($0 $0_i $0_len) (bstr-span $0)");
 
     const fasl = emitted.strings.faslPath;
     const script = [
@@ -192,6 +193,14 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "  (assert (= (length big) 80))",
       "  (assert (string= (subseq big 0 16) \"abcdefghabcdefgh\"))",
       "  (assert (= (bend.strings:count-char big (char-code #\\a)) 19)))",
+      "(assert (= (bend.strings:count-pairs \"aaba\" (char-code #\\a)) 1))",
+      // a peeled String.get on a tail slice reads it in place: a copy of the rest
+      // at each step conses about 5 GB here, the walk itself about 4 MB
+      "(let ((s (make-string 50000 :initial-element #\\a))",
+      "      (before (sb-ext:get-bytes-consed)))",
+      "  (assert (= (bend.strings:count-pairs s (char-code #\\a)) 49999))",
+      "  (let ((consed (- (sb-ext:get-bytes-consed) before)))",
+      "    (assert (< consed 100000000) () \"count-pairs consed ~:D bytes: String.get copies the slice\" consed)))",
       '(write-line "STRINGS_OK")',
     ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [fasl]);

@@ -508,7 +508,7 @@ const CL_RUNTIME_SYMBOLS = new Set([
   "bstr-slice", "make-bstr-slice", "bstr-slice-p", "bstr-slice-str", "bstr-slice-pos", "bstr-slice-len",
   "bstr-cat", "make-bstr-cat", "bstr-cat-p", "bstr-cat-left", "bstr-cat-right", "bstr-cat-len", "bstr-cat-flat",
   "bstr-flatten", "bstr-norm", "+ascii-strings+", "+bstr-link-min+",
-  "bchar", "str-in", "bstr-empty-p", "bstr-head", "bstr-tail", "bstr-slice-tail", "bstr->string",
+  "bchar", "str-in", "bstr-empty-p", "bstr-head", "bstr-tail", "bstr-slice-tail", "bstr->string", "bstr-span",
   "bstr-store", "bstr-length", "bstr-con", "bstr-append", "bstr-eq", "bstr-contains",
   "array-new", "array-node", "array-set", "array-get", "array-swap",
 ]);
@@ -2276,7 +2276,7 @@ const CL_RUNTIME = `
     (dotimes (i 128 v)
       (setf (svref v i) (make-string 1 :element-type 'character :initial-element (code-char i))))))
 
-(declaim (inline bchar bstr-empty-p bstr-head bstr-tail bstr-slice-tail bstr->string bstr-store bstr-length str-in))
+(declaim (inline bchar bstr-empty-p bstr-head bstr-tail bstr-slice-tail bstr->string bstr-span bstr-store bstr-length str-in))
 
 (defun bchar (c)
   (declare (type fixnum c))
@@ -2331,6 +2331,15 @@ const CL_RUNTIME = `
          (subseq (bstr-slice-str s) (bstr-slice-pos s) (bstr-slice-len s)))
         ((bstr-cat-p s) (bstr-flatten s))
         (t (the bend-str s))))
+
+;; The characters of s as (values str start end) without copying: a slice's own
+;; string and bounds, a flat string whole. For reading by index only: str may be
+;; a large source, so it must not be stored.
+(defun bstr-span (s)
+  (let ((n (bstr-norm s)))
+    (if (bstr-slice-p n)
+        (values (bstr-slice-str n) (bstr-slice-pos n) (bstr-slice-len n))
+        (values (the bend-str n) 0 (length (the bend-str n))))))
 
 ;; A string stored in a field or a list: a slice is copied out, so it does not
 ;; keep its whole source alive; a flat string or a concatenation is kept.
@@ -2822,10 +2831,10 @@ function peelCl(defTexts: string[]): string[] {
         [
           `(defun ${fname} (${params.join(" ")})`,
           ...(decls ? [decls.trimEnd()] : []),
-          `  (let* ((${v} (bstr->string ${v}))`,
-          `         (${vi} 0)`,
-          `         (${vlen} (length (the bend-str ${v}))))`,
-          `    (declare (type bend-str ${v}) (type fixnum ${vi} ${vlen}))`,
+          // a slice is read in place, from its own position to its end: copying
+          // it here would cost the rest of the text on every call
+          `  (multiple-value-bind (${v} ${vi} ${vlen}) (bstr-span ${v})`,
+          `    (declare (ignorable ${v}) (type bend-str ${v}) (type fixnum ${vi} ${vlen}))`,
           `    (cl:prog ()`,
           `     :loop`,
           `${rewritten})))`,

@@ -70,3 +70,23 @@ def repeat_chunk.go(n: Nat, +chunk: String, acc: String) -> String:
 
 def repeat_chunk(n: Nat, chunk: String) -> String:
   repeat_chunk.go(n, chunk, "")
+
+def is_char(m: Maybe<&2, Char>, ch: Char) -> Bool:
+  match m:
+    case None{}:
+      False{}
+    case Some{c}:
+      Char.is_eq(c, ch)
+
+# Reads the next char with String.get at every step, on the tail slice: the
+# peeled String.get reads a slice in place, so this walk stays linear.
+def count_pairs.go(s: String, +target: Char, acc: Nat) -> Nat:
+  match s:
+    case SNil{}:
+      acc
+    case SCon{c, +rest}:
+      hit = Bool.and(Char.is_eq(c, target), is_char(String.get(rest, 0n), target))
+      count_pairs.go(rest, target, (acc + bool_nat(hit) : Nat))
+
+def count_pairs(s: String, target: Char) -> Nat:
+  count_pairs.go(s, target, 0n)
