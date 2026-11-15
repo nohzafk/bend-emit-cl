@@ -1,0 +1,299 @@
+import "./setup-env.ts";
+import { afterAll, beforeAll, describe as testSuite, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { describe as describeBend, emitCl } from "../src/emit-cl.ts";
+
+const ROOT = path.resolve(import.meta.dir, "..");
+const FIXTURES = path.join(ROOT, "test/fixtures");
+const CLI = path.join(ROOT, "src/cli.js");
+
+function resolveSbcl(): string {
+  if (process.env.SBCL && fs.existsSync(process.env.SBCL)) return process.env.SBCL;
+  const fromPath = Bun.which("sbcl");
+  if (fromPath) return fromPath;
+  if (fs.existsSync("/nix/store")) {
+    for (const ent of fs.readdirSync("/nix/store")) {
+      if (ent.includes("-sbcl-")) {
+        const cand = `/nix/store/${ent}/bin/sbcl`;
+        if (fs.existsSync(cand)) return cand;
+      }
+    }
+  }
+  throw new Error("sbcl not found (set SBCL or install SBCL on PATH)");
+}
+
+const SBCL = resolveSbcl();
+
+async function runCmd(
+  cmd: string[],
+  opts?: { cwd?: string; env?: Record<string, string | undefined>; timeoutMs?: number },
+): Promise<{ out: string; err: string; code: number }> {
+  const proc = Bun.spawn(cmd, {
+    cwd: opts?.cwd ?? ROOT,
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...process.env, BEND_NO_TELEMETRY: "1", ...(opts?.env ?? {}) },
+    timeout: opts?.timeoutMs ?? 60_000,
+  });
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { out, err, code };
+}
+
+let tmpDir = "";
+let distDir = "";
+let bendLibFallback = "";
+const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
+
+const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user"] as const;
+
+beforeAll(async () => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bend-emit-cl-test-"));
+  distDir = path.join(tmpDir, "dist");
+  bendLibFallback = path.join(tmpDir, "bend_lib");
+  fs.mkdirSync(distDir, { recursive: true });
+  fs.mkdirSync(bendLibFallback, { recursive: true });
+
+  if (!process.env.BEND_LIB) {
+    try {
+      fs.realpathSync(path.join(os.homedir(), ".bend/lib"));
+    } catch {
+      process.env.BEND_LIB = bendLibFallback;
+    }
+  }
+
+  for (const name of FIXTURE_NAMES) {
+    const corePath = path.join(FIXTURES, `${name}.bend`);
+    const res = await emitCl(corePath, distDir);
+    const faslPath = res.lispPath.replace(/\.lisp$/, ".fasl");
+    emitted[name] = { ...res, faslPath };
+  }
+});
+
+afterAll(() => {
+  if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+async function sbclEvalForms(forms: string[], loads: string[] = []): Promise<{ out: string; err: string; code: number }> {
+  const args = [
+    SBCL,
+    "--control-stack-size",
+    "512MB",
+    "--dynamic-space-size",
+    "2048",
+    "--noinform",
+    "--non-interactive",
+    ...loads.flatMap((p) => ["--load", p]),
+    ...forms.flatMap((f) => ["--eval", f]),
+    "--quit",
+  ];
+  return runCmd(args);
+}
+
+async function sbclEval(expr: string, loads: string[] = []): Promise<{ out: string; err: string; code: number }> {
+  return sbclEvalForms([expr], loads);
+}
+
+testSuite("bend-emit-cl compilation and runtime semantics", () => {
+  test("every fixture compiles cleanly under SBCL with zero warnings and zero style-warnings", async () => {
+    for (const name of FIXTURE_NAMES) {
+      const { lispPath, faslPath } = emitted[name];
+      const expr = [
+        "(handler-case",
+        "  (let ((w-count 0))",
+        "    (handler-bind ((sb-ext:compiler-note #'muffle-warning)",
+        "                   (warning (lambda (c) (declare (ignore c)) (incf w-count))))",
+        `      (multiple-value-bind (o w f) (compile-file ${JSON.stringify(lispPath)} :output-file ${JSON.stringify(faslPath)} :verbose nil :print nil)`,
+        "        (declare (ignore o))",
+        '        (format t "~%WARNINGS=~D W=~A F=~A~%" w-count w f)',
+        "        (when (or (> w-count 0) w f) (sb-ext:exit :code 2)))))",
+        '  (error (e) (format *error-output* "FATAL: ~A~%" e) (sb-ext:exit :code 1)))',
+      ].join("\n");
+      const r = await sbclEval(expr);
+      expect(r.code, `${name} SBCL compile failed:\n${r.out}\n${r.err}`).toBe(0);
+      expect(r.out).toContain("WARNINGS=0 W=NIL F=NIL");
+    }
+  });
+
+  test("basic types: U32 div-by-zero, short-circuit Bool, List, Cmp, Pair, F32.read", async () => {
+    const fasl = emitted.basic.faslPath;
+    const script = [
+      "(assert (= (bend.basic:apply-op bend.basic:+addop+ 7 5) 12))",
+      "(assert (= (bend.basic:apply-op bend.basic:+subop+ 7 5) 2))",
+      "(assert (= (bend.basic:apply-op bend.basic:+divop+ 20 0) 0))",
+      "(assert (not (bend.basic:safe-and nil 0)))",
+      "(assert (bend.basic:safe-and t 0))",
+      "(assert (not (bend.basic:safe-and t 5)))",
+      "(assert (bend.basic:safe-or t 1))",
+      "(assert (bend.basic:safe-or nil 11))",
+      "(assert (not (bend.basic:safe-or nil 5)))",
+      "(assert (= (bend.basic:sum-list '(1 2 3 4 5)) 15))",
+      "(assert (= (bend.basic:sum-list nil) 0))",
+      "(assert (bend.basic::lt-p (bend.basic:cmp-nat 3 9)))",
+      "(assert (bend.basic::eq-p (bend.basic:cmp-nat 7 7)))",
+      "(assert (bend.basic::gt-p (bend.basic:cmp-nat 11 2)))",
+      "(let ((swapped (bend.basic:pair-swap 10 42)))",
+      "  (assert (= (bend.basic::tuple-fst swapped) 42))",
+      "  (assert (= (bend.basic::tuple-snd swapped) 10)))",
+      "(let ((ok (bend.basic:parse-f32 \"3.5\"))",
+      "      (bad (bend.basic:parse-f32 \"not-a-float\")))",
+      "  (assert (bend.basic:bend-some-p ok))",
+      "  (assert (= (bend.basic:bend-some-value ok) 3.5f0))",
+      "  (assert (bend.basic:none-p bad)))",
+      '(write-line "BASIC_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [fasl]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("BASIC_OK");
+  });
+
+  test("lazy evaluation skips 2^200 overflow and self-recursion compiles to O(1) stack loop", async () => {
+    const fasl = emitted.lazy.faslPath;
+    const script = [
+      "(assert (= (bend.lazy:lazy-choice t 200) 201))",
+      "(assert (= (bend.lazy:lazy-choice nil 5) 32))",
+      "(assert (= (bend.lazy:tail-acc t 50000 100) 0))",
+      "(assert (= (bend.lazy:tail-acc nil 50000 100) 50100))",
+      '(write-line "LAZY_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [fasl]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("LAZY_OK");
+  });
+
+  test("strings: peelCl Pass 1/Pass 2 register loop, bstr-store copy-out, and >=64 rope flatten", async () => {
+    const lispSrc = fs.readFileSync(emitted.strings.lispPath, "utf8");
+    expect(lispSrc).toContain("$starts_with$peel");
+    expect(lispSrc).toContain("$head_is_a$peel");
+    expect(lispSrc).toContain("(bstr-store _rest_0)");
+    expect(lispSrc).toContain("($head_is_a$peel $0 _rest_0_i $0_len)");
+
+    const fasl = emitted.strings.faslPath;
+    const script = [
+      "(assert (bend.strings:starts-with \"abc\" (char-code #\\a)))",
+      "(assert (not (bend.strings:starts-with \"\" (char-code #\\a))))",
+      "(assert (= (bend.strings:count-a \"aaabaa\") 3))",
+      "(assert (= (bend.strings:count-char \"banana\" (char-code #\\a)) 6))",
+      "(let ((sp (bend.strings:split-first \"hello\"))",
+      "      (emp (bend.strings:split-first \"\")))",
+      "  (assert (bend.strings:split-p sp))",
+      "  (assert (= (bend.strings:split-head sp) (char-code #\\h)))",
+      "  (assert (typep (bend.strings:split-rest-slot sp) '(simple-array character (*))))",
+      "  (assert (string= (bend.strings:split-rest-slot sp) \"ello\"))",
+      "  (assert (bend.strings:emptystr-p emp)))",
+      "(assert (bend.strings::bstr-cat-p (bend.strings::$repeat_chunk 10 \"abcdefgh\")))",
+      "(let ((big (bend.strings:repeat-chunk 10 \"abcdefgh\")))",
+      "  (assert (typep big '(simple-array character (*))))",
+      "  (assert (= (length big) 80))",
+      "  (assert (string= (subseq big 0 16) \"abcdefghabcdefgh\"))",
+      "  (assert (= (bend.strings:count-char big (char-code #\\a)) 19)))",
+      '(write-line "STRINGS_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [fasl]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("STRINGS_OK");
+  });
+
+  test("symbol hygiene: CL locked names become bend-*, slot p becomes -p-slot, downstream (:use :cl :bend.symbols) works", async () => {
+    const fasl = emitted.symbols.faslPath;
+    const forms = [
+      "(defpackage #:test-consumer (:use #:cl #:bend.symbols))",
+      "(in-package #:test-consumer)",
+      [
+        "(let* ((n0 +empty+)",
+        "       (n1 (bend-step n0 10))",
+        "       (n2 (bend-step n1 (bend-replace 31))))",
+        "  (assert (node-p n2))",
+        "  (assert (= (node-p-slot n2) 32))",
+        "  (assert (= (bend-go n2) 42))",
+        "  (assert (= (bend-length '(1 2 3 4)) 4))",
+        "  (assert (= (bend-first '(99 88) 777) 99))",
+        '  (cl:write-line "SYMBOLS_OK"))',
+      ].join("\n"),
+    ];
+    const r = await sbclEvalForms(forms, [fasl]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("SYMBOLS_OK");
+  });
+
+  test("higher-order erased-param functions, closures, deep self-recursion, and cross-module imports", async () => {
+    const hoFasl = emitted.higher_order.faslPath;
+    const muFasl = emitted.module_user.faslPath;
+    const script = [
+      "(assert (= (bend.higher_order:apply-inc 10) 21))",
+      "(assert (= (bend.higher_order:quad-inc 10) 14))",
+      "(assert (= (bend.higher_order:make-adder 5 7) 12))",
+      "(assert (bend.higher_order:is-even 50000))",
+      "(assert (not (bend.higher_order:is-even 50001)))",
+      "(assert (= (bend.higher_order:sum-non-tail 10) 55))",
+      "(assert (= (bend.module_user:chain-sum 19 22) 42))",
+      '(write-line "HO_AND_MOD_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [hoFasl, muFasl]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("HO_AND_MOD_OK");
+  });
+
+  test("describe() reports public functions, erased counts, and ADT layouts", async () => {
+    const desc = await describeBend(path.join(FIXTURES, "higher_order.bend"));
+    const composeFn = desc.fns.find((f) => f.pub === "compose");
+    expect(composeFn).toBeDefined();
+    expect(composeFn?.erased).toBe(3);
+    expect(composeFn?.declared).toBe(2);
+
+    const symDesc = await describeBend(path.join(FIXTURES, "symbols.bend"));
+    const nodeAdt = symDesc.adts.Node;
+    expect(nodeAdt).toBeDefined();
+    const nodeCtor = nodeAdt.ctors.find((c) => c.tag === "Node");
+    expect(nodeCtor?.fields.map((f) => f.acc)).toEqual(["node-p-slot", "node-next"]);
+  });
+
+  test("CLI flags (--version, --help, --package, --lazy-report) and structured error handling", async () => {
+    const ver = await runCmd(["bun", CLI, "--version"]);
+    expect(ver.code).toBe(0);
+    expect(ver.out.trim()).toMatch(/^bend-emit-cl \d+\.\d+\.\d+ \(bend 2\.0\.40\)$/);
+
+    const help = await runCmd(["bun", CLI, "--help"]);
+    expect(help.code).toBe(0);
+    expect(help.out).toContain("--lazy-report");
+    expect(help.out).toContain("--iface");
+
+    const customOut = path.join(tmpDir, "cli_out");
+    const custom = await runCmd(["bun", CLI, path.join(FIXTURES, "lazy.bend"), customOut, "--package", "custom.lazy.pkg", "--lazy-report"]);
+    expect(custom.code).toBe(0);
+    expect(custom.out).toContain("lazy lazy_choice: .L");
+    expect(fs.readFileSync(path.join(customOut, "lazy.lisp"), "utf8")).toContain("(defpackage #:custom.lazy.pkg");
+
+    const badBend = path.join(tmpDir, "bad_atomic.bend");
+    fs.writeFileSync(
+      badBend,
+      [
+        "import Base",
+        "def bad() -> Nat:",
+        "  0n + 1n",
+      ].join("\n"),
+    );
+    const badRes = await runCmd(["bun", CLI, badBend, customOut]);
+    expect(badRes.code).toBe(1);
+    expect(badRes.err).toContain("a type for this operator");
+    expect(badRes.err).not.toContain('"$": "Err"');
+
+    const ioOnly = path.join(tmpDir, "io_omission.bend");
+    fs.writeFileSync(
+      ioOnly,
+      [
+        "import Base",
+        "def main() -> IO(Unit):",
+        '  IO.print("hi")',
+      ].join("\n"),
+    );
+    const ioRes = await runCmd(["bun", CLI, ioOnly, customOut]);
+    expect(ioRes.code, ioRes.err).toBe(0);
+    expect(ioRes.out).toContain("(0 exported symbols)");
+  });
+});

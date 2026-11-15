@@ -1,0 +1,159 @@
+# `bend-emit-cl` Technical Reference
+
+`bend-emit-cl` compiles pure Bend 2 cores into standalone, statically typed Common Lisp packages (`.lisp`). It reads checked Bend ASTs directly from [`vendor/bend/bend2/bend.ts`](../vendor/bend/bend2/bend.ts) and emits a single self-contained Lisp file with no external Lisp runtime dependencies.
+
+---
+
+## 1. Architecture: Compiling Checked `HTerm` ASTs Directly
+
+Rather than maintaining a parallel Bend parser or translating emitted JavaScript back into semantic Lisp, [`src/emit-cl.ts`](../src/emit-cl.ts) runs Bend 2's own loader and checker (`Bend.book_load` and `Bend.book_valid`) and walks the checked `Book` (`HTerm` AST) directly.
+
+This gives the Lisp backend three properties by construction:
+1. **Erasure comes from the type checker**: dependent types, proofs, and `Quant = None` (`0`-use) parameters are stripped cleanly (`dom_live`, `fun_live`, `let_live`) without guessing arities or hardcoding `Base` signatures.
+2. **Exact type context at every AST node**: every constructor, match, lambda, and call carries its reduced `HTerm` type (`ty_adt`, `ty_erased_wnf`), allowing unboxed primitives (`Nat`, `U32`, `F32`, `Bool`) and native containers (`List`, `String`, `Sigma`, `Array`) to lower directly.
+3. **Zero JavaScript lowering artifacts**: there are no `$JMP` trampolines, `>>> 0` coercions, or UTF-16 code-unit string slicing idioms to undo.
+
+---
+
+## 2. Compilation Phases (`emitCl`)
+
+`emitCl(corePath, outDir, pkgOverride?)` executes a deterministic multi-pass compilation:
+
+1. **Load & typecheck (`Bend.book_load`, `Bend.book_valid`)**: loads the `.bend` module, transitive local imports, and `Base` (`BEND_LIB`), validating all definitions with `0` skipped errors.
+2. **Pure-core admission checks**:
+   - Unfilled `TODO` holes (`!done_live`, where `tld.v === null`) abort compilation.
+   - Live calls to FFI/foreign functions (`def_foreign`, `tld.i !== undefined`) abort compilation.
+   - Live calls to `law` obligations (`t.$ === "Law"`) abort explicitly (`bend-emit-cl: a live call into the law ...`).
+3. **Pure entrypoint filtering & tree-shaking (`file_book`)**:
+   - Public exports exclude top-level `IO` functions (`isIOType`).
+   - From remaining public entrypoints (with `--iface`, excluding imported modules, which are referred to in their own packages), `file_book` closes the reachable call, constructor, and ADT graph (`graph_close`) so unused helpers and data types are omitted.
+4. **Fixed-point strictness analysis (`updateLazy`, `sx_strict`)**:
+   - Emits initial function bodies, parses them as S-expressions (`sx_parse`), and runs fixed-point strictness inference over all reachable definitions to infer `LAZY` parameter bitmasks.
+5. **Typed Lisp code generation**:
+   - Re-emits definitions using converged `LAZY` masks (`bthunk`/`bforce`), SCC tail-loop transformation (`loop_of`), `(declaim (ftype ...))`, and inline expansion budgets (`NO_INLINE`).
+6. **Two-pass loop register peeling (`peelCl`)**:
+   - Generates `$peel` fast-path variants for slice-walking string loops and rewrites callers and self-loops into direct fixnum index scans.
+7. **Package assembly**:
+   - Emits `(defpackage ...)` with `(:shadow ...)` if required, `(in-package ...)`, inline `CL_RUNTIME`, immutable ADT structs and `deftype` unions, compiled internal `$def` functions, and public host-boundary wrappers.
+
+---
+
+## 3. Data Representations & Host Boundary
+
+| Bend Type | Internal Lisp Type / Form | Runtime Semantics & Boundary Guarantees |
+| :--- | :--- | :--- |
+| `Nat` | `(unsigned-byte 48)` (`bend-nat`) | Unboxed 48-bit fixnum arithmetic capped at `2^48 - 1` (`281,474,976,710,655`). `nat-chk` signals `"bend: a Nat past the largest immediate 2^48-1"` instead of silent wrap or bignum allocation. Host inputs validate `0 .. 2^53` via `nat-in`. |
+| `U32` | `(unsigned-byte 32)` (`bend-u32`) | Modulo `2^32` via `(logand #xffffffff ...)`. Total operations match Bend/JS: div-by-0 returns `0`, mod-by-0 returns dividend, shift `>= 32` returns `0`. |
+| `F32` | unboxed `single-float` | Inputs coerce via `f32-round`. Under `#+sbcl`, `f32-bits`/`f32-from-bits` use `sb-kernel` single-float bit conversions, `f32-read-raw` uses `sb-int:with-float-traps-masked (:overflow :underflow :inexact)`, and `f32-show` searches shortest `0..8`-digit round-trips (`"nan"`, `"inf"`, `"-inf"`, `"-0"`, `"0"`, scientific notation for `ex >= 21` or `ex <= -7`). |
+| `Char` | `bend-u32` (Unicode code point) | `bchar` clamps surrogates (`#xd800..#xdfff`) and out-of-range code points to `#xfffd`. |
+| `Bool` | `boolean` (`nil` / `t`) | Compiles directly to Lisp truthiness (`False` -> `nil`, `True` -> `t`). |
+| `List<T>` | `list` (`cons` / `nil`) | Native proper Lisp lists with zero wrapper overhead. |
+| `String` | `bend-string-val` | Flat `(simple-array character (*))`, `bstr-slice` cursor, or `bstr-cat` binary rope; flattened via `bstr->string` at public return boundaries. |
+| `Sigma<A, B>` | `tuple` struct | Immutable `(:read-only t)` struct (`make-tuple`, `tuple-fst`, `tuple-snd`). |
+| `Cmp` | `bend-cmp` | Pre-allocated singletons `+lt+`, `+eq+`, `+gt+`. |
+| `Word` | `bend-word` (`wnil` / `wcon`) | Immutable structs for balanced bit-word literals. |
+| `Array<T>` | `simple-vector` | Power-of-two node vectors (`array-new`, `array-node`, `array-set`, `array-get`, `array-swap`) using power-of-two index masking. |
+| User `Data` | `defstruct` + `deftype` | Non-empty constructors with fields become immutable `(:read-only t)` `defstruct`s with typed slots and valid default initializers (`clSlotDefault` / `hasValidInit`). Nullary constructors share one load-time `defparameter` `+ctor+` singleton. Sum ADTs emit a `(deftype <name> () '(or ...))`. |
+
+### Public Wrapper Conversions (`host_in` / `host_out`)
+
+Internal functions (`$fn`) assume native Bend representations (`bend-str` slices/ropes, coerced `single-float`, validated fixnum `Nat`). Public wrappers normalize boundaries once on entry and exit:
+- `host_in`: applies `nat-in` to `Nat`, `f32-round` to `F32`, and `str-in` to `String`.
+- `host_out`: applies `bstr->string` to returned `String` values, ensuring flat `(simple-array character (*))` strings leave the package boundary even when internal computation produced a slice or rope.
+
+---
+
+## 4. Control Flow, Tail Loops, Lambdas, and Scope Hygiene
+
+### Arity Hoisting (`fun_of`, `def_raise`)
+
+Bend definitions frequently bind leading arguments inside nested `match` expressions or return curried lambdas (`f(k: Nat) -> Nat -> Nat: (x) => ...`). `def_raise` counts lambdas exposed under outer `Lam`/`Mat` wrappers up to the checked telescope arity so those functions compile as flat multi-argument Lisp `defun`s instead of allocating intermediate closures per call. Higher-order closure values compile to `lambda` / `funcall`.
+
+### Tarjan SCC Tail-Loop State Machines (`loop_of`, `cl_func`, `arm_self`)
+
+- Every strongly connected component (SCC) under mutual or self tail calls in `loop_of` compiles to a single `(cl:prog ... :loop ...)` state machine.
+- Single-function self-tail loops update parameter registers `$0, $1, ...` via `(cl:psetq ...)` and jump `(cl:go :loop)`.
+- Mutual tail-recursive SCCs include a `$pc` dispatch tag alongside parameter slots.
+- Non-tail recursive calls remain standard Lisp function calls returning via `(cl:return ...)`.
+
+### Pattern Matching & Scope Hygiene (`cl_match`, `withScope`, `ignorableBinds`)
+
+- **Constructor & literal dispatch (`mat_rows`, `mat_lits`, `mat_ctrs`)**: nullary constructors compare via `eq` against `+ctor+`; boxed structs check `<ctor>-p`; `Nat` successor patterns subtract constants (`nat_peel`); literal ranges and values dispatch via `cl_lits_cond`; empty types (`Efq`) emit unreachable branches.
+- **Unused binding suppression (`ignorableBinds`, `rest_use`)**: unused variables bound in `match` arms or proof-carrying telescopes are suppressed or annotated with `(declare (ignorable ...))` so SBCL emits zero unused-variable style warnings.
+- **Short-circuiting `Bool.and` / `Bool.or`**: compiled directly to Lisp `(and ...)` / `(or ...)` lexical special forms.
+
+---
+
+## 5. Call-by-Need Strictness & Lazy Thunks (`sx_strict`, `LAZY`)
+
+Unconditional call-by-value breaks pure Bend programs when an unforced branch would diverge or blow up, while thunking every argument destroys inner-loop performance and builds deep thunk chains.
+
+1. **Syntactic strictness prover (`sx_parse`, `sx_strict`)**:
+   - Emitted Lisp definitions are parsed into S-expression trees (`Sx`), and `sx_strict(body, param)` determines whether `param` is forced on every terminating control path across `let`/`let*`, `cond`, `if`, `and`/`or`, `prog`/`progn`, and interprocedural strict parameter positions.
+2. **Fixed-point convergence (`LAZY`)**:
+   - Unproven parameters enter `LAZY` (inspectable via `--lazy-report` or `BEND_CL_LAZY_REPORT`). Iteration repeats until convergence.
+3. **Once-memoized thunks (`bthunk`, `bforce`, `bpass`)**:
+   - Non-trivial expressions at lazy call arguments wrap in `(bthunk (lambda () expr))` (`lazy_arg`); atoms/locals pass directly through `(bpass val)`.
+   - `(bforce x)` executes the thunk at most once, caches the value, drops the closure reference for GC, and returns the cached result thereafter.
+4. **Self-tail accumulator invariant (`own[i]` check in `cl_func` / `lazy_arg`)**:
+   - When a self-tail update passes a lazy parameter back into its own accumulator position (`acc === own[i]`), wrapping another `bthunk` each step would build an `O(N)` thunk chain that overflows the call stack when eventually forced. `lazy_arg` detects self-tail accumulator edges and evaluates them eagerly so loops stay `O(1)` stack and space.
+
+---
+
+## 6. Lazy Strings, Rope Concatenation, and Loop Register Peeling
+
+### Runtime String Representation (`bend-str`)
+
+1. **Flat `(simple-array character (*))`**: canonical representation at host boundaries.
+2. **`bstr-slice` (`base`, `start`, `len`)**: O(1) slice cursors for non-copying `String.tail` and prefix peels.
+3. **`+ascii-strings+`**: pre-allocated 128-entry cache of 1-char strings for ASCII code points `0..127`.
+4. **`bstr-store` copy-on-escape**: copies slice cursors into right-sized arrays when stored inside heap constructors or closures, preventing small retained substrings from pinning large backing buffers.
+5. **`bstr-cat` binary ropes (`+bstr-link-min+ = 64`)**:
+   - Concatenations below `+bstr-link-min+` copy into a flat simple string immediately.
+   - Larger concatenations create an O(1) `bstr-cat` rope node; `bstr-flatten` / `bstr->string` materializes ropes iteratively using an explicit heap stack, preventing O(N^2) builders and recursion stack overflow.
+
+### Two-Pass Loop Register Peeling (`peelCl`)
+
+- **Pass 1 (`$peel` generation)**: scans emitted `defun`s for slice-walking functions checking `bstr-empty-p`/`bstr-head` and stepping via `bstr-slice-tail`, emitting a sidecar `$fn$peel (base idx end ...)` loop that indexes `(char-code (schar base idx))` directly.
+- **Pass 2 (caller & tail-call rewrite)**: rewrites entry sites and self-recursive tail calls to unpack `(bstr-slice ...)` once into `(base idx end)` fixnum cursor registers, achieving **zero slice allocation per character**.
+
+---
+
+## 7. Common Lisp Symbol & Package Hygiene (`symtab`, `CL_LOCKED_SYMBOLS`)
+
+Common Lisp's reader defaults to case-insensitive symbol interning and SBCL locks every ANSI `COMMON-LISP` symbol:
+- **Collision avoidance (`symtab`, `CL_LOCKED_SYMBOLS`, `CL_RUNTIME_SYMBOLS`)**: checks constructor symbols, makers (`make-sym`), predicates (`sym-p`), nullary singletons (`+sym+`), and slot accessors (`sym-field`) against ANSI CL locked symbols and runtime helpers, disambiguating with module stems, `bend-*`, or numbered suffixes, and declaring `(:shadow ...)` on `(defpackage ...)` when needed.
+- **Slot disambiguation (`clSlotSym`)**: fields named `p` (colliding with `<ctor>-p`) or matching CL constants/locked symbols (`t`, `nil`, `pi`, ...) are suffixed with `-slot`.
+- **Sum type vs constructor (`symtab`)**: multi-constructor ADTs whose name matches one of their constructors emit `*-type` for the `deftype` union.
+- **Kebab & exact wrappers (`clPublicSym`, `clExactSym`)**: public exports normalize `_`/`.` to `-` (`foo-bar`) and also export lowercase `foo_bar` when different.
+- **Modular linking**: `--package`, `--runtime-package`, `--base-package`, and `--iface <dir>` (one package per module).
+
+---
+
+## 8. Compiler Scaling & SBCL Hardening
+
+- **Global policy**: `(declaim (optimize (speed 3) (safety 1) (debug 0)))`.
+- **Inline budget (`INLINE_MAX`, `INLINE_EXP_MAX`, `NO_INLINE`)**: functions are marked inline only when body length `<= INLINE_MAX` (`400`, via `BEND_CL_INLINE_MAX`) and expanded inline cost `inlineCallsIn(body) <= INLINE_EXP_MAX` (`1200`, via `BEND_CL_INLINE_EXP_MAX`). When `reachableDefs.length > 3000`, `refCount < 2` helpers are marked `NO_INLINE`.
+- **Huge-function downgrade (`HUGE_BODY_LEN`, `INLINE_CALLER_MAX`)**: definitions exceeding `8000` characters or `30000` expanded inline characters downgrade locally to `(declare (optimize (speed 1) (safety 1) (debug 0) (compilation-speed 2)))` and emit `(declare (notinline ...))` so large generated tables compile quickly within bounded SBCL heap.
+
+---
+
+## 9. Verification & Benchmarks
+
+### Conformance & Microbenchmarks
+
+- [`test/conformance.ts`](../test/conformance.ts) fuzz-checks emitted CL against Bend's own evaluator on identical seeded random inputs.
+- On the 77-core pure-Bend benchmark corpus (`bend v2.0.40`, Apple Silicon):
+  - **Conformance**: `76 of 77` cores matched identically (`3` edge cases past Bend's `2^48 - 1` `Nat` limit in `turn/cover`).
+  - **Throughput (ms, lower is better)**: `ledger` (`10^7` steps): Native `2,740` / JS `1,834` / CL **`1,082`**; `plan` (`3,000` rows): Native `18,220` / JS `29,445` / CL **`20`**; `csv-build` (`1 MB`): Native `10` / JS `2` / CL **`0`**; `csv` (`10 MB`): Native **`230`** / JS `827` / CL `849`.
+
+### Ecosystem Verification (142 Cached BendHub Packages, Bend v2.0.40, SBCL 2.6.8)
+
+| Classification | Count | Notes |
+| :--- | ---: | :--- |
+| **`SBCL_CLEAN`** (zero errors, zero warnings, zero style warnings) | **128** | Includes multi-module cryptography, HTTP/2, TLS 1.3, YAML, BPE tokenizers, and `bend-osdev-crypto` (`1,037` exports, `3.23 MB` `.lisp`, `4,461 ms` SBCL compile). |
+| **`SBCL_STYLE_WARN`** (`compile-file` succeeded with style warnings) | **5** | `bendtorch` (`129`), `bendtorch-fast` (`27`), `bendtorch-gpu` (`27`) — SBCL compile-time constant folding of `NAN` floats; `bend-ml-bpe-tokenizer` (`1`), `bend-ml-llama` (`1`) — `+UNIT+` derived type style warning. |
+| **`UPSTREAM_BEND_FAIL`** (`Bend.book_load` / `Bend.book_valid` failed under v2.0.40) | **6** | `bend-encoding`, `bend-datetime`, `bend-anthropic-sdk`, `bend-lawful-stdlib`, `minebender-game`, `stelliferous`. |
+| **`UPSTREAM_BEND_TIMEOUT`** (`Bend.book_valid` exceeded 90s phase timeout) | **2** | `bend-osdev-aes`, `bend-osdev-gf`. |
+| **`UNSUPPORTED_PRIMITIVE`** (intentional pure-core refusal) | **1** | `bend-visgraph` (`bend-emit-cl: a live call into the law Array.atomic.add`). |
+| **`EMIT_CL_FAIL` / `SBCL_ERROR` / `SBCL_WARN`** | **0** | **133 / 133** valid pure Bend packages compiled cleanly to native SBCL FASLs. |

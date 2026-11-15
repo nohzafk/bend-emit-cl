@@ -1,0 +1,611 @@
+#!/usr/bin/env bun
+// conform: the emitted Lisp of a core against bend's own run of the same core,
+// on the same generated inputs.
+//
+//   bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--modules <dir>]
+//
+// With --modules, the core is not emitted here: <dir> holds the source tree the core is in,
+// emitted with --runtime-package bend.runtime --base-package bend.base --iface <dir>/.iface,
+// one package bend.<id with dots> for each core, and a file ORDER: runtime, base, then every
+// core's id in load order, each emitted to <dir>/<id>.lisp; the core is tested as
+// it is there, loaded after the cores it imports.
+//
+// For every public function of the core whose parameters and result are data
+// the harness can build and print (Nat, U32, Char, Bool, String, Cmp, lists,
+// pairs, and data types made of those), it generates N inputs from a seeded
+// generator and writes them twice:
+//   <dir>/_conform.bend   main() -> Out{[f(x1), ...], ...}, run by `bend`
+//                         (and, with --native, built with `bend -o` and run)
+//   <tmp>/conform.lisp    the same calls on the emitted package, printed in
+//                         bend's own output format by a printer that reads the
+//                         result's type
+// The two outputs must be equal byte for byte. Any difference is reported per
+// function, with the input that produced it.
+//
+// Exit 0: every compared case equal. Exit 1: a difference, or a lane failed.
+
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import "./setup-env.ts";
+import { configure, describe, emitCl, type AdtD, type CtorD, type FnD, type Ty } from "../src/emit-cl.ts";
+
+const ROOT = path.resolve(import.meta.dir, "..");
+// bend: $BEND, else the toolchain of the version in BEND_VERSION, else bend on PATH
+const BEND = (() => {
+  if (process.env.BEND) return process.env.BEND;
+  const ver = fs.readFileSync(path.join(ROOT, "BEND_VERSION"), "utf8").trim();
+  const toolchain = path.join(os.homedir(), `projects/.toolchains/bend-${ver}/bin/bend`);
+  if (fs.existsSync(toolchain)) return toolchain;
+  const onPath = Bun.which("bend");
+  if (onPath) return onPath;
+  throw new Error(`bend not found (set BEND or install bend ${ver})`);
+})();
+const SBCL = (() => {
+  const r = Bun.spawnSync(["sh", path.join(ROOT, "tools", "check-sbcl.sh")], { stderr: "inherit" });
+  if (r.exitCode !== 0) process.exit(1);
+  return r.stdout.toString().trim();
+})();
+let PKG = "conform.core";
+
+// ---- arguments ----
+const argv = process.argv.slice(2);
+let corePath = "";
+let N = 20;
+let SEED = 1;
+let NATIVE = false;
+let KEEP = false;
+let TIMEOUT = 120_000;
+let CASE_SECS = 2; // one Lisp call; a call over it prints <lisp: timeout>
+let MODULES = ""; // a directory of emitted packages, one per core
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i];
+  if (a === "--cases") N = Number(argv[++i]);
+  else if (a === "--seed") SEED = Number(argv[++i]);
+  else if (a === "--native") NATIVE = true;
+  else if (a === "--keep") KEEP = true;
+  else if (a === "--timeout") TIMEOUT = Number(argv[++i]) * 1000;
+  else if (a === "--modules") MODULES = path.resolve(argv[++i]);
+  else corePath = a;
+}
+if (!corePath) {
+  console.error("usage: bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--modules <dir>]");
+  process.exit(2);
+}
+corePath = path.resolve(corePath);
+const coreDir = path.dirname(corePath);
+const coreFile = path.basename(corePath);
+
+// ---- the core's functions and data ----
+// With --modules: the core's package and public names as its interface gives them, and the
+// files to load, every file in ORDER up to the core's own.
+let modulePubs: Record<string, string> | null = null;
+let moduleFiles: string[] = [];
+if (MODULES) {
+  const ifaceDir = path.join(MODULES, ".iface");
+  configure({ runtimePackage: "bend.runtime", basePackage: "bend.base", iface: ifaceDir });
+  const own = fs
+    .readdirSync(ifaceDir)
+    .filter((n) => n.endsWith(".iface.json"))
+    .map((n) => JSON.parse(fs.readFileSync(path.join(ifaceDir, n), "utf8")))
+    .find((it) => it.source === corePath);
+  if (!own) {
+    console.error(`${corePath} is not among the cores emitted in ${MODULES}`);
+    process.exit(2);
+  }
+  PKG = own.package;
+  modulePubs = own.pubs;
+  const order = fs.readFileSync(path.join(MODULES, "ORDER"), "utf8").split("\n").filter(Boolean);
+  const at = order.findIndex((id) => `bend.${id.replaceAll("/", ".")}` === PKG);
+  moduleFiles = order.slice(0, at + 1);
+}
+const { fns, adts } = await describe(corePath);
+// A symbol the emitter gave: in the core's package, unless it names its own.
+const q = (sym: string, form: (name: string) => string = (name) => name): string => {
+  const i = sym.indexOf("::");
+  return i >= 0 ? `${sym.slice(0, i)}::${form(sym.slice(i + 2))}` : `${PKG}::${form(sym)}`;
+};
+
+function supported(t: Ty, seen = new Set<string>()): boolean {
+  switch (t.k) {
+    case "no":
+      return false;
+    case "list":
+      return supported(t.e, seen);
+    case "pair":
+      return supported(t.a, seen) && supported(t.b, seen);
+    case "adt": {
+      if (seen.has(t.id)) return true;
+      seen.add(t.id);
+      const d = adts[t.id];
+      if (d.args.length > 0 && d.key !== "Maybe") return false;
+      return d.ctors.length > 0 && d.ctors.every((c) => c.fields.every((f) => supported(f.ty, seen)));
+    }
+    default:
+      return true;
+  }
+}
+
+const skipped: { fn: string; why: string }[] = [];
+const tested: FnD[] = [];
+for (const f of fns) {
+  if (f.erased > 0) skipped.push({ fn: f.key, why: "erased parameters" });
+  else if (f.params.length === 0) skipped.push({ fn: f.key, why: "no parameters" });
+  else if (![...f.params.map((p) => p.ty), f.ret].every((t) => supported(t))) skipped.push({ fn: f.key, why: "a type the harness cannot build or print" });
+  else tested.push(f);
+}
+
+// ---- names in Bend source ----
+const mods = new Map<string, string>();
+function qual(key: string, base: boolean): string {
+  const i = key.indexOf(":");
+  if (i >= 0) {
+    const m = key.slice(0, i);
+    if (!mods.has(m)) mods.set(m, `M${mods.size}`);
+    return `${mods.get(m)}.${key.slice(i + 1)}`;
+  }
+  return base ? key : `K.${key}`;
+}
+
+function bty(t: Ty): string {
+  switch (t.k) {
+    case "nat": return "Nat";
+    case "u32": return "U32";
+    case "char": return "Char";
+    case "bool": return "Bool";
+    case "string": return "String";
+    case "cmp": return "Cmp";
+    case "list": return `List<&2, ${bty(t.e)}>`;
+    case "pair": return `+Sigma<${bty(t.a)}, _ => ${bty(t.b)}>`;
+    case "adt": {
+      const d = adts[t.id];
+      const n = qual(d.key, d.base);
+      return d.args.length ? `${n}<&2, ${d.args.map(bty).join(", ")}>` : n;
+    }
+    case "no": throw new Error("unsupported type");
+  }
+}
+
+// ---- generated values ----
+let rs = SEED >>> 0 || 1;
+function rnd(): number {
+  rs = (rs + 0x6d2b79f5) >>> 0;
+  let t = rs;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const pick = <T>(xs: T[]): T => xs[Math.floor(rnd() * xs.length)];
+const below = (n: number) => Math.floor(rnd() * n);
+
+const NATS = () => (rnd() < 0.7 ? below(6) : rnd() < 0.7 ? below(40) : pick([100, 255, 256, 1000, 65535]));
+const U32S = () => (rnd() < 0.6 ? below(6) : pick([10, 13, 32, 44, 65, 255, 256, 65535, 2 ** 31, 2 ** 32 - 1]));
+// Characters printed the same way in a string and in a character literal.
+const CHARS = ["a", "b", "z", "A", "0", "9", " ", ",", ":", ";", "-", "_", "{", "}", "[", "]", "/", "é", "ß", "中", "😀", "\n", "\r", "\t", "\"", "\\", "\u0001"];
+const CHARS_C = CHARS.filter((c) => c !== "\"" && c !== "\\");
+
+type V =
+  | { t: "num"; v: number }
+  | { t: "str"; v: string }
+  | { t: "bool"; v: boolean }
+  | { t: "list"; xs: V[] }
+  | { t: "pair"; a: V; b: V }
+  | { t: "cmp"; v: "LT" | "EQ" | "GT" }
+  | { t: "ctr"; c: CtorD; xs: V[] };
+
+function weight(t: Ty, seen = new Set<string>()): number {
+  if (t.k === "list") return 1;
+  if (t.k === "pair") return weight(t.a, seen) + weight(t.b, seen);
+  if (t.k !== "adt") return 0;
+  return 1;
+}
+
+function gen(t: Ty, depth: number): V {
+  switch (t.k) {
+    case "nat": return { t: "num", v: NATS() };
+    case "u32": return { t: "num", v: U32S() };
+    case "char": return { t: "num", v: pick(CHARS_C).codePointAt(0)! };
+    case "bool": return { t: "bool", v: rnd() < 0.5 };
+    case "cmp": return { t: "cmp", v: pick(["LT", "EQ", "GT"] as const) };
+    case "string": {
+      const n = depth <= 0 ? below(2) : pick([0, 1, 2, 3, 5, 8]);
+      let s = "";
+      for (let i = 0; i < n; i++) s += pick(CHARS);
+      return { t: "str", v: s };
+    }
+    case "list": {
+      const n = depth <= 0 ? 0 : pick([0, 1, 1, 2, 3, 4]);
+      return { t: "list", xs: Array.from({ length: n }, () => gen(t.e, depth - 1)) };
+    }
+    case "pair": return { t: "pair", a: gen(t.a, depth - 1), b: gen(t.b, depth - 1) };
+    case "adt": {
+      const d = adts[t.id];
+      let cs = d.ctors;
+      if (depth <= 0) {
+        const w = (c: CtorD) => c.fields.reduce((s, f) => s + weight(f.ty), 0);
+        const min = Math.min(...cs.map(w));
+        cs = cs.filter((c) => w(c) === min);
+      }
+      const c = pick(cs);
+      return { t: "ctr", c, xs: c.fields.map((f) => gen(f.ty, depth - 1)) };
+    }
+    case "no": throw new Error("unsupported type");
+  }
+}
+
+// ---- values as Bend source ----
+function escChar(ch: string, q: string): string {
+  const c = ch.codePointAt(0)!;
+  if (ch === "\\") return "\\\\";
+  if (ch === q) return "\\" + q;
+  if (c === 10) return "\\n";
+  if (c === 13) return "\\r";
+  if (c === 9) return "\\t";
+  if (c < 32) return `\\u{${c.toString(16)}}`;
+  return ch;
+}
+const escStr = (s: string, q: string) => [...s].map((ch) => escChar(ch, q)).join("");
+
+function bval(t: Ty, v: V): string {
+  switch (t.k) {
+    case "nat": return `${(v as any).v}n`;
+    case "u32": return `${(v as any).v}`;
+    case "char": return `'${escStr(String.fromCodePoint((v as any).v), "'")}'`;
+    case "bool": return (v as any).v ? "True{}" : "False{}";
+    case "cmp": return `${(v as any).v}{}`;
+    case "string": return `"${escStr((v as any).v, "\"")}"`;
+    case "list": return `[${(v as any).xs.map((x: V) => bval(t.e, x)).join(", ")}]`;
+    case "pair": return `(${bval(t.a, (v as any).a)}, ${bval(t.b, (v as any).b)})`;
+    case "adt": {
+      const d = adts[t.id];
+      const { c, xs } = v as Extract<V, { t: "ctr" }>;
+      return `${qual(c.key, d.base)}{${xs.map((x, i) => bval(c.fields[i].ty, x)).join(", ")}}`;
+    }
+    case "no": throw new Error("unsupported type");
+  }
+}
+
+// ---- values as Lisp source ----
+const P = `${PKG}::`;
+function lval(t: Ty, v: V): string {
+  switch (t.k) {
+    case "nat":
+    case "u32":
+    case "char": return `${(v as any).v}`;
+    case "bool": return (v as any).v ? "t" : "nil";
+    case "cmp": return `${P}+${(v as any).v.toLowerCase()}+`;
+    case "string": return `(str '(${[...(v as any).v].map((c: string) => c.codePointAt(0)).join(" ")}))`;
+    case "list": return `(list ${(v as any).xs.map((x: V) => lval(t.e, x)).join(" ")})`;
+    case "pair": return `(${P}make-tuple ${lval(t.a, (v as any).a)} ${lval(t.b, (v as any).b)})`;
+    case "adt": {
+      const { c, xs } = v as Extract<V, { t: "ctr" }>;
+      return c.fields.length === 0
+        ? q(c.sym, (n) => `+${n}+`)
+        : `(${q(c.sym, (n) => `make-${n}`)} ${xs.map((x, i) => lval(c.fields[i].ty, x)).join(" ")})`;
+    }
+    case "no": throw new Error("unsupported type");
+  }
+}
+
+// Type descriptors read by the Lisp printer.
+function ldesc(t: Ty): string {
+  switch (t.k) {
+    case "list": return `(:list ${ldesc(t.e)})`;
+    case "pair": return `(:pair ${ldesc(t.a)} ${ldesc(t.b)})`;
+    case "adt": return `(:adt ${JSON.stringify(t.id)})`;
+    default: return `(:${t.k})`;
+  }
+}
+
+// ---- the emitted package ----
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "conform-"));
+const { lispPath, pub } = modulePubs ? { lispPath: "", pub: modulePubs } : await emitCl(corePath, tmp, PKG);
+
+// ---- the cases ----
+type Case = { bend: string; lisp: string; input: string };
+const cases = new Map<string, Case[]>();
+for (const f of tested) {
+  const cs: Case[] = [];
+  for (let i = 0; i < N; i++) {
+    const depth = 1 + (i % 4);
+    const vs = f.params.map((p) => gen(p.ty, depth));
+    const bargs = f.params.map((p, j) => bval(p.ty, vs[j]));
+    const head = bargs.slice(0, f.declared).join(", ");
+    const rest = bargs.slice(f.declared).map((a) => `(${a})`).join("");
+    cs.push({
+      bend: `${qual(f.key, false)}(${head})${rest}`,
+      lisp: `(${P}${pub[f.key] ?? f.pub} ${f.params.map((p, j) => lval(p.ty, vs[j])).join(" ")})`,
+      input: bargs.join(", "),
+    });
+  }
+  cases.set(f.key, cs);
+}
+
+// ---- the Bend side ----
+// A selection of functions, each with some of its cases.
+type Sel = { f: FnD; js: number[] }[];
+const bendSrc = (sel: Sel) =>
+  [
+    "import Base",
+    `import ./${coreFile} as K`,
+    // module aliases are filled in once every name has been qualified
+    "@@MODS@@",
+    "",
+    "type Out is Data:",
+    `  Out{${sel.map(({ f }, i) => `f${i}: List<&2, ${bty(f.ret)}>`).join(", ")}}`,
+    "",
+    "def main() -> Out:",
+    `  Out{${sel.map(({ f, js }) => `[${js.map((j) => cases.get(f.key)![j].bend).join(", ")}]`).join(",\n    ")}}`,
+    "",
+  ].join("\n");
+const modLines = [...mods].map(([m, a]) => `import ${m}.bend as ${a}`).join("\n");
+const bendFile = path.join(coreDir, "_conform.bend");
+
+// ---- the Lisp side ----
+// bend prints a constructor of an imported module as <module path>.<Name>, the
+// path relative to the root file without ".bend".
+function printed(c: CtorD, d: AdtD): string {
+  if (d.base) return c.tag;
+  const i = c.key.indexOf(":");
+  const stem = i >= 0 ? c.key.slice(0, i) : path.basename(coreFile, ".bend");
+  return `${stem}.${c.tag}`;
+}
+const adtTable = Object.values(adts)
+  .map(
+    (d: AdtD) =>
+      `(setf (gethash ${JSON.stringify(d.id)} *adts*) (list ${d.ctors
+        .map(
+          (c) =>
+            `(list (lambda (x) (typep x '${q(c.sym)})) ${JSON.stringify(printed(c, d))} (list ${c.fields
+              .map((f) => `(list (lambda (x) (${q(f.acc)} x)) '${ldesc(f.ty)})`)
+              .join(" ")}))`,
+        )
+        .join(" ")}))`,
+  )
+  .join("\n");
+const FASL = path.join(tmp, "core.fasl");
+const lispSrc = (sel: Sel, compile: boolean) => `(setf *compile-verbose* nil *compile-print* nil)
+(handler-bind ((warning #'muffle-warning))
+  ${
+    MODULES
+      ? moduleFiles
+          .map((id) => {
+            const fasl = JSON.stringify(path.join(MODULES, `${id}.fasl`));
+            return `(progn (unless (probe-file ${fasl}) (compile-file ${JSON.stringify(path.join(MODULES, `${id}.lisp`))} :output-file ${fasl})) (load ${fasl}))`;
+          })
+          .join("\n  ")
+      : compile
+        ? `(load (compile-file ${JSON.stringify(lispPath)} :output-file ${JSON.stringify(FASL)}))`
+        : `(load ${JSON.stringify(FASL)})`
+  })
+(defpackage #:conform (:use #:cl))
+(in-package #:conform)
+(defvar *adts* (make-hash-table :test 'equal))
+(defun str (codes) (map '(simple-array character (*)) #'code-char codes))
+(defun esc (ch q out)
+  (let ((c (char-code ch)))
+    (cond ((char= ch #\\\\) (write-string "\\\\\\\\" out))
+          ((char= ch q) (write-char #\\\\ out) (write-char ch out))
+          ((= c 10) (write-string "\\\\n" out))
+          ((= c 13) (write-string "\\\\r" out))
+          ((= c 9) (write-string "\\\\t" out))
+          ((< c 32) (format out "\\\\u{~(~x~)}" c))
+          (t (write-char ch out)))))
+(defun show (x d out)
+  (ecase (first d)
+    (:nat (format out "~dn" x))
+    (:u32 (format out "~d" x))
+    (:char (write-char #\\' out) (esc (code-char x) #\\' out) (write-char #\\' out))
+    (:bool (write-string (if x "True{}" "False{}") out))
+    (:string (write-char #\\" out)
+     (loop for ch across (${P}bstr->string x) do (esc ch #\\" out))
+     (write-char #\\" out))
+    (:cmp (write-string (cond ((${P}lt-p x) "LT{}") ((${P}eq-p x) "EQ{}") (t "GT{}")) out))
+    (:list (write-char #\\[ out)
+     (loop for (y . rest) on x do (show y (second d) out) (when rest (write-string ", " out)))
+     (write-char #\\] out))
+    (:pair (write-char #\\( out)
+     (show (${P}tuple-fst x) (second d) out) (write-string ", " out)
+     (show (${P}tuple-snd x) (third d) out) (write-char #\\) out))
+    (:adt (let ((c (find-if (lambda (c) (funcall (first c) x)) (gethash (second d) *adts*))))
+            (unless c (error "no constructor of ~a matches ~s" (second d) x))
+            (write-string (second c) out) (write-char #\\{ out)
+            (loop for (f . rest) on (third c)
+                  do (show (funcall (first f) x) (second f) out) (when rest (write-string ", " out)))
+            (write-char #\\} out)))))
+(defmacro one (form d)
+  \`(handler-case (sb-ext:with-timeout ${CASE_SECS} (with-output-to-string (o) (show ,form ',d o)))
+     (sb-ext:timeout () "<lisp: timeout>")
+     (serious-condition (e) (format nil "<lisp: ~a>" (substitute #\\space #\\newline (princ-to-string e))))))
+${adtTable}
+(write-string "Out{")
+${sel
+  .map(
+    ({ f, js }, i) =>
+      `${i ? '(write-string ", ")\n' : ""}(format t "[~{~a~^, ~}]" (list\n${js
+        .map((j) => `  (one ${cases.get(f.key)![j].lisp} ${ldesc(f.ret)})`)
+        .join("\n")}))`,
+  )
+  .join("\n")}
+(write-string "}")
+(terpri)
+`;
+
+const lispFile = path.join(tmp, "conform.lisp");
+
+// ---- run ----
+async function run(cmd: string[], cwd: string, timeout = TIMEOUT): Promise<{ out: string; err: string; code: number; ms: number }> {
+  const t0 = performance.now();
+  const p = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, BEND_NO_TELEMETRY: "1" }, timeout });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  const code = await p.exited;
+  return { out, err, code, ms: Math.round(performance.now() - t0) };
+}
+
+// Split bend's printed value at its top level: "[a, b]" -> ["a", "b"].
+function splitTop(s: string): string[] {
+  const inner = s.slice(1, -1);
+  const out: string[] = [];
+  let depth = 0;
+  let cur = "";
+  let q: string | null = null;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (q) {
+      cur += ch;
+      if (ch === "\\") cur += inner[++i];
+      else if (ch === q) q = null;
+      continue;
+    }
+    if (ch === "\"" || ch === "'") q = ch;
+    else if ("([{".includes(ch)) depth++;
+    else if (")]}".includes(ch)) depth--;
+    if (depth === 0 && ch === "," && inner[i + 1] === " ") {
+      out.push(cur);
+      cur = "";
+      i++;
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur !== "" || out.length) out.push(cur);
+  return out;
+}
+
+let fail = false;
+const report: string[] = [];
+const say = (s: string) => report.push(s);
+say(`core ${path.relative(process.cwd(), corePath)}: ${fns.length} public functions, ${tested.length} compared, ${skipped.length} skipped; ${N} cases each, seed ${SEED}`);
+
+if (tested.length === 0) {
+  console.log(report.join("\n"));
+  for (const s of skipped) console.log(`  skip ${s.fn}: ${s.why}`);
+  process.exit(0);
+}
+
+// One lane run over a selection: the printed values per function per case,
+// or null when the lane did not print a whole Out.
+type Lane = { vals: string[][] | null; out: string; err: string; code: number; ms: number };
+async function bendRun(sel: Sel): Promise<Lane> {
+  fs.writeFileSync(bendFile, bendSrc(sel).replace("@@MODS@@", modLines));
+  // one case alone gets a short limit: bend takes minutes on some big inputs
+  const r = await run([BEND, "_conform.bend"], coreDir, sel.length === 1 && sel[0].js.length === 1 ? CASE_SECS * 5000 : TIMEOUT);
+  const ok = r.code === 0 && r.out.startsWith("Out{");
+  if (!ok && r.code === 143) r.err += `timed out`;
+  return { ...r, vals: ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null };
+}
+let compiled = false;
+async function lispRun(sel: Sel): Promise<Lane> {
+  fs.writeFileSync(lispFile, lispSrc(sel, !compiled));
+  // bend keeps its own deep stack; a non-tail recursion as deep as a
+  // generated Nat (merges, 65535 levels) exhausts SBCL's 2 MB default, fatally.
+  const r = await run([SBCL, "--control-stack-size", process.env.CONFORM_STACK ?? "512MB", "--script", lispFile], tmp);
+  // The fasl is reused only once a run got past loading it.
+  if (r.out.startsWith("Out{")) compiled = true;
+  const ok = r.code === 0 && r.out.startsWith("Out{");
+  return { ...r, vals: ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null };
+}
+function firstLine(r: Lane): string {
+  const lines = (r.out + r.err).split("\n").map((l) => l.trim()).filter(Boolean);
+  return (lines.find((l) => /error|exhausted|overflow|failed/i.test(l)) ?? lines[0] ?? `exit ${r.code}`).slice(0, 200);
+}
+
+// Run every case; when the whole run fails, run each function alone, and when
+// that fails (and perCase), each of its cases alone. A case the lane cannot
+// run stays null; the first error line is kept for the report.
+async function lane(runner: (s: Sel) => Promise<Lane>, perCase: boolean) {
+  const all: Sel = tested.map((f) => ({ f, js: cases.get(f.key)!.map((_, j) => j) }));
+  const full = await runner(all);
+  const got: (string | null)[][] = tested.map((f) => cases.get(f.key)!.map(() => null));
+  const errs = new Map<string, { n: number; why: string }>();
+  if (full.vals) {
+    full.vals.forEach((v, i) => v.forEach((s, j) => (got[i][j] = s)));
+    return { full, got, errs };
+  }
+  for (const [i, s] of all.entries()) {
+    const one = await runner([s]);
+    if (one.vals) {
+      one.vals[0].forEach((v, j) => (got[i][j] = v));
+      continue;
+    }
+    if (!perCase) {
+      errs.set(s.f.key, { n: s.js.length, why: firstLine(one) });
+      continue;
+    }
+    for (const j of s.js) {
+      const r = await runner([{ f: s.f, js: [j] }]);
+      if (r.vals) got[i][j] = r.vals[0][0];
+      else {
+        const e = errs.get(s.f.key) ?? { n: 0, why: firstLine(r) };
+        e.n++;
+        errs.set(s.f.key, e);
+      }
+    }
+  }
+  return { full, got, errs };
+}
+
+// Bend's interpreter can overflow its stack where the Lisp does not (a Nat of
+// 65535 walked one step at a time); such cases are not run and are counted.
+// A case the Lisp lane cannot run is a failure.
+const B = await lane(bendRun, true);
+const Lr = await lane(lispRun, false);
+say(`bend run ${B.full.ms} ms, exit ${B.full.code}; sbcl ${Lr.full.ms} ms, exit ${Lr.full.code}`);
+if (!B.full.vals) say(`bend could not run the whole file: ${firstLine(B.full)}`);
+if (!Lr.full.vals) {
+  say(`LISP LANE FAILED on the whole file: ${firstLine(Lr.full)}`);
+  fail = true;
+}
+for (const [k, e] of B.errs) say(`NOT RUN by bend: ${k}: ${e.n}/${N} cases (${e.why})`);
+for (const [k, e] of Lr.errs) {
+  say(`LISP LANE FAILED: ${k}: ${e.n}/${N} cases (${e.why})`);
+  fail = true;
+}
+
+if (NATIVE && B.full.vals) {
+  const bin = path.join(tmp, "conform-bin");
+  const c = await run([BEND, "_conform.bend", "-o", bin], coreDir);
+  if (c.code !== 0) {
+    say(`NATIVE BUILD FAILED:\n${(c.out + c.err).slice(0, 2000)}`);
+    fail = true;
+  } else {
+    const nat = await run([bin], coreDir);
+    say(`native build ${c.ms} ms, run ${nat.ms} ms, exit ${nat.code}; ${nat.out === B.full.out ? "same output as bend run" : "DIFFERS from bend run"}`);
+    if (nat.out !== B.full.out) fail = true;
+  }
+}
+
+{
+  let same = 0;
+  let diff = 0;
+  let unrun = 0;
+  tested.forEach((f, i) => {
+    const cs = cases.get(f.key)!;
+    const be = B.got[i];
+    const le = Lr.got[i];
+    const both = cs.map((_, j) => j).filter((j) => be[j] !== null && le[j] !== null);
+    unrun += cs.length - both.length;
+    const bad = both.filter((j) => be[j] !== le[j]);
+    same += both.length - bad.length;
+    diff += bad.length;
+    if (bad.length) {
+      const j = bad[0];
+      say(`DIFF ${f.key}: ${bad.length}/${cs.length} cases\n  input: ${cs[j].input}\n  bend:  ${be[j]}\n  lisp:  ${le[j]}`);
+    }
+  });
+  if (diff === 0 && unrun === 0 && B.full.out.trim() === Lr.full.out.trim()) say(`equal: ${same} cases, byte for byte`);
+  else if (diff === 0) say(`equal: ${same} cases; ${unrun} not run`);
+  else {
+    say(`${same} cases equal, ${diff} differ, ${unrun} not run`);
+    fail = true;
+  }
+}
+
+for (const s of skipped) say(`  skip ${s.fn}: ${s.why}`);
+console.log(report.join("\n"));
+if (KEEP) console.log(`kept: ${bendFile}, ${lispFile}`);
+else {
+  fs.rmSync(bendFile, { force: true });
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+process.exit(fail ? 1 : 0);

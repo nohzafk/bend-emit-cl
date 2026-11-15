@@ -1,0 +1,122 @@
+# bend-emit-cl
+
+Compile pure [Bend 2](https://github.com/HigherOrderCO/Bend) packages into standalone, statically typed Common Lisp files.
+
+`bend-emit-cl` loads a Bend entrypoint through the pinned Bend 2 checker (`vendor/bend`, a submodule at v2.0.40), runs Bend's type and termination checks, and emits a self-contained Common Lisp package (`.lisp`) with no external Lisp runtime dependencies.
+
+## Features
+
+- **Type-directed emission from checked Bend AST** — uses `Bend.book_load` and `Bend.book_valid` directly (no standalone parser, no JS reverse-engineering, erased proof/type parameters stripped cleanly).
+- **Zero-dependency Common Lisp output** — emits an isolated `(defpackage ...)` with native SBCL declarations (`(speed 3) (safety 1) (debug 0)`), immutable `:read-only t` structs, unboxed arithmetic (`(unsigned-byte 48)` `Nat`, `(unsigned-byte 32)` `U32`, `single-float` `F32`), native `cons` lists, and boundary conversions (`host_in` / `host_out`).
+- **Lazy semantics preserved without full thunking** — S-expression fixed-point strictness analysis (`sx_strict`) detects parameters only conditionally forced and delays non-trivial calls with once-memoized `bthunk`/`bforce`, while keeping self-tail loop accumulators strict to avoid thunk-chain stack overflow and short-circuiting `Bool.and`/`Bool.or` inside lexical scopes.
+- **Fast immutable strings** — `(simple-array character (*))` backed by O(1) slice cursors (`bstr-slice`), copy-out on storage (`bstr-store`), binary rope concatenation (`bstr-cat`) at `>= 64` characters with iterative stack flattening, and two-pass loop register peeling (`peelCl`) that turns byte/char walkers into fixnum index loops without slice allocation.
+- **Tarjan SCC tail-loop compilation** — self-recursive and mutually tail-recursive functions compile to `cl:prog` / `cl:psetq` / `cl:go` state machines with O(1) stack depth.
+- **Clean Common Lisp package hygiene** — automatically avoids ANSI `CL` package symbol collisions (`bend-*` prefixes), disambiguates slot names like `p` (`*-p-slot`) and same-named sum types (`*-type`), emits `(declare (ignorable ...))` for unused match variables, and budgets inlining (`BEND_CL_INLINE_MAX` / `BEND_CL_INLINE_EXP_MAX`) so large modules compile under SBCL without heap exhaustion.
+
+## Many cores in one image
+
+By default an emitted file stands alone: it carries the runtime, Base's data types and every module it imports, in one package. For many cores loaded together, three options share what they have in common:
+
+- `--runtime-package <pkg>`: the core uses the runtime of that package and carries no copy; `--runtime <outdir>` writes it once as `runtime.lisp`. The runtime's package is locked after loading.
+- `--base-package <pkg>`: Base's data types are that package's, and with `--iface` Base's functions too; `--base <outdir>` writes it once as `base.lisp`.
+- `--iface <dir>`: an imported module is not emitted again but referred to in its own package. Each emitted package leaves its interface in `<dir>` (the symbol and lazy parameters of every function, the symbol of every constructor and type), and an importer reads it, so a module is emitted after the modules it imports.
+
+`test/conformance.ts --modules <dir>` tests a core as it is in such a directory.
+
+## Requirements
+
+- [Bun](https://bun.sh) (runs the TypeScript CLI and tests)
+- [SBCL](https://www.sbcl.org) (tested with SBCL 2.6.8 and 2.6.9)
+- Optional: `bend` CLI (for running live cross-lane conformance tests via `test/conformance.ts`)
+
+## Quick Start
+
+```sh
+# Emit a Bend module to Common Lisp
+./src/cli.js path/to/core.bend ./dist
+
+# Compile and call from SBCL
+sbcl --noinform --non-interactive \
+  --eval '(compile-file "dist/core.lisp")' \
+  --load dist/core.fasl \
+  --eval '(print (bend.core:my-fn 42))'
+```
+
+## CLI Reference
+
+```text
+usage: bend-emit-cl <core.bend> <outdir> [options]
+
+Options:
+  --package <pkg>         Lisp package name (default: bend.<stem> or parent dir for core.bend)
+  --base-package <pkg>    Share Base data types under this Lisp package; with --iface, Base's functions too
+  --runtime-package <pkg> Use the runtime of this Lisp package; the core carries no copy
+  --runtime <outdir>      Write that package as <outdir>/runtime.lisp and stop (with --runtime-package)
+  --iface <dir>           One package per Bend module: read the imports' interfaces from <dir>, write this core's there
+  --base <outdir>         Write Base's data types and functions as <outdir>/base.lisp and stop (with --base-package, --iface)
+  --lazy-report           Print inferred lazy parameter masks
+  -V, --version           Print tool and pinned Bend version
+  -h, --help              Show this help text
+```
+
+Environment variables:
+
+- `BEND_LIB`: BendHub package cache directory (defaults to `~/.bend/lib`).
+- `BEND_CL_INLINE_MAX`: maximum emitted body length eligible for `(declaim (inline ...))` (default `400`).
+- `BEND_CL_INLINE_EXP_MAX`: expanded inline budget ceiling (default `3 * BEND_CL_INLINE_MAX`).
+- `BEND_CL_LAZY_REPORT`: print inferred lazy parameter masks when non-empty.
+
+> Imported `.bend` modules are bundled into the emitted `.lisp` package unless `--iface` is given; see [Many cores in one image](#many-cores-in-one-image).
+
+## Library API
+
+```ts
+import { emitCl, describe } from "bend-emit-cl";
+
+const { lispPath, exports, pub } = await emitCl("src/core.bend", "dist", "my.core");
+const info = await describe("src/core.bend");
+```
+
+- **`emitCl(corePath, outDir, pkgOverride?)`**: validates the Bend book, checks for `TODO` holes and unsupported foreign/law calls, and writes `<stem>.lisp` inside `outDir`. Returns `{ lispPath, exports, pub }`.
+- **`describe(corePath)`**: returns `{ fns, adts }` metadata describing each public pure function's live/erased parameter counts, parameter/return `Ty` descriptor tree, and ADT constructors/accessors.
+
+## Type & Runtime Mapping
+
+| Bend Type | Internal Lisp Representation | Host / Public Boundary |
+|---|---|---|
+| `Nat` | `(unsigned-byte 48)` fixnum (`bend-nat`, capped at `2^48 - 1`) | Integer `0 .. 2^53` via `nat-in` |
+| `U32` | `(unsigned-byte 32)` (`bend-u32`, mod `2^32`) | `(unsigned-byte 32)` |
+| `F32` | unboxed IEEE 754 `single-float` | `single-float` |
+| `Char` | fixnum Unicode code point | fixnum code point |
+| `Bool` | `nil` (`False`) / `t` (`True`) | `boolean` |
+| `String` | `bend-str` / `bstr-slice` / `bstr-cat` rope | Flat `(simple-array character (*))` via `str-in` / `bstr->string` |
+| `List<T>` | Native CL `cons` / `nil` | Proper list |
+| `Sigma<A, B>` | Immutable `tuple` struct `(make-tuple fst snd)` | Immutable `tuple` struct |
+| `Cmp` | Singleton structs `+lt+`, `+eq+`, `+gt+` (`bend-cmp`) | `bend-cmp` |
+| `Array<T>` | Power-of-two mutable vector with masked index (`& (len-1)`) | CL simple-vector |
+| User ADTs | Immutable `:read-only t` `defstruct` + `+ctor+` singletons + `deftype` union | Immutable struct / singleton |
+| `IO<...>` | Skipped at public export boundary (pure core only) | — |
+
+## Scope & Constraints
+
+- **Pure Bend cores only**: top-level `IO` functions are omitted from exports, and live calls to FFI/foreign definitions or unfilled `law` obligations (`Array.atomic.add`, etc.) raise an explicit compiler error.
+- **`Nat` immediate cap (`2^48 - 1`)**: arithmetic past `281,474,976,710,655` signals `"bend: a Nat past the largest immediate 2^48-1"` rather than promoting to bignums (keeping internal arithmetic fixnum-fast on 64-bit SBCL).
+- **Large modules**: SBCL compilation of very large crypto/ML packages works best with `--dynamic-space-size 4096` (or higher) and `--control-stack-size 512MB` when deep non-tail Bend recursions run.
+- **SBCL-specific float primitives**: `F32.bits`, `F32.from_bits`, `F32.show`, and `F32.read` use `sb-kernel` / `sb-int:with-float-traps-masked` / `sb-ext` under `#+sbcl` reader conditionals (and fall back cleanly where portable).
+
+## Documentation & Tests
+
+- Detailed architecture, lowering passes, optimizations, and BendHub sweep data: [`docs/techniques.md`](./docs/techniques.md).
+- Bend's source is the submodule `vendor/bend` (`github.com/nohzafk/bend`, one commit deep): `git submodule update --init` after a clone. To move to another Bend version, fetch and check out its commit in `vendor/bend`, write the version to `BEND_VERSION`, and commit the new pin.
+
+Run the full verification gate (TypeScript check, SBCL zero-warning compilation, SBCL runtime semantics tests, and Bend-vs-SBCL byte-for-byte conformance tests):
+
+```sh
+./test.sh
+# or:
+bun test
+```
+
+## License
+
+MIT (`LICENSE`). Bend's source under `vendor/bend/` carries its own license, `vendor/bend/LICENSE`.

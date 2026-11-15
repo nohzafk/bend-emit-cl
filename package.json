@@ -1,0 +1,30 @@
+{
+  "name": "bend-emit-cl",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Generate standalone, statically typed Common Lisp modules from pure Bend 2 cores.",
+  "devDependencies": {
+    "@types/bun": "^1.2.0",
+    "typescript": "^7.0.2"
+  },
+  "exports": {
+    ".": "./src/emit-cl.ts"
+  },
+  "bin": {
+    "bend-emit-cl": "./src/cli.js"
+  },
+  "files": [
+    "src/",
+    "vendor/bend/bend2/bend.ts",
+    "vendor/bend/bend2/base.bend",
+    "vendor/bend/LICENSE",
+    "BEND_VERSION",
+    "LICENSE",
+    "README.md",
+    "docs/"
+  ],
+  "scripts": {
+    "test": "sh test.sh"
+  }
+}
