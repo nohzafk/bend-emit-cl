@@ -87,3 +87,19 @@ def div_sum.of(r: Nat & Nat) -> Nat:
 
 def div_sum(a: Nat, b: Nat) -> Nat:
   div_sum.of(Nat.divmod(a, b))
+
+# An element read from an Array<U32>, by get, get_unchecked or swap.
+def swap_sum.of3(old: U32, v: U32, r: Array<U32> & U32) -> U32:
+  (c, w) = r
+  (old + (v + w : U32) : U32)
+
+def swap_sum.of2(old: U32, r: Array<U32> & U32) -> U32:
+  (b, v) = r
+  swap_sum.of3(old, v, Array.get_unchecked(U32, b, 3))
+
+def swap_sum.of(r: Array<U32> & U32) -> U32:
+  (a, old) = r
+  swap_sum.of2(old, Array.get(U32, a, 2))
+
+def swap_sum(depth: Nat, n: Nat) -> U32:
+  swap_sum.of(Array.swap(U32, fill(depth, n), 2, 7))

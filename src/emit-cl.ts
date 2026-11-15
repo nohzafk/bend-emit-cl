@@ -491,6 +491,11 @@ const HUGE_BODY_LEN = 8000;
 const INLINE_CALLER_MAX = 30000;
 let INLINE_COST = new Map<string, number>();
 let NO_INLINE = new Set<Name>();
+// Per emitted function: the Lisp types of the two components of each pair
+// parameter and of a pair result (null where it is no pair), for the twins of
+// the Pair Values Pass, which take or return those components apart.
+type PairParts = [string, string] | null;
+let PAIR_PARTS = new Map<string, { params: PairParts[]; ret: PairParts }>();
 const BUILTIN_CTRS = new Set(["Tuple", "LT", "EQ", "GT", "WNil", "WCon"]);
 const CL_RUNTIME_SYMBOLS = new Set([
   "bend-nat", "bend-u32", "bend-cmp", "bend-word", "bend-str", "bend-string-val",
@@ -510,7 +515,7 @@ const CL_RUNTIME_SYMBOLS = new Set([
   "bstr-flatten", "bstr-norm", "+ascii-strings+", "+bstr-link-min+",
   "bchar", "str-in", "bstr-empty-p", "bstr-head", "bstr-tail", "bstr-slice-tail", "bstr->string", "bstr-span",
   "bstr-store", "bstr-length", "bstr-con", "bstr-append", "bstr-eq", "bstr-contains",
-  "array-new", "array-node", "array-set", "array-get", "array-swap",
+  "array-new", "array-node", "array-set", "array-get", "array-swap", "array-get-as", "array-swap-as",
 ]);
 function isBuiltinCtr(k: Name): boolean {
   const ctr = FL.book.ctrs[k];
@@ -1354,7 +1359,25 @@ function cl_open(sc: Scope, x: Of<"Let">): HTerm {
   return o.b;
 }
 
-function cl_call(sc: Scope, k: Name, args: HTerm[]): string {
+// The Lisp type every element of an Array<T> holds, where T is the type
+// argument all[0] of an Array operation and the emitter declares values of T
+// with a type of their own: U32 and Char as bend-u32, F32 as single-float.
+// Every write into an array (Array.new's initial value, set, swap, ALeaf) is
+// a T by Bend's typing, evaluated before it is stored.
+function arrayElemType(all: HTerm[] | undefined, live: boolean[] | undefined): string | null {
+  if (!all || !live || all.length === 0 || live[0]) return null;
+  switch (ty_adt(all[0])?.k) {
+    case "U32":
+    case "Char":
+      return "bend-u32";
+    case "F32":
+      return "single-float";
+    default:
+      return null;
+  }
+}
+
+function cl_call(sc: Scope, k: Name, args: HTerm[], all?: HTerm[], live?: boolean[]): string {
   const tld = tld_of(k);
   if (tld?.$ === "ADT") {
     return "nil";
@@ -1385,6 +1408,17 @@ function cl_call(sc: Scope, k: Name, args: HTerm[]): string {
       const someMake = ctorName("Some", (s) => `make-${s}`);
       const noneVal = ctorName("None", (s) => `+${s}+`);
       return `(multiple-value-bind (${v} ${ok}) (f32-read-raw (bstr->string ${held[0]})) (if ${ok} (${someMake} ${v}) ${noneVal}))`;
+    }
+    const elem = arrayElemType(all, live);
+    if (elem) {
+      switch (op_name(k)) {
+        case "array_get":
+          return tpl(`(array-get-as ${elem} $0 $1)`, held);
+        case "array_get_unchecked":
+          return tpl(`(make-tuple $0 (the ${elem} (aref $0 $1)))`, held);
+        case "array_swap":
+          return tpl(`(array-swap-as ${elem} $0 $1 $2)`, held);
+      }
     }
     return tpl(intr, held);
   }
@@ -1439,7 +1473,7 @@ function cl_expr(sc: Scope, tm: HTerm, ty0: HTerm | null = null): string {
       if (y !== null) {
         return cl_expr(sc, y, ty);
       }
-      return cl_call(sc, (m.t as Of<"Ref">).k, m.args);
+      return cl_call(sc, (m.t as Of<"Ref">).k, m.args, m.all, m.live);
     }
     case "Ctr": {
       const [adt, u] = ctr_adt(x, ty);
@@ -1687,6 +1721,25 @@ function clTypeOf(A: HTerm | null, publicBoundary: boolean): string {
   return "t";
 }
 
+// The component types of a pair type, both of its fields live: the types of
+// Tuple's fields filled with the pair type's arguments. A snd type that depends
+// on fst is stuck there and is no ADT, so it stays t. Only types the emitter
+// declares without emitting a definition for them.
+const PAIR_PART_TYPES = new Set(["bend-u32", "bend-nat", "single-float", "boolean", "simple-vector", "list", "tuple"]);
+function pairParts(A: HTerm | null): PairParts {
+  const adt = ty_adt(A);
+  const tld = adt?.k === "Sigma" ? tld_of(adt.k) : undefined;
+  const ctr = tld?.$ === "ADT" && tld.c.length === 1 ? FL.book.ctrs[tld.c[0].k] : undefined;
+  if (!adt || !ctr) return null;
+  const doms = ctr_doms(ctr, adt.x);
+  if (doms.length !== 2) return null;
+  const part = (T: HTerm): string => {
+    const t = clTypeOf(T, false);
+    return PAIR_PART_TYPES.has(t) ? t : "t";
+  };
+  return [part(doms[0]), part(doms[1])];
+}
+
 function inlineCallsIn(body: string): { cost: number; callees: string[] } {
   let cost = 0;
   const seen = new Set<string>();
@@ -1731,6 +1784,7 @@ function cl_def(k: Name): string {
   const retType = clTypeOf(ret, false);
   LAZYSYM = new Set();
   const ftypeDecl = `(declaim (ftype (function (${paramTypes.join(" ")}) (values ${retType} &optional)) ${fname}))\n`;
+  PAIR_PARTS.set(fname, { params: live.map(([, , A]) => pairParts(A)), ret: pairParts(ret) });
 
   if (loop.length === 0) {
     const params = live.map(([, x]) => name_local(sc, x));
@@ -2430,6 +2484,21 @@ const CL_RUNTIME = `
          (old (aref a idx)))
     (setf (aref a idx) v)
     (make-tuple a old)))
+
+;; array-get and array-swap on an array whose element type the emitter knows:
+;; the element read is declared that type
+(defmacro array-get-as (type a i)
+  (let ((av (gensym)) (iv (gensym)))
+    \`(let* ((,av ,a) (,iv ,i))
+       (make-tuple ,av (the ,type (aref ,av (logand ,iv (1- (length ,av)))))))))
+
+(defmacro array-swap-as (type a i v)
+  (let ((av (gensym)) (iv (gensym)) (vv (gensym)) (xv (gensym)) (ov (gensym)))
+    \`(let* ((,av ,a) (,iv ,i) (,vv ,v)
+            (,xv (logand ,iv (1- (length ,av))))
+            (,ov (the ,type (aref ,av ,xv))))
+       (setf (aref ,av ,xv) ,vv)
+       (make-tuple ,av ,ov))))
 `.trim();
 
 // ---- Strictness Pass ----
@@ -2889,10 +2958,12 @@ function peelCl(defTexts: string[]): string[] {
 //   - A function declared to return a tuple gets a twin, `<f>$mv`, that returns
 //     the two components as multiple values. Its tails become: (make-tuple a b)
 //     -> (values a b); a call to another such function -> that function's twin;
-//     array-get, array-swap, nat-divmod -> their code, ending in values; anything
-//     else -> the pair, read apart. A caller that binds the pair in a let* and
-//     reads it only through tuple-fst and tuple-snd binds the twin's two values
-//     with multiple-value-bind.
+//     array-get, array-swap, their typed -as forms, nat-divmod -> their code,
+//     ending in values; anything else -> the pair, read apart. A caller that
+//     binds the pair in a let* and reads it only through tuple-fst and
+//     tuple-snd binds the twin's two values with multiple-value-bind. A twin
+//     declares each component it takes or returns with the type of that
+//     component in the pair's Bend type.
 //   - A function whose pair parameter is only read apart gets a twin, `<f>$s<i>`,
 //     that takes the two components in that parameter's place. "Read apart": the
 //     parameter, and every name bound to it (a loop's per-iteration alias, a
@@ -2944,6 +3015,17 @@ const PAIR_RUNTIME: Record<string, (a: Sx[]) => Sx> = {
     ["setf", ["aref", "$ga", "$gx"], "$gv"],
     ["values", "$ga", "$go"],
   ],
+  "array-get-as": ([ty, a, i]) => [
+    "let",
+    [["$ga", a], ["$gi", i]],
+    ["values", "$ga", ["the", ty, ["aref", "$ga", ["logand", "$gi", ["1-", ["length", "$ga"]]]]]],
+  ],
+  "array-swap-as": ([ty, a, i, v]) => [
+    "let*",
+    [["$ga", a], ["$gi", i], ["$gv", v], ["$gx", ["logand", "$gi", ["1-", ["length", "$ga"]]]], ["$go", ["the", ty, ["aref", "$ga", "$gx"]]]],
+    ["setf", ["aref", "$ga", "$gx"], "$gv"],
+    ["values", "$ga", "$go"],
+  ],
   "nat-divmod": ([a, b]) => [
     "let",
     [["$ga", a], ["$gb", b]],
@@ -2951,7 +3033,7 @@ const PAIR_RUNTIME: Record<string, (a: Sx[]) => Sx> = {
     ["if", ["=", "$gb", "0"], ["values", "0", "$ga"], ["truncate", "$ga", "$gb"]],
   ],
 };
-const PAIR_RUNTIME_ARITY: Record<string, number> = { "array-get": 2, "array-swap": 3, "nat-divmod": 2 };
+const PAIR_RUNTIME_ARITY: Record<string, number> = { "array-get": 2, "array-swap": 3, "nat-divmod": 2, "array-get-as": 3, "array-swap-as": 4 };
 
 // Forms that hold a block of their own, or code run later: a cl:return in one
 // does not return from the loop around it.
@@ -3580,8 +3662,12 @@ function pairCl(defTexts: string[]): string[] {
     if (split.length) decls.push(["declare", ["ignorable", ...split.flatMap((p) => [`${p}$f`, `${p}$s`])]]);
     const lines: string[] = [];
     if (f.types && f.ret) {
-      const types = f.types.flatMap((t, i) => (S.includes(i) ? ["t", "t"] : [t]));
-      const ret = mv ? "(values t t &optional)" : sx_flat(f.ret);
+      // a pair's components are values made before the pair, never thunks: they
+      // have the types of A and B in A & B, even where the pair parameter is lazy
+      const parts = PAIR_PARTS.get(f.name);
+      const types = f.types.flatMap((t, i) => (S.includes(i) ? (parts?.params[i] ?? ["t", "t"]) : [t]));
+      const r = parts?.ret ?? ["t", "t"];
+      const ret = mv ? `(values ${r[0]} ${r[1]} &optional)` : sx_flat(f.ret);
       lines.push(`(declaim (ftype (function (${types.map(sx_flat).join(" ")}) ${ret}) ${name}))\n`);
     }
     if (f.inline) lines.push(`(declaim (inline ${name}))\n`);
@@ -3697,6 +3783,7 @@ export async function emitCl(
 
   const defPos = new Map<Name, number>(reachableDefs.map(([k], i) => [k, i]));
   NO_INLINE = new Set<Name>();
+  PAIR_PARTS = new Map();
   const refCount = new Map<Name, number>();
   for (let i = 0; i < reachableDefs.length; i++) {
     const [caller] = reachableDefs[i];

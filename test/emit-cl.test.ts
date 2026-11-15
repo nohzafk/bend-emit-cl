@@ -234,6 +234,13 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     // a lazy loop-carried pair: the first step forces the thunk, later steps run in the split twin
     expect(lispSrc).toContain("(cl:return ($lazy_go$s2");
     expect(lispSrc).toContain("($min_max$mv _a_0 _b_0) ($spread_of$s0 $t1 $t2)");
+    // an element read from an Array<U32> is declared bend-u32, and so are the
+    // components of a pair taken apart or returned as two values
+    expect(lispSrc).toContain("(values $ga (the bend-u32 (aref $ga (logand $gi (1- (length $ga))))))");
+    expect(lispSrc).toContain("(the bend-u32 (aref $ga $gx))");
+    expect(lispSrc).toContain("(the bend-u32 (aref _b_0 3))");
+    expect(lispSrc).toContain("(function (bend-u32 simple-vector bend-u32) (values tuple &optional)) $peek_of$s1)");
+    expect(lispSrc).toContain("(function (bend-u32 simple-vector bend-u32) (values simple-vector bend-u32 &optional)) $peek_of$s1$mv)");
 
     const fasl = emitted.pairs.faslPath;
     const script = [
@@ -244,6 +251,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(assert (= (bend.pairs:spread 3 7) 4))",
       "(assert (= (bend.pairs:div-sum 17 5) 5))",
       "(assert (= (bend.pairs:div-sum 17 0) 17))",
+      "(assert (= (bend.pairs:swap-sum 4 16) 22))",
       // the public function still returns a pair
       "(let ((m (bend.pairs:min-max 9 2)))",
       "  (assert (= (bend.pairs::tuple-fst m) 2))",
