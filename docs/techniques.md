@@ -133,7 +133,7 @@ Common Lisp's reader defaults to case-insensitive symbol interning and SBCL lock
 ## 8. Compiler Scaling & SBCL Hardening
 
 - **Global policy**: `(declaim (optimize (speed 3) (safety 1) (debug 0)))`.
-- **Inline budget (`INLINE_MAX`, `INLINE_EXP_MAX`, `NO_INLINE`)**: functions are marked inline only when body length `<= INLINE_MAX` (`400`, via `BEND_CL_INLINE_MAX`) and expanded inline cost `inlineCallsIn(body) <= INLINE_EXP_MAX` (`1200`, via `BEND_CL_INLINE_EXP_MAX`). When `reachableDefs.length > 3000`, `refCount < 2` helpers are marked `NO_INLINE`.
+- **Inline budget (`INLINE_MAX`, `INLINE_EXP_MAX`, `NO_INLINE`)**: functions are marked inline only when body length `<= INLINE_MAX` (`400`, via `BEND_CL_INLINE_MAX`) and expanded inline cost `inlineCallsIn(body) <= INLINE_EXP_MAX` (`1200`, via `BEND_CL_INLINE_EXP_MAX`). When `reachableDefs.length > HUGE_UNIT_DEFS` (`3000`), `refCount < 2` helpers are marked `SINGLE_CALL` and not inlined; their Pair Values Pass twins still are, when a twin's own body passes the size checks and each caller stays within its budget (`pairInline`).
 - **Huge-function downgrade (`HUGE_BODY_LEN`, `INLINE_CALLER_MAX`)**: definitions exceeding `8000` characters or `30000` expanded inline characters downgrade locally to `(declare (optimize (speed 1) (safety 1) (debug 0) (compilation-speed 2)))` and emit `(declare (notinline ...))` so large generated tables compile quickly within bounded SBCL heap. A tail-recursive loop is exempt from the `8000`-character test and downgrades only past `30000` expanded characters: with `compilation-speed` above `speed`, SBCL skips copy propagation, local inline expansion and full constraint propagation, which made a 10k-character DFA loop run 2-3x slower.
 
 ---

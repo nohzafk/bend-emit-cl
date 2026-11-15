@@ -270,6 +270,54 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.out).toContain("PAIRS_OK");
   });
 
+  test("pairs: in a unit of over 3000 definitions, a single-call function's twins are inlined, not it", async () => {
+    // peek.of is referenced once; 3000 padding definitions make the unit huge
+    const src = [
+      "import Base",
+      "",
+      "def peek.of(k: U32, r: Array<U32> & U32) -> Array<U32> & U32:",
+      "  (a, w) = r",
+      "  (a, (w + k : U32))",
+      "",
+      "def peek(a: Array<U32>, +i: U32) -> Array<U32> & U32:",
+      "  peek.of(i, Array.get(U32, a, i))",
+      "",
+      "def peek_sum.go(n: Nat, r: Array<U32> & U32, +i: U32, +acc: U32) -> U32:",
+      "  match n:",
+      "    case 0n:",
+      "      (a, v) = r",
+      "      (acc + v : U32)",
+      "    case 1n+p:",
+      "      (a, v) = r",
+      "      peek_sum.go(p, peek(a, (i + 1 : U32)), (i + 1 : U32), (acc + v : U32))",
+      "",
+      "def peek_sum(n: Nat, k: Nat) -> U32:",
+      "  peek_sum.go(k, peek(Array.new(U32, n, 1), 0), 0, 0)",
+      ...Array.from({ length: 3000 }, (_, i) => `\ndef pad${i}(x: U32) -> U32:\n  (x + ${i} : U32)`),
+      "",
+    ].join("\n");
+    const dir = path.join(tmpDir, "huge_unit");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "huge_unit.bend"), src);
+    const res = await emitCl(path.join(dir, "huge_unit.bend"), dir);
+    const lispSrc = fs.readFileSync(res.lispPath, "utf8");
+    const inline = [...lispSrc.matchAll(/^\(declaim \(inline (\S+)\)\)$/gm)].map((m) => m[1]).filter((n) => n.startsWith("$peek"));
+    expect(lispSrc).toContain("(defun $peek_of (");
+    expect(inline).not.toContain("$peek_of");
+    expect(inline).toContain("$peek_of$s1$mv");
+    expect(inline).toContain("$peek$mv");
+
+    const r = await sbclEvalForms([
+      "(setf *compile-verbose* nil)",
+      `(load (compile-file ${JSON.stringify(res.lispPath)} :verbose nil))`,
+      // the sum of 1 + i for i from 0 to 10
+      "(assert (= (bend.huge_unit:peek-sum 8 10) 66))",
+      '(write-line "HUGE_OK")',
+    ]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("HUGE_OK");
+  });
+
   test("pairs: a mutual loop's slots and names, split as with the pass off", async () => {
     const lispSrc = fs.readFileSync(emitted.pair_slots.lispPath, "utf8");
     // slot 1 holds a Nat in second.a's arm: first.a is never split there

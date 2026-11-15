@@ -491,6 +491,15 @@ const HUGE_BODY_LEN = 8000;
 const INLINE_CALLER_MAX = 30000;
 let INLINE_COST = new Map<string, number>();
 let NO_INLINE = new Set<Name>();
+// A unit with more reachable definitions than this inlines no function referenced
+// fewer than twice (its single-call lookup-table nodes); SINGLE_CALL holds those.
+const HUGE_UNIT_DEFS = 3000;
+let SINGLE_CALL = new Set<Name>();
+// Per emitted function: its expanded cost, as cl_def measured it for the budgets.
+let EXP_COST = new Map<string, number>();
+// Functions refused inline by SINGLE_CALL alone: the Pair Values Pass may declare
+// their twins inline when a twin passes the other checks on its own body.
+let TWIN_INLINE = new Set<string>();
 // Per emitted function: the Lisp types of the two components of each pair
 // parameter and of a pair result (null where it is no pair), for the twins of
 // the Pair Values Pass, which take or return those components apart.
@@ -1799,13 +1808,11 @@ function cl_def(k: Name): string {
     // Never inline functions with forward/self callers (prevents style warnings
     // and non-tail mutual inline cycles), single-call lookup-table nodes in huge
     // units, or functions whose expanded body grows past INLINE_EXP_MAX.
-    const doInline =
-      INLINE_EXP_MAX > 0 &&
-      !NO_INLINE.has(k) &&
-
-      body.length <= INLINE_MAX &&
-      expCost <= INLINE_EXP_MAX;
+    const ruled = INLINE_EXP_MAX > 0 && !NO_INLINE.has(k);
+    const doInline = ruled && !SINGLE_CALL.has(k) && body.length <= INLINE_MAX && expCost <= INLINE_EXP_MAX;
     if (doInline) INLINE_COST.set(fname, expCost);
+    if (ruled && SINGLE_CALL.has(k)) TWIN_INLINE.add(fname);
+    EXP_COST.set(fname, expCost);
     const inlineDecl = doInline ? `(declaim (inline ${fname}))\n` : "";
     const suppressInline = expCost > INLINE_CALLER_MAX && callees.length > 0;
     const huge = body.length > HUGE_BODY_LEN || expCost > INLINE_CALLER_MAX;
@@ -1852,6 +1859,7 @@ function cl_def(k: Name): string {
 
   const { cost: addedCost, callees } = inlineCallsIn(loopBody);
   const loopExpCost = loopBody.length + addedCost;
+  EXP_COST.set(fname, loopExpCost);
   const suppressInline = loopExpCost > INLINE_CALLER_MAX && callees.length > 0;
   // A loop is where the time goes, and SBCL with compilation-speed above speed skips copy
   // propagation, local inlining and full constraint propagation, so a loop keeps the file's
@@ -3644,11 +3652,13 @@ function pairCl(defTexts: string[]): string[] {
   });
 
   const out = defTexts.slice();
+  const bodies = new Map<string, Sx>();
   for (const f of fns.values()) {
     const body = R(f.body, ctx(f, [], false));
+    bodies.set(f.name, body);
     if (sx_flat(body) !== sx_flat(f.body)) out[f.at] = prefix[f.at] + show(f.name, f.params, f.decls, body);
   }
-  const extra = new Map<number, string[]>();
+  const twins: PairTwin[] = [];
   while (queue.length > 0) {
     const [f, S, mv, name] = queue.shift()!;
     const split = S.map((i) => f.params[i]);
@@ -3670,11 +3680,67 @@ function pairCl(defTexts: string[]): string[] {
       const ret = mv ? `(values ${r[0]} ${r[1]} &optional)` : sx_flat(f.ret);
       lines.push(`(declaim (ftype (function (${types.map(sx_flat).join(" ")}) ${ret}) ${name}))\n`);
     }
-    if (f.inline) lines.push(`(declaim (inline ${name}))\n`);
-    extra.set(f.at, [...(extra.get(f.at) ?? []), lines.join("") + show(name, params, decls, body)]);
+    twins.push({ name, f, head: lines.join(""), def: show(name, params, decls, body), body });
     PAIRS_REPORT.push(name);
   }
+  const inline = pairInline(twins, fns, bodies);
+  const extra = new Map<number, string[]>();
+  for (const t of twins) {
+    const decl = inline.has(t.name) ? `(declaim (inline ${t.name}))\n` : "";
+    extra.set(t.f.at, [...(extra.get(t.f.at) ?? []), t.head + decl + t.def]);
+  }
   return out.flatMap((t, i) => [t, ...(extra.get(i) ?? [])]);
+}
+
+type PairTwin = { name: string; f: PairFn; head: string; def: string; body: Sx };
+
+// The twins declared inline. A twin of an inline function is inline, as its
+// original. A twin of a function refused only as a single-call node of a huge unit
+// (TWIN_INLINE) is inline when its own body is within INLINE_MAX and its expansion
+// within INLINE_EXP_MAX, and each caller's expansion with it stays within the
+// caller's budget: INLINE_EXP_MAX for an inline caller, INLINE_CALLER_MAX for any
+// other. Its original is no self or forward callee (NO_INLINE), and every call of
+// a twin sits in a caller of the original or a twin of one, defined after it.
+// Expansion, as cl_def counts it: the body's characters, plus the cost of each
+// call of an inline function. A caller's growth is not passed on to its own
+// callers, whose budgets cl_def has spent.
+function pairInline(twins: PairTwin[], fns: Map<string, PairFn>, bodies: Map<string, Sx>): Set<string> {
+  const inline = new Set<string>();
+  const cost = new Map<string, number>(INLINE_COST);
+  const added = new Set<string>(); // twins inline beyond cl_def's accounting
+  const known = new Set<string>([...fns.keys(), ...twins.map((t) => t.name)]);
+  const calls = (body: Sx): string[] =>
+    [...sx_flat(body).matchAll(/\((\$[a-z0-9_$]+)(?=[\s)])/g)].map((m) => m[1]).filter((c) => known.has(c));
+  const twinCalls = new Map(twins.map((t) => [t.name, calls(t.body)]));
+  const sum = (cs: string[], from: Map<string, number>, only?: Set<string>): number =>
+    cs.reduce((s, c) => s + (only && !only.has(c) ? 0 : (from.get(c) ?? 0)), 0);
+  const twinExp = (t: PairTwin): number => sx_show(t.body, 2).length + sum(twinCalls.get(t.name)!, cost);
+  const callers: { cs: string[]; exp: () => number; limit: () => number }[] = [
+    ...[...fns.values()].map((f) => {
+      const cs = calls(bodies.get(f.name) ?? f.body);
+      return { cs, exp: () => (EXP_COST.get(f.name) ?? 0) + sum(cs, cost, added), limit: () => (INLINE_COST.has(f.name) ? INLINE_EXP_MAX : INLINE_CALLER_MAX) };
+    }),
+    ...twins.map((t) => ({ cs: twinCalls.get(t.name)!, exp: () => twinExp(t), limit: () => (t.f.inline ? INLINE_EXP_MAX : INLINE_CALLER_MAX) })),
+  ];
+  const order = twins.map((t, i) => [t, i] as const).sort((a, b) => a[0].f.at - b[0].f.at || a[1] - b[1]);
+  for (const [t] of order) {
+    if (t.f.inline) {
+      inline.add(t.name);
+      cost.set(t.name, twinExp(t));
+      continue;
+    }
+    if (!TWIN_INLINE.has(t.f.name)) continue;
+    const exp = twinExp(t);
+    if (sx_show(t.body, 2).length > INLINE_MAX || exp > INLINE_EXP_MAX) continue;
+    cost.set(t.name, exp);
+    added.add(t.name);
+    if (callers.every((c) => !c.cs.includes(t.name) || c.exp() <= c.limit())) inline.add(t.name);
+    else {
+      cost.delete(t.name);
+      added.delete(t.name);
+    }
+  }
+  return inline;
 }
 
 // ---- Public Entry Point ----
@@ -3798,9 +3864,10 @@ export async function emitCl(
       return false;
     });
   }
-  if (reachableDefs.length > 3000) {
+  SINGLE_CALL = new Set<Name>();
+  if (reachableDefs.length > HUGE_UNIT_DEFS) {
     for (const [k] of reachableDefs) {
-      if ((refCount.get(k) ?? 0) < 2) NO_INLINE.add(k);
+      if ((refCount.get(k) ?? 0) < 2) SINGLE_CALL.add(k);
     }
   }
 
@@ -3825,6 +3892,8 @@ export async function emitCl(
   const maxRounds = Math.max(100, reachableDefs.length * 2 + 20);
   for (let round = 0; ; round++) {
     INLINE_COST = new Map();
+    EXP_COST = new Map();
+    TWIN_INLINE = new Set();
     ANALYSIS = new Map();
     let changed = false;
     rawDefTexts = [];
