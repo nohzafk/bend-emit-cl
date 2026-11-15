@@ -2947,7 +2947,9 @@ export async function emitCl(
     }
   }
 
-  file_book(outs);
+  // Standalone, the file carries only what the entry module's public functions reach. With
+  // --iface a module's package is the same for every importer, so it keeps every function.
+  file_book(IFACE_DIR ? outs : outs.filter((k) => !k.includes(":")));
 
   // Emit all reachable defs in topological post-order (callees before callers)
   // so SBCL can inline `(declaim (inline ...))` leaf helpers into loops.

@@ -262,6 +262,13 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const r = await sbclEval(`(progn ${script})`, [hoFasl, muFasl]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("HO_AND_MOD_OK");
+
+    // standalone, an imported module contributes only what the entry module's functions reach
+    const muSrc = fs.readFileSync(emitted.module_user.lispPath, "utf8");
+    expect(muSrc).toContain("(defun $symbols_step");
+    expect(muSrc).toContain("(defun $symbols_replace");
+    expect(muSrc).not.toContain("(defun $symbols_first");
+    expect(muSrc).not.toContain("(defun $symbols_length");
   });
 
   test("describe() reports public functions, erased counts, and ADT layouts", async () => {
