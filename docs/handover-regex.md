@@ -1,10 +1,10 @@
 # Handover: emitting bend-kit's regex to Common Lisp
 
-Three pieces of work, in this order. The first, a bug, is done. The second adds a feature to the regex package. The third is an improvement to the emitter.
+Three pieces of work, in this order. All three are done. The first was a bug. The second adds a feature to the regex package. The third is an improvement to the emitter.
 
 1. ~~**Fix the quadratic `String.get`** in emitted Lisp (§1).~~ Done in `a0a26ea`.
-2. **Add `(?i)`** (case-insensitive matching) to bend-kit's regex (§2).
-3. **Emit only the functions a core reaches** (§3).
+2. ~~**Add `(?i)`** (case-insensitive matching) to bend-kit's regex (§2).~~ Done in the fork `github.com/nohzafk/bend-kit`, branch `regex-fold-case`, `4229e77`.
+3. ~~**Emit only the functions a core reaches** (§3).~~ Done in `4d21367`.
 
 ## Why this matters
 
@@ -150,6 +150,8 @@ Its description (`fold-search.ts:37`) says "a JavaScript regular expression, cas
   - a non-ASCII letter.
 
 ## 3. Emit only the functions a core reaches
+
+**Done in `4d21367`.** Standalone, reachability is rooted at the entry module's public functions instead of every function of every module it imports; with `--iface` nothing changes. For `t.bend` (the regex test core): 5.2 MB of Lisp becomes 1.8 MB, 13,300 imported functions become 4,145 (nearly all of the rest is `bend-kit-unicode`'s general-category table, which `\p{..}` reaches), SBCL compile and load takes 2.8 s instead of 8.8 s, and peak memory 1.4 GB instead of 3.5 GB. It still exceeds SBCL's default 1 GB heap. All 20,000 cases of the Go comparison give the same answers. The cross-module test checks that `module_user.bend` carries `symbols.bend`'s `step` and `replace` but not `first` or `length`. `./test.sh`, host-app's `shared.sh` and `run-all.ts` (skipping `turn/cover`) pass. The rest of this section is the plan as it was written.
 
 ### Today
 
