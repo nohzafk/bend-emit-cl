@@ -50,7 +50,9 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "loops"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "loops", "arena"] as const;
+// Fixtures emitted with --arena.
+const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
 
 beforeAll(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bend-emit-cl-test-"));
@@ -69,7 +71,7 @@ beforeAll(async () => {
 
   for (const name of FIXTURE_NAMES) {
     const corePath = path.join(FIXTURES, `${name}.bend`);
-    const res = await emitCl(corePath, distDir);
+    const res = await emitCl(corePath, distDir, undefined, ARENA_FIXTURES.has(name) ? { arena: true } : undefined);
     const faslPath = res.lispPath.replace(/\.lisp$/, ".fasl");
     emitted[name] = { ...res, faslPath };
   }
@@ -292,6 +294,76 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const r = await sbclEval(`(progn ${script})`, [fasl]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("LOOPS_OK");
+  });
+
+  test("arena: an eligible public function runs in an arena and hands back the same result on the heap", async () => {
+    const lispSrc = fs.readFileSync(emitted.arena.lispPath, "utf8");
+    const wrapped = (lisp: string) => new RegExp(`\\(defun ${lisp} \\([^)]*\\)\\n(?:.*\\n){0,2}?.*\\(if \\(arena-idle-p\\)`).test(lispSrc);
+    // adder's returned function is eta-expanded into a second parameter
+    for (const k of ["build", "names", "text", "drop-n", "keep", "initial", "bend-fill", "bump", "pair-up", "cube", "adder"]) {
+      expect(wrapped(k), `${k} runs in an arena`).toBe(true);
+    }
+    // a function parameter, a type parameter, an array of pointers updated in place
+    for (const k of ["apply", "head-or", "put"]) {
+      expect(wrapped(k), `${k} stays on the heap`).toBe(false);
+    }
+
+    const fasl = emitted.arena.faslPath;
+    const long = "L".repeat(70);
+    const script = [
+      "(assert (member :bend-arena *features*))",
+      // every call below fails if a heap object points into its arena before the arena is emptied
+      "(setf *arena-check* t)",
+      "(defvar *g* nil)",
+      "(assert (search \"point into the arena\" (handler-case (arena-call (lambda () (setf *g* (list 1 2)) 1)) (error (e) (princ-to-string e)))))",
+      "(setf *g* nil)",
+      "(assert (= (arena-reclaim) 1))",
+      "(defun show (x) (let ((*print-length* nil) (*print-level* nil)) (prin1-to-string x)))",
+      "(defvar *tree* (let ((*use-arena* nil)) (build 3 \"h\")))",
+      // names of 70 chars and more are ropes on the heap; reading one first in an arena
+      // flattens it there, and the flat string it keeps must be on the heap
+      `(defvar *ropes* (let ((*use-arena* nil)) (build 2 "${long}")))`,
+      "(assert (and (bstr-cat-p (fork-name *ropes*)) (null (bstr-cat-flat (fork-name *ropes*)))))",
+      "(assert (= (initial *ropes*) 76))",
+      "(assert (bstr-cat-flat (fork-name *ropes*)))",
+      // arena-call inside an arena runs in it: a second arena would end with the heap current
+      "(assert (equal (arena-call (lambda () (let ((x (list 1))) (arena-call (lambda () (list 0))) (list x)))) '((1))))",
+      "(defvar *calls* (list (lambda () (build 5 \"s\")) (lambda () (names 4 \"q\")) (lambda () (text 6 \"t\"))",
+      "  (lambda () (drop-n 3 \"hello world\")) (lambda () (keep *tree* 2 \"abcdef\")) (lambda () (initial *tree*))",
+      "  (lambda () (initial *ropes*)) (lambda () (dup 6))",
+      "  (lambda () (bend-fill 16 10)) (lambda () (pair-up 5)) (lambda () (cube 1000))))",
+      "(dolist (c *calls*)",
+      "  (let ((h (let ((*use-arena* nil)) (show (funcall c)))) (a (show (funcall c))))",
+      "    (assert (string= h a) () \"heap ~a, arena ~a\" h a)))",
+      // the result is on the heap: kept after the arena is reused, heap parts kept as they are
+      "(let ((r (build 4 \"k\")) (ref (let ((*use-arena* nil)) (show (build 4 \"k\")))))",
+      "  (dotimes (i 3) (text 6 \"x\"))",
+      "  (sb-ext:gc :full t)",
+      "  (assert (string= (show r) ref)))",
+      "(assert (eq (tuple-fst (keep *tree* 2 \"abcdef\")) *tree*))",
+      // a value used twice comes out as one copy, not one per reference
+      "(let ((r (dup 60)))",
+      "  (assert (eq (fork-left r) (fork-right r)))",
+      "  (assert (eq (fork-left (fork-left r)) (fork-right (fork-left r)))))",
+      "(let ((a (let ((*use-arena* nil)) (bend-fill 8 4))))",
+      "  (assert (eq (bump a 2) a))",
+      "  (assert (= (aref a 2) 9)))",
+      // a public function called inside an arena runs in that arena
+      "(assert (string= (arena-call (lambda () (text 3 \"z\"))) \"zll!zl!zlr!z!zrl!zr!zrr!\"))",
+      "(assert (= (length **arena-pool**) 1))",
+      // a call that signals sets its arena aside until the host reclaims it
+      "(assert (eq :err (handler-case (cube (expt 2 20)) (error () :err))))",
+      "(assert (eql (sb-vm:thread-current-arena) 0))",
+      "(assert (and (null **arena-pool**) (= (length **arena-retired**) 1)))",
+      "(assert (= (arena-reclaim) 1))",
+      "(assert (null **arena-retired**))",
+      "(assert (string= (text 2 \"w\") \"wl!w!wr!\"))",
+      '(write-line "ARENA_OK")',
+    ].join("\n");
+    // read after in-package, so the script's names are the core's
+    const r = await sbclEvalForms(["(in-package :bend.arena)", `(progn ${script})`], [fasl]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("ARENA_OK");
   });
 
   test("pairs: in a unit of over 3000 definitions, a single-call function is inlined only under an inlined caller of several calls", async () => {

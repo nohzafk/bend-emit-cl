@@ -55,6 +55,7 @@ Options:
   --iface <dir>           One package per Bend module: read the imports' interfaces from <dir>, write this core's there
   --base <outdir>         Write Base's data types and functions as <outdir>/base.lisp and stop (with --base-package, --iface)
   --lazy-report           Print inferred lazy parameter masks
+  --arena                 Run each public function in an arena (SBCL), where its types allow it
   -V, --version           Print tool and pinned Bend version
   -h, --help              Show this help text
 ```

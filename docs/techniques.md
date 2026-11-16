@@ -61,6 +61,17 @@ Internal functions (`$fn`) assume native Bend representations (`bend-str` slices
 - `host_in`: applies `nat-in` to `Nat`, `f32-round` to `F32`, and `str-in` to `String`.
 - `host_out`: applies `bstr->string` to returned `String` values, ensuring flat `(simple-array character (*))` strings leave the package boundary even when internal computation produced a slice or rope.
 
+### Arena Calls (`--arena`)
+
+With `--arena`, the wrapper of an eligible public function runs the internal call in an SBCL arena (`sb-vm:new-arena`): memory the collector does not manage, emptied after the call. Everything the call allocates goes there, so it costs no collection.
+- **Eligible:** every live parameter and the return type are numbers, `Char`, `Bool`, `String`, lists and pairs of those, an `Array` of numbers, or a user type whose fields are all eligible. A function parameter, a type variable, or an `Array` of pointers keeps the function on the heap: an in-place update would store an arena pointer in a heap object. The CLI prints which functions stay on the heap and why.
+- **Result:** `arena-out` copies every part of the result that lies in the arena to the heap; a part on the heap, such as an argument handed back, stays as it is. Strings come out flat. A part reached twice is copied once and shared, as it was in the arena (a table from each arena object to its copy); copying it per reference would grow a result that reuses a value exponentially. A delayed value or a function in a result is an error.
+- **Arenas:** a pool, shared by threads. A call takes one, and gives it back emptied. A call that does not return sets its arena aside unemptied, because a condition signalled in it lies in it, and so does whatever a `handler-bind` handler or the debugger allocates while the call signals: they run inside the call. `arena-reclaim` frees those arenas; the host calls it once it holds no such condition and nothing a handler made, or makes those under `sb-vm:without-arena`.
+- **Nesting:** a public function, or `arena-call`, called while an arena is current runs in that arena.
+- **Checking:** with `*arena-check*` true, each call collects the heap and fails if a heap object still points into its arena, before the arena is emptied. Slow; for tests. (`sb-vm:c-find-heap->arena` sees nothing in an arena once it is rewound.)
+- **Limits:** `*arena-size*` (64 MB, kept), `*arena-growth*` (256 MB per extension, freed after the call), `*arena-extensions*` (255). On ARM64 SBCL a call that needs more than the limit ends the process. `*use-arena*` nil runs every function on the heap.
+- **Runtime:** the arena code is in the runtime only where SBCL has arenas (feature `:bend-arena`); elsewhere `arena-call` is a plain call. `bstr-flatten` caches a flat string into a heap rope on the heap, never in the arena.
+
 ---
 
 ## 4. Control Flow, Tail Loops, Lambdas, and Scope Hygiene

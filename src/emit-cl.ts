@@ -435,6 +435,12 @@ let BASE_PKG: string | null = null;
 // written once by --runtime; a core uses the package and carries no copy.
 let RUNTIME_PKG: string | null = null;
 
+// --arena: an eligible public function runs in an arena (see the Arena section).
+let ARENA = false;
+// Each public function of the last emitCl run with the arena on, and why it
+// stays on the heap, or null when it runs in an arena.
+export let ARENA_REPORT: [Name, string | null][] = [];
+
 // The runtime as a file of its own. It exports every name it defines (a
 // function, a macro, a variable, a type), found by asking the image and not
 // kept as a list here, and locks the package: a core that would define one of
@@ -525,6 +531,8 @@ const CL_RUNTIME_SYMBOLS = new Set([
   "bchar", "str-in", "bstr-empty-p", "bstr-head", "bstr-tail", "bstr-slice-tail", "bstr->string", "bstr-span",
   "bstr-store", "bstr-length", "bstr-con", "bstr-append", "bstr-eq", "bstr-contains",
   "array-new", "array-node", "array-set", "array-get", "array-swap", "array-get-as", "array-swap-as",
+  "*use-arena*", "*arena-size*", "*arena-growth*", "*arena-extensions*",
+  "arena-idle-p", "arena-obj-p", "arena-out-string", "arena-out", "arena-call", "arena-reclaim",
 ]);
 function isBuiltinCtr(k: Name): boolean {
   const ctr = FL.book.ctrs[k];
@@ -1746,6 +1754,51 @@ function clTypeOf(A: HTerm | null, publicBoundary: boolean): string {
   return "t";
 }
 
+// ---- Arena ----
+// With --arena a public function runs in an arena (see Arena in the runtime):
+// what the call allocates is dropped whole when it returns, after the result is
+// copied to the heap. That is sound only while the call writes no pointer to
+// arena memory into an object that outlives it, and returns nothing the copy
+// cannot take. arenaBar names what in a type breaks that, or null:
+//   - a function: as a parameter it may hold a delayed value, which the call
+//     forces and which then keeps a value made in the arena; as a result it is
+//     a closure, which is not copied;
+//   - an Array parameter is updated in place, so its elements must be numbers;
+//   - a type the emitter cannot see through (a type variable) may be either.
+// Everything else is data the call only reads. One exception: a concatenation
+// keeps its flat string at the first read, and bstr-flatten sees to that.
+const ARENA_SCALARS = new Set(["Nat", "U32", "Char", "F32", "Bool", "Cmp"]);
+function arenaKey(A: HTerm | null, depth = 0): string {
+  const adt = depth > 20 ? null : ty_adt(A);
+  return adt ? `${adt.k}<${adt.x.map((x) => arenaKey(x, depth + 1)).join(",")}>` : "?";
+}
+function arenaBar(A: HTerm | null, param: boolean, seen = new Set<string>(), depth = 0): string | null {
+  if (depth > 20) return "a type too deep to check";
+  const adt = ty_adt(A);
+  if (!adt) return ty_erased_wnf(A)?.$ === "All" ? "a function" : "a type the emitter cannot see through";
+  if (ARENA_SCALARS.has(adt.k) || ["String", "Word", "Word.Nil", "Word.Con"].includes(adt.k)) return null;
+  const xs = adt.x.filter((x) => Bend.term_wnf(FL.book, x).$ !== "Qua");
+  if (adt.k === "List") return arenaBar(xs.at(-1) ?? null, param, seen, depth + 1);
+  if (adt.k === "Array") {
+    const e = xs.at(-1) ?? null;
+    if (!param) return arenaBar(e, param, seen, depth + 1);
+    return ARENA_SCALARS.has(ty_adt(e)?.k ?? "") ? null : "an Array whose elements are not numbers";
+  }
+  const tld = tld_of(adt.k);
+  if (tld?.$ !== "ADT") return `the type ${adt.k}`;
+  const key = arenaKey(A);
+  if (seen.has(key)) return null;
+  seen.add(key);
+  for (const c of tld.c) {
+    if (adt.r.includes(c.k)) continue;
+    for (const [, , T] of ctr_live(c, adt.x)) {
+      const why = arenaBar(T, param, seen, depth + 1);
+      if (why) return why;
+    }
+  }
+  return null;
+}
+
 // The component types of a pair type, both of its fields live: the types of
 // Tuple's fields filled with the pair type's arguments. A snd type that depends
 // on fst is stuck there and is no ADT, so it stays t. Only types the emitter
@@ -2081,6 +2134,12 @@ function host_out(A: HTerm | null, x: string): string {
 const CL_RUNTIME = `
 (declaim (optimize (speed 3) (safety 1) (debug 0)))
 
+;; :bend-arena when this Lisp can allocate in an arena (see Arena below)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (let ((s (and (find-package "SB-IMPL") (find-symbol "+INTERNAL-FEATURES+" "SB-IMPL"))))
+    (when (and s (boundp s) (member :system-tlabs (symbol-value s)))
+      (pushnew :bend-arena *features*))))
+
 (deftype bend-nat () '(unsigned-byte 48))
 (deftype bend-u32 () '(unsigned-byte 32))
 
@@ -2324,7 +2383,13 @@ const CL_RUNTIME = `
 
 (defun bstr-flatten (s)
   (or (bstr-cat-flat s)
-      (let ((out (make-string (bstr-cat-len s) :element-type 'character))
+      (let ((out #-bend-arena (make-string (bstr-cat-len s) :element-type 'character)
+                 ;; s keeps the flat string: for an s on the heap, read in an arena,
+                 ;; the flat string goes on the heap too
+                 #+bend-arena
+                 (if (and (not (eql (sb-vm:thread-current-arena) 0)) (sb-kernel:dynamic-space-obj-p s))
+                     (sb-vm:without-arena (make-string (bstr-cat-len s) :element-type 'character))
+                     (make-string (bstr-cat-len s) :element-type 'character)))
             (pos 0)
             (stack (list s)))
         (declare (type bend-str out) (type fixnum pos))
@@ -2523,6 +2588,162 @@ const CL_RUNTIME = `
             (,ov (the ,type (aref ,av ,xv))))
        (setf (aref ,av ,xv) ,vv)
        (make-tuple ,av ,ov))))
+
+;; ---- Arena: a public function emitted with --arena runs in an arena ----
+;; Everything the call allocates goes into a block of memory that the collector
+;; does not manage and that the next call uses again; the result is copied to
+;; the heap first. *use-arena* nil runs the same functions on the heap.
+(defparameter *use-arena* t)
+;; The bytes of an arena's first block, kept between calls; the bytes of each
+;; further block, freed after the call; and how many further blocks a call may
+;; take. A call that needs more than size + growth * extensions ends the Lisp
+;; process: SBCL cannot unwind from a full arena on every platform.
+(defparameter *arena-size* (* 64 1024 1024))
+(defparameter *arena-growth* (* 256 1024 1024))
+(defparameter *arena-extensions* 255)
+;; When true, every arena call collects the heap and fails if a heap object
+;; still points into its arena before the arena is emptied. Slow; for tests.
+(defparameter *arena-check* nil)
+
+#-bend-arena
+(progn
+  (declaim (inline arena-idle-p))
+  (defun arena-idle-p () nil)
+  (defun arena-call (fn) (funcall (the function fn)))
+  (defun arena-reclaim () 0))
+
+#+bend-arena
+(progn
+(sb-ext:defglobal **arena-pool** nil)
+(sb-ext:defglobal **arena-retired** nil)
+
+(declaim (inline arena-idle-p arena-obj-p))
+;; True when this thread may enter an arena: none is current.
+(defun arena-idle-p ()
+  (and *use-arena* (eql (sb-vm:thread-current-arena) 0)))
+
+;; True for an object in memory that is not the collected heap. x is no
+;; number, character or symbol.
+(defun arena-obj-p (x)
+  (not (sb-kernel:dynamic-space-obj-p x)))
+
+;; A string of the result as a flat string on the heap.
+(defun arena-out-string (x)
+  (cond ((bstr-slice-p x)
+         (subseq (bstr-slice-str x) (bstr-slice-pos x) (bstr-slice-len x)))
+        ((bstr-cat-p x)
+         (let ((f (bstr-cat-flat x)))
+           (cond ((null f) (bstr-flatten x))
+                 ((arena-obj-p f) (copy-seq f))
+                 (t f))))
+        ((arena-obj-p x) (copy-seq x))
+        (t x)))
+
+;; The result of a call that ran in an arena, with every part of it that lies
+;; in the arena copied to the heap. A part on the heap (an argument, a
+;; constant) stays as it is, with all it holds. A part reached twice is copied
+;; once, and both references get that copy: a value used twice is one object,
+;; and copying it per reference would grow the result exponentially. The copy
+;; keeps its own stack of the copies whose parts are still to do, so a deep
+;; result does not use the control stack: each entry is a copy and, for a
+;; list, the last cons of the run copied with it.
+(defun arena-out (x)
+  (let ((todo (make-array 64)) (n 0) (seen (make-hash-table :test 'eq)))
+    (declare (type simple-vector todo) (type fixnum n))
+    (labels ((queue (c last)
+               (when (= n (length todo))
+                 (let ((bigger (make-array (* 2 n))))
+                   (cl:replace bigger todo)
+                   (setf todo bigger)))
+               (setf (svref todo n) c
+                     (svref todo (1+ n)) last)
+               (incf n 2)
+               c)
+             (out (v)
+               (cond ((or (typep v 'fixnum) (symbolp v) (characterp v) (typep v 'single-float)) v)
+                     ((and (stringp v) (not (arena-obj-p v))) v)
+                     ((gethash v seen))
+                     ((or (stringp v) (bstr-slice-p v) (bstr-cat-p v))
+                      (setf (gethash v seen) (arena-out-string v)))
+                     ((not (arena-obj-p v)) v)
+                     ((consp v)
+                      (let* ((head (cons (car v) nil)) (tail head) (r (cdr v)))
+                        (setf (gethash v seen) head)
+                        (loop while (and (consp r) (arena-obj-p r) (not (gethash r seen)))
+                              do (let ((c (cons (car r) nil)))
+                                   (setf (gethash r seen) c
+                                         (cdr tail) c
+                                         tail c
+                                         r (cdr r))))
+                        (setf (cdr tail) (if (consp r) (or (gethash r seen) r) r))
+                        (queue head tail)))
+                     ((bthunk-p v) (error "bend arena: a delayed value in a result"))
+                     ((sb-kernel:%instancep v)
+                      (queue (setf (gethash v seen) (copy-structure v)) nil))
+                     ((simple-vector-p v)
+                      (queue (setf (gethash v seen) (copy-seq v)) nil))
+                     ((functionp v) (error "bend arena: a function in a result"))
+                     (t (error "bend arena: a ~a in a result" (type-of v))))))
+      (let ((root (out x)))
+        (loop while (> n 0)
+              do (let ((c (svref todo (- n 2)))
+                       (last (svref todo (- n 1))))
+                   (decf n 2)
+                   (setf (svref todo n) nil
+                         (svref todo (1+ n)) nil)
+                   (cond ((consp c)
+                          (loop for r = c then (cdr r)
+                                do (setf (car r) (out (car r)))
+                                until (eq r last)))
+                         ((simple-vector-p c)
+                          (dotimes (i (length c)) (setf (svref c i) (out (svref c i)))))
+                         (t
+                          (sb-kernel:do-instance-tagged-slot (i c)
+                            (setf (sb-kernel:%instance-ref c i) (out (sb-kernel:%instance-ref c i))))))))
+        root))))
+
+;; Run fn in an arena and hand back its result on the heap. The arena is
+;; emptied and kept for the next call, of any thread. When fn does not return,
+;; its arena is set aside as it is: a condition signalled in an arena lies in
+;; it, and so does whatever a handler or the debugger made while the call was
+;; signalling, since they run inside the call. With an arena already current,
+;; or *use-arena* nil, fn runs as it is.
+(defun arena-call (fn)
+  (declare (type function fn))
+  (if (not (arena-idle-p))
+      (funcall fn)
+      (let ((a nil) (done nil))
+        (unwind-protect
+             (progn
+               (sb-sys:without-interrupts
+                 (setq a (or (sb-ext:atomic-pop **arena-pool**)
+                             (sb-vm:new-arena *arena-size* *arena-growth* *arena-extensions*))))
+               (let ((r (arena-out (sb-vm:with-arena (a) (funcall fn)))))
+                 (when *arena-check*
+                   (sb-ext:gc :full t)
+                   (let ((k (length (sb-vm:c-find-heap->arena a))))
+                     (when (> k 0)
+                       (error "bend arena: ~d heap object~:p point into the arena after a call" k))))
+                 (setq done t)
+                 r))
+          (sb-sys:without-interrupts
+            (when a
+              (if done
+                  (progn (sb-vm:rewind-arena a)
+                         (sb-ext:atomic-push a **arena-pool**))
+                  (sb-ext:atomic-push a **arena-retired**))))))))
+
+;; Free the arenas set aside by calls that did not return, and say how many.
+;; For the host to call once it holds nothing that such a call signalled and
+;; nothing a handler or the debugger made during it: those lie in the arena.
+(defun arena-reclaim ()
+  (let ((k 0))
+    (declare (type fixnum k))
+    (loop for a = (sb-ext:atomic-pop **arena-retired**)
+          while a
+          do (sb-vm:destroy-arena a)
+             (incf k))
+    k)))
 `.trim();
 
 // ---- Strictness Pass ----
@@ -3802,7 +4023,10 @@ export async function emitCl(
   corePath: string,
   outDir: string,
   pkgOverride?: string,
+  opts?: { arena?: boolean },
 ): Promise<{ lispPath: string; exports: string[]; pub: Record<Name, string> }> {
+  ARENA = Boolean(opts?.arena);
+  ARENA_REPORT = [];
   const fullPath = path.resolve(corePath);
   ROOT_DIR = path.dirname(fullPath);
   const book = Bend.book_nil();
@@ -4088,7 +4312,35 @@ export async function emitCl(
     const ins = live.map(([, , A], i) => host_in(A, ps[i]));
     const internal = name_id("$", k);
     const call = ins.length === 0 ? `(${internal})` : `(${internal} ${ins.join(" ")})`;
-    const body = host_out(ret, call);
+    let body = host_out(ret, call);
+    if (ARENA) {
+      let why: string | null = null;
+      for (const [, n, A] of live) {
+        const w: string | null = why ? null : arenaBar(A, true);
+        if (w) why = `parameter ${n} holds ${w}`;
+      }
+      if (!why) {
+        const w = arenaBar(ret, false);
+        if (w) why = `the result holds ${w}`;
+      }
+      ARENA_REPORT.push([k, why]);
+      if (!why) {
+        // The arguments are checked and converted before the arena is entered: a
+        // call that ends in an error there costs no arena. arena-call hands back
+        // strings flat, so the arena's arm needs no host_out.
+        const xs = ins.map((e, i) => (e === ps[i] ? e : `x${i}`));
+        const binds = ins.flatMap((e, i) => (e === ps[i] ? [] : [`(x${i} ${e})`]));
+        const inner = `(${[internal, ...xs].join(" ")})`;
+        const arms = [
+          "(if (arena-idle-p)",
+          `      (flet ((run () ${inner}))`,
+          "        (declare (dynamic-extent #'run))",
+          "        (arena-call #'run))",
+          `      ${host_out(ret, inner)})`,
+        ].join("\n");
+        body = binds.length ? `(let (${binds.join(" ")})\n    ${arms})` : arms;
+      }
+    }
 
     const taken = (s: string) => funSyms.has(s) || CL_LOCKED_SYMBOLS.has(s);
     // Avoid shadowing CL symbols or clobbering runtime/struct functions:
@@ -4305,6 +4557,7 @@ function cliHelp(): string {
     "  --iface <dir>           One package per Bend module: read the imports' interfaces from <dir>, write this core's there",
     "  --base <outdir>         Write Base's data types and functions as <outdir>/base.lisp and stop (with --base-package, --iface)",
     "  --lazy-report           Print inferred lazy parameter masks",
+    "  --arena                 Run each public function in an arena (SBCL), where its types allow it",
     "  -V, --version           Print tool and pinned Bend version",
     "  -h, --help              Show this help text",
     "",
@@ -4320,6 +4573,7 @@ if (import.meta.main) {
   const args = process.argv.slice(2);
   let pkg: string | undefined;
   let lazyReport = Boolean(process.env.BEND_CL_LAZY_REPORT);
+  let arena = false;
   let runtimeOut: string | undefined;
   let baseOut: string | undefined;
   const pos: string[] = [];
@@ -4355,6 +4609,8 @@ if (import.meta.main) {
       baseOut = args[++i];
     } else if (a === "--lazy-report") {
       lazyReport = true;
+    } else if (a === "--arena") {
+      arena = true;
     } else if (a.startsWith("-")) {
       die(`unknown option: ${a}`);
     } else {
@@ -4385,12 +4641,16 @@ if (import.meta.main) {
   }
   const [core, out] = pos;
   if (!core || !out || pos.length > 2) {
-    console.error("usage: bend-emit-cl <core.bend> <outdir> [--package <pkg>] [--iface <dir>] [--base-package <pkg>] [--runtime-package <pkg>] [--lazy-report]");
+    console.error("usage: bend-emit-cl <core.bend> <outdir> [--package <pkg>] [--iface <dir>] [--base-package <pkg>] [--runtime-package <pkg>] [--lazy-report] [--arena]");
     process.exit(2);
   }
   try {
-    const res = await emitCl(core, out, pkg);
+    const res = await emitCl(core, out, pkg, { arena });
     console.log(`wrote ${res.lispPath} (${res.exports.length} exported symbols)`);
+    if (arena) {
+      console.log(`arena: ${ARENA_REPORT.filter(([, why]) => !why).length} of ${ARENA_REPORT.length} public functions`);
+      for (const [k, why] of ARENA_REPORT) if (why) console.log(`arena: ${k} stays on the heap: ${why}`);
+    }
     if (lazyReport) {
       for (const [k, v] of LAZY_REPORT) console.log(`lazy ${k}: ${v.map((b) => (b ? "L" : ".")).join("")}`);
     }
