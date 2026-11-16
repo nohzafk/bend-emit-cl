@@ -156,7 +156,10 @@ function bty(t: Ty): string {
     case "string": return "String";
     case "cmp": return "Cmp";
     case "list": return `List<&2, ${bty(t.e)}>`;
-    case "pair": return `+Sigma<${bty(t.a)}, _ => ${bty(t.b)}>`;
+    case "pair":
+      // & is right-associative: a linear pair on the left needs parentheses
+      if (t.lin) return `${t.a.k === "pair" && t.a.lin ? `(${bty(t.a)})` : bty(t.a)} & ${bty(t.b)}`;
+      return `+Sigma<${bty(t.a)}, _ => ${bty(t.b)}>`;
     case "adt": {
       const d = adts[t.id];
       const n = qual(d.key, d.base);
@@ -164,6 +167,34 @@ function bty(t: Ty): string {
     }
     case "no": throw new Error("unsupported type");
   }
+}
+
+// A result is collected in Out, which is Data; a linear pair (A & B, which is
+// Type) is not. Such a result goes through a converter that takes it apart
+// and builds the same value as Data: (a, (b, c)) as +Sigma pairs.
+const dataTy = (t: Ty): Ty => (t.k === "pair" ? { k: "pair", a: dataTy(t.a), b: dataTy(t.b) } : t);
+const hasLin = (t: Ty): boolean => t.k === "pair" && (!!t.lin || hasLin(t.a) || hasLin(t.b));
+const convs: string[] = [];
+const convOf = new Map<string, string>(); // bty of a result -> its converter's name
+function converter(t: Ty): string {
+  const key = bty(t);
+  let name = convOf.get(key);
+  if (name) return name;
+  name = `conv${convOf.size}`;
+  convOf.set(key, name);
+  let n = 0;
+  const body: string[] = [];
+  // the statements that take v apart; returns the expression of its Data copy
+  const take = (u: Ty, v: string): string => {
+    if (u.k !== "pair" || !u.lin) return v;
+    const a = `x${n++}`;
+    const b = `x${n++}`;
+    body.push(`  (${a}, ${b}) = ${v}`);
+    return `(${take(u.a, a)}, ${take(u.b, b)})`;
+  };
+  const out = take(t, "r");
+  convs.push([`def ${name}(r: ${key}) -> ${bty(dataTy(t))}:`, ...body, `  ${out}`, ""].join("\n"));
+  return name;
 }
 
 // ---- generated values ----
@@ -331,11 +362,17 @@ const bendSrc = (sel: Sel) =>
     // module aliases are filled in once every name has been qualified
     "@@MODS@@",
     "",
+    ...sel.filter(({ f }) => hasLin(f.ret)).map(({ f }) => converter(f.ret)).filter((c, i, cs) => cs.indexOf(c) === i).map((c) => convs[Number(c.slice(4))]),
     "type Out is Data:",
-    `  Out{${sel.map(({ f }, i) => `f${i}: List<&2, ${bty(f.ret)}>`).join(", ")}}`,
+    `  Out{${sel.map(({ f }, i) => `f${i}: List<&2, ${bty(dataTy(f.ret))}>`).join(", ")}}`,
     "",
     "def main() -> Out:",
-    `  Out{${sel.map(({ f, js }) => `[${js.map((j) => cases.get(f.key)![j].bend).join(", ")}]`).join(",\n    ")}}`,
+    `  Out{${sel
+      .map(({ f, js }) => {
+        const wrap = (call: string) => (hasLin(f.ret) ? `${converter(f.ret)}(${call})` : call);
+        return `[${js.map((j) => wrap(cases.get(f.key)![j].bend)).join(", ")}]`;
+      })
+      .join(",\n    ")}}`,
     "",
   ].join("\n");
 const modLines = [...mods].map(([m, a]) => `import ${m}.bend as ${a}`).join("\n");
@@ -404,9 +441,13 @@ const lispSrc = (sel: Sel, compile: boolean) => `(setf *compile-verbose* nil *co
     (:list (write-char #\\[ out)
      (loop for (y . rest) on x do (show y (second d) out) (when rest (write-string ", " out)))
      (write-char #\\] out))
+    ;; bend prints (a, (b, c)) as (a, b, c): a pair in second place loses its parentheses
     (:pair (write-char #\\( out)
-     (show (${P}tuple-fst x) (second d) out) (write-string ", " out)
-     (show (${P}tuple-snd x) (third d) out) (write-char #\\) out))
+     (loop (show (${P}tuple-fst x) (second d) out) (write-string ", " out)
+           (if (eq (first (third d)) :pair)
+               (setf x (${P}tuple-snd x) d (third d))
+               (return (show (${P}tuple-snd x) (third d) out))))
+     (write-char #\\) out))
     (:adt (let ((c (find-if (lambda (c) (funcall (first c) x)) (gethash (second d) *adts*))))
             (unless c (error "no constructor of ~a matches ~s" (second d) x))
             (write-string (second c) out) (write-char #\\{ out)
@@ -507,8 +548,12 @@ async function lispRun(sel: Sel): Promise<Lane> {
 }
 function firstLine(r: Lane): string {
   const lines = (r.out + r.err).split("\n").map((l) => l.trim()).filter(Boolean);
+  // a driver bend does not accept: its expected and observed types say why
+  if (rejected(r)) return lines.filter((l) => /^- (expected|observed)/.test(l)).join("; ").slice(0, 300) || "SOME PROOFS FAIL";
   return (lines.find((l) => /error|exhausted|overflow|failed/i.test(l)) ?? lines[0] ?? `exit ${r.code}`).slice(0, 200);
 }
+// bend checked the generated driver and refused it: a harness fault, not a case bend cannot run
+const rejected = (r: Lane): boolean => /SOME PROOFS FAIL/.test(r.out + r.err);
 
 // Run every case; when the whole run fails, run each function alone, and when
 // that fails (and perCase), each of its cases alone. A case the lane cannot
@@ -517,7 +562,7 @@ async function lane(runner: (s: Sel) => Promise<Lane>, perCase: boolean) {
   const all: Sel = tested.map((f) => ({ f, js: cases.get(f.key)!.map((_, j) => j) }));
   const full = await runner(all);
   const got: (string | null)[][] = tested.map((f) => cases.get(f.key)!.map(() => null));
-  const errs = new Map<string, { n: number; why: string }>();
+  const errs = new Map<string, { n: number; why: string; rejected: boolean }>();
   if (full.vals) {
     full.vals.forEach((v, i) => v.forEach((s, j) => (got[i][j] = s)));
     return { full, got, errs };
@@ -529,15 +574,16 @@ async function lane(runner: (s: Sel) => Promise<Lane>, perCase: boolean) {
       continue;
     }
     if (!perCase) {
-      errs.set(s.f.key, { n: s.js.length, why: firstLine(one) });
+      errs.set(s.f.key, { n: s.js.length, why: firstLine(one), rejected: rejected(one) });
       continue;
     }
     for (const j of s.js) {
       const r = await runner([{ f: s.f, js: [j] }]);
       if (r.vals) got[i][j] = r.vals[0][0];
       else {
-        const e = errs.get(s.f.key) ?? { n: 0, why: firstLine(r) };
+        const e = errs.get(s.f.key) ?? { n: 0, why: firstLine(r), rejected: false };
         e.n++;
+        if (rejected(r)) e.rejected = true;
         errs.set(s.f.key, e);
       }
     }
@@ -556,7 +602,12 @@ if (!Lr.full.vals) {
   say(`LISP LANE FAILED on the whole file: ${firstLine(Lr.full)}`);
   fail = true;
 }
-for (const [k, e] of B.errs) say(`NOT RUN by bend: ${k}: ${e.n}/${N} cases (${e.why})`);
+for (const [k, e] of B.errs) {
+  if (e.rejected) {
+    say(`HARNESS FAULT: bend rejected the driver for ${k}: ${e.n}/${N} cases (${e.why})`);
+    fail = true;
+  } else say(`NOT RUN by bend: ${k}: ${e.n}/${N} cases (${e.why})`);
+}
 for (const [k, e] of Lr.errs) {
   say(`LISP LANE FAILED: ${k}: ${e.n}/${N} cases (${e.why})`);
   fail = true;

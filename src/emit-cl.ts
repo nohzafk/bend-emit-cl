@@ -5630,7 +5630,7 @@ export async function emitCl(
 export type Ty =
   | { k: "nat" | "u32" | "char" | "bool" | "string" | "cmp" }
   | { k: "list"; e: Ty }
-  | { k: "pair"; a: Ty; b: Ty }
+  | { k: "pair"; a: Ty; b: Ty; lin?: true } // lin: A & B (Sigma<&1, ..>), which is Type; else +Sigma<A, _ => B>, which is Data
   | { k: "adt"; id: string }
   | { k: "no"; why: string };
 
@@ -5686,7 +5686,10 @@ export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Re
       case "List": return { k: "list", e: tyOf(xs.at(-1) ?? null, depth + 1) };
       case "Sigma": {
         const [a, b] = xs;
-        return { k: "pair", a: tyOf(a, depth + 1), b: tyOf(Bend.term_wnf(FL.book, Bend.App(b, DUMMY)), depth + 1) };
+        const q = adt.x.map((x) => Bend.term_wnf(FL.book, x)).find((x) => x.$ === "Qua") as { q: { $: string } } | undefined;
+        const p: Ty = { k: "pair", a: tyOf(a, depth + 1), b: tyOf(Bend.term_wnf(FL.book, Bend.App(b, DUMMY)), depth + 1) };
+        if (q?.q.$ === "Lone") p.lin = true;
+        return p;
       }
     }
     if (CL_OPTIMIZED[adt.k] || WORDS[adt.k]) return { k: "no", why: adt.k };
