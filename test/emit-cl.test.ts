@@ -294,8 +294,11 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.out).toContain("LOOPS_OK");
   });
 
-  test("pairs: in a unit of over 3000 definitions, a single-call function's twins are inlined, not it", async () => {
-    // peek.of is referenced once; 3000 padding definitions make the unit huge
+  test("pairs: in a unit of over 3000 definitions, a single-call function is inlined only under an inlined caller of several calls", async () => {
+    // peek.of is referenced once, from peek, which is inlined and called twice:
+    // it is inlined too. leaf is referenced once, from node, itself referenced
+    // once: both stay out of line, their twins inlined. 3000 padding
+    // definitions make the unit huge
     const src = [
       "import Base",
       "",
@@ -315,8 +318,19 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "      (a, v) = r",
       "      peek_sum.go(p, peek(a, (i + 1 : U32)), (i + 1 : U32), (acc + v : U32))",
       "",
+      "def leaf(k: U32, r: Array<U32> & U32) -> Array<U32> & U32:",
+      "  (a, w) = r",
+      "  (a, (w * k : U32))",
+      "",
+      "def node(a: Array<U32>, +i: U32) -> Array<U32> & U32:",
+      "  leaf(i, Array.get(U32, a, i))",
+      "",
+      "def peek_sum.with(k: Nat, r: Array<U32> & U32) -> U32:",
+      "  (b, x) = r",
+      "  (peek_sum.go(k, peek(b, 0), 0, 0) + x : U32)",
+      "",
       "def peek_sum(n: Nat, k: Nat) -> U32:",
-      "  peek_sum.go(k, peek(Array.new(U32, n, 1), 0), 0, 0)",
+      "  peek_sum.with(k, node(Array.new(U32, n, 1), 0))",
       ...Array.from({ length: 3000 }, (_, i) => `\ndef pad${i}(x: U32) -> U32:\n  (x + ${i} : U32)`),
       "",
     ].join("\n");
@@ -326,10 +340,14 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const res = await emitCl(path.join(dir, "huge_unit.bend"), dir);
     const lispSrc = fs.readFileSync(res.lispPath, "utf8");
     const inline = [...lispSrc.matchAll(/^\(declaim \(inline (\S+)\)\)$/gm)].map((m) => m[1]).filter((n) => n.startsWith("$peek"));
+    const inl = [...lispSrc.matchAll(/^\(declaim \(inline (\S+)\)\)$/gm)].map((m) => m[1]);
     expect(lispSrc).toContain("(defun $peek_of (");
-    expect(inline).not.toContain("$peek_of");
-    expect(inline).toContain("$peek_of$s1$mv");
+    expect(inline).toContain("$peek_of");
     expect(inline).toContain("$peek$mv");
+    expect(lispSrc).toContain("(defun $leaf (");
+    expect(inl).not.toContain("$leaf");
+    expect(inl).not.toContain("$node");
+    expect(inl).toContain("$leaf$s1$mv");
 
     const r = await sbclEvalForms([
       "(setf *compile-verbose* nil)",

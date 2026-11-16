@@ -3893,6 +3893,7 @@ export async function emitCl(
   NO_INLINE = new Set<Name>();
   PAIR_PARTS = new Map();
   const refCount = new Map<Name, number>();
+  const lastCaller = new Map<Name, Name>();
   for (let i = 0; i < reachableDefs.length; i++) {
     const [caller] = reachableDefs[i];
     term_any(fun_of(caller).h!, (s) => {
@@ -3900,6 +3901,7 @@ export async function emitCl(
         const j = defPos.get(s.k);
         if (j !== undefined) {
           refCount.set(s.k, (refCount.get(s.k) ?? 0) + 1);
+          lastCaller.set(s.k, caller);
           if (j >= i) NO_INLINE.add(s.k);
         }
       }
@@ -3943,6 +3945,18 @@ export async function emitCl(
       const def = cl_def(k);
       if (def) rawDefTexts.push(def);
       if (updateLazy()) changed = true;
+    }
+    // A single-call helper whose caller is inlined and called from several
+    // places is expanded wherever the caller is: it has as many call sites, so
+    // it is no table node; it may be inlined too (the next round decides). A
+    // caller that is itself single-call does not count, so a chain of table
+    // nodes under an inlined function stays out of line.
+    for (const k of SINGLE_CALL) {
+      const c = lastCaller.get(k);
+      if (c !== undefined && (refCount.get(c) ?? 0) >= 2 && INLINE_COST.has(name_id("$", c))) {
+        SINGLE_CALL.delete(k);
+        changed = true;
+      }
     }
     if (!changed) break;
     if (round > maxRounds) die(`lazy parameters did not settle in ${maxRounds} rounds`);
