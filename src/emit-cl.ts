@@ -1438,7 +1438,23 @@ function cl_call(sc: Scope, k: Name, args: HTerm[], all?: HTerm[], live?: boolea
     );
   }
   const f = ext?.sym ?? name_id("$", k);
-  return exprs.length === 0 ? `(${f})` : `(${f} ${exprs.join(" ")})`;
+  const call = exprs.length === 0 ? `(${f})` : `(${f} ${exprs.join(" ")})`;
+  const ty = ext ? null : polyRetType(k, all);
+  return ty ? `(the ${ty} ${call})` : call;
+}
+
+// The Lisp type of a call's value where the callee's own return type is a type
+// parameter: Bool.pick(U32, c, a, b) is declared to return t, so its value goes
+// on as t into every use, which then takes generic arithmetic. The type filled
+// in from the call's type arguments, when it is a scalar; else null. Only
+// scalars, so no form the later passes match (a pair, a slice) gains a wrapper.
+const POLY_RET_TYPES = new Set(["bend-u32", "bend-nat", "boolean", "single-float"]);
+function polyRetType(k: Name, all: HTerm[] | undefined): string | null {
+  const tld = tld_of(k);
+  const fn = fun_of(k);
+  if (!all || tld?.$ !== "Def" || all.length !== fn.n || clTypeOf(fn.ret, false) !== "t") return null;
+  const t = clTypeOf(tele_fill(tld.T, all), false);
+  return POLY_RET_TYPES.has(t) ? t : null;
 }
 
 // An argument for a lazy parameter: a constant as it is; a variable marked
@@ -1476,7 +1492,7 @@ function cl_expr(sc: Scope, tm: HTerm, ty0: HTerm | null = null): string {
     case "App": {
       const m = term_spine(x);
       if (m.k !== null) {
-        return cl_call(sc, m.k, m.xs);
+        return cl_call(sc, m.k, m.xs, m.all);
       }
       const y = call_eta(x) ?? (m.t.$ !== "Ref" ? m.h : null);
       if (y !== null) {
@@ -1592,7 +1608,7 @@ function cl_func(
     return `(cl:progn (cl:psetq ${nexts.join(" ")}) (cl:go :loop))`;
   }
   const res =
-    ck.k === null ? cl_expr(sc, x, ty) : cl_call(sc, ck.k, ck.xs);
+    ck.k === null ? cl_expr(sc, x, ty) : cl_call(sc, ck.k, ck.xs, ck.all);
   return inLoop ? `(cl:return ${res})` : res;
 }
 

@@ -270,10 +270,12 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.out).toContain("PAIRS_OK");
   });
 
-  test("loops: a loop's parameters keep their types in every round", async () => {
+  test("loops: a loop's parameters keep their types in every round, and a Bool.pick its value's type", async () => {
     const lispSrc = fs.readFileSync(emitted.loops.lispPath, "utf8");
     // psetq loses a proclaimed ftype's types after the first round; a declaration keeps them
     expect(lispSrc).toContain("(defun $mix_go ($0 $1 $2)\n  (declare (type bend-nat $0) (type bend-u32 $1) (type bend-u32 $2))");
+    // Bool.pick returns its type parameter, which the ftype has as t
+    expect(lispSrc).toContain("(_step_0 (the bend-u32 ($bool_pick _odd_0 3 5)))");
 
     const fasl = emitted.loops.faslPath;
     const script = [
