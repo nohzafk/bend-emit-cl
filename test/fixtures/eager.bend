@@ -132,3 +132,41 @@ def keepb(c: Bool, x: Bool) -> Bool:
 # until keepb needs it.
 def fcmp(c: Bool, f: F32) -> Bool:
   keepb(c, F32.is_lt(f, 1.0))
+
+# Byte i of the words in a, handed back with a, as Bytes.peek does. An array
+# read always ends without an error, so a call of peekb is cheap.
+def peekb.of(+i: U32, r: Array<U32> & U32) -> Array<U32> & U32:
+  (b, +w) = r
+  (b, ((w >> U32.to_nat(((i .&. 3) * 8 : U32))) .&. 255 : U32))
+
+def peekb(a: Array<U32>, +i: U32) -> Array<U32> & U32:
+  peekb.of(i, Array.get(U32, a, (i >> 2n : U32)))
+
+# r is unused when n is 0, so it is a lazy parameter. Its argument is a cheap
+# call, computed before the call (the last one reads past the end, unneeded),
+# so r never holds a thunk and the loop takes the pair apart.
+def sumb.go(n: Nat, r: Array<U32> & U32, +i: U32, +acc: U32) -> U32:
+  match n:
+    case 0n:
+      acc
+    case 1n+k:
+      (a, +c) = r
+      sumb.go(k, peekb(a, (i + 1 : U32)), (i + 1 : U32), (acc + c : U32))
+
+# The sum of the first n bytes of 2^depth words that each hold bytes 1, 2, 3, 4.
+def sumb(+depth: Nat, +n: U32) -> U32:
+  sumb.go(U32.to_nat(n), peekb(Array.new(U32, depth, 67305985), 0), 0, 0)
+
+# The argument for r is an array read at a computed index: a let* that ends
+# in the read, computed before the call. The loop still takes r apart.
+def sumw.go(n: Nat, r: Array<U32> & U32, +i: U32, +acc: U32) -> U32:
+  match n:
+    case 0n:
+      acc
+    case 1n+k:
+      (a, +w) = r
+      sumw.go(k, Array.get(U32, a, ((i + 4 : U32) >> 2n : U32)), (i + 4 : U32), (acc + w : U32))
+
+# The sum of the first n of 2^depth words that each hold 7.
+def sumw(+depth: Nat, +n: U32) -> U32:
+  sumw.go(U32.to_nat(n), Array.get(U32, Array.new(U32, depth, 7), 0), 0, 0)

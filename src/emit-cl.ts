@@ -1542,13 +1542,15 @@ function lazy_arg(sc: Scope, x: HTerm, acc: string | null = null, callee: Name |
 // division, no F32 work (a comparison with a NaN signals), no string work,
 // nothing that forces a thunk. At most CHEAP_MAX
 // forms, so computing one that is not needed costs about as much as the thunk.
-const CHEAP_MAX = 40;
+const CHEAP_MAX = 64;
 const CHEAP_OPS = new Set([
   "+", "-", "*", "logand", "logior", "logxor", "lognot", "ash", "<", "<=", ">", ">=", "=", "/=",
   "eql", "eq", "not", "null", "and", "or", "if", "when", "unless", "cond", "progn", "values",
   "1+", "1-", "min", "max", "zerop", "bpass", "beager",
   "make-tuple", "tuple-fst", "tuple-snd", "cons", "car", "cdr", "eq-p", "lt-p", "gt-p", "cmp-new",
   "u32-to-word", "word-to-u32",
+  // Every array has 2^d >= 1 slots and the index is masked, so a read ends without an error.
+  "array-get", "array-get-as",
 ]);
 // Defs whose whole body is cheap, by Lisp name, with the size of the body: a
 // call of one is cheap too and costs its body. Not a loop, and its body calls
@@ -3471,6 +3473,14 @@ function sx_is_tuple_read(x: Sx, v: string): boolean {
   return typeof x !== "string" && x.length === 2 && x[1] === v && (x[0] === "tuple-fst" || x[0] === "tuple-snd");
 }
 
+// x with every (beager y) replaced by y: beager is the identity.
+function sx_drop_eager(x: Sx): Sx {
+  if (typeof x === "string") return x;
+  if (x.length === 2 && x[0] === "beager") return sx_drop_eager(x[1]);
+  if (x[0] === "quote") return x;
+  return x.map(sx_drop_eager);
+}
+
 // The variable a (bforce v) or (bpass v) passes on, or x itself.
 function sx_unwrap(x: Sx): Sx {
   return typeof x !== "string" && x.length === 2 && (x[0] === "bforce" || x[0] === "bpass") && typeof x[1] === "string" ? x[1] : x;
@@ -3658,7 +3668,9 @@ function pairCl(defTexts: string[]): string[] {
       if (spec[0] === "inline" && spec.includes(name)) inline = true;
     }
     const pairRet = ret !== null && (ret === "tuple" || (typeof ret !== "string" && ret[0] === "values" && ret[1] === "tuple"));
-    const body = rest[0];
+    // (beager x) only told the strictness pass that x is no thunk; that is
+    // settled, and here x itself shows whether it makes a pair.
+    const body = sx_drop_eager(rest[0]);
     const loop = typeof body !== "string" && body[0] === "cl:prog" && typeof body[1] !== "string" && body[1].length === 0;
     prefix[at] = def.slice(0, d);
     fns.set(name, { name, params: params as string[], decls, body, types, ret, inline, split: new Set(), lazy: new Set(), loop, pairRet, at });
@@ -3671,8 +3683,22 @@ function pairCl(defTexts: string[]): string[] {
     const f = fns.get(e[0]);
     return f && f.params.length === e.length - 1 ? f : null;
   };
+  // The forms e ends in, through let, let*, progn, multiple-value-bind, if,
+  // cond and the: an argument computed before the call (beager) is often a let*.
+  const ends = (e: Sx): Sx[] => {
+    if (typeof e === "string" || typeof e[0] !== "string") return [e];
+    const h = e[0];
+    if ((h === "let" || h === "let*") && e.length >= 3 && typeof e[1] !== "string") return ends(e.at(-1)!);
+    if ((h === "progn" || h === "cl:progn") && e.length >= 2) return ends(e.at(-1)!);
+    if (h === "multiple-value-bind" && e.length >= 4) return ends(e.at(-1)!);
+    if (h === "if" && e.length === 4) return [...ends(e[2]), ...ends(e[3])];
+    if (h === "cond" && e.length >= 2 && e.slice(1).every((cl) => typeof cl !== "string" && cl.length >= 2))
+      return e.slice(1).flatMap((cl) => ends((cl as Sx[]).at(-1)!));
+    if (h === "the" && e.length === 3) return ends(e[2]);
+    return [e];
+  };
   // evaluates to a pair, never to a thunk
-  const strictPair = (e: Sx): boolean => isMake(e) || isRuntime(e) || Boolean(localCall(e)?.pairRet);
+  const strictPair = (e: Sx): boolean => ends(e).every((t) => isMake(t) || isRuntime(t) || Boolean(localCall(t)?.pairRet));
   for (const f of fns.values()) {
     f.params.forEach((p, i) => {
       const use = pairParamUse(f.body, f.decls, p, f.pairRet, strictPair);
@@ -3701,7 +3727,7 @@ function pairCl(defTexts: string[]): string[] {
       }
     }
   }
-  const producer = (e: Sx): boolean => isMake(e) || isRuntime(e) || isGoodCall(e);
+  const producer = (e: Sx): boolean => ends(e).every((t) => isMake(t) || isRuntime(t) || isGoodCall(t));
 
   // f, S, mv: the function and variant being written. vars: the names taken
   // apart here by letForm, each now two variables <v>$f and <v>$s. params: the

@@ -371,6 +371,13 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(body("$bump")).toContain("(bforce");
     expect(body("$g")).not.toContain("(beager");
     expect(body("$fcmp")).toContain("make-bthunk");
+    // an array read is cheap: sumb.go's pair parameter gets no thunk and is taken apart
+    expect(body("$sumb_go")).not.toContain("make-bthunk");
+    expect(lispSrc).toContain("(defun $sumb_go$s1 ");
+    expect(body("$sumb_go$s1")).not.toContain("make-tuple");
+    expect(body("$sumw_go")).toContain("(let* ((");
+    expect(lispSrc).toContain("(defun $sumw_go$s1 ");
+    expect(body("$sumw_go$s1")).not.toContain("make-tuple");
 
     const script = [
       "(defun ref-sum (n)",
@@ -395,6 +402,15 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       // a comparison with a NaN is not run when keepb does not need it
       "(assert (eq (bend.eager:fcmp nil (sb-kernel:make-single-float #x7fc00000)) nil))",
       "(assert (eq (bend.eager:fcmp t 0.5f0) t))",
+      // 4 words of bytes 1..4: 10 per word; n past the end wraps around
+      "(assert (= (bend.eager:sumb 2 0) 0))",
+      "(assert (= (bend.eager:sumb 2 1) 1))",
+      "(assert (= (bend.eager:sumb 2 16) 40))",
+      "(assert (= (bend.eager:sumb 0 3) 6))",
+      "(assert (= (bend.eager:sumb 1 9) 21))",
+      "(assert (= (bend.eager:sumw 3 0) 0))",
+      "(assert (= (bend.eager:sumw 3 5) 35))",
+      "(assert (= (bend.eager:sumw 0 3) 21))",
       '(write-line "EAGER_OK")',
     ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [emitted.eager.faslPath]);
