@@ -68,6 +68,8 @@ def total_count(xs: List<&2, U32>) -> U32:
 
 # A pair result whose hole makes a closure that reads the pair: the closure runs
 # after the frames below it have been unwound, so it must see this frame's pair.
+# The pair holds a function, so step uses it once: peek hands back its count
+# with a pair of the same parts, which the closure reads.
 def count(r: (U32 -> U32) & U32) -> U32:
   (g, n) = r
   n
@@ -76,10 +78,16 @@ def apply(r: (U32 -> U32) & U32, x: U32) -> U32:
   (g, n) = r
   g(x)
 
-@unsafe
-def step(+r: (U32 -> U32) & U32) -> (U32 -> U32) & U32:
-  n = count(r)
-  ((x: U32) => (x + count(r) : U32), (n + 1 : U32))
+def peek(r: (U32 -> U32) & U32) -> U32 & ((U32 -> U32) & U32):
+  (g, +n) = r
+  (n, (g, n))
+
+def step.go(t: U32 & ((U32 -> U32) & U32)) -> (U32 -> U32) & U32:
+  (n, s) = t
+  ((x: U32) => (x + count(s) : U32), (n + 1 : U32))
+
+def step(r: (U32 -> U32) & U32) -> (U32 -> U32) & U32:
+  step.go(peek(r))
 
 def chain(n: Nat) -> (U32 -> U32) & U32:
   match n:

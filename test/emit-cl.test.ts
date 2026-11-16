@@ -1157,6 +1157,170 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(nodeCtor?.fields.map((f) => f.acc)).toEqual(["node-p-slot", "node-next"]);
   });
 
+  test("unsafe: an @unsafe def that may use a non-Data value twice is refused; one that uses it once a path, or copies Data, is emitted", async () => {
+    const dir = path.join(tmpDir, "unsafe");
+    fs.mkdirSync(dir, { recursive: true });
+    const lib = [
+      "import Base",
+      "",
+      "type R is Type:",
+      "  R{n: U32, w: U32}",
+      "",
+      "type D is Data:",
+      "  D{n: U32}",
+      "",
+      "def val(o: R) -> U32:",
+      "  R{+n, +w} = o",
+      "  n",
+      "",
+      "def dv(d: D) -> U32:",
+      "  D{+n} = d",
+      "  n",
+      "",
+      "def fst(p: R & U32) -> U32:",
+      "  (o, k) = p",
+      "  val(o)",
+      "",
+      "def snd(r: Array<U32> & U32) -> U32:",
+      "  (a, x) = r",
+      "  x",
+      "",
+      "def first(a: Array<U32>) -> U32:",
+      "  snd(Array.get(U32, a, 0))",
+      "",
+    ];
+    const emitOne = async (name: string, body: string[]) => {
+      const file = path.join(dir, `${name}.bend`);
+      fs.writeFileSync(file, [...lib, ...body, ""].join("\n"));
+      const out = path.join(dir, name);
+      fs.mkdirSync(out, { recursive: true });
+      return emitCl(file, out);
+    };
+    const refused: [string, string[], string][] = [
+      ["record", ["@unsafe", "def twice(+o: R) -> U32:", "  (val(o) + val(o) : U32)"], "uses o (R)"],
+      ["array", ["@unsafe", "def twice(+a: Array<U32>) -> U32:", "  (first(a) + first(a) : U32)"], "uses a (Array<U32>)"],
+      ["function", ["@unsafe", "def twice(+f: U32 -> U32) -> U32:", "  (f(1) + f(2) : U32)"], "uses f ("],
+      ["generic", ["@unsafe", "def twice(-T: Type, +x: T) -> T & T:", "  (x, x)"], "uses x (T)"],
+      ["pair", ["@unsafe", "def twice(+p: R & U32) -> U32:", "  (fst(p) + fst(p) : U32)"], "uses p ("],
+      ["let", ["@unsafe", "def twice(+n: U32) -> U32:", "  +o = {R{n, 0} : R}", "  (val(o) + val(o) : U32)"], "uses o (R)"],
+      // a mention of a matched variable is the variable rebuilt from its fields: a use
+      ["matched", ["@unsafe", "def twice(+o: R) -> U32:", "  R{+n, +w} = o", "  (val(o) + n : U32)"], "uses o (R)"],
+      // a closure that holds a record is used twice: caught on the closure's variable
+      ["closure", ["@unsafe", "def twice(+o: R) -> U32:", "  +g = {(x: U32) => (x + val(o) : U32) : U32 -> U32}", "  (g(1) + g(2) : U32)"], "uses g ("],
+    ];
+    for (const [name, body, says] of refused) {
+      let err = "";
+      await emitOne(name, body).catch((e: Error) => (err = e.message));
+      expect(err, name).toContain(`@unsafe def twice ${says}`);
+      expect(err, name).toContain("more than once: duplicating a non-Data value is not supported");
+    }
+    const ok = await emitOne("accepted", [
+      // mutual recursion: the earlier def is @unsafe for Bend's file order
+      "@unsafe",
+      "def is_even(n: Nat) -> Bool:",
+      "  match n:",
+      "    case 0n:",
+      "      True{}",
+      "    case 1n+p:",
+      "      is_odd(p)",
+      "",
+      "def is_odd(n: Nat) -> Bool:",
+      "  match n:",
+      "    case 0n:",
+      "      False{}",
+      "    case 1n+p:",
+      "      is_even(p)",
+      "",
+      "@unsafe",
+      "def data_twice(+d: D) -> U32:",
+      "  (dv(d) + dv(d) : U32)",
+      "",
+      "@unsafe",
+      "def generic_data(-T: Data, +x: T) -> T & T:",
+      "  (x, x)",
+      "",
+      "@unsafe",
+      "def arms(+o: R, b: Bool) -> U32:",
+      "  match b:",
+      "    case True{}:",
+      "      val(o)",
+      "    case False{}:",
+      "      (val(o) + 1 : U32)",
+      "",
+      "@unsafe",
+      "def pick(+o: R, b: Bool) -> U32:",
+      "  Bool.pick(U32, b, val(o), (val(o) + 2 : U32))",
+      "",
+      // the closure holds o and may run many times: o is used once
+      "@unsafe",
+      "def closure(+o: R) -> (U32 -> U32) & U32:",
+      "  ((x: U32) => (x + val(o) : U32), 0)",
+      "",
+      "def call(p: (U32 -> U32) & U32, x: U32) -> U32:",
+      "  (g, k) = p",
+      "  g(x)",
+      "",
+      "def sum(p: U32 & U32) -> U32:",
+      "  (+a, +b) = p",
+      "  (a + b : U32)",
+      "",
+      "def gd(+n: U32) -> U32:",
+      "  sum(generic_data(U32, n))",
+      "",
+      "def run(+n: U32) -> U32:",
+      "  e = Bool.pick(U32, is_even(U32.to_nat(n)), 1, 0)",
+      "  (e + data_twice(D{n}) + gd(n) + arms(R{n, 0}, True{}) + arms(R{n, 0}, False{}) + pick(R{n, 0}, False{}) + call(closure(R{n, 0}), 100) : U32)",
+    ]);
+    // 4 is even: 1 + 8 + 8 + 4 + 5 + 6 + 104
+    const r = await sbclEval(`(format t "RUN=~a~%" (bend.accepted:run 4))`, [ok.lispPath]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("RUN=136");
+  }, 60_000);
+
+  test("unsafe: with --iface, an importer's @unsafe def that uses an imported record twice is refused", async () => {
+    const dir = path.join(tmpDir, "unsafe-iface");
+    fs.mkdirSync(dir, { recursive: true });
+    const safe = ["import Base", "", "type R is Type:", "  R{n: U32, w: U32}", "", "def bump(o: R) -> R:", "  R{+n, +w} = o", "  R{(n + 1 : U32), w}", "", "def val(o: R) -> U32:", "  R{+n, +w} = o", "  n", ""];
+    fs.writeFileSync(path.join(dir, "safe.bend"), safe.join("\n"));
+    fs.writeFileSync(
+      path.join(dir, "safe_pair.bend"),
+      [...safe, "def copy(o: R) -> R & U32:", "  R{+n, +w} = o", "  (R{n, w}, 0)", ""].join("\n"),
+    );
+    const tail = ["def run(+n: U32) -> U32:", "  during(S.R{n, 0})", ""];
+    const cores: [string, string, string[]][] = [
+      // bump fills in o's cell, so val(o) read 6: 606 where bend says 605
+      ["c", "safe", ["@unsafe", "def during(+o: S.R) -> U32:", "  +z = S.val(S.bump(o))", "  (S.val(o) + (z * 100 : U32) : U32)", "", ...tail]],
+      ["during", "safe", ["@unsafe", "def during(+o: S.R) -> U32:", "  S.R{+n, +w} = o", "  +z = S.val(S.bump(o))", "  r = {S.R{n, w} : S.R}", "  (S.val(r) + (z * 100 : U32) : U32)", "", ...tail]],
+      ["outer", "safe_pair", ["def use(r: S.R & U32, o: S.R) -> U32:", "  (x, ignored) = r", "  +a = S.val(S.bump(x))", "  +b = S.val(o)", "  (a + (b * 100 : U32) : U32)", "", "@unsafe", "def during(+o: S.R) -> U32:", "  use(S.copy(o), o)", "", ...tail]],
+    ];
+    for (const [core, lib, body] of cores) {
+      const out = path.join(dir, core);
+      const iface = path.join(dir, `${core}.iface`);
+      fs.writeFileSync(path.join(dir, `${core}.bend`), ["import Base", `import ./${lib}.bend as S`, "", ...body].join("\n"));
+      const pkg = (m: string) => ["--iface", iface, "--package", `unsafe.${core}.${m}`];
+      const l = await runCmd(["bun", CLI, path.join(dir, `${lib}.bend`), out, ...pkg(lib)]);
+      expect(l.code, l.err).toBe(0);
+      const c = await runCmd(["bun", CLI, path.join(dir, `${core}.bend`), out, ...pkg(core)]);
+      expect(c.code, core).toBe(1);
+      expect(c.err).toContain("@unsafe def during uses o (S.R) more than once: duplicating a non-Data value is not supported");
+    }
+  }, 60_000);
+
+  test("unsafe: --base builds, and Base's Array.fork, which uses its array twice, signals when called", async () => {
+    const out = path.join(tmpDir, "unsafe-base");
+    const b = await runCmd(["bun", CLI, "--base", out, "--base-package", "unsafe.base", "--iface", path.join(out, "iface")]);
+    expect(b.code, b.err).toBe(0);
+    const src = fs.readFileSync(path.join(out, "base.lisp"), "utf8");
+    // Array.join is @unsafe and uses each array once
+    expect(defText(src, "$array_join")).toContain("_a_0)");
+    const r = await sbclEval(
+      `(handler-case (progn (unsafe.base::$array_fork (vector 1 2)) (write-line "NO ERROR")) (error (e) (format t "ERR: ~a~%" e)))`,
+      [path.join(out, "base.lisp")],
+    );
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("ERR: bend: @unsafe def Array.fork uses a (Array<T>) more than once: duplicating a non-Data value is not supported");
+  }, 120_000);
+
   test("CLI flags (--version, --help, --package, --lazy-report) and structured error handling", async () => {
     const ver = await runCmd(["bun", CLI, "--version"]);
     expect(ver.code).toBe(0);

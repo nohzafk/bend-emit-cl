@@ -106,6 +106,7 @@ const info = await describe("src/core.bend");
 ## Scope & Constraints
 
 - **Pure Bend cores only**: top-level `IO` functions are omitted from exports, and live calls to FFI/foreign definitions or unfilled `law` obligations (`Array.atomic.add`, etc.) raise an explicit compiler error.
+- **Not supported: duplicating a non-`Data` value in `@unsafe` code.** An `@unsafe` def that may use a value of a type that is not `Data` (an `is Type` record, an `Array`, a function, a type parameter declared `Type`) more than once on one path is refused: `@unsafe def f uses x (T) more than once: duplicating a non-Data value is not supported`. Arrays and `is Type` records are updated in place, so the second use would see the first one's writes. `@unsafe` for mutual recursion, or on `Data` values, is fine. Base's `Array.fork`, which breaks the rule, is emitted as a function that signals when called.
 - **`Nat` immediate cap (`2^48 - 1`)**: arithmetic past `281,474,976,710,655` signals `"bend: a Nat past the largest immediate 2^48-1"` rather than promoting to bignums (keeping internal arithmetic fixnum-fast on 64-bit SBCL).
 - **Large modules**: SBCL compilation of very large crypto/ML packages works best with `--dynamic-space-size 4096` (or higher) and `--control-stack-size 512MB` when deep non-tail Bend recursions run.
 - **SBCL-specific float primitives**: `F32.bits`, `F32.from_bits`, `F32.show`, and `F32.read` use `sb-kernel` / `sb-int:with-float-traps-masked` / `sb-ext` under `#+sbcl` reader conditionals (and fall back cleanly where portable).

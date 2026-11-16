@@ -11,6 +11,8 @@
    #:cons-c
    #:cons_c
    #:inc
+   #:peek
+   #:step-go
    #:sub
    #:total
    #:total-con
@@ -835,12 +837,39 @@
   (let* ((_g_0 (tuple-fst _r_0)))
     (funcall _g_0 _x_0)))
 
+(declaim (ftype (function (tuple) (values tuple &optional)) $peek))
+(declaim (inline $peek))
+(defun $peek (_r_0)
+  (let* ((_g_0 (tuple-fst _r_0))
+        (_n_0 (tuple-snd _r_0)))
+    (make-tuple _n_0 (make-tuple _g_0 _n_0))))
+
+(declaim (ftype (function (tuple) (values bend-u32 tuple &optional)) $peek$mv))
+(declaim (inline $peek$mv))
+(defun $peek$mv (_r_0)
+  (let* ((_g_0 (tuple-fst _r_0)) (_n_0 (tuple-snd _r_0))) (values _n_0 (make-tuple _g_0 _n_0))))
+
+(declaim (ftype (function (tuple) (values tuple &optional)) $step_go))
+(declaim (inline $step_go))
+(defun $step_go (_t_0)
+  (let* ((_n_0 (tuple-fst _t_0))
+        (_s_0 (tuple-snd _t_0)))
+    (make-tuple (lambda (_x_0) (let* ((_x_1 ($count _s_0)))
+    (logand #xffffffff (+ _x_0 _x_1)))) (logand #xffffffff (+ _n_0 1)))))
+
+(declaim (ftype (function (bend-u32 tuple) (values tuple &optional)) $step_go$s0))
+(declaim (inline $step_go$s0))
+(defun $step_go$s0 (_t_0$f _t_0$s)
+  (declare (ignorable _t_0$f _t_0$s))
+  (let* ((_n_0 _t_0$f) (_s_0 _t_0$s))
+    (make-tuple
+      (lambda (_x_0) (let* ((_x_1 ($count _s_0))) (logand #xffffffff (+ _x_0 _x_1))))
+      (logand #xffffffff (+ _n_0 1)))))
+
 (declaim (ftype (function (tuple) (values tuple &optional)) $step))
 (declaim (inline $step))
 (defun $step (_r_0)
-  (let* ((_n_0 ($count _r_0)))
-    (make-tuple (lambda (_x_0) (let* ((_x_1 ($count _r_0)))
-    (logand #xffffffff (+ _x_0 _x_1)))) (logand #xffffffff (+ _n_0 1)))))
+  (multiple-value-bind ($t1 $t2) ($peek$mv _r_0) ($step_go$s0 $t1 $t2)))
 
 (declaim (ftype (function (bend-nat) (values tuple &optional)) $chain))
 (defun $chain ($0)
@@ -932,6 +961,14 @@
 (declaim (ftype (function (tuple bend-u32) (values bend-u32 &optional)) bend-apply))
 (defun bend-apply (a0 a1)
   ($apply a0 a1))
+
+(declaim (ftype (function (tuple) (values tuple &optional)) peek))
+(defun peek (a0)
+  ($peek a0))
+
+(declaim (ftype (function (tuple) (values tuple &optional)) step-go))
+(defun step-go (a0)
+  ($step_go a0))
 
 (declaim (ftype (function (tuple) (values tuple &optional)) bend-step))
 (defun bend-step (a0)
