@@ -400,6 +400,14 @@ function ifaceLoad(dir: string): void {
   }
 }
 
+// BendHub's package cache, where Bend reads a "0x<hash>/<path>" module from.
+const BEND_LIB = path.resolve(process.env.BEND_LIB ?? path.join(os.homedir(), ".bend", "lib"));
+// The file of a module key: a hub module ("0x<hash>/<path>") is in BEND_LIB, a local one
+// is relative to the root file's directory.
+function moduleFile(mod: string): string {
+  return /^0x[0-9a-f]+\//.test(mod) ? path.join(BEND_LIB, mod + ".bend") : path.resolve(ROOT_DIR, mod + ".bend");
+}
+
 // The interface of the module a key names ("<module>:<name>"), or of Base for
 // one of Base's shared data types or functions; null for a name this file emits itself.
 // A key is asked about as what it names there: Bend keeps constructors apart from data types
@@ -408,7 +416,7 @@ type Kind = "ctor" | "type" | "def";
 function ifaceOf(k: Name, kind: Kind): Iface | null {
   if (!IFACE_DIR) return null;
   const i = k.indexOf(":");
-  const source = i >= 0 ? path.resolve(ROOT_DIR, k.slice(0, i) + ".bend") : baseShared(k, kind) ? "Base" : null;
+  const source = i >= 0 ? moduleFile(k.slice(0, i)) : baseShared(k, kind) ? "Base" : null;
   if (source === null) return null;
   const it = IFACES.get(source);
   if (!it) die(`${source} is imported and has no interface in ${IFACE_DIR}: emit it first`);
