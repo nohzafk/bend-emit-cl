@@ -1407,6 +1407,17 @@ function cl_call(sc: Scope, k: Name, args: HTerm[], all?: HTerm[], live?: boolea
     const b = withScope(sc, (inner) => cl_expr(inner, args[1]));
     return `(${op_name(k) === "bool_and" ? "and" : "or"} ${a} ${b})`;
   }
+  if (k === "Bool.pick" && args.length === 3 && process.env.BEND_CL_PICK !== "call" && tld?.$ === "Def" && !def_foreign(tld) && fun_runs(tld)) {
+    // Base's Bool.pick forces exactly one of its last two arguments, the one
+    // the test selects: an if does the same without a thunk for each. Each
+    // arm has its own scope, so nothing it binds is computed before the test.
+    const c = cl_expr(sc, args[0]);
+    const a = withScope(sc, (inner) => cl_expr(inner, args[1]));
+    const b = withScope(sc, (inner) => cl_expr(inner, args[2]));
+    const ty = polyRetType(k, all);
+    const form = `(if ${c} ${a} ${b})`;
+    return ty ? `(the ${ty} ${form})` : form;
+  }
   const ext = intr0 || k === CLO_APPLY ? null : externFn(k);
   const lz = intr0 || k === CLO_APPLY ? [] : (ext?.lazy ?? LAZY.get(k) ?? []);
   const exprs = args.map((x, i) => (lz[i] ? lazy_arg(sc, x) : cl_expr(sc, x)));
@@ -2998,10 +3009,27 @@ function sx_swap(e: Sx, path: number[], by: Sx): [Sx, Sx] {
   return [list.map((y, i) => (i === path[0] ? inner : y)), was];
 }
 
+// (the t e) with the declaration moved onto each value e can end in, when e
+// branches or binds; else null.
+function sx_the_in(t: Sx, e: Sx): Sx | null {
+  if (typeof e === "string" || typeof e[0] !== "string") return null;
+  const h = e[0].replace(/^cl:/, "");
+  const on = (y: Sx): Sx => sx_the_in(t, y) ?? ["the", t, y];
+  if ((h === "let" || h === "let*" || h === "progn") && e.length >= 3) return [...e.slice(0, -1), on(e.at(-1)!)];
+  if (h === "if" && e.length === 4) return [e[0], e[1], on(e[2]), on(e[3])];
+  if (h === "cond" && e.slice(1).every((c) => typeof c !== "string" && c.length >= 2))
+    return [e[0], ...e.slice(1).map((c) => [...(c as Sx[]).slice(0, -1), on((c as Sx[]).at(-1)!)])];
+  return null;
+}
+
 // A body that is not a loop yet, with each value it can end in wrapped in (cl:return ...).
 function sx_tails(x: Sx): Sx {
   if (typeof x !== "string" && typeof x[0] === "string") {
     const h = x[0].replace(/^cl:/, "");
+    if (h === "the" && x.length === 3) {
+      const d = sx_the_in(x[1], x[2]);
+      if (d !== null) return sx_tails(d);
+    }
     if ((h === "let" || h === "let*" || h === "progn") && x.length >= 3) return [...x.slice(0, -1), sx_tails(x.at(-1)!)];
     if (h === "if" && x.length === 4) return [x[0], x[1], sx_tails(x[2]), sx_tails(x[3])];
     if (h === "cond" && x.slice(1).every((c) => typeof c !== "string" && c.length >= 2))
@@ -3056,7 +3084,8 @@ function unwindCl(defTexts: string[]): string[] {
         bad = true;
         return x;
       }
-      const e = x[1];
+      // (the t (f ..)) of f's own call declares what f's ftype already says
+      const e = typeof x[1] !== "string" && x[1][0] === "the" && x[1].length === 3 && sx_self_path(x[1][2], name)?.length === 0 ? x[1][2] : x[1];
       const path = sx_self_path(e, name);
       if (path === null || sx_has(e, (a) => /^\$\d+$/.test(a) || a === "$r" || a === "$k")) return ["cl:return", ["bunwind", "$k", e]];
       const [hole, call] = sx_swap(e, path, "$r");

@@ -50,7 +50,7 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "loops", "arena"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "loops", "arena", "pick"] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
 
@@ -277,7 +277,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     // psetq loses a proclaimed ftype's types after the first round; a declaration keeps them
     expect(lispSrc).toContain("(defun $mix_go ($0 $1 $2)\n  (declare (type bend-nat $0) (type bend-u32 $1) (type bend-u32 $2))");
     // Bool.pick returns its type parameter, which the ftype has as t
-    expect(lispSrc).toContain("(_step_0 (the bend-u32 ($bool_pick _odd_0 3 5)))");
+    expect(lispSrc).toContain("(_step_0 (the bend-u32 (if _odd_0 3 5)))");
 
     const fasl = emitted.loops.faslPath;
     const script = [
@@ -294,6 +294,38 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const r = await sbclEval(`(progn ${script})`, [fasl]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("LOOPS_OK");
+  });
+
+  test("pick: a call of Bool.pick is an if: no thunk for either arm, only the selected arm runs, a self call in an arm is a loop round", async () => {
+    const lispSrc = fs.readFileSync(emitted.pick.lispPath, "utf8");
+    const body = (f: string) => lispSrc.slice(lispSrc.indexOf(`(defun ${f} `), lispSrc.indexOf("\n\n", lispSrc.indexOf(`(defun ${f} `)));
+    for (const f of ["$walk", "$guard", "$label", "$labels"]) {
+      expect(body(f), f).not.toContain("make-bthunk");
+      expect(body(f), f).not.toContain("$bool_pick");
+    }
+    expect(body("$guard")).toContain("(the bend-u32 (if _c_0 7 ($deep (bforce _n_0))))");
+    expect(body("$walk")).toContain("(cl:go :loop)");
+
+    const script = [
+      "(defun ref-walk (n)",
+      "  (let ((acc 0))",
+      "    (dotimes (k n acc)",
+      "      (setf acc (logand #xffffffff (+ acc (if (= (logand acc 1) 1) 3 1)))))))",
+      // a million rounds through an arm: a loop, no stack
+      "(dolist (n '(0 1 2 7 1000 1000000))",
+      "  (assert (= (bend.pick:walk n 0) (ref-walk n)) () \"walk ~a\" n))",
+      // the arm not selected would take 10^12 rounds
+      "(assert (= (bend.pick:guard t (expt 10 12)) 7))",
+      "(assert (= (bend.pick:guard nil 1000) 1000))",
+      "(assert (string= (bend.pick:label t \"a\" \"b\") \"a\"))",
+      "(assert (string= (bend.pick:label nil \"a\" \"b\") \"b\"))",
+      "(assert (string= (bend.pick:bend-labels 3) \"odd\"))",
+      "(assert (string= (bend.pick:bend-labels 4) \"even\"))",
+      '(write-line "PICK_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [emitted.pick.faslPath]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("PICK_OK");
   });
 
   test("arena: an eligible public function runs in an arena and hands back the same result on the heap", async () => {

@@ -109,6 +109,10 @@ Unconditional call-by-value breaks pure Bend programs when an unforced branch wo
    - `(bforce x)` executes the thunk at most once, caches the value, drops the closure reference for GC, and returns the cached result thereafter.
 4. **Self-tail accumulator invariant (`own[i]` check in `cl_func` / `lazy_arg`)**:
    - When a self-tail update passes a lazy parameter back into its own accumulator position (`acc === own[i]`), wrapping another `bthunk` each step would build an `O(N)` thunk chain that overflows the call stack when eventually forced. `lazy_arg` detects self-tail accumulator edges and evaluates them eagerly so loops stay `O(1)` stack and space.
+5. **`Bool.pick` is an `if` (`cl_call`)**:
+   - Base's `Bool.pick(c, a, b)` forces exactly the argument `c` selects, so a call emits `(if c a b)`, each arm in its own scope, instead of a thunk for each arm. Bend code writes most if/else chains as `Bool.pick`, so these thunks were 33–87% of all thunks in the hub's csv, json and markdown packages.
+   - A self call in an arm is now in tail position, and the loop passes (`unwindCl`) turn it into a loop round. `sx_tails` moves a `(the t ...)` around a branch onto its arms, so the declared value type of a pick does not hide those calls.
+   - `BEND_CL_PICK=call` emits the call with thunks as before, for comparisons.
 
 ---
 
