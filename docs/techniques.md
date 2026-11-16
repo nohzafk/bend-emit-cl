@@ -75,6 +75,7 @@ Bend definitions frequently bind leading arguments inside nested `match` express
 - Single-function self-tail loops update parameter registers `$0, $1, ...` via `(cl:psetq ...)` and jump `(cl:go :loop)`.
 - Mutual tail-recursive SCCs include a `$pc` dispatch tag alongside parameter slots.
 - Non-tail recursive calls remain standard Lisp function calls returning via `(cl:return ...)`.
+- **Loop register types (`loopTypesCl`)**: SBCL applies a proclaimed `ftype` to a function's arguments at entry only, so a parameter set by `psetq` reads as type `t` from the second round on (generic arithmetic, full-call `aref`). A single-def loop declares each non-`t` parameter type of its `ftype` inside the `defun`; lazy parameters (`t`) and `$pc` loops are left undeclared.
 
 ### Pattern Matching & Scope Hygiene (`cl_match`, `withScope`, `ignorableBinds`)
 

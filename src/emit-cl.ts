@@ -2581,6 +2581,32 @@ function sx_strict(f: Sx, p: string): boolean {
   }
 }
 
+// ---- Loop Register Types Pass ----
+// A self-tail loop sets its parameters with psetq and jumps back, and SBCL takes
+// a proclaimed ftype as an assertion on the arguments at entry only: once a
+// parameter is set, the loop reads it as of type t, and every use of it
+// (arithmetic, an aref, a struct slot) goes through a generic call or a check.
+// This pass declares, in each loop of one def, each parameter's type from the
+// ftype above the defun, so the type holds in every round. A round assigns its
+// parameter a value of the same Bend type, so the same Lisp type; a lazy
+// parameter, which may hold a thunk, is t in the ftype and stays undeclared. A
+// loop of several defs (a $pc dispatch) shares its registers among defs whose
+// parameters differ, so it is left as it is.
+
+function loopTypesCl(defTexts: string[]): string[] {
+  const re = /\(declaim \(ftype \(function \(([^()]*)\) \(values [^\n]*\)\) (\S+)\)\)\n(?:\(declaim \(inline \S+\)\)\n)?\(defun (\S+) \(([^()]*)\)\n/g;
+  return defTexts.map((text) => {
+    if (!text.includes("(cl:go :loop)") || text.includes("($pc ")) return text;
+    return text.replace(re, (whole, types: string, declared: string, name: string, params: string) => {
+      const ts = types.split(/\s+/).filter(Boolean);
+      const ps = params.split(/\s+/).filter(Boolean);
+      if (declared !== name || ts.length !== ps.length) return whole;
+      const decls = ps.flatMap((q, i) => (ts[i] === "t" ? [] : [`(type ${ts[i]} ${q})`]));
+      return decls.length === 0 ? whole : `${whole}  (declare ${decls.join(" ")})\n`;
+    });
+  });
+}
+
 // ---- String Peel Optimization Pass (strpeel for Common Lisp) ----
 // When a function parameter is a String that is only ever inspected at its head
 // (`bstr-empty-p`, `bstr-head`) or advanced by one character (`bstr-tail`) in a
@@ -3906,7 +3932,7 @@ export async function emitCl(
     if (round > maxRounds) die(`lazy parameters did not settle in ${maxRounds} rounds`);
   }
   LAZY_REPORT = [...LAZY].filter(([, v]) => v.some(Boolean)).map(([k, v]) => [k, v]);
-  const defTexts = pairCl(unwindCl(peelCl(rawDefTexts)));
+  const defTexts = loopTypesCl(pairCl(unwindCl(peelCl(rawDefTexts))));
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
   // (Base has no public functions: a core calls Base's by their own symbols)

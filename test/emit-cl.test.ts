@@ -50,7 +50,7 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "loops"] as const;
 
 beforeAll(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bend-emit-cl-test-"));
@@ -268,6 +268,28 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const r = await sbclEval(`(progn ${script})`, [fasl]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("PAIRS_OK");
+  });
+
+  test("loops: a loop's parameters keep their types in every round", async () => {
+    const lispSrc = fs.readFileSync(emitted.loops.lispPath, "utf8");
+    // psetq loses a proclaimed ftype's types after the first round; a declaration keeps them
+    expect(lispSrc).toContain("(defun $mix_go ($0 $1 $2)\n  (declare (type bend-nat $0) (type bend-u32 $1) (type bend-u32 $2))");
+
+    const fasl = emitted.loops.faslPath;
+    const script = [
+      "(defun ref-mix (n)",
+      "  (let ((i 0) (acc 0))",
+      "    (dotimes (k n (logxor acc i))",
+      "      (let ((step (if (= (logand i 1) 1) 3 5)))",
+      "        (setf acc (logand #xffffffff (+ (logand #xffffffff (* acc 31)) i))",
+      "              i (logand #xffffffff (+ i step)))))))",
+      "(dolist (n '(0 1 2 7 1000 100000))",
+      "  (assert (= (bend.loops:mix n) (ref-mix n)) () \"mix ~a: ~a, expected ~a\" n (bend.loops:mix n) (ref-mix n)))",
+      '(write-line "LOOPS_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [fasl]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("LOOPS_OK");
   });
 
   test("pairs: in a unit of over 3000 definitions, a single-call function's twins are inlined, not it", async () => {
