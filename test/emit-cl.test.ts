@@ -50,7 +50,7 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "loops", "arena", "pick", "eager", "reuse", "build"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "loops", "arena", "pick", "eager", "reuse", "build", "fwd"] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
 
@@ -120,7 +120,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       expect(r.code, `${name} SBCL compile failed:\n${r.out}\n${r.err}`).toBe(0);
       expect(r.out).toContain("WARNINGS=0 W=NIL F=NIL");
     }
-  });
+  }, 60_000);
 
   test("basic types: U32 div-by-zero, short-circuit Bool, List, Cmp, Pair, F32.read", async () => {
     const fasl = emitted.basic.faslPath;
@@ -541,6 +541,86 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const r = await sbclEval(`(progn ${script})`, [emitted.build.faslPath]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("BUILD_OK");
+  });
+
+  test("fwd: a function that puts pieces in front of a call to itself writes them forward in a loop", async () => {
+    const lispSrc = fs.readFileSync(emitted.fwd.lispPath, "utf8");
+    const defOf = (name: string): string => {
+      const i = lispSrc.indexOf(`(defun ${name} `);
+      expect(i, name).toBeGreaterThanOrEqual(0);
+      const j = lispSrc.indexOf("\n(defun ", i + 1);
+      return lispSrc.slice(i, j < 0 ? undefined : j);
+    };
+    for (const f of ["$clean", "$esc", "$upto", "$pad", "$joinl", "$codes"]) {
+      expect(defOf(f), f).toContain("(bfwd-done ");
+      expect(defOf(f).split(`(${f} `).length, `${f} calls itself`).toBe(1);
+    }
+    // the call read twice stays a call
+    expect(defOf("$twice")).toContain("($twice ");
+    expect(defOf("$twice")).not.toContain("bfwd");
+    // expected values: bend's run of the fixture (bend fwd.bend), but for the code
+    // points bend has no string for, which are the runtime's (bchar), and the
+    // 1,000,000 characters, which bend's interpreter does not get through
+    const script = [
+      "(defun ref-char (c) (if (and (< c char-code-limit) (or (< c #xd800) (> c #xdfff))) (code-char c) (code-char #xfffd)))",
+      "(defun ref-codes (n k) (let ((s (make-string n))) (dotimes (i n s) (setf (char s i) (ref-char (+ k i))))))",
+      "(defun holds (x big) (cond ((bend.fwd::bstr-slice-p x) (eq (bend.fwd::bstr-slice-str x) big)) ((bend.fwd::bstr-cat-p x) (or (holds (bend.fwd::bstr-cat-left x) big) (holds (bend.fwd::bstr-cat-right x) big))) (t (eq x big))))",
+      // a char in front, the base past the last round
+      "(assert (string= (bend.fwd:clean (coerce (list (code-char 0) #\\a (code-char 0) #\\b #\\c) 'string)) \"?a?bc\"))",
+      "(assert (string= (bend.fwd:clean \"\") \"\"))",
+      // several arms, each a different string or a char, in front of one bound call
+      "(assert (string= (bend.fwd:esc \"a<b>&\\\"c\") \"a&lt;b&gt;&amp;\\\"c\"))",
+      "(assert (string= (bend.fwd:esc \"\") \"\"))",
+      "(assert (string= (bend.fwd:esc \"plain\") \"plain\"))",
+      // an arm with no call
+      "(assert (string= (bend.fwd:upto \"ab|xyz\") \"abxyz\"))",
+      "(assert (string= (bend.fwd:upto \"abc\") \"abc\"))",
+      "(assert (string= (bend.fwd:upto \"|rest\") \"rest\"))",
+      "(assert (string= (bend.fwd:upto \"\") \"\"))",
+      // a string in front, read from a lazy parameter
+      "(assert (string= (bend.fwd:pad \"ab\" 3) \"ababab\"))",
+      "(assert (string= (bend.fwd:pad \"ab\" 0) \"\"))",
+      "(assert (string= (bend.fwd:pad-esc \"<\" 2) \"&lt;&lt;\"))",
+      "(assert (string= (bend.fwd:pad-esc \"<\" 0) \"\"))",
+      // the lazy fill: never forced when no round reads it, forced once for every round
+      "(let* ((n 0) (th (lambda () (bend.fwd::make-bthunk (lambda () (incf n) \"ab\")))))",
+      "  (assert (equal (bend.fwd::$pad (funcall th) 0) \"\"))",
+      "  (assert (= n 0))",
+      "  (assert (string= (bend.fwd::bstr->string (bend.fwd::$pad (funcall th) 40)) (format nil \"~v@{~a~:*~}\" 40 \"ab\")))",
+      "  (assert (= n 1)))",
+      // two pieces in front, on a list
+      "(assert (string= (bend.fwd:joinl (list \"a\" \"bc\")) \"a;bc;.\"))",
+      "(assert (string= (bend.fwd:joinl nil) \".\"))",
+      // code points as bstr-con reads them
+      "(assert (string= (bend.fwd:codes 5 65) \"ABCDE\"))",
+      "(assert (string= (bend.fwd:codes 3 233) (coerce (mapcar #'code-char '(233 234 235)) 'string)))",
+      "(assert (string= (bend.fwd:codes 2 128512) (coerce (mapcar #'code-char '(128512 128513)) 'string)))",
+      "(dolist (nk '((300 0) (40 #xd7f0) (40 #x10fff0)))",
+      "  (assert (string= (bend.fwd:codes (first nk) (second nk)) (ref-codes (first nk) (second nk))) () \"codes ~a\" nk))",
+      // the call read twice
+      "(assert (string= (bend.fwd:twice \"ab\") \"ab!!b!!\"))",
+      "(assert (string= (bend.fwd:twice \"\") \"!\"))",
+      // the base a short slice of a big string is copied, a long one linked; no piece: the slice as it is
+      "(let* ((big (concatenate 'string (make-string 100000 :initial-element #\\s) \"ab|xyz\")) (sl (bend.fwd::make-bstr-slice big 100000 100006)))",
+      "  (let ((r (bend.fwd::$upto sl)))",
+      "    (assert (not (holds r big)))",
+      "    (assert (string= (bend.fwd::bstr->string r) \"abxyz\"))))",
+      "(let* ((big (concatenate 'string \"ab|\" (make-string 1000 :initial-element #\\q))) (r (bend.fwd::$upto big)))",
+      "  (assert (holds r big))",
+      "  (assert (string= (bend.fwd::bstr->string r) (concatenate 'string \"ab\" (make-string 1000 :initial-element #\\q)))))",
+      "(let* ((big (concatenate 'string \"|\" (make-string 1000 :initial-element #\\q))) (r (bend.fwd::$upto big)))",
+      "  (assert (and (bend.fwd::bstr-slice-p r) (eq (bend.fwd::bstr-slice-str r) big) (= (bend.fwd::bstr-slice-pos r) 1))))",
+      // 1,000,000 characters under SBCL's default control stack: a frame each overflowed it
+      "(let* ((n 1000000) (s (make-string n)))",
+      "  (dotimes (i n) (let ((k (mod i 1000))) (setf (char s i) (if (= k 0) (code-char 0) (code-char (+ 97 (mod k 26)))))))",
+      "  (let ((r (bend.fwd:clean s)))",
+      "    (assert (string= r (substitute #\\? (code-char 0) s)))))",
+      '(write-line "FWD_OK")',
+    ].join("\n");
+    // SBCL's default control stack: no --control-stack-size
+    const r = await runCmd([SBCL, "--noinform", "--non-interactive", "--load", emitted.fwd.faslPath, "--eval", `(progn ${script})`, "--quit"]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("FWD_OK");
   });
 
   test("arena: an eligible public function runs in an arena and hands back the same result on the heap", async () => {

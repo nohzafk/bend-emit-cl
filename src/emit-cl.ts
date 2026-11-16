@@ -476,6 +476,7 @@ function runtimeFile(pkg: string): string {
     `(in-package #:${pkg})`,
     "",
     CL_RUNTIME,
+    ...(fwdOn() ? ["", CL_FWD_RUNTIME] : []),
     "",
     "(eval-when (:load-toplevel :execute)",
     "  (do-symbols (s *package*)",
@@ -564,7 +565,7 @@ function symtab() {
   if (SYMTAB && SYMTAB.fl === FL) return SYMTAB;
   const ctor = new Map<Name, string>();
   const type = new Map<Name, string>();
-  const used = new Set<string>(CL_RUNTIME_SYMBOLS);
+  const used = new Set<string>([...CL_RUNTIME_SYMBOLS, ...(fwdOn() ? FWD_RUNTIME_SYMBOLS : [])]);
   const free = (s: string) => !used.has(s) && !CL_LOCKED_SYMBOLS.has(s);
   const pickWith = (base: string, stem: string | null, ok: (s: string) => boolean) => {
     let s = base;
@@ -3164,6 +3165,255 @@ function buildCl(defTexts: string[]): string[] {
   });
 }
 
+// ---- Forward String Pass ----
+// A function that returns a String made of characters and strings in front of
+// a call to itself on the rest, `SCon{c, f(t)}` or `"&amp;" ++ f(t)`, is
+// emitted as that: `(bstr-con c (bstr-store (f t)))`, one frame of the Lisp
+// control stack and one rope node for each piece, so markdown's `clean` over a
+// 300 KB document is 300,000 frames deep. This pass makes such a function a
+// loop that writes the pieces forward into a buffer local to the call
+// (bfwd-con, bfwd-append), sets its parameters to the call's arguments and
+// jumps back; a return of a string with no call of the function joins the
+// buffer in front of it (bfwd-done). Covered, at each value the function can
+// end in: pieces in front of a direct call; pieces in front of a variable that
+// a let* bound to such a form earlier on the same path (`+r = esc(t)` read in
+// several arms), the binding becoming nothing, or temporaries for the parts it
+// evaluated there, so each is evaluated where and as often as it was. A
+// function whose call is read anywhere else, or that leaves a bound call
+// unread on some path, stays as it is. Off with BEND_CL_FWD=off; the runtime
+// carries the bfwd functions only when a def uses them.
+
+export let FWD_REPORT: string[] = [];
+
+const FWD_RUNTIME_SYMBOLS = ["bfwd-grow", "bfwd-con", "bfwd-append", "bfwd-done"];
+
+const CL_FWD_RUNTIME = `
+;; A function that puts characters and strings in front of a call to itself
+;; (see the Forward String Pass in the emitter) writes them in order into a
+;; buffer, fb below fp, and joins the buffer in front of the string the last
+;; round returns. The buffer starts empty, so a call that writes nothing
+;; allocates nothing and returns that string as it is; joined, the string goes
+;; through bstr-store, as bsb-done does.
+(declaim (inline bfwd-grow bfwd-con))
+(defun bfwd-grow (fb fp n)
+  (declare (type bend-str fb) (type fixnum fp n))
+  (if (<= (the fixnum (+ fp n)) (length fb))
+      fb
+      (let ((nb (make-string (max 16 (* 2 (length fb)) (the fixnum (+ fp n))) :element-type 'character)))
+        (declare (type bend-str nb))
+        (cl:replace nb fb :end2 fp)
+        nb)))
+
+(defun bfwd-con (fb fp c)
+  (declare (type bend-str fb) (type fixnum fp c))
+  (let ((fb (bfwd-grow fb fp 1)))
+    (declare (type bend-str fb))
+    (setf (schar fb fp) (bchar c))
+    (values fb (the fixnum (1+ fp)))))
+
+(defun bfwd-append (fb fp s)
+  (declare (type bend-str fb) (type fixnum fp))
+  (multiple-value-bind (str start end) (bstr-span s)
+    (declare (type bend-str str) (type fixnum start end))
+    (let* ((n (- end start))
+           (fb (bfwd-grow fb fp n)))
+      (declare (type fixnum n) (type bend-str fb))
+      (cl:replace fb str :start1 fp :start2 start :end2 end)
+      (values fb (the fixnum (+ fp n))))))
+
+(defun bfwd-done (fb fp s)
+  (declare (type bend-str fb) (type fixnum fp))
+  (if (= fp 0) s (bstr-append (subseq fb 0 fp) (bstr-store s))))
+`.trim();
+
+const fwdOn = (): boolean => process.env.BEND_CL_FWD !== "off";
+const FWD_PROG = `(cl:prog ((\$fb "") (\$fp 0))\n`;
+
+function fwdCl(defTexts: string[]): string[] {
+  FWD_REPORT = [];
+  if (!fwdOn()) return defTexts;
+  return defTexts.map((def) => fwdDef(def) ?? def);
+}
+
+function fwdDef(def: string): string | null {
+  if (!def.includes("(bstr-con ") && !def.includes("(bstr-append ")) return null;
+  const at = def.search(/^\(defun /m);
+  if (at < 0 || def.indexOf("\n(defun ", at + 1) >= 0 || def.includes("|") || /fwd\$|\$fb|\$fp/.test(def)) return null;
+  const forms = sx_parse(def.slice(at));
+  if (forms.length !== 1) return null;
+  const form = forms[0] as Sx[];
+  const [, name, params] = form;
+  if (typeof name !== "string" || !name.startsWith("$") || typeof params === "string") return null;
+  if (!params.every((p) => typeof p === "string" && !p.startsWith("&"))) return null;
+  if (sx_count_calls(form, name) === 0) return null;
+  let rest = form.slice(3);
+  const decls: Sx[] = [];
+  while (rest.length > 1 && typeof rest[0] !== "string" && rest[0][0] === "declare") {
+    decls.push(rest[0]);
+    rest = rest.slice(1);
+  }
+  if (rest.length !== 1) return null;
+  const body = rest[0];
+  const control = new Set(["cl:prog", "cl:return", "cl:go", "cl:block", "cl:return-from", "cl:loop", "cl:dolist", "cl:dotimes", "cl:tagbody", "$pc"]);
+  let args: string[];
+  let inner: Sx;
+  let topDecls = decls;
+  if (typeof body !== "string" && body[0] === "cl:prog" && body.length === 4 && body[2] === ":loop" && Array.isArray(body[1]) && body[1].length === 0) {
+    // a loop already: its jumps stay, its returns are looked at
+    inner = body[3];
+    if (sx_has(inner, (a) => control.has(a) && a !== "cl:return" && a !== "cl:go")) return null;
+    args = params as string[];
+  } else {
+    // not a loop yet: the parameters become $0.., read through a binding made anew each round,
+    // so a closure made in one round keeps that round's values
+    if (sx_has(body, (a) => control.has(a) || /^\$\d+$/.test(a))) return null;
+    args = (params as string[]).map((_, i) => `$${i}`);
+    const renamed = new Map((params as string[]).map((p, i) => [p, `$${i}`]));
+    const rename = (x: Sx): Sx => (typeof x === "string" ? (renamed.get(x) ?? x) : x.map(rename));
+    const ign: Sx[] = [];
+    topDecls = [];
+    for (const d of decls) {
+      const specs = (d as Sx[]).slice(1);
+      const isIgn = (s: Sx) => typeof s !== "string" && (s[0] === "ignorable" || s[0] === "ignore");
+      ign.push(...specs.filter(isIgn));
+      const other = specs.filter((s) => !isIgn(s));
+      if (other.length) topDecls.push(rename(["declare", ...other]));
+    }
+    inner = ["let*", (params as string[]).map((p, i) => [p, args[i]]), ...(ign.length ? [["declare", ...ign]] : []), sx_tails(body)];
+  }
+
+  // How often each name is bound or assigned: one that is bound once holds one
+  // value wherever it is in scope, so it can be read later in its place.
+  const binders = new Map<string, number>();
+  const bound = (v: Sx, n = 1) => {
+    if (typeof v === "string") binders.set(v, (binders.get(v) ?? 0) + n);
+  };
+  const scan = (x: Sx): void => {
+    if (typeof x === "string") return;
+    const h = x[0];
+    if ((h === "let" || h === "let*" || h === "cl:prog" || h === "prog") && Array.isArray(x[1])) for (const b of x[1]) bound(Array.isArray(b) ? b[0] : b);
+    if ((h === "lambda" || h === "cl:lambda" || h === "multiple-value-bind") && Array.isArray(x[1])) x[1].forEach((v) => bound(v));
+    if (h === "cl:psetq" || h === "cl:setq" || h === "setq" || h === "psetq" || h === "cl:psetf" || h === "setf") x.forEach((v, i) => i % 2 === 1 && bound(v, 2));
+    if (h === "multiple-value-setq" && Array.isArray(x[1])) x[1].forEach((v) => bound(v, 2));
+    x.forEach(scan);
+  };
+  scan(inner);
+  const safe = (e: Sx): boolean =>
+    typeof e === "string"
+      ? (binders.get(e) ?? 0) <= 1
+      : e.length === 2 && e[0] === "bpass" && typeof e[1] === "string" && (binders.get(e[1]) ?? 0) <= 1;
+
+  type Piece = { char: boolean; e: Sx };
+  type Hole = { pieces: Piece[]; args: Sx[] };
+  type Env = { pending: string | null; hole: Hole | null };
+  const BAIL = new Error("fwd");
+  const bail = (): never => {
+    throw BAIL;
+  };
+  const holeVars = new Set<string>();
+  const mentions = (x: Sx): boolean => sx_count_calls(x, name) > 0 || sx_has(x, (a) => holeVars.has(a));
+  const unthe = (e: Sx): Sx => (typeof e !== "string" && e[0] === "the" && e.length === 3 ? unthe(e[2]) : e);
+  // e as pieces in front of a direct call (args) or of the pending variable (args null)
+  const step = (e0: Sx, env: Env): { pieces: Piece[]; args: Sx[] | null } | null => {
+    const e = unthe(e0);
+    if (typeof e === "string") return e === env.pending ? { pieces: [], args: null } : null;
+    if (e[0] === name) return e.length - 1 === args.length && !e.slice(1).some(mentions) ? { pieces: [], args: e.slice(1) } : null;
+    if ((e[0] === "bstr-con" || e[0] === "bstr-append") && e.length === 3 && !mentions(e[1])) {
+      let r = unthe(e[2]);
+      if (typeof r !== "string" && r[0] === "bstr-store" && r.length === 2) r = r[1];
+      const s = step(r, env);
+      return s && { pieces: [{ char: e[0] === "bstr-con", e: e[1] }, ...s.pieces], args: s.args };
+    }
+    return null;
+  };
+  let tmp = 0;
+  let steps = 0;
+  let bases = 0;
+  const ret = (e: Sx, env: Env): Sx => {
+    if (!mentions(e)) {
+      if (env.pending !== null) bail();
+      bases++;
+      return ["cl:return", ["bfwd-done", "$fb", "$fp", e]];
+    }
+    const s = step(e, env);
+    if (s === null || (s.args !== null && env.pending !== null)) return bail();
+    steps++;
+    const pieces = [...s.pieces, ...(s.args === null ? env.hole!.pieces : [])];
+    const to = s.args ?? env.hole!.args;
+    return [
+      "cl:progn",
+      ...pieces.map((p) => ["multiple-value-setq", ["$fb", "$fp"], [p.char ? "bfwd-con" : "bfwd-append", "$fb", "$fp", p.e]]),
+      ["cl:psetq", ...args.flatMap((a, i) => [a, to[i]])],
+      ["cl:go", ":loop"],
+    ];
+  };
+  // a form whose value is not the function's: no call, no hole, no return in it
+  const plain = (x: Sx): Sx => (mentions(x) || sx_has(x, (a) => a === "cl:return") ? bail() : x);
+  const walk = (x: Sx, env: Env): Sx => {
+    if (typeof x === "string") return env.pending !== null ? bail() : plain(x);
+    const h = x[0];
+    if (h === "cl:return" && x.length === 2) return ret(x[1], env);
+    if ((h === "let*" || h === "let") && x.length >= 3 && Array.isArray(x[1])) {
+      let e = env;
+      const binds: Sx[] = [];
+      for (const b of x[1]) {
+        if (!Array.isArray(b) || b.length !== 2 || typeof b[0] !== "string" || !mentions(b[1])) {
+          binds.push(plain(b));
+          continue;
+        }
+        const [v, init] = b as [string, Sx];
+        if (h === "let" || (binders.get(v) ?? 0) !== 1) bail();
+        const s = step(init, e);
+        if (s === null || (s.args !== null && e.pending !== null)) bail();
+        // what the binding evaluated, evaluated there still: into temporaries, unless a name or constant
+        const out: Sx[][] = [];
+        const fix = (y: Sx): Sx => {
+          if (safe(y)) return y;
+          const t = `fwd$${tmp++}`;
+          out.push([t, y]);
+          return t;
+        };
+        const own = s!.pieces.map((p) => ({ char: p.char, e: fix(p.e) }));
+        const hargs = s!.args === null ? e.hole!.args : s!.args.map(fix);
+        binds.push(...out);
+        holeVars.add(v);
+        e = { pending: v, hole: { pieces: [...own, ...(s!.args === null ? e.hole!.pieces : [])], args: hargs } };
+      }
+      const forms = x.slice(2);
+      return [h, binds, ...forms.slice(0, -1).map(plain), walk(forms.at(-1)!, e)];
+    }
+    if (h === "if" && x.length === 4) return [h, plain(x[1]), walk(x[2], env), walk(x[3], env)];
+    if (h === "cond") {
+      return [
+        h,
+        ...x.slice(1).map((c) => {
+          if (typeof c === "string" || c.length < 2) return env.pending !== null ? bail() : plain(c);
+          return [plain(c[0]), ...c.slice(1, -1).map(plain), walk(c.at(-1)!, env)];
+        }),
+      ];
+    }
+    if ((h === "progn" || h === "cl:progn") && x.length >= 2) return [h, ...x.slice(1, -1).map(plain), walk(x.at(-1)!, env)];
+    return env.pending !== null ? bail() : plain(x);
+  };
+  let out: Sx;
+  try {
+    out = walk(inner, { pending: null, hole: null });
+  } catch (err) {
+    if (err === BAIL) return null;
+    throw err;
+  }
+  if (steps === 0 || bases === 0) return null;
+  FWD_REPORT.push(name);
+  // the shape of an emitted loop, with the buffer in the prog's variables, so
+  // peelCl can still carry a string parameter as an index
+  return (
+    def.slice(0, at) +
+    `(defun ${name} (${args.join(" ")})\n` +
+    topDecls.map((d) => `  ${sx_flat(d)}\n`).join("") +
+    `  (cl:prog (($fb "") ($fp 0))\n   (declare (type bend-str $fb) (type fixnum $fp))\n   :loop\n    ${sx_show(out, 4)}))\n`
+  );
+}
+
 function loopTypesCl(defTexts: string[]): string[] {
   const re = /\(declaim \(ftype \(function \(([^()]*)\) \(values [^\n]*\)\) (\S+)\)\)\n(?:\(declaim \(inline \S+\)\)\n)?\(defun (\S+) \(([^()]*)\)\n/g;
   return defTexts.map((text) => {
@@ -3469,10 +3719,11 @@ function peelCl(defTexts: string[]): string[] {
 
   // Pass 2: Rewrite tail-call walkers `(defun $g ($0 $1 ...) (cl:prog () :loop ...))`
   return outPass1.map((def, myPos) => {
-    if (!def.includes("(cl:prog ()\n   :loop\n")) return def;
-    const m = def.match(/^((?:\(declaim [^\n]+\)\n)*)\(defun (\$[a-z0-9_]+) \(([^)]*)\)\n((?:  \(declare [^\n]+\)\n)*)  \(cl:prog \(\)\n   :loop\n([\s\S]*)\)\)\n$/);
+    // a loop as emitted, or as fwdCl makes one, with its buffer in the prog's variables
+    if (!def.includes("(cl:prog ()\n   :loop\n") && !def.includes(FWD_PROG)) return def;
+    const m = def.match(/^((?:\(declaim [^\n]+\)\n)*)\(defun (\$[a-z0-9_]+) \(([^)]*)\)\n((?:  \(declare [^\n]+\)\n)*)  \(cl:prog (\(\)|\(\(\$fb ""\) \(\$fp 0\)\)\n   \(declare [^\n]+\))\n   :loop\n([\s\S]*)\)\)\n$/);
     if (!m) return def;
-    const [, declPrefix, fname, paramStr, decls, loopBody] = m;
+    const [, declPrefix, fname, paramStr, decls, progHead, loopBody] = m;
     const params = paramStr.trim().split(/\s+/).filter(Boolean);
     const activeReaders = [...readers].filter(([rf]) => (readerPos.get(rf) ?? Infinity) < myPos);
 
@@ -3561,7 +3812,7 @@ function peelCl(defTexts: string[]): string[] {
           // it here would cost the rest of the text on every call
           `  (multiple-value-bind (${v} ${vi} ${vlen}) (bstr-span ${v})`,
           `    (declare (ignorable ${v}) (type bend-str ${v}) (type fixnum ${vi} ${vlen}))`,
-          `    (cl:prog ()`,
+          `    (cl:prog ${progHead.replace(/\n   /g, "\n     ")}`,
           `     :loop`,
           `${rewritten})))`,
           ``,
@@ -4831,7 +5082,7 @@ export async function emitCl(
   }
   LAZY_REPORT = [...LAZY].filter(([, v]) => v.some(Boolean)).map(([k, v]) => [k, v]);
   THUNKFREE_REPORT = LAZY_REPORT.map(([k, v]) => [k, v.map((l, i) => l && thunkFree(k, i))]);
-  const defTexts = loopTypesCl(buildCl(reuseCl(pairCl(unwindCl(peelCl(rawDefTexts))), reuseTypes(reachableDefs.map(([k]) => k)))));
+  const defTexts = loopTypesCl(buildCl(reuseCl(pairCl(unwindCl(peelCl(fwdCl(rawDefTexts)))), reuseTypes(reachableDefs.map(([k]) => k)))));
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
   // (Base has no public functions: a core calls Base's by their own symbols)
@@ -4852,7 +5103,7 @@ export async function emitCl(
 
   // Symbols in the function namespace (runtime, constructors, predicates,
   // accessors, public defuns): a public function must not take one of these.
-  const funSyms = new Set<string>(CL_RUNTIME_SYMBOLS);
+  const funSyms = new Set<string>([...CL_RUNTIME_SYMBOLS, ...(fwdOn() ? FWD_RUNTIME_SYMBOLS : [])]);
   const registerFun = (s: string) => {
     funSyms.add(s);
     registerSym(s);
@@ -5038,7 +5289,7 @@ export async function emitCl(
     ``,
     `(in-package #:${pkgName})`,
     ``,
-    ...(RUNTIME_PKG ? [] : [`; ---- Runtime ----`, CL_RUNTIME, ``]),
+    ...(RUNTIME_PKG ? [] : [`; ---- Runtime ----`, CL_RUNTIME, ...(FWD_REPORT.length > 0 ? [``, CL_FWD_RUNTIME] : []), ``]),
     `; ---- Data Structures ----`,
     ...structLines,
     ...deftypeLines,
@@ -5309,5 +5560,8 @@ if (import.meta.main) {
   }
   if (process.env.BEND_CL_PAIRS_REPORT) {
     for (const k of PAIRS_REPORT) console.log(`pairs ${k}`);
+  }
+  if (process.env.BEND_CL_FWD_REPORT) {
+    for (const k of FWD_REPORT) console.log(`fwd ${k}`);
   }
 }

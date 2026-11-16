@@ -68,6 +68,7 @@ Environment variables:
 - `BEND_CL_LAZY_REPORT`: print inferred lazy parameter masks when non-empty.
 - `BEND_CL_REUSE=off`: make a new record where a function would fill in the `is Type` record it took apart (see `docs/techniques.md`).
 - `BEND_CL_BUILD=off`: build a loop's string with a rope node per character instead of a buffer (see `docs/techniques.md`).
+- `BEND_CL_FWD=off`: emit a function that puts characters or strings in front of a call to itself as that call, a stack frame and a rope node per piece, instead of a loop that writes them into a buffer (see `docs/techniques.md`). `BEND_CL_FWD_REPORT=1` prints each function rewritten so.
 
 > Imported `.bend` modules are bundled into the emitted `.lisp` package unless `--iface` is given; see [Many cores in one image](#many-cores-in-one-image).
 

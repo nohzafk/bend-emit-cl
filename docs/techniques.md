@@ -31,9 +31,11 @@ This gives the Lisp backend three properties by construction:
    - Emits initial function bodies, parses them as S-expressions (`sx_parse`), and runs fixed-point strictness inference over all reachable definitions to infer `LAZY` parameter bitmasks.
 5. **Typed Lisp code generation**:
    - Re-emits definitions using converged `LAZY` masks (`bthunk`/`bforce`), SCC tail-loop transformation (`loop_of`), `(declaim (ftype ...))`, and inline expansion budgets (`NO_INLINE`).
-6. **Two-pass loop register peeling (`peelCl`)**:
+6. **Forward string loops (`fwdCl`)**:
+   - Turns a String function that puts pieces in front of a call to itself into a loop that writes them forward into a buffer (see Forward String Loops below).
+7. **Two-pass loop register peeling (`peelCl`)**:
    - Generates `$peel` fast-path variants for slice-walking string loops and rewrites callers and self-loops into direct fixnum index scans.
-7. **Package assembly**:
+8. **Package assembly**:
    - Emits `(defpackage ...)` with `(:shadow ...)` if required, `(in-package ...)`, inline `CL_RUNTIME`, immutable ADT structs and `deftype` unions, compiled internal `$def` functions, and public host-boundary wrappers.
 
 ---
@@ -160,6 +162,18 @@ A self-tail loop that builds a string one character at a time, such as `Bytes.to
 - **What:** the call keeps the characters in a buffer local to it, filled from the back (`bsb-con`, doubling when full). The buffer starts as `""` and gets 16 characters at the first `bsb-con`, so a call that adds no character allocates nothing. The parameter keeps the string the call started with. A return binds `(bsb-done buffer start acc0)` once and reads that: the buffer's characters joined in front of `(bstr-store acc0)`. `bstr-store` is there for the same reason `bstr-con` calls it: a short slice of a large string is copied, so the result never keeps the large string alive. The jump still sets the parameter, to itself, through `(cl:progn (multiple-value-setq …) param)`, so each character is computed where it was among the other arguments.
 - **Result:** JSON's `to_string` with flattening 15.6 → 1.9 ms and 85 → 13 MB for 1 MB of output.
 - **Off:** `BEND_CL_BUILD=off`.
+
+### Forward String Loops (`fwdCl`)
+
+A function that returns characters and strings in front of a call to itself on the rest, such as markdown's `clean` (`SCon{c', clean(t)}`) or `esc` (`+r = esc(t)`, then `"&amp;" ++ r` or `SCon{c, r}` by arm), is emitted as it reads: `(bstr-con c (bstr-store (clean t)))`. That is one frame of the Lisp control stack and one rope node per piece; `clean` over markdown's 300 KB input was 300,000 frames, the whole of its 11.45 MB stack peak, and 9.6 ms and 30 MB per pass.
+
+- **When:** every value the function can end in is either a string with no call of the function in it, or pieces in front of one call of it: a `bstr-con` (a character) or a `bstr-append` (a string) whose right operand is the call, or a variable a `let*` bound earlier on the same path to such a form (possibly through other such bindings, as `String.join.go` does). The call and the variable are read nowhere else, and a variable bound to the call is read on every path through its scope. A function already a loop (a self tail call elsewhere) keeps its jumps. Mutual recursion, results that are not strings, and a call read twice, inspected or passed on stay as they are.
+- **What:** the function becomes a loop. Its buffer is in the `cl:prog`'s variables, `$fb` below `$fp`, `""` at first. A round with pieces writes them in order (`bfwd-con` a character through `bchar`, as `bstr-con` does; `bfwd-append` a string's characters; doubling when full), sets the parameters to the call's arguments, and jumps back. A return of a base string returns `(bfwd-done $fb $fp base)`: the base as it is when no round wrote anything, else the buffer's characters joined in front of `(bstr-store base)`, so a short slice of a large string is copied, as `bsb-done` does. A bound call's binding is replaced by bindings of what it evaluated there, a piece or an argument, each to a temporary unless it is a name bound once or a constant; so each is evaluated at most where and as often as it was, and an `if` arm not taken still is not. The parameters are bound anew each round, as `unwindCl` does, so a thunk made in one round keeps that round's values. The loop has the emitted loop's shape, so `peelCl`, which runs after it, carries a string parameter as an index (`clean` and `esc` allocate no slice per character). `buildCl`, `unwindCl`, `pairCl` and `reuseCl` leave the function alone: it has no self call, and its `cl:prog` has variables.
+- **Where:** markdown's `clean`, `cnl`, `esc`, `href`, `lower_s`, `r.inl`, `p.inl`, and Base's `String.take`, `String.repeat`, `String.join.go`, `String.concat`, `String.from_list`, `String.to_upper`, `String.to_lower`.
+- **Result:** markdown runs in the control stack SBCL itself needs to start (192 KB; 12 MB before) and its 300 KB input in 75 ms instead of 88 ms best, 471 MB consed instead of 527 MB.
+- **Pairs:** `pairCl` leaves a rewritten function alone, so a pair it passes to itself stays a tuple each round, where without the pass the self call's twin would take it as two values. None of the functions above takes a pair.
+- **Runtime:** `bfwd-*` is in a core's runtime only when one of its functions uses it, and in the `--runtime` file unless the pass is off.
+- **Off:** `BEND_CL_FWD=off`; `BEND_CL_FWD_REPORT=1` prints each function the pass rewrote.
 
 ### Two-Pass Loop Register Peeling (`peelCl`)
 
