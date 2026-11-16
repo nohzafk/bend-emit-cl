@@ -50,7 +50,7 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "loops", "arena", "pick", "eager", "reuse", "build", "fwd"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd"] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
 
@@ -293,6 +293,69 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const r = await sbclEval(`(progn ${script})`, [fasl]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("PAIRS_OK");
+  });
+
+  test("pairs: a pair nested in a pair is taken apart to every depth its uses allow", async () => {
+    const lispSrc = fs.readFileSync(emitted.nested_pairs.lispPath, "utf8");
+    // a loop's triple, refilled each round by a function returning a triple, is three values
+    expect(lispSrc).toContain("(defun $scan_go$s1s$mvs ($0 $1$f $1$s$f $1$s$s $2 $3)");
+    expect(lispSrc).toContain("(values $1$f $1$s$f $1$s$s)");
+    expect(lispSrc).toContain("($cls$s0$mvs $t1 $t2)");
+    // the leaves are declared with the types of the triple's components
+    expect(lispSrc).toContain("(function (simple-vector bend-u32) (values simple-vector bend-u32 boolean &optional)) $cls$s0$mvs)");
+    // a triple returned and taken apart by the caller
+    expect(lispSrc).toContain("(multiple-value-bind ($t1 $t2 $t3) ($sort3$mvs _a_0 _b_0) ($spread3_of$s0s $t1 $t2 $t3))");
+    // A & B & C & D, and (A & B) & C
+    expect(lispSrc).toContain("(defun $quad_go$s1ss ($0 $1$f $1$s$f $1$s$s$f $1$s$s$s $2)");
+    expect(lispSrc).toContain("($quad_next$mvss _i_0 _a_1 _b_1 _c_1 _d_1)");
+    expect(lispSrc).toContain("(defun $left_go$s1f ($0 $1$f$f $1$f$s $1$s $2)");
+    // a lazy triple: the first round forces the thunk, later rounds run in the twin
+    expect(lispSrc).toContain("(cl:return ($lazy3_go$s2s");
+    // a mutual loop whose arms both hold a triple in a slot takes it apart to its
+    // leaves; one whose other arm holds a pair there, one level only
+    expect(lispSrc).toContain("(defun $ping$s1s ($0 $1$f $1$s$f $1$s$s)");
+    expect(lispSrc).toContain("(defun $mixa$s1 ($0 $1$f $1$s)");
+    expect(lispSrc).not.toContain("$mixa$s1s");
+    // a component passed on whole stays a tuple
+    expect(lispSrc).toContain("(defun $keep_go$s1 ($0 $1$f $1$s $2)");
+    expect(lispSrc).not.toContain("$keep_go$s1s");
+    // a component returned whole is made again where the loop returns it
+    expect(lispSrc).toContain("(cl:return (make-tuple _t_0$f _t_0$s))");
+
+    const fasl = emitted.nested_pairs.faslPath;
+    const P = "bend.nested_pairs";
+    // the answers bend gives for the same calls
+    const want: [string, number][] = [
+      ["(scan 10 20)", 185], ["(scan 16 20)", 287], ["(scan 0 0)", 0],
+      ["(spread3 7 3)", 8], ["(spread3 3 7)", 8],
+      ["(quad 10 5)", 189], ["(quad 0 5)", 12],
+      ["(left 10 4)", 240], ["(left 0 4)", 10],
+      ["(lazy3 10 3)", 33], ["(lazy3 7 3)", 24], ["(lazy3 0 3)", 0],
+      ["(mutual 10 4)", 28], ["(mutual 11 4)", 44],
+      ["(mixed 10 4)", 28], ["(mixed 11 4)", 192],
+      ["(keep 10 4)", 54], ["(keep 0 4)", 6],
+      ["(tail-sum 10 4)", 13],
+    ];
+    const q = (call: string): string => call.replace(/^\((\S+)/, `(${P}:$1`);
+    const script = [
+      ...want.map(([call, v]) => `(assert (= ${q(call)} ${v}) () "${call} gave ~a" ${q(call)})`),
+      // a nested pair handed back whole to the public function: ((2, 9, 7), (5, 8)) in bend
+      `(let ((s (${P}:sort3 9 2)) (tl (${P}:tail 10 4)))`,
+      `  (assert (equal (list (${P}::tuple-fst s) (${P}::tuple-fst (${P}::tuple-snd s)) (${P}::tuple-snd (${P}::tuple-snd s))) '(2 9 7)))`,
+      `  (assert (equal (list (${P}::tuple-fst tl) (${P}::tuple-snd tl)) '(5 8))))`,
+      // a tuple per round is 32 bytes: a million rounds would cons 32 MB
+      `(dolist (f (list (lambda (n) (${P}:scan 10 n)) (lambda (n) (${P}:quad n 5)) (lambda (n) (${P}:left n 4))`,
+      `                 (lambda (n) (${P}:lazy3 n 3)) (lambda (n) (${P}:mutual n 4)) (lambda (n) (${P}:tail-sum n 4))))`,
+      "  (funcall f 1000)",
+      "  (let ((before (sb-ext:get-bytes-consed)))",
+      "    (funcall f 1000000)",
+      "    (let ((consed (- (sb-ext:get-bytes-consed) before)))",
+      '      (assert (< consed 100000) () "~a consed ~:D bytes for a million rounds" f consed))))',
+      '(write-line "NESTED_PAIRS_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [fasl]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("NESTED_PAIRS_OK");
   });
 
   test("loops: a loop's parameters keep their types in every round, and a Bool.pick its value's type", async () => {

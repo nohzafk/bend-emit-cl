@@ -529,8 +529,10 @@ let EXP_COST = new Map<string, number>();
 let TWIN_INLINE = new Set<string>();
 // Per emitted function: the Lisp types of the two components of each pair
 // parameter and of a pair result (null where it is no pair), for the twins of
-// the Pair Values Pass, which take or return those components apart.
-type PairParts = [string, string] | null;
+// the Pair Values Pass, which take or return those components apart. A
+// component that is itself a pair has its own components in sub.
+type PairPart = { t: string; sub: PairParts };
+type PairParts = [PairPart, PairPart] | null;
 let PAIR_PARTS = new Map<string, { params: PairParts[]; ret: PairParts }>();
 const BUILTIN_CTRS = new Set(["Tuple", "LT", "EQ", "GT", "WNil", "WCon"]);
 const CL_RUNTIME_SYMBOLS = new Set([
@@ -1961,18 +1963,20 @@ function arenaBar(A: HTerm | null, param: boolean, seen = new Set<string>(), dep
 // The component types of a pair type, both of its fields live: the types of
 // Tuple's fields filled with the pair type's arguments. A snd type that depends
 // on fst is stuck there and is no ADT, so it stays t. Only types the emitter
-// declares without emitting a definition for them.
+// declares without emitting a definition for them. A component that is a pair
+// type has its components too, to a depth of PAIR_PART_DEPTH.
 const PAIR_PART_TYPES = new Set(["bend-u32", "bend-nat", "single-float", "boolean", "simple-vector", "list", "tuple"]);
-function pairParts(A: HTerm | null): PairParts {
+const PAIR_PART_DEPTH = 8;
+function pairParts(A: HTerm | null, depth = 1): PairParts {
   const adt = ty_adt(A);
   const tld = adt?.k === "Sigma" ? tld_of(adt.k) : undefined;
   const ctr = tld?.$ === "ADT" && tld.c.length === 1 ? FL.book.ctrs[tld.c[0].k] : undefined;
   if (!adt || !ctr) return null;
   const doms = ctr_doms(ctr, adt.x);
   if (doms.length !== 2) return null;
-  const part = (T: HTerm): string => {
+  const part = (T: HTerm): PairPart => {
     const t = clTypeOf(T, false);
-    return PAIR_PART_TYPES.has(t) ? t : "t";
+    return { t: PAIR_PART_TYPES.has(t) ? t : "t", sub: depth < PAIR_PART_DEPTH ? pairParts(T, depth + 1) : null };
   };
   return [part(doms[0]), part(doms[1])];
 }
@@ -3853,13 +3857,106 @@ function peelCl(defTexts: string[]): string[] {
 //     a thunk there, so it stays in the loop that forces it as it did; the twin
 //     only ever receives a pair already made, where bforce was the identity.
 //
-// Twins combine (`<f>$s1_3$mv`) and are made only for the calls that use them;
-// the original function stays for every other caller: the public wrappers, #'f,
-// a pair kept or passed on whole. Nothing is evaluated sooner than it was: an
-// argument taken apart is a call or make-tuple that ran at that point anyway.
-// BEND_CL_PAIRS=heap switches the pass off.
+//   - A component that is itself a pair (A & B & C is (A, (B, C))) is taken
+//     apart too, to any depth, by the same rules at that depth. A parameter's
+//     component: where the body taken apart above it reads it only apart, the
+//     parameter's Bend type has a pair there, and every value the psetq gives
+//     the parameter has a pair there by what it is (a pair made there, or a call
+//     whose Bend return type has one; a mutual loop's arms share the slot). A
+//     call takes an argument apart as deep as the twin allows and every end of
+//     the argument makes it (prodSh). A $mv twin returns as deep as its caller
+//     wants and some tail makes, within its Bend return type (retSh); a tail
+//     made less deep is read apart there. A let* binding read only apart binds
+//     the leaves its rest reads only apart. A shape (PairSh) says how deep: the
+//     leaves of v are v$f, v$s$f, v$s$s, ...; a twin's name gives, past one
+//     level, the paths of the deepest components taken apart (`$s1s`,
+//     `$mvss`, `$s0fxs`), so one-level twins keep their names. The ftype gives
+//     each leaf the type of that component of the pair's Bend type.
+//
+// Twins combine (`<f>$s1_3$mv`) and are made only for the calls that use them,
+// at most PAIR_VARIANTS per function; the original function stays for every
+// other caller: the public wrappers, #'f, a pair kept or passed on whole.
+// Nothing is evaluated sooner than it was: an argument taken apart is a call or
+// make-tuple that ran at that point anyway, and a component read apart is a
+// field of a pair made before it, never a thunk.
+// BEND_CL_PAIRS=heap switches the pass off; BEND_CL_PAIRS=shallow takes pairs
+// apart one level only.
 
 export let PAIRS_REPORT: string[] = [];
+// Twins whose ftype declares a leaf t because the Bend type has no pair there.
+export let PAIRS_T_REPORT: string[] = [];
+// The most twins one function gets.
+const PAIR_VARIANTS = 8;
+
+// A shape: how far a pair is taken apart. null: one value, a leaf; [a, b]: a
+// pair whose components are taken apart as a and b say. The leaves of v in
+// shape [null, [null, null]] are v$f, v$s$f and v$s$s.
+type PairSh = null | [PairSh, PairSh];
+const PAIR_FLAT: PairSh = [null, null];
+function sh_eq(a: PairSh, b: PairSh): boolean {
+  return a === b || (a !== null && b !== null && sh_eq(a[0], b[0]) && sh_eq(a[1], b[1]));
+}
+function sh_meet(a: PairSh, b: PairSh): PairSh {
+  return a === null || b === null ? null : [sh_meet(a[0], b[0]), sh_meet(a[1], b[1])];
+}
+function sh_join(a: PairSh, b: PairSh): PairSh {
+  return a === null ? b : b === null ? a : [sh_join(a[0], b[0]), sh_join(a[1], b[1])];
+}
+// sh, deeper than one level only where ps, a pair type's components, has a pair
+function sh_bound(sh: PairSh, ps: PairParts): PairSh {
+  if (sh === null) return null;
+  return [sh[0] && ps?.[0].sub ? sh_bound(sh[0], ps[0].sub) : null, sh[1] && ps?.[1].sub ? sh_bound(sh[1], ps[1].sub) : null];
+}
+// A twin's name piece for a shape: "" for one level; else the paths ("f", "s")
+// of the deepest components taken apart, joined by x: [null, [null, null]] -> "s".
+function sh_code(sh: PairSh): string {
+  const out: string[] = [];
+  const walk = (s: PairSh, path: string): void => {
+    if (s === null) return;
+    if (path && s[0] === null && s[1] === null) out.push(path);
+    walk(s[0], path + "f");
+    walk(s[1], path + "s");
+  };
+  walk(sh, "");
+  return out.join("x");
+}
+function sh_enc(sh: PairSh): string {
+  return sh === null ? "l" : "p" + sh_enc(sh[0]) + sh_enc(sh[1]);
+}
+function sh_dec(s: string): PairSh {
+  const t = s.trim();
+  let i = 0;
+  const rd = (): PairSh => (t[i++] === "l" ? null : [rd(), rd()]);
+  return rd();
+}
+function sh_leaves(sh: PairSh, name: string): string[] {
+  return sh === null ? [name] : [...sh_leaves(sh[0], `${name}$f`), ...sh_leaves(sh[1], `${name}$s`)];
+}
+// Leaves at hand, as a tree: a form for one value, or a pair of trees.
+type PairLeaves = { leaf: Sx } | { pair: [PairLeaves, PairLeaves] };
+function sh_names(name: string, sh: PairSh): PairLeaves {
+  return sh === null ? { leaf: name } : { pair: [sh_names(`${name}$f`, sh[0]), sh_names(`${name}$s`, sh[1])] };
+}
+function sh_rebuild(t: PairLeaves): Sx {
+  return "leaf" in t ? t.leaf : ["make-tuple", sh_rebuild(t.pair[0]), sh_rebuild(t.pair[1])];
+}
+// The leaves of shape want read from the value of e, a variable.
+function sh_reads(e: Sx, want: PairSh): Sx[] {
+  return want === null ? [e] : [...sh_reads(["tuple-fst", e], want[0]), ...sh_reads(["tuple-snd", e], want[1])];
+}
+// The leaves of shape want from the leaves t: a leaf read apart, or a pair made
+// of leaves where want keeps it whole.
+function sh_adapt(t: PairLeaves, want: PairSh): Sx[] {
+  if (want === null) return [sh_rebuild(t)];
+  if ("leaf" in t) return sh_reads(t.leaf, want);
+  return [...sh_adapt(t.pair[0], want[0]), ...sh_adapt(t.pair[1], want[1])];
+}
+// (PAIR_TAKEN v shape leaf...): a whole use of v, taken apart into its leaves.
+// The head is no symbol the reader makes, so it never reaches the output.
+const PAIR_TAKEN = " taken";
+function pairMarker(v: string, sh: PairSh): Sx {
+  return [PAIR_TAKEN, v, ` ${sh_enc(sh)}`, ...sh_leaves(sh, v)];
+}
 
 type PairFn = {
   name: string;
@@ -3874,6 +3971,8 @@ type PairFn = {
   loop: boolean;
   pairRet: boolean;
   at: number;
+  // per split parameter, the shape its twins take it apart to at most
+  shapes: PairSh[];
 };
 
 // The runtime's functions that return a pair, as code that ends in values.
@@ -3954,7 +4053,18 @@ function sx_bound(list: Sx): string[] {
 // made, or p is not split: arms of a mutual loop share p's slot, and another
 // arm's function may hold something else there.
 type PairEnv = { aliases: Set<string>; pairVars: Set<string> };
-function pairParamUse(body: Sx, decls: Sx[], p: string, pairRet: boolean, strictPair: (e: Sx) => boolean): "strict" | "lazy" | null {
+//
+// deep, when given, must hold too of every value the psetq gives p that is not p
+// unchanged. A marker of a name taken apart above (PAIR_TAKEN) stands where that
+// name's whole use was allowed, so it is allowed here.
+function pairParamUse(
+  body: Sx,
+  decls: Sx[],
+  p: string,
+  pairRet: boolean,
+  strictPair: (e: Sx) => boolean,
+  deep?: (v: Sx) => boolean,
+): "strict" | "lazy" | null {
   let lazy = false;
   const declOk = (d: Sx[], env: PairEnv): boolean =>
     d.slice(1).every((s) => typeof s === "string" || !sx_has(s, (a) => env.aliases.has(a)) || s[0] === "ignorable" || s[0] === "ignore");
@@ -3976,6 +4086,7 @@ function pairParamUse(body: Sx, decls: Sx[], p: string, pairRet: boolean, strict
     if (typeof x === "string") return !env.aliases.has(x) || (tail && pairRet);
     if (x.length === 0) return true;
     const h = x[0];
+    if (h === PAIR_TAKEN) return true;
     if (x.length === 2 && (h === "tuple-fst" || h === "tuple-snd") && isAlias(x[1])) return true;
     if (x.length === 2 && (h === "bforce" || h === "bpass") && isAlias(x[1])) {
       if (h === "bforce") lazy = true;
@@ -4033,6 +4144,7 @@ function pairParamUse(body: Sx, decls: Sx[], p: string, pairRet: boolean, strict
           const u = sx_unwrap(v);
           if (isAlias(u)) continue;
           if (!strictPair(v) && !(typeof u === "string" && env.pairVars.has(u))) return false;
+          if (deep && !deep(v)) return false;
         }
         if (!walk(v, false, ret, env)) return false;
       }
@@ -4074,7 +4186,9 @@ function sx_pair_tails(x: Sx, out: Sx[]): void {
 
 function pairCl(defTexts: string[]): string[] {
   PAIRS_REPORT = [];
+  PAIRS_T_REPORT = [];
   if (process.env.BEND_CL_PAIRS === "heap") return defTexts;
+  const PAIRS_DEEP = process.env.BEND_CL_PAIRS !== "shallow";
 
   // The functions this file defines, read back.
   const fns = new Map<string, PairFn>();
@@ -4117,7 +4231,7 @@ function pairCl(defTexts: string[]): string[] {
     const body = sx_drop_eager(rest[0]);
     const loop = typeof body !== "string" && body[0] === "cl:prog" && typeof body[1] !== "string" && body[1].length === 0;
     prefix[at] = def.slice(0, d);
-    fns.set(name, { name, params: params as string[], decls, body, types, ret, inline, split: new Set(), lazy: new Set(), loop, pairRet, at });
+    fns.set(name, { name, params: params as string[], decls, body, types, ret, inline, split: new Set(), lazy: new Set(), loop, pairRet, at, shapes: [] });
   });
 
   const isMake = (e: Sx): boolean => typeof e !== "string" && e[0] === "make-tuple" && e.length === 3;
@@ -4151,6 +4265,99 @@ function pairCl(defTexts: string[]): string[] {
     });
   }
 
+  // A body with the names in vars taken apart one level: (tuple-fst v) -> v$f, a
+  // whole use of v -> (PAIR_TAKEN v ...), and a name bound to one of them, (a v) or
+  // (a (bforce v)) -> (a$f v$f) (a$s v$s), joins vars inside the form that binds
+  // it, with v's shape. Any other binding of a name in vars hides it there.
+  // pairParamUse follows names the same way, so the names taken apart here are
+  // those it found read apart. A marker is left as it is: its name was taken
+  // apart at an outer level, and it names every leaf it stands for.
+  const takeApart = (x: Sx, vars: Map<string, PairSh>): Sx => {
+    if (typeof x === "string") return vars.has(x) ? pairMarker(x, vars.get(x)!) : x;
+    if (x.length === 0) return x;
+    const h = x[0];
+    const v = x[1];
+    if (h === PAIR_TAKEN) return x;
+    if (x.length === 2 && typeof v === "string" && vars.has(v)) {
+      if (h === "tuple-fst" || h === "tuple-snd") return v + (h === "tuple-fst" ? "$f" : "$s");
+      if (h === "bforce" || h === "bpass") return pairMarker(v, vars.get(v)!);
+    }
+    const each = (ys: Sx[], vs: Map<string, PairSh>): Sx[] => ys.map((y) => takeApart(y, vs));
+    const hide = (names: string[]): Map<string, PairSh> => {
+      if (!names.some((n) => vars.has(n))) return vars;
+      const out = new Map(vars);
+      for (const n of names) out.delete(n);
+      return out;
+    };
+    if (typeof h !== "string") return each(x, vars);
+    if (h === "quote" || h === "function") return x;
+    if (h === "cond") return [h, ...x.slice(1).map((cl) => (typeof cl === "string" ? cl : each(cl, vars)))];
+    if (h === "cl:psetq") return [h, ...x.slice(1).map((y, i) => (i % 2 === 0 ? y : takeApart(y, vars)))];
+    if ((h === "let" || h === "let*") && x.length >= 2 && typeof x[1] !== "string") {
+      // inner: the scope of the body; a let* binding's value is read in the scope so far
+      const inner = new Map(vars);
+      const made = new Map<string, string>();
+      const binds = x[1].flatMap((b): Sx[] => {
+        const at = h === "let*" ? inner : vars;
+        const name = typeof b === "string" ? b : b[0];
+        if (typeof b !== "string" && b.length === 2 && typeof name === "string") {
+          const u = sx_unwrap(b[1]);
+          if (typeof u === "string" && at.has(u)) {
+            const out: Sx[] = [[`${name}$f`, `${u}$f`], [`${name}$s`, `${u}$s`]];
+            inner.set(name, at.get(u)!);
+            made.set(`${name}$f`, name).set(`${name}$s`, name);
+            return out;
+          }
+        }
+        const out = typeof b === "string" ? b : [b[0], ...each(b.slice(1), at)];
+        if (typeof name === "string") inner.delete(name);
+        return [out];
+      });
+      const body = each(x.slice(2), inner);
+      // a component nothing reads is not bound: a binding of a variable to a variable runs nothing
+      const kept = binds.filter((b, i) => {
+        const whole = typeof b === "string" ? undefined : made.get(b[0] as string);
+        if (whole === undefined) return true;
+        const later = [...binds.slice(i + 1), ...body];
+        return later.some((y) => sx_has(y, (a) => a === b[0] || a === whole));
+      });
+      return [h, kept, ...body];
+    }
+    if (h === "multiple-value-bind" && x.length >= 3) return [h, x[1], takeApart(x[2], vars), ...each(x.slice(3), hide(sx_bound(x[1])))];
+    if ((h === "lambda" || h === "cl:lambda") && x.length >= 2) return [h, x[1], ...each(x.slice(2), hide(sx_bound(x[1])))];
+    if ((h === "cl:prog" || h === "prog") && x.length >= 2 && typeof x[1] !== "string")
+      return [
+        h,
+        x[1].map((b) => (typeof b === "string" ? b : [b[0], ...each(b.slice(1), vars)])),
+        ...each(x.slice(2), hide(sx_bound(x[1]))),
+      ];
+    if (h === "declare")
+      return [
+        "declare",
+        ...x.slice(1).map((s) =>
+          typeof s !== "string" && (s[0] === "ignorable" || s[0] === "ignore")
+            ? ["ignorable", ...s.slice(1).flatMap((p) => (typeof p === "string" && vars.has(p) ? [`${p}$f`, `${p}$s`] : [p]))]
+            : s,
+        ),
+      ];
+    return [h, ...each(x.slice(1), vars)];
+  };
+  // x with the names in vars taken apart to their shapes, one level at a time:
+  // v, then v$f and v$s where the shape takes them apart too.
+  const takeApartDeep = (x: Sx, vars: Map<string, PairSh>): Sx => {
+    let cur = new Map([...vars].filter(([, sh]) => sh !== null));
+    while (cur.size > 0) {
+      x = takeApart(x, cur);
+      const next = new Map<string, PairSh>();
+      for (const [v, sh] of cur) {
+        if (sh![0]) next.set(`${v}$f`, sh![0]);
+        if (sh![1]) next.set(`${v}$s`, sh![1]);
+      }
+      cur = next;
+    }
+    return x;
+  };
+
   // The functions whose $mv twin saves something: some tail makes a pair, reads
   // an array, or calls another such function.
   const good = new Set<string>();
@@ -4173,41 +4380,163 @@ function pairCl(defTexts: string[]): string[] {
   }
   const producer = (e: Sx): boolean => ends(e).every((t) => isMake(t) || isRuntime(t) || isGoodCall(t));
 
-  // f, S, mv: the function and variant being written. vars: the names taken
-  // apart here by letForm, each now two variables <v>$f and <v>$s. params: the
-  // split parameters. pairVars: names bound to a pair that is never a thunk. ret:
-  // a cl:return here returns from the body of a $mv twin. vars and pairVars hold
-  // the names of the scope at hand: a form that binds names gets a copy, so a
-  // binding is seen only inside its own form.
-  type Ctx = { f: PairFn | null; S: number[]; mv: boolean; vars: Set<string>; params: Set<string>; pairVars: Set<string>; ret: boolean; n: { i: number } };
+  // How deep a value is made apart. retSh: what the $mv twin of a good function
+  // can return as values: the shapes of its tails joined (a tail made deeper
+  // gives its leaves; another is read apart there, which makes nothing), kept to
+  // the components its Bend return type says are pairs. prodSh: the shape every
+  // end of a producer makes, met (undefined for an expression that is no
+  // producer); a component of a make-tuple that is a producer itself is made
+  // apart too. With BEND_CL_PAIRS=shallow every shape is one level.
+  const retSh = new Map<string, PairSh>([...good].map((k) => [k, PAIR_FLAT]));
+  const tailSh = (t: Sx): PairSh | undefined => {
+    if (isMake(t)) return [compSh((t as Sx[])[1]), compSh((t as Sx[])[2])];
+    if (isRuntime(t)) return PAIR_FLAT;
+    if (isGoodCall(t)) return retSh.get(localCall(t)!.name)!;
+    return undefined;
+  };
+  const compSh = (e: Sx): PairSh => (PAIRS_DEEP ? (prodSh(e) ?? null) : null);
+  const prodSh = (e: Sx): PairSh | undefined => {
+    let out: PairSh | undefined;
+    for (const t of ends(e)) {
+      const s = tailSh(t);
+      if (s === undefined) return undefined;
+      out = out === undefined ? s : sh_meet(out, s);
+    }
+    return out;
+  };
+  for (let changed = PAIRS_DEEP, round = 0; changed && round < 100; round++) {
+    changed = false;
+    for (const [k, ts] of tails) {
+      if (!good.has(k)) continue;
+      let s: PairSh = PAIR_FLAT;
+      for (const t of ts) {
+        const x = tailSh(t);
+        if (x) s = sh_join(s, x);
+      }
+      s = sh_bound(s, PAIR_PARTS.get(k)?.ret ?? null);
+      if (!sh_eq(s, retSh.get(k)!)) {
+        retSh.set(k, s);
+        changed = true;
+      }
+    }
+  }
+
+  // v evaluates to a value with a pair at each component on path ("s": its
+  // second component), never a thunk there: a pair made there, or a call whose
+  // Bend return type has a pair there. A mutual loop's arms share a slot, so
+  // only what each value is, not the type of the function at hand, says so.
+  const pairAt = (v: Sx, path: string): boolean =>
+    ends(v).every((t) => {
+      if (path === "") return isMake(t) || isRuntime(t) || Boolean(localCall(t)?.pairRet);
+      if (isMake(t)) return pairAt((t as Sx[])[path[0] === "f" ? 1 : 2], path.slice(1));
+      const g = localCall(t);
+      if (!g?.pairRet) return false;
+      let ps = PAIR_PARTS.get(g.name)?.ret ?? null;
+      for (const k of path) {
+        if (!ps) return false;
+        ps = ps[k === "f" ? 0 : 1].sub;
+      }
+      return ps !== null;
+    });
+
+  // The shape of a split parameter: one level, and a component deeper where it is
+  // read apart in the body taken apart above it, its Bend type is a pair, and
+  // every value the loop's psetq gives the parameter has a pair there, by the
+  // same rules pairParamUse applies to the parameter itself.
+  for (const f of fns.values()) {
+    for (const i of f.split) {
+      if (!PAIRS_DEEP) {
+        f.shapes[i] = PAIR_FLAT;
+        continue;
+      }
+      const p = f.params[i];
+      const rec = (body: Sx, decls: Sx[], name: string, path: string, ps: PairParts): PairSh => {
+        const one = new Map<string, PairSh>([[name, PAIR_FLAT]]);
+        const b1 = takeApart(body, one);
+        const d1 = decls.map((d) => takeApart(d, one));
+        const out: [PairSh, PairSh] = [null, null];
+        for (const k of [0, 1] as const) {
+          const sub = ps?.[k].sub ?? null;
+          if (!sub) continue;
+          const cn = name + (k ? "$s" : "$f");
+          const cp = path + (k ? "s" : "f");
+          if (!sx_has(b1, (a) => a === cn)) continue;
+          if (pairParamUse(f.body, f.decls, p, f.pairRet, strictPair, (v) => pairAt(v, cp)) === null) continue;
+          if (pairParamUse(b1, d1, cn, f.pairRet, strictPair) !== "strict") continue;
+          out[k] = rec(b1, d1, cn, cp, sub);
+        }
+        return out;
+      };
+      f.shapes[i] = rec(f.body, f.decls, p, "", PAIR_PARTS.get(f.name)?.params[i] ?? null);
+    }
+  }
+
+  // The shape the forms in x read v apart to, at most ps: one level, as
+  // readsApart found, and each component deeper where the rest reads it only
+  // apart (pairParamUse's rule, with no whole use allowed).
+  const letShape = (x: Sx, v: string, ps: PairSh): PairSh => {
+    if (!PAIRS_DEEP || ps === null) return PAIR_FLAT;
+    const rec = (form: Sx, name: string, ps: [PairSh, PairSh]): PairSh => {
+      const out: [PairSh, PairSh] = [null, null];
+      for (const k of [0, 1] as const) {
+        if (!ps[k]) continue;
+        const cn = name + (k ? "$s" : "$f");
+        if (!sx_has(form, (a) => a === cn)) continue;
+        if (pairParamUse(form, [], cn, false, strictPair) !== "strict") continue;
+        out[k] = rec(takeApart(form, new Map([[cn, PAIR_FLAT]])), cn, ps[k]!);
+      }
+      return out;
+    };
+    return rec(x, v, ps);
+  };
+
+  // f, S, mv: the function and variant being written: S the shape of each split
+  // parameter, mv the shape returned as values (null: one value). vars: the names
+  // taken apart here by letForm, with their shapes; each is now its leaves
+  // (<v>$f, <v>$s$f, ...). params: the split parameters' names and shapes.
+  // pairVars: names bound to a pair that is never a thunk. ret: a cl:return here
+  // returns from the body of a $mv twin, as values of shape rsh. vars and
+  // pairVars hold the names of the scope at hand: a form that binds names gets a
+  // copy, so a binding is seen only inside its own form.
+  type Ctx = {
+    f: PairFn | null;
+    S: Map<number, PairSh>;
+    mv: PairSh;
+    vars: Map<string, PairSh>;
+    params: Map<string, PairSh>;
+    pairVars: Set<string>;
+    ret: boolean;
+    rsh: PairSh;
+    n: { i: number };
+  };
   const variants = new Set<string>();
-  const queue: [PairFn, number[], boolean, string][] = [];
+  const queue: [PairFn, Map<number, PairSh>, PairSh, string][] = [];
   const perFn = new Map<string, number>();
-  const variant = (f: PairFn, S: number[], mv: boolean): string | null => {
-    if (S.length === 0 && !mv) return f.name;
-    const name = f.name + (S.length ? `$s${S.join("_")}` : "") + (mv ? "$mv" : "");
+  const variant = (f: PairFn, S: Map<number, PairSh>, mv: PairSh): string | null => {
+    if (S.size === 0 && !mv) return f.name;
+    const keys = [...S.keys()].sort((a, b) => a - b);
+    const name = f.name + (keys.length ? `$s${keys.map((i) => `${i}${sh_code(S.get(i)!)}`).join("_")}` : "") + (mv ? `$mv${sh_code(mv)}` : "");
     if (variants.has(name)) return name;
     const n = perFn.get(f.name) ?? 0;
-    if (n >= 8) return null;
+    if (n >= PAIR_VARIANTS) return null;
     perFn.set(f.name, n + 1);
     variants.add(name);
-    queue.push([f, S, mv, name]);
+    queue.push([f, new Map(keys.map((i) => [i, S.get(i)!])), mv, name]);
     return name;
   };
   const trivial = (x: Sx): boolean =>
     typeof x === "string" || (x[0] === "bpass" && x.length === 2 && typeof x[1] === "string") || x[0] === "quote";
-  // (TAKEN v): a whole use of v, which takeApart has taken apart into v$f and v$s.
-  // The head is no symbol the reader makes, so it never reaches the output.
-  const TAKEN = " taken";
-  const taken = (x: Sx, c: Ctx): string | null => {
-    if (typeof x !== "string" && x.length === 2 && x[0] === TAKEN) return x[1] as string;
+  // A whole use of a name taken apart, and its shape: a marker takeApart left,
+  // or a name letForm took apart.
+  const taken = (x: Sx, c: Ctx): [string, PairSh] | null => {
+    if (typeof x !== "string" && x[0] === PAIR_TAKEN) return [x[1] as string, sh_dec(x[2] as string)];
     const u = sx_unwrap(x);
-    return typeof u === "string" && c.vars.has(u) ? u : null;
+    return typeof u === "string" && c.vars.has(u) ? [u, c.vars.get(u)!] : null;
   };
   // c with the names a form binds hidden in its body
   const hideIn = (c: Ctx, names: string[]): Ctx => {
     if (!names.some((v) => c.vars.has(v) || c.pairVars.has(v))) return c;
-    const out = { ...c, vars: new Set(c.vars), pairVars: new Set(c.pairVars) };
+    const out = { ...c, vars: new Map(c.vars), pairVars: new Set(c.pairVars) };
     for (const v of names) {
       out.vars.delete(v);
       out.pairVars.delete(v);
@@ -4215,71 +4544,84 @@ function pairCl(defTexts: string[]): string[] {
     return out;
   };
 
-  const fallback = (e: Sx, c: Ctx): Sx => {
+  const fallback = (e: Sx, c: Ctx, sh: PairSh): Sx => {
     const v = R(e, c);
-    if (typeof v === "string") return ["values", ["tuple-fst", v], ["tuple-snd", v]];
-    return ["let", [["$pr", v]], ["values", ["tuple-fst", "$pr"], ["tuple-snd", "$pr"]]];
+    if (typeof v === "string") return ["values", ...sh_reads(v, sh)];
+    return ["let", [["$pr", v]], ["values", ...sh_reads("$pr", sh)]];
   };
 
-  // A call of variant `name` of f, whose parameters in S take apart the pairs args
-  // gives there; the arguments still run in the order they did.
-  const callWith = (f: PairFn, name: string, args: Sx[], S: number[], c: Ctx): Sx => {
-    const parts = (a: Sx): "taken" | "make" | "read" | "mv" => {
-      const u = sx_unwrap(a);
-      if (taken(a, c)) return "taken";
-      if (isMake(a)) return "make";
-      if (typeof u === "string") return "read";
-      return "mv";
-    };
-    const last = Math.max(-1, ...S.filter((i) => parts(args[i]) === "mv"));
+  // form returns the leaves of shape have as values; the same with the leaves of want.
+  const adaptMv = (form: Sx, have: PairSh, want: PairSh, c: Ctx): Sx => {
+    if (sh_eq(have, want)) return form;
+    const ts = sh_leaves(have, "").map(() => `$t${++c.n.i}`);
+    let j = 0;
+    const tree = (s: PairSh): PairLeaves => (s === null ? { leaf: ts[j++] } : { pair: [tree(s[0]), tree(s[1])] });
+    return ["multiple-value-bind", ts, form, ["values", ...sh_adapt(tree(have), want)]];
+  };
+
+  // The values a, which is a pair, gives in shape sh, in the order they run: a
+  // whole value (one), forms that read leaves already at hand (forms), or an
+  // expression whose values are leaves (mv). reads: a variable is read apart in
+  // place; top: a's own (bforce v) is the variable v, which holds a pair.
+  type Item = { k: "one"; e: Sx } | { k: "forms"; forms: Sx[] } | { k: "mv"; e: Sx; sh: PairSh };
+  const plan = (a: Sx, sh: PairSh, c: Ctx, reads: boolean, top: boolean): Item[] => {
+    if (sh === null) return [{ k: "one", e: a }];
+    const tk = taken(a, c);
+    if (tk) return [{ k: "forms", forms: sh_adapt(sh_names(tk[0], tk[1]), sh) }];
+    if (isMake(a)) return [...plan((a as Sx[])[1], sh[0], c, true, false), ...plan((a as Sx[])[2], sh[1], c, true, false)];
+    const u = top ? sx_unwrap(a) : a;
+    if (reads && typeof u === "string") return [{ k: "forms", forms: sh_reads(u, sh) }];
+    return [{ k: "mv", e: a, sh }];
+  };
+  // (head v...) with the values items give, which still run in the order they
+  // did: a value before the last mv item that is not a variable or a constant is
+  // bound first.
+  const spread = (head: string, items: Item[], c: Ctx): Sx => {
+    const last = Math.max(-1, ...items.map((it, k) => (it.k === "mv" ? k : -1)));
     const wraps: ((inner: Sx) => Sx)[] = [];
     const out: Sx[] = [];
-    const hold = (v: Sx, j: number): Sx => {
-      if (j >= last || trivial(v)) return v;
+    const hold = (v: Sx, k: number): Sx => {
+      if (k >= last || trivial(v)) return v;
       const t = `$t${++c.n.i}`;
       wraps.push((inner) => ["let", [[t, v]], inner]);
       return t;
     };
-    args.forEach((a, j) => {
-      if (!S.includes(j)) return out.push(hold(R(a, c), j));
-      switch (parts(a)) {
-        case "taken": {
-          const u = taken(a, c)!;
-          return out.push(`${u}$f`, `${u}$s`);
-        }
-        case "read": {
-          const u = sx_unwrap(a) as string;
-          return out.push(["tuple-fst", u], ["tuple-snd", u]);
-        }
-        case "make": {
-          const fst = hold(R((a as Sx[])[1], c), j);
-          return out.push(fst, hold(R((a as Sx[])[2], c), j));
-        }
-        case "mv": {
-          const t1 = `$t${++c.n.i}`;
-          const t2 = `$t${++c.n.i}`;
-          const m = M(a, c);
-          wraps.push((inner) => ["multiple-value-bind", [t1, t2], m, inner]);
-          return out.push(t1, t2);
-        }
-      }
+    items.forEach((it, k) => {
+      if (it.k === "one") return out.push(hold(R(it.e, c), k));
+      if (it.k === "forms") return out.push(...it.forms);
+      const ts = sh_leaves(it.sh, "").map(() => `$t${++c.n.i}`);
+      const m = M(it.e, c, it.sh);
+      wraps.push((inner) => ["multiple-value-bind", ts, m, inner]);
+      out.push(...ts);
     });
-    return wraps.reduceRight((inner, w) => w(inner), [name, ...out] as Sx);
+    return wraps.reduceRight((inner, w) => w(inner), [head, ...out] as Sx);
   };
 
+  // A call of variant `name` of f, whose parameters in S take apart the pairs args
+  // gives there; the arguments still run in the order they did.
+  const callWith = (f: PairFn, name: string, args: Sx[], S: Map<number, PairSh>, c: Ctx): Sx =>
+    spread(name, args.flatMap((a, j): Item[] => (S.has(j) ? plan(a, S.get(j)!, c, true, true) : [{ k: "one", e: a }])), c);
+
   // A call of a function of this file: to a split twin where an argument it takes
-  // apart is a pair being made; to the $mv twin where the caller wants two values.
-  const call = (x: Sx[], mv: boolean, c: Ctx): Sx => {
+  // apart is a pair being made, as deep as it is made; to the $mv twin where the
+  // caller wants values, as deep as both want and the twin can give.
+  const call = (x: Sx[], mv: PairSh, c: Ctx): Sx => {
     const f = localCall(x)!;
     const args = x.slice(1);
-    let S = [...f.split].filter((i) => producer(args[i])).sort((a, b) => a - b);
-    let name = variant(f, S, mv);
-    if (name === null) {
-      S = [];
-      name = variant(f, [], mv);
-      if (name === null) return mv ? fallback(x, { ...c, ret: false }) : [f.name, ...args.map((a) => R(a, c))];
+    let S = new Map<number, PairSh>();
+    for (const i of [...f.split].sort((a, b) => a - b)) {
+      const ps = prodSh(args[i]);
+      if (ps !== undefined) S.set(i, sh_meet(f.shapes[i], ps));
     }
-    return callWith(f, name, args, S, c);
+    const want = mv && sh_meet(mv, retSh.get(f.name) ?? PAIR_FLAT);
+    let name = variant(f, S, want);
+    if (name === null) {
+      S = new Map();
+      name = variant(f, S, want);
+      if (name === null) return mv ? fallback(x, { ...c, ret: false }, mv) : [f.name, ...args.map((a) => R(a, c))];
+    }
+    const out = callWith(f, name, args, S, c);
+    return mv ? adaptMv(out, want, mv, c) : out;
   };
 
   // Every occurrence of v in x is read apart: through tuple-fst or tuple-snd, or
@@ -4293,7 +4635,7 @@ function pairCl(defTexts: string[]): string[] {
       for (let i = 1; i < x.length; i += 2) {
         const val = x[i + 1] ?? "nil";
         const t = c.f.params.indexOf(x[i] as string);
-        if (sx_unwrap(val) === v && t >= 0 && (c.S.includes(t) || c.f.lazy.has(t))) continue;
+        if (sx_unwrap(val) === v && t >= 0 && (c.S.has(t) || c.f.lazy.has(t))) continue;
         if (!readsApart(val, v, c)) return false;
       }
       return true;
@@ -4304,8 +4646,8 @@ function pairCl(defTexts: string[]): string[] {
   const bind = (b: Sx, c: Ctx): Sx => (typeof b === "string" ? b : [b[0], ...b.slice(1).map((y) => R(y, c))]);
 
   // A let or let*: a binding to a pair being made that the rest only reads apart
-  // becomes multiple-value-bind. tail rewrites the last body form, in the scope
-  // it is given.
+  // becomes multiple-value-bind, of the leaves of the shape letShape finds. tail
+  // rewrites the last body form, in the scope it is given.
   const letForm = (x: Sx[], c: Ctx, tail: (e: Sx, c: Ctx) => Sx): Sx => {
     const h = x[0] as string;
     const binds = x[1] as Sx[];
@@ -4345,14 +4687,27 @@ function pairCl(defTexts: string[]): string[] {
     const take = (y: Sx): Sx =>
       sx_is_tuple_read(y, v) ? v + ((y as Sx[])[0] === "tuple-fst" ? "$f" : "$s") : typeof y === "string" ? y : y.map(take);
     const pre = binds.slice(0, i).map((b, j) => bind(b, at(j)));
-    const m = M(e, at(i));
-    const cv: Ctx = { ...after[i + 1], vars: new Set(after[i + 1].vars).add(v) };
-    const restBinds = binds.slice(i + 1).map(take);
-    const restBody = body.map(take);
+    let restBinds = binds.slice(i + 1).map(take);
+    let restBody = body.map(take);
+    const wrap: Sx[] = restBinds.length ? [h, restBinds, ...restBody] : ["progn", ...restBody];
+    const sh = letShape(wrap, v, prodSh(e) ?? null) as [PairSh, PairSh];
+    if (sh[0] || sh[1]) {
+      const comps = new Map<string, PairSh>();
+      if (sh[0]) comps.set(`${v}$f`, sh[0]);
+      if (sh[1]) comps.set(`${v}$s`, sh[1]);
+      const w = takeApartDeep(wrap, comps) as Sx[];
+      if (restBinds.length) {
+        restBinds = w[1] as Sx[];
+        restBody = w.slice(2);
+      } else restBody = w.slice(1);
+    }
+    const m = M(e, at(i), sh);
+    const cv: Ctx = { ...after[i + 1], vars: new Map(after[i + 1].vars).set(v, sh) };
     const rest: Sx[] = restBinds.length
       ? [letForm([h, restBinds, ...restBody], cv, tail)]
       : [...restBody.slice(0, -1).map((y) => R(y, cv)), tail(restBody.at(-1)!, cv)];
-    const mvb: Sx = ["multiple-value-bind", [`${v}$f`, `${v}$s`], m, ["declare", ["ignorable", `${v}$f`, `${v}$s`]], ...rest];
+    const lv = sh_leaves(sh, v);
+    const mvb: Sx = ["multiple-value-bind", lv, m, ["declare", ["ignorable", ...lv]], ...rest];
     return pre.length ? [h, pre, mvb] : mvb;
   };
 
@@ -4369,23 +4724,25 @@ function pairCl(defTexts: string[]): string[] {
       const u = sx_unwrap(v);
       return strictPair(v) || taken(v, c) !== null || (typeof u === "string" && c.pairVars.has(u));
     };
-    const S = [...new Set([...c.S, ...[...f.lazy].filter((i) => safe(vals[i]))])].sort((a, b) => a - b);
-    if (S.length === c.S.length) return null;
+    const S = new Map(c.S);
+    for (const i of f.lazy) if (!S.has(i) && safe(vals[i])) S.set(i, f.shapes[i]);
+    if (S.size === c.S.size) return null;
     const name = variant(f, S, c.mv);
     if (name === null) return null;
-    return ["cl:return", callWith(f, name, vals, S, { ...c, ret: false })];
+    const sorted = new Map([...S.keys()].sort((a, b) => a - b).map((i) => [i, S.get(i)!]));
+    return ["cl:return", callWith(f, name, vals, sorted, { ...c, ret: false })];
   };
 
   // x in a place that wants one value.
   const R = (x: Sx, c: Ctx): Sx => {
-    if (typeof x === "string") return c.vars.has(x) ? ["make-tuple", `${x}$f`, `${x}$s`] : x;
+    if (typeof x === "string") return c.vars.has(x) ? sh_rebuild(sh_names(x, c.vars.get(x)!)) : x;
     if (x.length === 0) return x;
     const h = x[0];
     const tk = taken(x, c);
-    if (tk) return ["make-tuple", `${tk}$f`, `${tk}$s`];
+    if (tk) return sh_rebuild(sh_names(tk[0], tk[1]));
     if (typeof h !== "string") return x.map((y) => R(y, c));
     if (h === "quote" || h === "function" || h === "declare") return x;
-    if (h === "cl:return" && c.ret && x.length === 2) return ["cl:return", M(x[1], c)];
+    if (h === "cl:return" && c.ret && x.length === 2) return ["cl:return", M(x[1], c, c.rsh)];
     if (PAIR_NEST.has(h) && c.ret) return R(x, { ...c, ret: false });
     if (PAIR_BINDERS.has(h)) return [h, ...x.slice(1).map((y) => R(y, { ...c, pairVars: new Set() }))];
     if (h === "cl:progn") {
@@ -4398,13 +4755,22 @@ function pairCl(defTexts: string[]): string[] {
       for (let i = 1; i < x.length; i += 2) {
         const t = x[i] as string;
         const v = x[i + 1] ?? "nil";
-        const u = taken(v, c);
-        if (!c.params.has(t)) out.push(t, R(v, c));
-        else if (u) out.push(`${t}$f`, `${u}$f`, `${t}$s`, `${u}$s`);
-        else if (isMake(v)) out.push(`${t}$f`, R((v as Sx[])[1], c), `${t}$s`, R((v as Sx[])[2], c));
-        else {
-          multi = true;
-          out.push(["values", `${t}$f`, `${t}$s`], M(v, c));
+        if (!c.params.has(t)) {
+          out.push(t, R(v, c));
+          continue;
+        }
+        const psh = c.params.get(t)!;
+        const targets = sh_leaves(psh, t);
+        let j = 0;
+        for (const it of plan(v, psh, c, false, true)) {
+          if (it.k === "one") out.push(targets[j++], R(it.e, c));
+          else if (it.k === "forms") for (const fm of it.forms) out.push(targets[j++], fm);
+          else {
+            multi = true;
+            const n = sh_leaves(it.sh, "").length;
+            out.push(["values", ...targets.slice(j, j + n)], M(it.e, c, it.sh));
+            j += n;
+          }
         }
       }
       return [multi ? "cl:psetf" : "cl:psetq", ...out];
@@ -4423,151 +4789,82 @@ function pairCl(defTexts: string[]): string[] {
       return [h, x[1], R(x[2], c), ...x.slice(3).map((y) => R(y, ci))];
     }
     if (h === "cond") return [h, ...x.slice(1).map((cl) => (typeof cl === "string" ? cl : cl.map((y) => R(y, c))))];
-    if (localCall(x)) return call(x, false, c);
+    if (localCall(x)) return call(x, null, c);
     return [h, ...x.slice(1).map((y) => R(y, c))];
   };
 
-  // x, which evaluates to a pair, in a place that wants its two values.
-  const M = (x: Sx, c: Ctx): Sx => {
-    const u = taken(x, c);
-    if (u) return ["values", `${u}$f`, `${u}$s`];
-    if (typeof x === "string" || typeof x[0] !== "string") return fallback(x, c);
+  // x, which evaluates to a pair, in a place that wants the leaves of shape sh as values.
+  const M = (x: Sx, c: Ctx, sh: PairSh): Sx => {
+    const tk = taken(x, c);
+    if (tk) return ["values", ...sh_adapt(sh_names(tk[0], tk[1]), sh)];
+    if (typeof x === "string" || typeof x[0] !== "string") return fallback(x, c, sh);
     const h = x[0];
-    if (isMake(x)) return ["values", R(x[1], c), R(x[2], c)];
-    if (isRuntime(x)) return PAIR_RUNTIME[h](x.slice(1).map((a) => R(a, c)));
-    if ((h === "let" || h === "let*") && x.length >= 3 && typeof x[1] !== "string") return letForm(x, c, (y, ci) => M(y, ci));
-    if ((h === "progn" || h === "cl:progn") && x.length >= 2) return [h, ...x.slice(1, -1).map((y) => R(y, c)), M(x.at(-1)!, c)];
+    if (isMake(x)) return spread("values", [...plan(x[1], sh![0], c, true, false), ...plan(x[2], sh![1], c, true, false)], c);
+    if (isRuntime(x)) return adaptMv(PAIR_RUNTIME[h](x.slice(1).map((a) => R(a, c))), PAIR_FLAT, sh, c);
+    if ((h === "let" || h === "let*") && x.length >= 3 && typeof x[1] !== "string") return letForm(x, c, (y, ci) => M(y, ci, sh));
+    if ((h === "progn" || h === "cl:progn") && x.length >= 2) return [h, ...x.slice(1, -1).map((y) => R(y, c)), M(x.at(-1)!, c, sh)];
     if (h === "multiple-value-bind" && x.length >= 4) {
       const ci = hideIn(c, sx_bound(x[1]));
-      return [h, x[1], R(x[2], c), ...x.slice(3, -1).map((y) => R(y, ci)), M(x.at(-1)!, ci)];
+      return [h, x[1], R(x[2], c), ...x.slice(3, -1).map((y) => R(y, ci)), M(x.at(-1)!, ci, sh)];
     }
-    if (h === "if" && x.length === 4) return ["if", R(x[1], c), M(x[2], c), M(x[3], c)];
+    if (h === "if" && x.length === 4) return ["if", R(x[1], c), M(x[2], c, sh), M(x[3], c, sh)];
     if (h === "cond" && x.slice(1).every((cl) => typeof cl !== "string" && cl.length >= 2))
-      return ["cond", ...x.slice(1).map((cl) => [...(cl as Sx[]).slice(0, -1).map((y) => R(y, c)), M((cl as Sx[]).at(-1)!, c)])];
-    if (h === "the" && x.length === 3) return M(x[2], c);
+      return ["cond", ...x.slice(1).map((cl) => [...(cl as Sx[]).slice(0, -1).map((y) => R(y, c)), M((cl as Sx[]).at(-1)!, c, sh)])];
+    if (h === "the" && x.length === 3) return M(x[2], c, sh);
     if (h === "cl:prog" && x.length >= 2 && typeof x[1] !== "string") {
       const ci = hideIn(c, sx_bound(x[1]));
-      return [h, x[1].map((b) => bind(b, c)), ...x.slice(2).map((y) => R(y, { ...ci, ret: true }))];
+      return [h, x[1].map((b) => bind(b, c)), ...x.slice(2).map((y) => R(y, { ...ci, ret: true, rsh: sh }))];
     }
-    if (isGoodCall(x)) return call(x, true, c);
-    return fallback(x, c);
-  };
-
-  // A body with the names in vars taken apart: (tuple-fst v) -> v$f, a whole use
-  // of v -> (TAKEN v), and a name bound to one of them, (a v) or (a (bforce v)) ->
-  // (a$f v$f) (a$s v$s), joins vars inside the form that binds it. Any other
-  // binding of a name in vars hides it there. pairParamUse follows names the same
-  // way, so the names taken apart here are those it found read apart.
-  const takeApart = (x: Sx, vars: Set<string>): Sx => {
-    if (typeof x === "string") return vars.has(x) ? [TAKEN, x] : x;
-    if (x.length === 0) return x;
-    const h = x[0];
-    const v = x[1];
-    if (x.length === 2 && typeof v === "string" && vars.has(v)) {
-      if (h === "tuple-fst" || h === "tuple-snd") return v + (h === "tuple-fst" ? "$f" : "$s");
-      if (h === "bforce" || h === "bpass") return [TAKEN, v];
-    }
-    const each = (ys: Sx[], vs: Set<string>): Sx[] => ys.map((y) => takeApart(y, vs));
-    const hide = (names: string[]): Set<string> => {
-      if (!names.some((n) => vars.has(n))) return vars;
-      const out = new Set(vars);
-      for (const n of names) out.delete(n);
-      return out;
-    };
-    if (typeof h !== "string") return each(x, vars);
-    if (h === "quote" || h === "function") return x;
-    if (h === "cond") return [h, ...x.slice(1).map((cl) => (typeof cl === "string" ? cl : each(cl, vars)))];
-    if (h === "cl:psetq") return [h, ...x.slice(1).map((y, i) => (i % 2 === 0 ? y : takeApart(y, vars)))];
-    if ((h === "let" || h === "let*") && x.length >= 2 && typeof x[1] !== "string") {
-      // inner: the scope of the body; a let* binding's value is read in the scope so far
-      const inner = new Set(vars);
-      const made = new Map<string, string>();
-      const binds = x[1].flatMap((b): Sx[] => {
-        const at = h === "let*" ? inner : vars;
-        const name = typeof b === "string" ? b : b[0];
-        if (typeof b !== "string" && b.length === 2 && typeof name === "string") {
-          const u = sx_unwrap(b[1]);
-          if (typeof u === "string" && at.has(u)) {
-            const out: Sx[] = [[`${name}$f`, `${u}$f`], [`${name}$s`, `${u}$s`]];
-            inner.add(name);
-            made.set(`${name}$f`, name).set(`${name}$s`, name);
-            return out;
-          }
-        }
-        const out = typeof b === "string" ? b : [b[0], ...each(b.slice(1), at)];
-        if (typeof name === "string") inner.delete(name);
-        return [out];
-      });
-      const body = each(x.slice(2), inner);
-      // a component nothing reads is not bound: a binding of a variable to a variable runs nothing
-      const kept = binds.filter((b, i) => {
-        const whole = typeof b === "string" ? undefined : made.get(b[0] as string);
-        if (whole === undefined) return true;
-        const later = [...binds.slice(i + 1), ...body];
-        return later.some((y) => sx_has(y, (a) => a === b[0] || a === whole));
-      });
-      return [h, kept, ...body];
-    }
-    if (h === "multiple-value-bind" && x.length >= 3) return [h, x[1], takeApart(x[2], vars), ...each(x.slice(3), hide(sx_bound(x[1])))];
-    if ((h === "lambda" || h === "cl:lambda") && x.length >= 2) return [h, x[1], ...each(x.slice(2), hide(sx_bound(x[1])))];
-    if ((h === "cl:prog" || h === "prog") && x.length >= 2 && typeof x[1] !== "string")
-      return [
-        h,
-        x[1].map((b) => (typeof b === "string" ? b : [b[0], ...each(b.slice(1), vars)])),
-        ...each(x.slice(2), hide(sx_bound(x[1]))),
-      ];
-    if (h === "declare")
-      return [
-        "declare",
-        ...x.slice(1).map((s) =>
-          typeof s !== "string" && (s[0] === "ignorable" || s[0] === "ignore")
-            ? ["ignorable", ...s.slice(1).flatMap((p) => (typeof p === "string" && vars.has(p) ? [`${p}$f`, `${p}$s`] : [p]))]
-            : s,
-        ),
-      ];
-    return [h, ...each(x.slice(1), vars)];
+    if (isGoodCall(x)) return call(x, sh, c);
+    return fallback(x, c, sh);
   };
 
   const show = (name: string, params: string[], decls: Sx[], body: Sx): string =>
     `(defun ${name} (${params.join(" ")})\n` + decls.map((d) => `  ${sx_flat(d)}\n`).join("") + `  ${sx_show(body, 2)})\n`;
-  const ctx = (f: PairFn, S: number[], mv: boolean): Ctx => ({
+  const ctx = (f: PairFn, S: Map<number, PairSh>, mv: PairSh): Ctx => ({
     f,
     S,
     mv,
-    vars: new Set(),
-    params: new Set(S.map((i) => f.params[i])),
+    vars: new Map(),
+    params: new Map([...S].map(([i, sh]) => [f.params[i], sh])),
     pairVars: new Set(),
     ret: false,
+    rsh: null,
     n: { i: 0 },
   });
 
   const out = defTexts.slice();
   const bodies = new Map<string, Sx>();
   for (const f of fns.values()) {
-    const body = R(f.body, ctx(f, [], false));
+    const body = R(f.body, ctx(f, new Map(), null));
     bodies.set(f.name, body);
     if (sx_flat(body) !== sx_flat(f.body)) out[f.at] = prefix[f.at] + show(f.name, f.params, f.decls, body);
   }
   const twins: PairTwin[] = [];
   while (queue.length > 0) {
     const [f, S, mv, name] = queue.shift()!;
-    const split = S.map((i) => f.params[i]);
-    const vars = new Set(split);
-    const body0 = takeApart(f.body, vars);
-    const decls = f.decls.map((d) => takeApart(d, vars));
+    const vars = new Map([...S].map(([i, sh]) => [f.params[i], sh]));
+    const body0 = takeApartDeep(f.body, vars);
+    const decls = f.decls.map((d) => takeApartDeep(d, vars));
     const c = ctx(f, S, mv);
-    const body = mv ? M(body0, c) : R(body0, c);
-    if (sx_has(body, (a) => a === TAKEN)) throw new Error(`pairCl: ${name} kept a marker`);
-    const params = f.params.flatMap((p, i) => (S.includes(i) ? [`${p}$f`, `${p}$s`] : [p]));
-    if (split.length) decls.push(["declare", ["ignorable", ...split.flatMap((p) => [`${p}$f`, `${p}$s`])]]);
+    const body = mv ? M(body0, c, mv) : R(body0, c);
+    if (sx_has(body, (a) => a === PAIR_TAKEN)) throw new Error(`pairCl: ${name} kept a marker`);
+    const params = f.params.flatMap((p, i) => (S.has(i) ? sh_leaves(S.get(i)!, p) : [p]));
+    if (S.size) decls.push(["declare", ["ignorable", ...[...S].flatMap(([i, sh]) => sh_leaves(sh, f.params[i]))]]);
     const lines: string[] = [];
     if (f.types && f.ret) {
       // a pair's components are values made before the pair, never thunks: they
       // have the types of A and B in A & B, even where the pair parameter is lazy
       const parts = PAIR_PARTS.get(f.name);
-      const types = f.types.flatMap((t, i) => (S.includes(i) ? (parts?.params[i] ?? ["t", "t"]) : [t]));
-      const r = parts?.ret ?? ["t", "t"];
-      const ret = mv ? `(values ${r[0]} ${r[1]} &optional)` : sx_flat(f.ret);
+      const leafTypes = (ps: PairParts, sh: PairSh, at: string): string[] =>
+        ([0, 1] as const).flatMap((k) => {
+          const s = sh![k];
+          if (s === null) return [ps?.[k].t ?? "t"];
+          if (!ps?.[k].sub) PAIRS_T_REPORT.push(`${name}: t below ${at}${k ? "s" : "f"}`);
+          return leafTypes(ps?.[k].sub ?? null, s, at + (k ? "s" : "f"));
+        });
+      const types = f.types.flatMap((t, i) => (S.has(i) ? leafTypes(parts?.params[i] ?? null, S.get(i)!, "") : [t]));
+      const ret = mv ? `(values ${leafTypes(parts?.ret ?? null, mv, "").join(" ")} &optional)` : sx_flat(f.ret);
       lines.push(`(declaim (ftype (function (${types.map(sx_flat).join(" ")}) ${ret}) ${name}))\n`);
     }
     twins.push({ name, f, head: lines.join(""), def: show(name, params, decls, body), body });
@@ -5560,6 +5857,7 @@ if (import.meta.main) {
   }
   if (process.env.BEND_CL_PAIRS_REPORT) {
     for (const k of PAIRS_REPORT) console.log(`pairs ${k}`);
+    for (const k of PAIRS_T_REPORT) console.log(`pairs leaf type ${k}`);
   }
   if (process.env.BEND_CL_FWD_REPORT) {
     for (const k of FWD_REPORT) console.log(`fwd ${k}`);
