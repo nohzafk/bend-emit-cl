@@ -1,26 +1,31 @@
 # Regex speed: what is still open
 
-Three measured causes of the remaining gap to cl-ppcre, none of them fixed. `handover-regex.md` holds the finished work (§1 to §3).
+Measured causes of the remaining gap to cl-ppcre. §1 is fixed; §2 to §4 are open. `handover-regex.md` holds the finished work (§1 to §3).
 
 ## Where things stand
 
-- **Emitter:** `main` at `4a7ebdb`.
+- **Emitter:** `main` at `73ccf75`.
 - **Regex:** branch `regex-fold-case` of the bend-kit fork at `94cbe3e`, worktree `bend-kit/.worktrees/regex-fold-case`.
 - **Test core:** a `t.bend` that imports `regex.bend` and exposes `find` and `is_match` on `String` and on `Bytes`.
 - **Corpus:** 1M characters of host-app session JSON. Times are milliseconds for one `find`, pattern compile included.
 
-| pattern | String | Bytes | cl-ppcre |
+Emitter `5a6c59a` against `73ccf75` (the §1 fix), one run, best of 3. The cl-ppcre column is from an earlier run.
+
+| pattern | String before → after | Bytes before → after | cl-ppcre |
 |---|---|---|---|
-| `zqxjv_nomatch` | 5.5 | 3.0 | 7.6 |
-| `fold_unitx\|zq9q\|qqq7` | 6.9 | 11.4 | 15.0 |
-| `\bfoo\d+bar\b` | 7.0 | 7.6 | 9.0 |
-| `[A-Z]{3}\d{5}[a-z]{4}` | 11.1 | 14.0 | 7.7 |
-| `(?i)\w+@\w+\.zz` | 18.4 | 4.8 | 10.2 |
-| `\p{Lu}{4}\d{4}` | 7.8 | 9.3 | 7.7 (wrong answer: no `\p{..}` support) |
+| `zqxjv_nomatch` | 5.7 → 4.9 | 2.5 → 1.9 | 7.6 |
+| `fold_unitx\|zq9q\|qqq7` | 6.8 → 5.9 | 8.2 → 5.4 | 15.0 |
+| `\bfoo\d+bar\b` | 5.8 → 5.4 | 7.6 → 6.1 | 9.0 |
+| `[A-Z]{3}\d{5}[a-z]{4}` | 10.3 → 7.9 | 13.1 → 9.3 | 7.7 |
+| `(?i)\w+@\w+\.zz` | 17.6 → 12.4 | 3.4 → 2.4 | 10.2 |
+| `\p{Lu}{4}\d{4}` | 7.2 → 5.5 | 8.9 → 6.4 | 7.7 (wrong answer: no `\p{..}` support) |
+| `"tool_use_id":"toolu_[0-9]{3}x` | 6.4 → 5.4 | 4.7 → 2.9 | 7.8 |
 
-The machine was loaded when these were taken, and runs drifted 10–20%. Compare only numbers from one run.
+Runs on a busy machine drifted 10–20%. Compare only numbers from one run.
 
-## 1. Lazy parameters keep the DFA loop untyped (emitter)
+## 1. Lazy parameters keep the DFA loop untyped (emitter): fixed in `73ccf75`
+
+**Fixed.** Both parts of the fix below are in the emitter (`docs/techniques.md` §5, items 6 and 7). After it, 17 of `dfas`'s 20 lazy parameters and 15 of `dfab`'s hold only values and are typed; the regex core makes 45 thunks where it made 121 (static count). The table above has the gain. The rest of this section is the analysis as it stood before the fix.
 
 **What happens.** The emitter marks a parameter lazy when some branch of the function doesn't use it. A lazy parameter may hold a delayed value (a thunk), so it gets no type declaration and every use checks for a thunk. In the regex, 19 of the 20 parameters of `dfas`, 19 of 20 of `dfab`, and 4 of 6 of `skip.str` are lazy.
 
