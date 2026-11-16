@@ -56,6 +56,16 @@ Start by measuring the loop alone: nanoseconds and bytes allocated per character
 
 **Measured gain.** About 0.5 ms on the corpus, which has 182k DFA steps. About 3 ns per character on text where a partial match is in progress at most characters. Inlining the slice constructor alone saved only 0.3 ms.
 
+## 4. A full DFA cache makes the scan about 1,000 times slower (regex)
+
+**What happens.** The DFA keeps at most 1,024 states (8 for a text under 4,096 characters, 64 under 65,536). When a pattern needs more, the scan falls back to the Pike VM from the last idle point, and from then on it pays for both.
+
+**Measured.** `(a|b)*a(a|b){11}c` on random `a`/`b` text allocates 154 KB and takes 20 µs per character: 397 ms for 20k characters, 4 s for 200k. It is still linear. The Pike VM on its own (`[\s\S]*zz_end`, 100k characters) allocates 9.8 KB and takes about 1 µs per character, so the overflow path costs about 15 times more than the Pike VM it falls back to. Nobody has looked into where the extra goes.
+
+**Not a fix.** Running the call in an SBCL arena changes neither time (397 → 407 ms): the cost is writing the bytes, not collecting them.
+
+**Where to start.** Count how often the cache fills and the DFA restarts on this input, and what one restart allocates. RE2 clears a full cache and keeps going, and gives up on the DFA only when it fills too often.
+
 ## Seen, not explained
 
 - **What is left after 1 and 3.** With every fix applied by hand, `[A-Z]{3}\d{5}[a-z]{4}` is estimated at 9.5 ms on String and 11 ms on Bytes, against 7.7 ms. That is about 11 ns per DFA step on String and 8 on Bytes. A guess, not measured: the loop reassigns about 22 parameters every step, and the disassembly shows many of them stored on the stack. Check this after 1, because 1 changes the loop.
