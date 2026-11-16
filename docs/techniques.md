@@ -149,8 +149,17 @@ Unconditional call-by-value breaks pure Bend programs when an unforced branch wo
 4. **`bstr-store` copy-on-escape**: a slice stored in a constructor field or a list is copied into a right-sized array when it is under a quarter of its source, so a stored slice keeps alive at most four times its own length. A longer slice is stored as it is: a parser that keeps the rest of its input in a field would otherwise copy that rest at every step (markdown's 300 KB document copied 0.9 GB this way). A `String` inside a returned structure can therefore be a flat string, a slice or a rope; read it with `bstr->string`.
 5. **`bstr-cat` binary ropes (`+bstr-link-min+ = 64`)**:
    - Concatenations below `+bstr-link-min+` copy into a flat simple string immediately.
-   - Larger concatenations create an O(1) `bstr-cat` rope node; `bstr-flatten` / `bstr->string` materializes ropes iteratively using an explicit heap stack, preventing O(N^2) builders and recursion stack overflow.
+   - Larger concatenations create an O(1) `bstr-cat` rope node; `bstr-flatten` / `bstr->string` materializes a rope into one string without recursion. It fills the string from the back: a node with one side already flat copies that side into place and goes on into the other, so a chain built on either side is walked with no stack at all. Only a node with two unflattened sides pushes one of them, so flattening a chain conses nothing but its string (a cons per node before: 33 MB of JSON's 148 MB).
 6. **Head of a rope**: both sides of a `bstr-cat` are non-empty, so `bstr-head` reads the first character of its leftmost leaf without flattening it. An output built in reverse by prepending, whose head is read at every step, stays linear. `bstr-con` puts an ASCII character before a long string as the shared one-character string from `+ascii-strings+`, not a new one.
+
+### String Builder Loops (`buildCl`)
+
+A self-tail loop that builds a string one character at a time, such as `Bytes.to_string` walking its bytes from the end, sets an accumulator parameter to `(bstr-con c (bstr-store acc))` at every jump. Each round made a `bstr-cat` node, 48 bytes per character, and the chain stayed alive until it was flattened.
+
+- **When:** every jump of the loop sets the parameter so, and the loop reads its value nowhere else but in its returns (not inside a thunk or lambda there). One loop may have several such parameters.
+- **What:** the call keeps the characters in a buffer local to it, filled from the back (`bsb-con`, doubling when full). The buffer starts as `""` and gets 16 characters at the first `bsb-con`, so a call that adds no character allocates nothing. The parameter keeps the string the call started with. A return binds `(bsb-done buffer start acc0)` once and reads that: the buffer's characters joined in front of `(bstr-store acc0)`. `bstr-store` is there for the same reason `bstr-con` calls it: a short slice of a large string is copied, so the result never keeps the large string alive. The jump still sets the parameter, to itself, through `(cl:progn (multiple-value-setq …) param)`, so each character is computed where it was among the other arguments.
+- **Result:** JSON's `to_string` with flattening 15.6 → 1.9 ms and 85 → 13 MB for 1 MB of output.
+- **Off:** `BEND_CL_BUILD=off`.
 
 ### Two-Pass Loop Register Peeling (`peelCl`)
 

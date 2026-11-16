@@ -550,7 +550,7 @@ const CL_RUNTIME_SYMBOLS = new Set([
   "bstr-cat", "make-bstr-cat", "bstr-cat-p", "bstr-cat-left", "bstr-cat-right", "bstr-cat-len", "bstr-cat-flat",
   "bstr-flatten", "bstr-norm", "+ascii-strings+", "+bstr-link-min+",
   "bchar", "str-in", "bstr-empty-p", "bstr-head", "bstr-tail", "bstr-slice-tail", "bstr->string", "bstr-span",
-  "bstr-store", "bstr-length", "bstr-con", "bstr-append", "bstr-eq", "bstr-contains",
+  "bstr-store", "bstr-length", "bstr-con", "bstr-append", "bstr-eq", "bstr-contains", "bsb-con", "bsb-done",
   "array-new", "array-node", "array-set", "array-get", "array-swap", "array-get-as", "array-swap-as",
   "*use-arena*", "*arena-size*", "*arena-growth*", "*arena-extensions*",
   "arena-idle-p", "arena-obj-p", "arena-out-string", "arena-out", "arena-call", "arena-reclaim",
@@ -2563,24 +2563,46 @@ const CL_RUNTIME = `
                  (if (and (not (eql (sb-vm:thread-current-arena) 0)) (sb-kernel:dynamic-space-obj-p s))
                      (sb-vm:without-arena (make-string (bstr-cat-len s) :element-type 'character))
                      (make-string (bstr-cat-len s) :element-type 'character)))
-            (pos 0)
-            (stack (list s)))
-        (declare (type bend-str out) (type fixnum pos))
-        (loop while stack
-              do (let ((x (pop stack)))
-                   (if (and (bstr-cat-p x) (null (bstr-cat-flat x)))
-                       (progn (push (bstr-cat-right x) stack)
-                              (push (bstr-cat-left x) stack))
-                       (multiple-value-bind (str start end)
-                           (cond ((bstr-cat-p x)
-                                  (let ((f (bstr-cat-flat x))) (values f 0 (length (the bend-str f)))))
-                                 ((bstr-slice-p x)
-                                  (values (bstr-slice-str x) (bstr-slice-pos x) (bstr-slice-len x)))
-                                 (t (values x 0 (length (the bend-str x)))))
-                         (declare (type bend-str str) (type fixnum start end))
-                         ;; cl: since a package may shadow replace with a public function
-                         (cl:replace out str :start1 pos :start2 start :end2 end)
-                         (incf pos (- end start))))))
+            (x s)
+            (end (bstr-cat-len s))
+            (stack nil))
+        (declare (type bend-str out) (type fixnum end))
+        ;; x fills out up to end. A node with one unflattened child copies the
+        ;; other child and goes on into it, so a chain of either direction
+        ;; walks without a stack; only a node whose children both need a walk
+        ;; pushes one.
+        (flet ((leaf (y) (not (and (bstr-cat-p y) (null (bstr-cat-flat y)))))
+               ;; bstr-length is defined below; its body, here
+               (len (y)
+                 (cond ((bstr-slice-p y) (the fixnum (- (bstr-slice-len y) (bstr-slice-pos y))))
+                       ((bstr-cat-p y) (bstr-cat-len y))
+                       (t (length (the bend-str y)))))
+               (put (y at)
+                 (declare (type fixnum at))
+                 (multiple-value-bind (str start stop)
+                     (cond ((bstr-cat-p y)
+                            (let ((f (bstr-cat-flat y))) (values f 0 (length (the bend-str f)))))
+                           ((bstr-slice-p y)
+                            (values (bstr-slice-str y) (bstr-slice-pos y) (bstr-slice-len y)))
+                           (t (values y 0 (length (the bend-str y)))))
+                   (declare (type bend-str str) (type fixnum start stop))
+                   ;; cl: since a package may shadow replace with a public function
+                   (cl:replace out str :start1 at :start2 start :end2 stop))))
+          (declare (inline leaf len put))
+          (loop
+            (if (leaf x)
+                (progn
+                  (put x (- end (the fixnum (len x))))
+                  (if stack
+                      (let ((e (pop stack))) (setf x (car e) end (cdr e)))
+                      (return)))
+                (let* ((l (bstr-cat-left x))
+                       (r (bstr-cat-right x))
+                       (rl (len r)))
+                  (declare (type fixnum rl))
+                  (cond ((leaf r) (put r (- end rl)) (setf x l end (- end rl)))
+                        ((leaf l) (put l (- end (the fixnum (bstr-cat-len x)))) (setf x r))
+                        (t (push (cons r end) stack) (setf x l end (- end rl))))))))
         (setf (bstr-cat-flat s) out
               (bstr-cat-left s) nil
               (bstr-cat-right s) nil)
@@ -2729,6 +2751,29 @@ const CL_RUNTIME = `
                    (setf (schar out i) (schar sa i)))
                  (dotimes (j lb out)
                    (setf (schar out (the fixnum (+ la j))) (schar sb j)))))))))
+
+;; A loop that builds a string by putting characters in front of it (see
+;; buildCl) keeps them in the back of a buffer, bb from bp on, and joins the
+;; buffer to the string it started from when it returns. The buffer starts
+;; empty, so a call that puts no character allocates none; the string it
+;; started from is joined through bstr-store, as bstr-con would have kept it.
+(declaim (inline bsb-con))
+(defun bsb-con (bb bp c)
+  (declare (type bend-str bb) (type fixnum bp c))
+  (when (= bp 0)
+    (let* ((n (length bb))
+           (m (max 16 (* 2 n)))
+           (nb (make-string m :element-type 'character)))
+      (declare (type fixnum n m) (type bend-str nb))
+      (cl:replace nb bb :start1 (- m n))
+      (setf bb nb bp (- m n))))
+  (decf bp)
+  (setf (schar bb bp) (bchar c))
+  (values bb bp))
+
+(defun bsb-done (bb bp suffix)
+  (declare (type bend-str bb) (type fixnum bp))
+  (if (= bp (length bb)) suffix (bstr-append (subseq bb bp) (bstr-store suffix))))
 
 (defun bstr-eq (a b)
   (string= (bstr->string a) (bstr->string b)))
@@ -3011,6 +3056,113 @@ function sx_strict(f: Sx, p: string): boolean {
 // parameter, which may hold a thunk, is t in the ftype and stays undeclared. A
 // loop of several defs (a $pc dispatch) shares its registers among defs whose
 // parameters differ, so it is left as it is.
+
+// ---- String Builder Loop Pass ----
+// A self-tail loop that builds a string one character at a time puts each
+// character in front of an accumulator parameter: every jump sets it to
+// (bstr-con c (bstr-store acc)), and the rounds read it nowhere else, only the
+// returns. Each bstr-con makes a node, and the string is a chain of them until
+// something flattens it. This pass keeps the characters in a buffer local to
+// the call instead, filled from the back (bsb-con), and the returns read
+// (let ((acc (bsb-done buffer start acc0))) ...), once per return, where acc0,
+// the parameter, now keeps the value it came in with. The buffer starts as "". The jump still names the parameter, set to itself, so the
+// character is computed where it was. Off with BEND_CL_BUILD=off.
+
+export let BUILD_REPORT: string[] = [];
+
+function buildCl(defTexts: string[]): string[] {
+  BUILD_REPORT = [];
+  if (process.env.BEND_CL_BUILD === "off") return defTexts;
+  const count = (x: Sx, a: string): number => (typeof x === "string" ? (x === a ? 1 : 0) : x.reduce((n: number, y) => n + count(y, a), 0));
+  const subst = (x: Sx, a: string, by: Sx): Sx => (typeof x === "string" ? (x === a ? by : x) : x.map((y) => subst(y, a, by)));
+  const deferred = (x: Sx, a: string): boolean =>
+    typeof x !== "string" && (["make-bthunk", "lambda", "cl:lambda", "function", "quote"].includes(x[0] as string) ? count(x, a) > 0 : x.some((y) => deferred(y, a)));
+  return defTexts.map((def) => {
+    if (!def.includes("(cl:go :loop)") || !def.includes("(bstr-con ") || def.includes("($pc ")) return def;
+    const d = def.search(/^\(defun /m);
+    if (d < 0 || def.indexOf("\n(defun ", d + 1) >= 0 || def.includes("|")) return def;
+    const forms = sx_parse(def.slice(d));
+    if (forms.length !== 1) return def;
+    const form = forms[0] as Sx[];
+    const [, name, params] = form;
+    if (typeof name !== "string" || typeof params === "string" || !params.every((q) => typeof q === "string" && !q.startsWith("&"))) return def;
+    let rest = form.slice(3);
+    const decls: Sx[] = [];
+    while (rest.length > 1 && typeof rest[0] !== "string" && rest[0][0] === "declare") {
+      decls.push(rest[0]);
+      rest = rest.slice(1);
+    }
+    if (rest.length !== 1) return def;
+    const loop = rest[0];
+    if (typeof loop === "string" || loop.length !== 4 || loop[0] !== "cl:prog" || typeof loop[1] === "string" || loop[1].length !== 0 || loop[2] !== ":loop") return def;
+    let body = loop[3];
+    if (typeof body === "string" || body[0] !== "let*" || typeof body[1] === "string") return def;
+    if (count(body, "cl:prog") !== 0) return def;
+    const outer: Sx[] = [];
+    const typed: Sx[] = [];
+    for (const b of body[1] as Sx[]) {
+      if (typeof b === "string" || b.length !== 2 || typeof b[0] !== "string" || typeof b[1] !== "string") continue;
+      const [v, k] = b as [string, string];
+      if (!(params as string[]).includes(k) || count(body, v) < 2) continue;
+      // every jump sets k to (bstr-con c (bstr-store v)) or (bstr-con c v)
+      const sets: Sx[][] = [];
+      const findSets = (x: Sx): void => {
+        if (typeof x === "string") return;
+        if (x[0] === "cl:psetq" || x[0] === "cl:psetf") sets.push(x);
+        x.forEach(findSets);
+      };
+      findSets(body);
+      let slots = 0;
+      let ok = sets.length > 0;
+      for (const st of sets) {
+        const at = st.findIndex((y, i) => i % 2 === 1 && y === k);
+        if (at < 0) { ok = false; break; }
+        const e = st[at + 1];
+        if (typeof e === "string" || e[0] !== "bstr-con" || e.length !== 3) { ok = false; break; }
+        const acc = e[2];
+        const accOk = acc === v || (typeof acc !== "string" && acc.length === 2 && acc[0] === "bstr-store" && acc[1] === v);
+        if (!accOk || count(e[1], v) !== 0) { ok = false; break; }
+        slots++;
+      }
+      if (!ok) continue;
+      // the rest of the reads of v are in returns, evaluated there
+      let rets = 0;
+      let retOk = true;
+      const findRets = (x: Sx): void => {
+        if (typeof x === "string") return;
+        if (x[0] === "cl:return") {
+          const c = count(x, v);
+          if (c > 0 && deferred(x, v)) retOk = false;
+          rets += c;
+          return;
+        }
+        x.forEach(findRets);
+      };
+      findRets(body);
+      // v: its binding, one per slot, the returns; k: its binding, one place per slot
+      if (!retOk || count(body, v) !== 1 + slots + rets || count(body, k) !== 1 + slots) continue;
+      const bb = `${k}$sb`;
+      const bp = `${k}$sp`;
+      const rewrite = (x: Sx): Sx => {
+        if (typeof x === "string") return x;
+        if (x[0] === "cl:return") return count(x, v) === 0 ? x : ["cl:return", ["let", [[v, ["bsb-done", bb, bp, k]]], x[1]]];
+        if (x[0] === "cl:psetq" || x[0] === "cl:psetf") {
+          const at = x.findIndex((y, i) => i % 2 === 1 && y === k);
+          const e = x[at + 1] as Sx[];
+          return x.map((y, i) => (i === at + 1 ? ["cl:progn", ["multiple-value-setq", [bb, bp], ["bsb-con", bb, bp, rewrite(e[1])]], k] : rewrite(y)));
+        }
+        return x.map(rewrite);
+      };
+      body = [body[0], (body[1] as Sx[]).filter((y) => y !== b), ...(body as Sx[]).slice(2).map(rewrite)];
+      outer.push([bb, '""'], [bp, "0"]);
+      typed.push(["type", "bend-str", bb], ["type", "fixnum", bp]);
+      BUILD_REPORT.push(`${name} ${k}`);
+    }
+    if (outer.length === 0) return def;
+    const out: Sx = ["let", outer, ["declare", ...typed], ["cl:prog", [], ":loop", body]];
+    return def.slice(0, d) + `(defun ${name} (${(params as string[]).join(" ")})\n` + decls.map((x) => `  ${sx_flat(x)}\n`).join("") + `  ${sx_show(out, 2)})\n`;
+  });
+}
 
 function loopTypesCl(defTexts: string[]): string[] {
   const re = /\(declaim \(ftype \(function \(([^()]*)\) \(values [^\n]*\)\) (\S+)\)\)\n(?:\(declaim \(inline \S+\)\)\n)?\(defun (\S+) \(([^()]*)\)\n/g;
@@ -4679,7 +4831,7 @@ export async function emitCl(
   }
   LAZY_REPORT = [...LAZY].filter(([, v]) => v.some(Boolean)).map(([k, v]) => [k, v]);
   THUNKFREE_REPORT = LAZY_REPORT.map(([k, v]) => [k, v.map((l, i) => l && thunkFree(k, i))]);
-  const defTexts = loopTypesCl(reuseCl(pairCl(unwindCl(peelCl(rawDefTexts))), reuseTypes(reachableDefs.map(([k]) => k))));
+  const defTexts = loopTypesCl(buildCl(reuseCl(pairCl(unwindCl(peelCl(rawDefTexts))), reuseTypes(reachableDefs.map(([k]) => k)))));
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
   // (Base has no public functions: a core calls Base's by their own symbols)

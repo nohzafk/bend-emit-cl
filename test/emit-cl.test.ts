@@ -50,7 +50,7 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "loops", "arena", "pick", "eager", "reuse"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "loops", "arena", "pick", "eager", "reuse", "build"] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
 
@@ -474,6 +474,73 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const r = await sbclEval(`(progn ${script})`, [emitted.reuse.faslPath]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("REUSE_OK");
+  });
+
+  test("build: a loop that puts characters in front of its accumulator fills a buffer; ropes flatten without a cons per node", async () => {
+    const lispSrc = fs.readFileSync(emitted.build.lispPath, "utf8");
+    const defOf = (name: string): string => {
+      const i = lispSrc.indexOf(`(defun ${name} `);
+      expect(i, name).toBeGreaterThanOrEqual(0);
+      const j = lispSrc.indexOf("\n(defun ", i + 1);
+      return lispSrc.slice(i, j < 0 ? undefined : j);
+    };
+    for (const f of ["$fill_go", "$codes_go", "$lenof_go"]) expect(defOf(f), f).toContain("(bsb-con ");
+    expect(defOf("$two_go").match(/\(bsb-con /g)?.length).toBe(2);
+    expect(defOf("$twice_go").match(/\(bsb-done /g)?.length).toBe(1);
+    // a read in another slot keeps bstr-con for that accumulator, and the one it copies into stays
+    expect(defOf("$dup_go")).not.toContain("bsb-con");
+    // a round that reads the accumulator keeps bstr-con
+    expect(defOf("$mark_go")).not.toContain("bsb-con");
+    expect(defOf("$mark_go")).toContain("(bstr-con ");
+    const script = [
+      "(defun ref-char (c) (if (and (< c char-code-limit) (or (< c #xd800) (> c #xdfff))) (code-char c) (code-char #xfffd)))",
+      "(defun ref-codes (n k) (let ((s (make-string n))) (dotimes (i n s) (setf (char s (- n 1 i)) (ref-char (+ k i))))))",
+      "(defun ref-tree (n) (if (= n 0) \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef!\" (let ((u (ref-tree (1- n)))) (concatenate 'string u \"(\" u))))",
+      "(defun rep (n s) (apply #'concatenate 'string (make-list n :initial-element s)))",
+      // the buffer grows past its first 16 characters; the starting string stays at the end, short or long
+      "(assert (string= (bend.build:bend-fill 0 \"ab\") \"ab\"))",
+      "(assert (string= (bend.build:bend-fill 5 \"\") \"xxxxx\"))",
+      "(assert (string= (bend.build:bend-fill 40 \"ab\") (concatenate 'string (make-string 40 :initial-element #\\x) \"ab\")))",
+      "(assert (string= (bend.build:bend-fill 3 (make-string 100 :initial-element #\\q)) (concatenate 'string \"xxx\" (make-string 100 :initial-element #\\q))))",
+      // code points as bstr-con reads them: ASCII to two bytes, surrogates and past the last code point to U+FFFD, astral
+      "(dolist (nk '((300 0) (40 #xd7f0) (40 #x10fff0) (20 #x1f600)))",
+      "  (assert (string= (bend.build:codes (first nk) (second nk)) (ref-codes (first nk) (second nk))) () \"codes ~a\" nk))",
+      "(assert (= (bend.build:lenof 0 \"\") 0))",
+      "(assert (= (bend.build:lenof 1000 \"ab\") 1002))",
+      "(assert (string= (bend.build:two 3) \"aaabbb|\"))",
+      "(assert (string= (bend.build:mark 5) \"xyxyx\"))",
+      "(assert (string= (bend.build:twice 3) \"ttt|ttt|\"))",
+      "(assert (string= (bend.build:dup 3) \"aaaaa\"))",
+      // a short slice the loop started from is copied as bstr-con copied it, not linked: the result keeps no big source alive
+      "(defun holds (x big) (cond ((bend.build::bstr-slice-p x) (eq (bend.build::bstr-slice-str x) big)) ((bend.build::bstr-cat-p x) (or (holds (bend.build::bstr-cat-left x) big) (holds (bend.build::bstr-cat-right x) big))) (t (eq x big))))",
+      "(let* ((big (make-string 100000 :initial-element #\\s)) (sl (bend.build::make-bstr-slice big 0 10)))",
+      "  (dolist (n '(1 60 100))",
+      "    (let ((r (bend.build::$fill_go n 120 sl)))",
+      "      (assert (not (holds r big)) () \"fill ~a keeps the source\" n)",
+      "      (assert (string= (bend.build::bstr->string r) (concatenate 'string (make-string n :initial-element #\\x) (make-string 10 :initial-element #\\s))))))",
+      "  (assert (eq (bend.build::$fill_go 0 120 sl) sl)))",
+      "(assert (string= (bend.build:left 20000) (rep 20000 \"<abc>\")))",
+      "(assert (string= (bend.build:right 20000) (rep 20000 \"<abc>\")))",
+      "(assert (string= (bend.build:tree 12) (ref-tree 12)))",
+      // a node per character before: 48 bytes each, and the chain kept until flattened
+      "(bend.build:bend-fill 1000 \"\")",
+      "(let ((b (sb-ext:get-bytes-consed)))",
+      "  (assert (= (length (bend.build:bend-fill 300000 \"\")) 300000))",
+      "  (let ((d (- (sb-ext:get-bytes-consed) b)))",
+      "    (assert (< d 8000000) () \"fill conses ~a bytes\" d)))",
+      // flattening a chain of 50000 nodes conses its string and no list (old: 16 bytes a node);
+      // the tree pushes a cons only at its 1024 nodes with two unflattened sides
+      "(dolist (r (list (bend.build::$left 50000) (bend.build::$right 50000) (bend.build::$tree 10)))",
+      "  (assert (bend.build::bstr-cat-p r))",
+      "  (let ((b (sb-ext:get-bytes-consed)))",
+      "    (let ((n (length (bend.build::bstr->string r))))",
+      "      (let ((d (- (sb-ext:get-bytes-consed) b)))",
+      "        (assert (< d (+ (* 4 n) 131072)) () \"flatten of ~a chars conses ~a bytes\" n d)))))",
+      '(write-line "BUILD_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [emitted.build.faslPath]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("BUILD_OK");
   });
 
   test("arena: an eligible public function runs in an arena and hands back the same result on the heap", async () => {
