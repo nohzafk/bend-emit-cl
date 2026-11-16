@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe as testSuite, expect, test } from "bun:te
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe as describeBend, emitCl, FRAMES_REPORT, unwindCl } from "../src/emit-cl.ts";
+import { describe as describeBend, emitCl, FRAMES_REPORT, REBUILD_REPORT, rebuildCl, unwindCl } from "../src/emit-cl.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURES = path.join(ROOT, "test/fixtures");
@@ -50,7 +50,7 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "rebuild"] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
 
@@ -917,6 +917,130 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("FALLBACK_OK");
   }, 60_000);
+
+  test("rebuild: a record made from its own fields, in order, is the record; any other record is made", async () => {
+    const src = fs.readFileSync(emitted.rebuild.lispPath, "utf8");
+    // a Data record rebuilt as it was: o, and only the other arm makes one
+    expect(defText(src, "$p_keep")).toContain("(if (= _x_0 _b_0) _o_0 (make-p (logand");
+    // fields in another order, a field changed, fields of two records: made
+    expect(defText(src, "$p_swap")).toContain("(make-p _b_0 _a_0)");
+    expect(defText(src, "$p_inc")).toContain("(make-p _a_0 (logand #xffffffff (+ _b_0 1)))");
+    expect(defText(src, "$p_mix")).toContain("(make-p _a_0 _d_0)");
+    // SA's fields made into an SB: made; SB's made into an SB: the record
+    expect(defText(src, "$s_flip")).toContain("(make-sb _x_0 _y_0)");
+    expect(defText(src, "$s_flip")).toContain("(t _s_0)");
+    // a Type-kinded record rebuilt in one arm: o; the reuse pass fills in o in the other
+    const step = defText(src, "$rebuild_type_r_step");
+    expect(step).toContain("(_c_0 _o_0)");
+    expect(step).toContain("(setf (r-n _o_0) $u0 (r-w _o_0) $u1)");
+    expect(step).not.toContain("make-r");
+    // a frame holds the record, one value, and no record is made when it is unwound
+    const bt = defText(src, "$rebuild_type_bt");
+    expect(bt.match(/\(cl:push /g)?.length).toBe(1);
+    expect(bt).toContain("(cl:push _t_0 $k)");
+    expect(bt).not.toContain("make-b");
+    expect(bt).not.toContain("(b-xs ");
+
+    const script = [
+      "(defun u32 (x) (logand x #xffffffff))",
+      "(defun ref-keep (a b k) (if (= (u32 (+ a k)) b) (u32 (+ a (* b 1000))) (u32 (+ (u32 (+ a k)) (* b 1000)))))",
+      "(defun ref-rrun (k a)",
+      "  (let ((n a) (w 1) (b a))",
+      "    (dotimes (i k)",
+      "      (setf n (u32 (+ n b)))",
+      "      (unless (oddp b) (setf w (u32 (+ w n)) n (u32 (1+ n))))",
+      "      (setf b (u32 (1+ b))))",
+      "    (u32 (+ n (* w 7)))))",
+      "(dolist (c '((0 0 0) (1 2 1) (1 5 1) (7 7 0) (4294967295 0 1) (3 9 2)))",
+      "  (destructuring-bind (a b k) c",
+      "    (assert (= (bend.rebuild:keep a b k) (ref-keep a b k)) () \"keep ~a\" c)",
+      "    (assert (= (bend.rebuild:swap a b) (u32 (+ b (* a 1000)))) () \"swap ~a\" c)",
+      "    (assert (= (bend.rebuild:inc a b) (u32 (+ a (* (1+ b) 1000)))) () \"inc ~a\" c)",
+      "    (assert (= (bend.rebuild:mix a b k a) (u32 (+ a (* a 1000)))) () \"mix ~a\" c)",
+      "    (dolist (sa '(t nil))",
+      "      (assert (= (bend.rebuild:flip sa a b) (u32 (+ a (* b 10) 200000))) () \"flip ~a ~a\" sa c))))",
+      "(dolist (k '(0 1 2 3 10 101))",
+      "  (dolist (a '(0 1 4 4294967295))",
+      "    (assert (= (bend.rebuild:rrun k a) (ref-rrun k a)) () \"rrun ~a ~a: ~a /= ~a\" k a (bend.rebuild:rrun k a) (ref-rrun k a))))",
+      "(dolist (xs (list nil '(5) '(1 2 3) '(4294967295 0 7) (loop for i below 100000 collect (u32 (* i 2654435761)))))",
+      "  (assert (equal (bend.rebuild:bt_list xs) (loop for x in xs collect x collect (u32 (+ x x 1)))) () \"bt_list ~a\" (length xs))",
+      "  (assert (= (bend.rebuild:bt_count xs) (u32 (reduce #'+ xs))) () \"bt_count ~a\" (length xs)))",
+      '(write-line "REBUILD_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [emitted.rebuild.faslPath]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("REBUILD_OK");
+  }, 60_000);
+
+  test("rebuild: BEND_CL_REBUILD=off makes every record; the pass's report names each one replaced", async () => {
+    const dir = path.join(tmpDir, "rebuild-on");
+    fs.mkdirSync(dir, { recursive: true });
+    await emitCl(path.join(FIXTURES, "rebuild.bend"), dir);
+    expect([...REBUILD_REPORT].sort()).toEqual([
+      "$p_keep make-p _o_0",
+      "$rebuild_type_bt make-b _t_0",
+      "$rebuild_type_r_step make-r _o_0",
+      "$s_flip make-sb _s_0",
+    ]);
+    const was = process.env.BEND_CL_REBUILD;
+    process.env.BEND_CL_REBUILD = "off";
+    try {
+      const off = path.join(tmpDir, "rebuild-off");
+      fs.mkdirSync(off, { recursive: true });
+      const res = await emitCl(path.join(FIXTURES, "rebuild.bend"), off);
+      expect(REBUILD_REPORT).toEqual([]);
+      const src = fs.readFileSync(res.lispPath, "utf8");
+      expect(defText(src, "$p_keep")).toContain("(make-p _a_0 _b_0)");
+      expect(defText(src, "$rebuild_type_bt").match(/\(cl:push /g)?.length).toBe(2);
+      expect(defText(src, "$rebuild_type_bt")).toContain("(make-b _l_0 _ys_0)");
+    } finally {
+      if (was === undefined) delete process.env.BEND_CL_REBUILD;
+      else process.env.BEND_CL_REBUILD = was;
+    }
+  });
+
+  test("rebuild: a make is the record only while its fields' variables and the record's slots are as they were read", () => {
+    const ctors = [
+      { make: "make-x", acc: ["x-a", "x-b"] },
+      { make: "make-y", acc: ["y-a", "y-b"] },
+    ];
+    const def = (body: string) => `(defun $f (v w)\n  ${body})\n`;
+    const reads = "((a (x-a v)) (b (x-b v)))";
+    // the record itself; a reader read nowhere else goes
+    expect(rebuildCl([def(`(let* ${reads} (make-x a b))`)], ctors)).toEqual([def("v")]);
+    expect(REBUILD_REPORT).toEqual(["$f make-x v"]);
+    expect(rebuildCl([def(`(let ${reads} (cons a (make-x a b)))`)], ctors)).toEqual([def("(let ((a (x-a v))) (cons a v))")]);
+    // inside a closure, which reads the variables as they were
+    expect(rebuildCl([def(`(let* ${reads} (lambda (z) (cons z (make-x a b))))`)], ctors)).toEqual([def("(lambda (z) (cons z v))")]);
+    const kept: Record<string, string> = {
+      "another constructor's make": `(let* ${reads} (make-y a b))`,
+      "another order": `(let* ${reads} (make-x b a))`,
+      "two records": "(let* ((a (x-a v)) (b (x-b w))) (make-x a b))",
+      "a read through bforce": "(let* ((a (x-a (bforce v))) (b (x-b (bforce v)))) (make-x a b))",
+      "v set": `(let* ${reads} (cl:setq v w) (make-x a b))`,
+      "a field's variable set": `(let* ${reads} (cl:psetq a b b a) (make-x a b))`,
+      "a slot of v written": `(let* ${reads} (setf (x-a v) 0) (make-x a b))`,
+      "v bound again by let*": `(let* ((a (x-a v)) (b (x-b v)) (v w)) (make-x a b))`,
+      "v bound again by a parallel let": "(let ((a (x-a v)) (b (x-b v)) (v w)) (make-x a b))",
+      "a field's variable bound again by a lambda": `(let* ${reads} (lambda (a) (make-x a b)))`,
+      "v bound by another binding form": `(let* ${reads} (dolist (v w) (make-x a b)))`,
+    };
+    for (const [why, body] of Object.entries(kept)) {
+      const d = def(body);
+      expect(rebuildCl([d], ctors), why).toEqual([d]);
+    }
+    // a reader two constructors would share is neither's
+    const d = def(`(let* ${reads} (make-x a b))`);
+    expect(rebuildCl([d], [...ctors, { make: "make-z", acc: ["x-a", "z-b"] }])).toEqual([d]);
+    const was = process.env.BEND_CL_REBUILD;
+    process.env.BEND_CL_REBUILD = "off";
+    try {
+      expect(rebuildCl([d], ctors)).toEqual([d]);
+    } finally {
+      if (was === undefined) delete process.env.BEND_CL_REBUILD;
+      else process.env.BEND_CL_REBUILD = was;
+    }
+  });
 
   test("arena: an eligible public function runs in an arena and hands back the same result on the heap", async () => {
     const lispSrc = fs.readFileSync(emitted.arena.lispPath, "utf8");
