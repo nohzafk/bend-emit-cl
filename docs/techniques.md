@@ -132,10 +132,11 @@ Unconditional call-by-value breaks pure Bend programs when an unforced branch wo
 1. **Flat `(simple-array character (*))`**: canonical representation at host boundaries.
 2. **`bstr-slice` (`base`, `start`, `len`)**: O(1) slice cursors for non-copying `String.tail` and prefix peels.
 3. **`+ascii-strings+`**: pre-allocated 128-entry cache of 1-char strings for ASCII code points `0..127`.
-4. **`bstr-store` copy-on-escape**: copies slice cursors into right-sized arrays when stored inside heap constructors or closures, preventing small retained substrings from pinning large backing buffers.
+4. **`bstr-store` copy-on-escape**: a slice stored in a constructor field or a list is copied into a right-sized array when it is under a quarter of its source, so a stored slice keeps alive at most four times its own length. A longer slice is stored as it is: a parser that keeps the rest of its input in a field would otherwise copy that rest at every step (markdown's 300 KB document copied 0.9 GB this way). A `String` inside a returned structure can therefore be a flat string, a slice or a rope; read it with `bstr->string`.
 5. **`bstr-cat` binary ropes (`+bstr-link-min+ = 64`)**:
    - Concatenations below `+bstr-link-min+` copy into a flat simple string immediately.
    - Larger concatenations create an O(1) `bstr-cat` rope node; `bstr-flatten` / `bstr->string` materializes ropes iteratively using an explicit heap stack, preventing O(N^2) builders and recursion stack overflow.
+6. **Head of a rope**: both sides of a `bstr-cat` are non-empty, so `bstr-head` reads the first character of its leftmost leaf without flattening it. An output built in reverse by prepending, whose head is read at every step, stays linear. `bstr-con` puts an ASCII character before a long string as the shared one-character string from `+ascii-strings+`, not a new one.
 
 ### Two-Pass Loop Register Peeling (`peelCl`)
 

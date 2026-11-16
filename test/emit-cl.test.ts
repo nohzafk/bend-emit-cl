@@ -190,8 +190,9 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "      (emp (bend.strings:split-first \"\")))",
       "  (assert (bend.strings:split-p sp))",
       "  (assert (= (bend.strings:split-head sp) (char-code #\\h)))",
-      "  (assert (typep (bend.strings:split-rest-slot sp) '(simple-array character (*))))",
-      "  (assert (string= (bend.strings:split-rest-slot sp) \"ello\"))",
+      // the rest is most of its source, so it is stored as a slice, not copied
+      "  (assert (bend.strings::bstr-slice-p (bend.strings:split-rest-slot sp)))",
+      "  (assert (string= (bend.strings::bstr->string (bend.strings:split-rest-slot sp)) \"ello\"))",
       "  (assert (bend.strings:emptystr-p emp)))",
       "(assert (bend.strings::bstr-cat-p (bend.strings::$repeat_chunk 10 \"abcdefgh\")))",
       "(let ((big (bend.strings:repeat-chunk 10 \"abcdefgh\")))",
@@ -219,6 +220,28 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "  (assert (= (bend.strings:drop-len 40000 s) 10000))",
       "  (let ((consed (- (sb-ext:get-bytes-consed) before)))",
       "    (assert (< consed 1000000) () \"skip-range and drop-len consed ~:D bytes\" consed)))",
+      // a stored slice under a quarter of its source is copied out; a longer one is kept
+      "(let ((s (make-string 1000 :initial-element #\\b)))",
+      "  (let ((short (bend.strings:split-rest-slot (bend.strings:store-rest 990 s)))",
+      "        (long (bend.strings:split-rest-slot (bend.strings:store-rest 10 s))))",
+      "    (assert (typep short '(simple-array character (*))))",
+      "    (assert (= (length short) 10))",
+      "    (assert (bend.strings::bstr-slice-p long))",
+      "    (assert (eq (bend.strings::bstr-slice-str long) s))",
+      "    (assert (= (bend.strings::bstr-length long) 990))))",
+      // reading the head of a growing concatenation flattens it each step when it
+      // is done by flattening: about 800 MB here; walking its left side, about 1 MB
+      // an ASCII char put before a long string is one shared string, not a new one each time
+      "(let ((a (bend.strings::bstr-con 97 (make-string 64 :initial-element #\\z)))",
+      "      (b (bend.strings::bstr-con 97 (make-string 64 :initial-element #\\y))))",
+      "  (assert (eq (bend.strings::bstr-cat-left a) (bend.strings::bstr-cat-left b))))",
+      "(assert (= (bend.strings:rev-heads \"\") 0))",
+      "(assert (= (bend.strings:rev-heads \"abab\") 2))",
+      "(let ((s (make-string 20000 :initial-element #\\a))",
+      "      (before (sb-ext:get-bytes-consed)))",
+      "  (assert (= (bend.strings:rev-heads s) 19999))",
+      "  (let ((consed (- (sb-ext:get-bytes-consed) before)))",
+      "    (assert (< consed 50000000) () \"rev-heads consed ~:D bytes: bstr-head flattens\" consed)))",
       '(write-line "STRINGS_OK")',
     ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [fasl]);
@@ -383,7 +406,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const lispSrc = fs.readFileSync(emitted.arena.lispPath, "utf8");
     const wrapped = (lisp: string) => new RegExp(`\\(defun ${lisp} \\([^)]*\\)\\n(?:.*\\n){0,2}?.*\\(if \\(arena-idle-p\\)`).test(lispSrc);
     // adder's returned function is eta-expanded into a second parameter
-    for (const k of ["build", "names", "text", "drop-n", "keep", "initial", "bend-fill", "bump", "pair-up", "cube", "adder"]) {
+    for (const k of ["build", "names", "text", "drop-n", "keep", "initial", "second-ch", "bend-fill", "bump", "pair-up", "cube", "adder"]) {
       expect(wrapped(k), `${k} runs in an arena`).toBe(true);
     }
     // a function parameter, a type parameter, an array of pointers updated in place
@@ -402,12 +425,18 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(setf *g* nil)",
       "(assert (= (arena-reclaim) 1))",
       "(defun show (x) (let ((*print-length* nil) (*print-level* nil)) (prin1-to-string x)))",
+      // a string inside a result may be a slice on the heap, where the arena hands back
+      // a flat copy: both print as the characters they hold
+      "(defmethod print-object ((s bstr-slice) out) (prin1 (bstr->string s) out))",
       "(defvar *tree* (let ((*use-arena* nil)) (build 3 \"h\")))",
-      // names of 70 chars and more are ropes on the heap; reading one first in an arena
-      // flattens it there, and the flat string it keeps must be on the heap
+      // names of 70 chars and more are ropes on the heap; its head is read without
+      // flattening it, its tail first in an arena flattens it there, and the flat
+      // string it keeps must be on the heap
       `(defvar *ropes* (let ((*use-arena* nil)) (build 2 "${long}")))`,
       "(assert (and (bstr-cat-p (fork-name *ropes*)) (null (bstr-cat-flat (fork-name *ropes*)))))",
       "(assert (= (initial *ropes*) 76))",
+      "(assert (null (bstr-cat-flat (fork-name *ropes*))))",
+      "(assert (= (second-ch *ropes*) 76))",
       "(assert (bstr-cat-flat (fork-name *ropes*)))",
       // arena-call inside an arena runs in it: a second arena would end with the heap current
       "(assert (equal (arena-call (lambda () (let ((x (list 1))) (arena-call (lambda () (list 0))) (list x)))) '((1))))",

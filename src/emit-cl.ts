@@ -2571,6 +2571,10 @@ const CL_RUNTIME = `
         (t (= (length (the bend-str s)) 0))))
 
 (defun bstr-head (s)
+  ;; Both sides of a cat are non-empty, so its first character is its leftmost
+  ;; leaf's: found without flattening the whole cat
+  (loop while (and (bstr-cat-p s) (null (bstr-cat-flat s)))
+        do (setf s (bstr-cat-left s)))
   (let ((n (bstr-norm s)))
     (cond ((bstr-slice-p n)
            (char-code (schar (bstr-slice-str n) (bstr-slice-pos n))))
@@ -2617,10 +2621,15 @@ const CL_RUNTIME = `
         (values (bstr-slice-str n) (bstr-slice-pos n) (bstr-slice-len n))
         (values (the bend-str n) 0 (length (the bend-str n))))))
 
-;; A string stored in a field or a list: a slice is copied out, so it does not
-;; keep its whole source alive; a flat string or a concatenation is kept.
+;; A string stored in a field or a list: a slice under a quarter of its source
+;; is copied out, so a stored slice keeps alive at most four times its own
+;; length; a longer slice, a flat string or a concatenation is kept as is.
 (defun bstr-store (s)
-  (if (bstr-slice-p s) (bstr->string s) s))
+  (if (and (bstr-slice-p s)
+           (< (* 4 (the fixnum (- (bstr-slice-len s) (bstr-slice-pos s))))
+              (length (the bend-str (bstr-slice-str s)))))
+      (bstr->string s)
+      s))
 
 ;; Below this many characters, appending copies; at or above, it links.
 (defconstant +bstr-link-min+ 64)
@@ -2634,7 +2643,7 @@ const CL_RUNTIME = `
   (declare (type fixnum c))
   (when (>= (the fixnum (bstr-length s)) +bstr-link-min+)
     (return-from bstr-con
-      (make-bstr-cat (cl:string (bchar c)) s (the fixnum (1+ (the fixnum (bstr-length s)))))))
+      (make-bstr-cat (if (< -1 c 128) (svref +ascii-strings+ c) (cl:string (bchar c))) s (the fixnum (1+ (the fixnum (bstr-length s)))))))
   (let ((str (bstr->string s)))
     (declare (type bend-str str))
     (if (= (length str) 0)

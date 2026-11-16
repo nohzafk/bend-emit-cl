@@ -65,6 +65,22 @@ def initial(t: Tree) -> Char:
         case SCon{c, _}:
           c
 
+# Reads the second char of a string that a heap argument holds: its tail.
+def second_ch(t: Tree) -> Char:
+  match t:
+    case Tip{}:
+      '?'
+    case Fork{_, name, _, _}:
+      match name:
+        case SNil{}:
+          '-'
+        case SCon{_, rest}:
+          match rest:
+            case SNil{}:
+              '-'
+            case SCon{c, _}:
+              c
+
 def fill.go(n: Nat, a: Array<U32>, +i: U32) -> Array<U32>:
   match n:
     case 0n:

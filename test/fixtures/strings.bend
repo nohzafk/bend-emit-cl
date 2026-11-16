@@ -131,3 +131,20 @@ def drop_n(n: Nat, +s: String) -> String:
 def drop_len(n: Nat, +s: String) -> Nat:
   String.length(drop_n(n, s))
 
+# Stores the rest of s after n chars into a field: bstr-store copies it out
+# only when it is under a quarter of s.
+def store_rest(n: Nat, +s: String) -> SplitResult:
+  Split{'x', drop_n(n, s)}
+
+# Prepends each char of s to acc and reads acc's head at every step, as an
+# output built in reverse does: the head of a long concatenation is read
+# without flattening it.
+def rev_heads.go(s: String, +acc: String, +n: U32) -> U32:
+  match s:
+    case SNil{}:
+      n
+    case SCon{c, +t}:
+      rev_heads.go(t, SCon{c, acc}, Bool.pick(U32, starts_with(acc, 'a'), (n + 1 : U32), n))
+
+def rev_heads(s: String) -> U32:
+  rev_heads.go(s, "", 0)
