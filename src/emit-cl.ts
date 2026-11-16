@@ -283,8 +283,10 @@ function markThunked(k: Name | null, i: number): void {
   v[i] = true;
   THUNKED.set(k, v);
 }
-// Heap Frames Pass: [function, self-calls whose frame went to the heap, self-calls left on the stack]
-export let FRAMES_REPORT: [string, number, number][] = [];
+// Heap Frames Pass: [function, self-calls whose frame went to the heap, self-calls
+// left on the stack, heap frames that hold a closure, whether a pair result goes
+// through the frames as two values]
+export let FRAMES_REPORT: [string, number, number, number, boolean][] = [];
 
 function file_new(book: Bend.Book) {
   PROBES.length = 1;
@@ -3515,16 +3517,32 @@ function splitSexpArgs(s: string): string[] {
 // it stands, that is one frame of the Lisp control stack for each element, and
 // a thread's stack is a few megabytes. This pass keeps those frames on the
 // heap instead. Where a function returns E and E holds a call to itself that
-// is always evaluated, the function pushes `(lambda ($r) E[$r])` on a list of
-// its own, sets its parameters to the call's arguments and jumps to its start;
-// where it returns anything else, the value goes through the waiting closures,
-// the newest first (bunwind). The function is then a loop: its depth no longer
-// follows its input.
+// is always evaluated, E is that call in a hole, E[$r]. The function pushes
+// the values of the variables the hole reads (and, when it has more than one
+// such site, the site's number on top) on a list of its own, `$k`, sets its
+// parameters to the call's arguments and jumps to its start. Where it returns
+// anything else, the value goes to `$r` and the function goes on at `:unwind`,
+// which takes the frames off `$k`, the newest first: it pops the site's number,
+// binds the hole's variables to the values pushed for them, and sets `$r` to
+// the hole. The function is then a loop: its depth no longer follows its
+// input, and a frame is one cons for each value its hole reads (one when it
+// reads none) and one for the site's number.
+//
+// A function declared to return a pair whose every hole reads `$r` only
+// through tuple-fst and tuple-snd, never under a lambda or a thunk (it would
+// run after the next frame has set them), and ends in a pair being made, seen through
+// an inlined function that takes `$r` (as Bytes.concat.total's
+// `concat.total.con` does), carries the pair in two variables, `$ra` and `$rb`,
+// and makes one tuple at the end instead of one for each frame.
+//
+// A hole that reads a name that looks like a local the pass did not see bound
+// keeps a closure: its frame holds `(cl:lambda ($r) E[$r])`, called there.
 //
 // It is sound because the code is pure: the other arguments of E are now
 // evaluated after the inner call and not before it, which nothing can observe.
 // A self-call that is not always evaluated (under a thunk, a lambda, cond, if,
-// and, or) stays a call. BEND_CL_FRAMES=stack switches the pass off.
+// and, or) stays a call. BEND_CL_FRAMES=stack switches the pass off;
+// BEND_CL_FRAMES=closure makes every frame a closure, applied by bunwind.
 
 function sx_flat(x: Sx): string {
   return typeof x === "string" ? x : `(${x.map(sx_flat).join(" ")})`;
@@ -3548,6 +3566,17 @@ function sx_show(x: Sx, ind: number): string {
 
 function sx_has(x: Sx, test: (atom: string) => boolean): boolean {
   return typeof x === "string" ? test(x) : x.some((y) => sx_has(y, test));
+}
+
+// x reads, sets or binds a variable whose name test accepts. A function's name
+// at the head of a call is not a variable: the two never meet in Lisp.
+function sx_has_var(x: Sx, test: (atom: string) => boolean): boolean {
+  if (typeof x === "string") return test(x);
+  if (x.length === 0) return false;
+  const h = typeof x[0] === "string" ? x[0].replace(/^cl:/, "") : "";
+  if (h === "cond") return x.slice(1).some((c) => (typeof c === "string" ? test(c) : c.some((y) => sx_has_var(y, test))));
+  if (["let", "let*", "multiple-value-bind", "lambda"].includes(h) && x.length >= 2 && sx_bound(x[1]).some(test)) return true;
+  return x.some((y, i) => !(i === 0 && typeof y === "string") && sx_has_var(y, test));
 }
 
 // The heads whose arguments are all evaluated, each once, whenever the form is.
@@ -3615,10 +3644,190 @@ function sx_tails(x: Sx): Sx {
   return ["cl:return", x];
 }
 
-function unwindCl(defTexts: string[]): string[] {
+// The names x reads and does not bind itself, besides those in bound, in the
+// order first read. A head is a function's name, not a variable's.
+function sx_free(x: Sx, bound: Set<string>, out: string[]): void {
+  if (typeof x === "string") {
+    if (!bound.has(x) && !out.includes(x)) out.push(x);
+    return;
+  }
+  if (x.length === 0) return;
+  if (typeof x[0] !== "string") {
+    for (const y of x) sx_free(y, bound, out);
+    return;
+  }
+  const h = x[0].replace(/^cl:/, "");
+  if (h === "quote" || h === "function" || h === "declare") return;
+  if (h === "the" && x.length === 3) return sx_free(x[2], bound, out);
+  if (h === "cond") {
+    for (const c of x.slice(1)) sx_free(typeof c === "string" ? c : ["progn", ...c], bound, out);
+    return;
+  }
+  if ((h === "let" || h === "let*") && x.length >= 2 && typeof x[1] !== "string") {
+    const inner = new Set(bound);
+    for (const b of x[1]) {
+      if (typeof b !== "string") for (const y of b.slice(1)) sx_free(y, h === "let*" ? inner : bound, out);
+      const n = typeof b === "string" ? b : b[0];
+      if (typeof n === "string") inner.add(n);
+    }
+    for (const y of x.slice(2)) sx_free(y, inner, out);
+    return;
+  }
+  if (h === "multiple-value-bind" && x.length >= 3) {
+    sx_free(x[2], bound, out);
+    const inner = new Set([...bound, ...sx_bound(x[1])]);
+    for (const y of x.slice(3)) sx_free(y, inner, out);
+    return;
+  }
+  if (h === "lambda" && x.length >= 2) {
+    const inner = new Set([...bound, ...sx_bound(x[1])]);
+    for (const y of x.slice(2)) sx_free(y, inner, out);
+    return;
+  }
+  for (const y of x.slice(1)) sx_free(y, bound, out);
+}
+
+// x binds n somewhere: let, let*, multiple-value-bind, lambda.
+function sx_binds(x: Sx, n: string): boolean {
+  if (typeof x === "string" || x.length === 0) return false;
+  const h = typeof x[0] === "string" ? x[0].replace(/^cl:/, "") : "";
+  if (["let", "let*", "multiple-value-bind", "lambda"].includes(h) && x.length >= 2 && sx_bound(x[1]).includes(n)) return true;
+  return x.some((y) => sx_binds(y, n));
+}
+
+// An inlined function of this file: its parameters, declarations and body.
+type FrameInline = { params: string[]; decls: Sx[]; body: Sx };
+
+// e with each call of an inlined function that takes $r as one of its
+// arguments replaced by that function's body, with $r in that parameter's place
+// and the other arguments bound to theirs (a let: each is evaluated where the
+// call evaluated it), as deep as such calls go, at most 4 levels; null when e
+// has no such call.
+function sx_expand_r(e: Sx, inl: (f: string) => FrameInline | null, depth = 0): Sx | null {
+  if (typeof e === "string" || depth >= 4) return null;
+  if (typeof e[0] === "string") {
+    const f = inl(e[0]);
+    const args = e.slice(1);
+    const at = args.indexOf("$r");
+    if (f && f.params.length === args.length && at >= 0 && args.every((a, i) => i === at || !sx_has(a, (s) => s === "$r"))) {
+      const p = f.params[at];
+      if (!sx_binds(f.body, p) && !sx_has(f.body, (s) => s === "$r")) {
+        const rename = (x: Sx): Sx => (typeof x === "string" ? (x === p ? "$r" : x) : x.map(rename));
+        const binds = f.params.flatMap((q, i): Sx[] => (i === at ? [] : [[q, args[i]]]));
+        // the declarations of the other parameters
+        const decls = f.decls
+          .map((d): Sx[] => [
+            "declare",
+            ...(d as Sx[]).slice(1).flatMap((s): Sx[] => {
+              if (typeof s === "string") return [s];
+              const lead = s[0] === "type" ? 2 : 1;
+              const kept = s.filter((y, i) => i < lead || y !== p);
+              return kept.length > lead ? [kept] : [];
+            }),
+          ])
+          .filter((d) => d.length > 1);
+        const body = rename(f.body);
+        const out: Sx = binds.length ? ["let", binds, ...decls, body] : body;
+        return sx_expand_r(out, inl, depth + 1) ?? out;
+      }
+    }
+  }
+  let changed = false;
+  const out = e.map((y) => {
+    const z = sx_expand_r(y, inl, depth);
+    if (z === null) return y;
+    changed = true;
+    return z;
+  });
+  return changed ? out : null;
+}
+
+// e with each value it can end in handed to $ra and $rb by (cl:psetq $ra a $rb b):
+// (make-tuple a b) gives a and b; $r leaves them as they are; any other value
+// is read apart when any is true, else e gives null. A $r read whole anywhere
+// else is sx_r_apart's to find.
+function sx_pair_into(e: Sx, any: boolean): Sx | null {
+  if (e === "$r") return ["cl:progn"];
+  if (typeof e !== "string" && typeof e[0] === "string") {
+    const h = e[0].replace(/^cl:/, "");
+    if (h === "make-tuple" && e.length === 3) return ["cl:psetq", "$ra", e[1], "$rb", e[2]];
+    if (h === "the" && e.length === 3) return sx_pair_into(e[2], any);
+    const last = (y: Sx[]): Sx[] | null => {
+      const t = sx_pair_into(y.at(-1)!, any);
+      return t === null ? null : [...y.slice(0, -1), t];
+    };
+    if ((h === "let" || h === "let*" || h === "progn" || h === "multiple-value-bind") && e.length >= 3) return last(e);
+    if (h === "if" && e.length === 4) {
+      const a = sx_pair_into(e[2], any);
+      const b = sx_pair_into(e[3], any);
+      return a && b && [e[0], e[1], a, b];
+    }
+    if (h === "cond" && e.slice(1).every((c) => typeof c !== "string" && c.length >= 2)) {
+      const cs = e.slice(1).map((c) => last(c as Sx[]));
+      return cs.every((c) => c !== null) ? [e[0], ...(cs as Sx[])] : null;
+    }
+  }
+  if (!any) return null;
+  return ["let", [["$rp", e]], ["cl:psetq", "$ra", ["tuple-fst", "$rp"], "$rb", ["tuple-snd", "$rp"]]];
+}
+
+// The forms whose body can run later than the form itself: a closure made there
+// would read $ra and $rb after the frame's psetq has given them the next pair.
+const SX_DEFERS = new Set(["lambda", "make-bthunk", "function", "quote", "flet", "labels"]);
+
+// e with (tuple-fst $r) and (tuple-snd $r) read as $ra and $rb; null if e reads
+// $r any other way, or reads it in a form that can run later (SX_DEFERS).
+function sx_r_apart(e: Sx): Sx | null {
+  if (e === "$r") return null;
+  if (typeof e === "string") return e;
+  if (typeof e[0] === "string" && SX_DEFERS.has(e[0].replace(/^cl:/, ""))) return sx_has(e, (s) => s === "$r") ? null : e;
+  if (e.length === 2 && (e[0] === "tuple-fst" || e[0] === "tuple-snd")) {
+    let v = e[1];
+    while (typeof v !== "string" && v.length === 2 && (v[0] === "bforce" || v[0] === "bpass" || v[0] === "beager")) v = v[1];
+    if (v === "$r") return e[0] === "tuple-fst" ? "$ra" : "$rb";
+  }
+  const out: Sx[] = [];
+  for (const y of e) {
+    const z = sx_r_apart(y);
+    if (z === null) return null;
+    out.push(z);
+  }
+  return out;
+}
+
+export function unwindCl(defTexts: string[]): string[] {
   FRAMES_REPORT = [];
-  if (process.env.BEND_CL_FRAMES === "stack") return defTexts;
+  const mode = process.env.BEND_CL_FRAMES;
+  if (mode === "stack") return defTexts;
+  const closures = mode === "closure";
   const control = new Set(["cl:prog", "cl:return", "cl:go", "cl:block", "cl:return-from", "cl:loop", "cl:dolist", "cl:dotimes", "cl:tagbody"]);
+  // the inlined functions, read when a hole calls one
+  const inlText = new Map<string, string>();
+  for (const def of defTexts) {
+    const at = def.search(/^\(defun /m);
+    if (at < 0) continue;
+    for (const m of def.slice(0, at).matchAll(/^\(declaim \(inline (\S+)\)\)$/gm)) inlText.set(m[1], def.slice(at));
+  }
+  const inlRead = new Map<string, FrameInline | null>();
+  const inl = (f: string): FrameInline | null => {
+    if (inlRead.has(f)) return inlRead.get(f)!;
+    let out: FrameInline | null = null;
+    const text = inlText.get(f);
+    const forms = text === undefined ? [] : sx_parse(text);
+    const form = forms[0];
+    if (forms.length === 1 && typeof form !== "string" && form[0] === "defun" && form[1] === f && typeof form[2] !== "string") {
+      const params = form[2];
+      let rest = form.slice(3);
+      const decls: Sx[] = [];
+      while (rest.length > 1 && typeof rest[0] !== "string" && rest[0][0] === "declare") {
+        decls.push(rest[0]);
+        rest = rest.slice(1);
+      }
+      if (rest.length === 1 && params.every((p) => typeof p === "string" && !p.startsWith("&"))) out = { params: params as string[], decls, body: rest[0] };
+    }
+    inlRead.set(f, out);
+    return out;
+  };
   return defTexts.map((def) => {
     const at = def.search(/^\(defun /m);
     if (at < 0 || def.indexOf("\n(defun ", at + 1) >= 0) return def;
@@ -3652,11 +3861,23 @@ function unwindCl(defTexts: string[]): string[] {
       decls = decls.map(rename);
       inner = ["let*", (params as string[]).map((p, i) => [p, `$${i}`]), sx_tails(body)];
     }
+    // the pass's own names: an expression that reads one is left as it is. Its
+    // variables are $-names and the emitter's are _-names; a $-name it emits
+    // otherwise is a function's, which only a head can hold (sx_has_var).
+    const own = closures
+      ? (e: Sx): boolean => sx_has(e, (a) => /^\$\d+$/.test(a) || a === "$r" || a === "$k")
+      : (e: Sx): boolean => sx_has_var(e, (a) => /^\$\d+$/.test(a) || ["$r", "$k", "$ra", "$rb", "$rp", "$c"].includes(a));
+    // a frame: what is pushed (the hole's variables, or a closure) and the hole
+    type Frame = { vals: Sx[]; hole: Sx; closure: boolean };
+    let frames: Frame[] = [];
+    // the self-calls made a jump: those with a frame and those in tail position
     let heap = 0;
     let bad = false;
-    const walk = (x: Sx): Sx => {
-      if (typeof x === "string") return x;
-      if (x[0] !== "cl:return") return x.map(walk);
+    // more than one site: each frame has its site's number on top
+    let many = false;
+    // the function ends in e
+    const end = (e: Sx): Sx => (closures ? ["cl:return", ["bunwind", "$k", e]] : ["cl:progn", ["cl:setq", "$r", e], ["cl:go", ":unwind"]]);
+    const site = (x: Sx[], scope: Set<string>): Sx => {
       if (x.length !== 2) {
         bad = true;
         return x;
@@ -3664,20 +3885,112 @@ function unwindCl(defTexts: string[]): string[] {
       // (the t (f ..)) of f's own call declares what f's ftype already says
       const e = typeof x[1] !== "string" && x[1][0] === "the" && x[1].length === 3 && sx_self_path(x[1][2], name)?.length === 0 ? x[1][2] : x[1];
       const path = sx_self_path(e, name);
-      if (path === null || sx_has(e, (a) => /^\$\d+$/.test(a) || a === "$r" || a === "$k")) return ["cl:return", ["bunwind", "$k", e]];
+      if (path === null || own(e)) return end(e);
       const [hole, call] = sx_swap(e, path, "$r");
-      if ((call as Sx[]).length - 1 !== args.length) return ["cl:return", ["bunwind", "$k", e]];
+      if ((call as Sx[]).length - 1 !== args.length) return end(e);
       heap++;
       const set: Sx[] = ["cl:psetq", ...args.flatMap((a, i) => [a, (call as Sx[])[i + 1]])];
       const jump: Sx[] = [set, ["cl:go", ":loop"]];
-      return path.length === 0 ? ["cl:progn", ...jump] : ["cl:progn", ["cl:push", ["cl:lambda", ["$r"], hole], "$k"], ...jump];
+      if (path.length === 0) return ["cl:progn", ...jump];
+      if (closures) {
+        frames.push({ vals: [], hole, closure: true });
+        return ["cl:progn", ["cl:push", ["cl:lambda", ["$r"], hole], "$k"], ...jump];
+      }
+      const free: string[] = [];
+      sx_free(hole, new Set(["$r"]), free);
+      // a name that looks like a local the walk did not see bound: the closure finds it
+      const closure = free.some((a) => !scope.has(a) && /^(_|\$[A-Za-z])/.test(a));
+      const vals: Sx[] = closure ? [["cl:lambda", ["$r"], hole]] : free.filter((a) => scope.has(a));
+      const tag = frames.length;
+      frames.push({ vals, hole, closure });
+      const pushes: Sx[] = (vals.length || many ? vals : ["nil"]).map((v) => ["cl:push", v, "$k"]);
+      if (many) pushes.push(["cl:push", String(tag), "$k"]);
+      return ["cl:progn", ...pushes, ...jump];
     };
-    const out = walk(inner);
+    // scope: the names bound where x is
+    const walk = (x: Sx, scope: Set<string>): Sx => {
+      if (typeof x === "string") return x;
+      if (x[0] === "cl:return") return site(x, scope);
+      const h = typeof x[0] === "string" ? x[0].replace(/^cl:/, "") : "";
+      if ((h === "let" || h === "let*") && x.length >= 2 && typeof x[1] !== "string") {
+        const inner = new Set(scope);
+        const binds = x[1].map((b) => {
+          const out = typeof b === "string" ? b : b.map((y, i) => (i === 0 ? y : walk(y, h === "let*" ? inner : scope)));
+          const n = typeof b === "string" ? b : b[0];
+          if (typeof n === "string") inner.add(n);
+          return out;
+        });
+        return [x[0], binds, ...x.slice(2).map((y) => walk(y, inner))];
+      }
+      if ((h === "multiple-value-bind" || h === "lambda") && x.length >= 2) {
+        const inner = new Set([...scope, ...sx_bound(x[1])]);
+        return x.map((y, i) => (i < 2 ? y : walk(y, h === "multiple-value-bind" && i === 2 ? scope : inner)));
+      }
+      return x.map((y) => walk(y, scope));
+    };
+    let out = walk(inner, new Set(args));
+    if (!closures && frames.length > 1) {
+      frames = [];
+      heap = 0;
+      many = true;
+      out = walk(inner, new Set(args));
+    }
     if (bad || heap === 0) return def;
-    const loop: Sx = ["cl:prog", [["$k", "nil"]], ":loop", out];
-    const text =
-      `(defun ${name} (${args.join(" ")})\n` + decls.map((d) => `  ${sx_flat(d)}\n`).join("") + `  ${sx_show(loop, 2)})\n`;
-    FRAMES_REPORT.push([name, heap, sx_count_calls(out, name)]);
+    const kept = frames.filter((f) => f.closure).length;
+    let loop: Sx;
+    let pair = false;
+    if (closures || frames.length === 0) {
+      // no frame: $k stays nil, and bunwind hands back the value as it is
+      const ends = (x: Sx): Sx => {
+        if (typeof x === "string") return x;
+        const [h, s, g] = x;
+        if (h === "cl:progn" && x.length === 3 && typeof s !== "string" && s[0] === "cl:setq" && s[1] === "$r" && typeof g !== "string" && g[1] === ":unwind")
+          return ["cl:return", ["bunwind", "$k", s[2]]];
+        return x.map(ends);
+      };
+      loop = ["cl:prog", [["$k", "nil"]], ":loop", closures ? out : ends(out)];
+    } else {
+      // a pair result, when every hole reads $r apart and ends in a pair being made
+      const ftype = def.slice(0, at).match(/^\(declaim \(ftype \(function \(.*\) (\S+|\(values (\S+) &optional\))\) (\S+)\)\)$/m);
+      const pairRet = ftype !== null && ftype[3] === name && (ftype[1] === "tuple" || ftype[2] === "tuple");
+      const apart = (h: Sx): Sx | null => {
+        const into = sx_pair_into(h, false);
+        return into && sx_r_apart(into);
+      };
+      const holes: Sx[] = [];
+      if (pairRet && kept === 0) {
+        for (const f of frames) {
+          const expanded = sx_expand_r(f.hole, inl);
+          const h = apart(f.hole) ?? (expanded && apart(expanded));
+          if (h === null) break;
+          holes.push(h);
+        }
+      }
+      pair = pairRet && kept === 0 && holes.length === frames.length;
+      // a value the function ends in, handed to $ra and $rb
+      const ret = (x: Sx): Sx => {
+        if (typeof x === "string") return x;
+        const [h, s, g] = x;
+        if (h === "cl:progn" && x.length === 3 && typeof s !== "string" && s[0] === "cl:setq" && s[1] === "$r" && typeof g !== "string" && g[1] === ":unwind")
+          return ["cl:progn", sx_pair_into(s[2], true)!, g];
+        return x.map(ret);
+      };
+      if (pair) out = ret(out);
+      const step = (f: Frame, i: number): Sx => {
+        const fill: Sx = pair ? holes[i] : ["cl:setq", "$r", f.closure ? ["cl:funcall", ["cl:the", "cl:function", "$c"], "$r"] : f.hole];
+        const names = f.closure ? ["$c"] : (f.vals as string[]);
+        if (names.length === 0) return many ? fill : ["cl:progn", ["cl:pop", "$k"], fill];
+        return ["let*", [...names].reverse().map((v) => [v, ["cl:pop", "$k"]]), fill];
+      };
+      const unwind: Sx = many
+        ? ["cl:case", ["cl:pop", "$k"], ...frames.map((f, i) => [i === frames.length - 1 ? "cl:t" : String(i), step(f, i)])]
+        : step(frames[0], 0);
+      const vars: Sx[] = pair ? [["$k", "nil"], ["$ra", "nil"], ["$rb", "nil"]] : [["$k", "nil"], ["$r", "nil"]];
+      const result: Sx = pair ? ["make-tuple", "$ra", "$rb"] : "$r";
+      loop = ["cl:prog", vars, ":loop", out, ":unwind", ["cl:when", ["cl:null", "$k"], ["cl:return", result]], unwind, ["cl:go", ":unwind"]];
+    }
+    const text = `(defun ${name} (${args.join(" ")})\n` + decls.map((d) => `  ${sx_flat(d)}\n`).join("") + `  ${sx_show(loop, 2)})\n`;
+    FRAMES_REPORT.push([name, heap, sx_count_calls(out, name), kept, pair]);
     return def.slice(0, at) + text;
   });
 }
@@ -5856,7 +6169,8 @@ if (import.meta.main) {
     process.exit(1);
   }
   if (process.env.BEND_CL_FRAMES_REPORT) {
-    for (const [k, heap, stack] of FRAMES_REPORT) console.log(`frames ${k}: ${heap} on the heap, ${stack} on the stack`);
+    for (const [k, heap, stack, closures, pair] of FRAMES_REPORT)
+      console.log(`frames ${k}: ${heap} on the heap (${closures} as closures), ${stack} on the stack${pair ? ", pair in two values" : ""}`);
   }
   if (process.env.BEND_CL_PAIRS_REPORT) {
     for (const k of PAIRS_REPORT) console.log(`pairs ${k}`);

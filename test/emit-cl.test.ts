@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe as testSuite, expect, test } from "bun:te
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe as describeBend, emitCl } from "../src/emit-cl.ts";
+import { describe as describeBend, emitCl, FRAMES_REPORT, unwindCl } from "../src/emit-cl.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURES = path.join(ROOT, "test/fixtures");
@@ -50,7 +50,7 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames"] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
 
@@ -99,6 +99,28 @@ async function sbclEvalForms(forms: string[], loads: string[] = []): Promise<{ o
 
 async function sbclEval(expr: string, loads: string[] = []): Promise<{ out: string; err: string; code: number }> {
   return sbclEvalForms([expr], loads);
+}
+
+// The text of the defun of name in src, up to the next defun.
+function defText(src: string, name: string): string {
+  const i = src.indexOf(`(defun ${name} `);
+  if (i < 0) throw new Error(`no defun ${name}`);
+  const j = src.indexOf("\n(defun ", i + 1);
+  return src.slice(i, j < 0 ? undefined : j);
+}
+
+// frames.bend emitted into tmpDir/dir with BEND_CL_FRAMES set to mode.
+async function emitWithFrames(mode: string, dir: string): Promise<{ lispPath: string }> {
+  const was = process.env.BEND_CL_FRAMES;
+  process.env.BEND_CL_FRAMES = mode;
+  try {
+    const out = path.join(tmpDir, dir);
+    fs.mkdirSync(out, { recursive: true });
+    return await emitCl(path.join(FIXTURES, "frames.bend"), out);
+  } finally {
+    if (was === undefined) delete process.env.BEND_CL_FRAMES;
+    else process.env.BEND_CL_FRAMES = was;
+  }
 }
 
 testSuite("bend-emit-cl compilation and runtime semantics", () => {
@@ -685,6 +707,216 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("FWD_OK");
   });
+
+  test("frames: a frame on the heap holds the values its hole reads, not a closure; a pair result goes through as two values", async () => {
+    const lispSrc = fs.readFileSync(emitted.frames.lispPath, "utf8");
+    const defOf = (src: string, name: string): string => {
+      const i = src.indexOf(`(defun ${name} `);
+      expect(i, name).toBeGreaterThanOrEqual(0);
+      const j = src.indexOf("\n(defun ", i + 1);
+      return src.slice(i, j < 0 ? undefined : j);
+    };
+    // $cons_c's hole calls $c: a function's name, not the pass's variable
+    for (const f of ["$inc", "$zeros", "$two", "$sub", "$total", "$chain", "$cons_c"]) {
+      const d = defOf(lispSrc, f);
+      expect(d, f).toContain(":unwind");
+      expect(d, f).not.toContain("cl:lambda");
+      expect(d, f).not.toContain("bunwind");
+      expect(d.split(`(${f} `).length, `${f} calls itself`).toBe(1);
+    }
+    // one site, one value: one cons a frame
+    expect(defOf(lispSrc, "$inc").match(/\(cl:push /g)?.length).toBe(1);
+    expect(defOf(lispSrc, "$zeros")).toContain("(cl:push nil $k)");
+    // two sites: each frame has its site's number on top
+    expect(defOf(lispSrc, "$two")).toContain("(cl:case");
+    expect(defOf(lispSrc, "$two")).toContain("(cl:push 1 $k)");
+    // the pair goes through the frames in two variables and is made once, at the end
+    expect(defOf(lispSrc, "$total")).toContain("(cl:return (make-tuple $ra $rb))");
+    expect(defOf(lispSrc, "$total").match(/make-tuple/g)?.length).toBe(1);
+    expect(defOf(lispSrc, "$total")).not.toContain("tuple-fst");
+    // a closure in $chain's hole reads the pair later than the frame: the pair goes through whole
+    expect(defOf(lispSrc, "$chain")).not.toContain("$ra");
+    expect(defOf(lispSrc, "$chain")).toContain("(cl:return $r)");
+    // BEND_CL_FRAMES=closure: a closure a frame, applied by bunwind, as before
+    const was = process.env.BEND_CL_FRAMES;
+    process.env.BEND_CL_FRAMES = "closure";
+    try {
+      const dir = path.join(tmpDir, "frames-closure");
+      fs.mkdirSync(dir, { recursive: true });
+      const res = await emitCl(path.join(FIXTURES, "frames.bend"), dir);
+      const src = fs.readFileSync(res.lispPath, "utf8");
+      for (const f of ["$inc", "$two", "$sub", "$total", "$cons_c"]) {
+        expect(defOf(src, f), f).toContain("(cl:push (cl:lambda ($r)");
+        expect(defOf(src, f), f).toContain("(bunwind $k ");
+      }
+      // what the pass made before it had any other mode, byte for byte
+      expect(defOf(src, "$cons_c").split("\n\n")[0] + "\n").toBe(
+        [
+          "(defun $cons_c ($0)",
+          "  (declare (type list $0))",
+          "  (cl:prog (($k nil))",
+          "    :loop",
+          "    (let* ((_xs_0 $0))",
+          "      (cond",
+          "        ((null _xs_0) (cl:return (bunwind $k nil)))",
+          "        (t",
+          "          (let* ((_x_0 (car _xs_0)) (_t_0 (cdr _xs_0)))",
+          "            (cl:progn (cl:push (cl:lambda ($r) ($c _x_0 $r)) $k) (cl:psetq $0 _t_0) (cl:go :loop))))))))",
+          "",
+        ].join("\n"),
+      );
+      // every heap frame of this mode holds a closure, and the report says so
+      const report = new Map(FRAMES_REPORT.map(([f, heap, , closures]) => [f, [heap, closures]]));
+      expect(report.get("$inc")).toEqual([1, 1]);
+      expect(report.get("$two")).toEqual([2, 2]);
+      expect(report.get("$cons_c")).toEqual([1, 1]);
+    } finally {
+      if (was === undefined) delete process.env.BEND_CL_FRAMES;
+      else process.env.BEND_CL_FRAMES = was;
+    }
+  });
+
+  test("frames: results are right, frames are applied newest first, 1,000,000 of them run in SBCL's default control stack", async () => {
+    const script = [
+      "(defun u32 (x) (logand x #xffffffff))",
+      "(defun ref-inc (xs) (mapcar (lambda (x) (u32 (1+ x))) xs))",
+      "(defun ref-sub (xs k) (loop for x in xs for i from k collect (u32 (- x (u32 i)))))",
+      "(defun ref-two (xs k) (let ((out nil)) (loop while xs do (let ((x (pop xs))) (if (null xs) (push (u32 (- x k)) out) (let ((y (pop xs))) (push (u32 (- y k)) out) (push (u32 (* x 2)) out) (setq k (u32 (1+ k))))))) (nreverse out)))",
+      "(defun ref-total-list (xs) (mapcar (lambda (x) (u32 (* x 3))) xs))",
+      "(defun ref-total-count (xs) (u32 (+ (reduce #'+ xs) (length xs))))",
+      "(defun check (xs)",
+      "  (assert (equal (bend.frames:inc xs) (ref-inc xs)) () \"inc ~a\" xs)",
+      "  (assert (equal (bend.frames:zeros xs) (make-list (length xs) :initial-element 0)) () \"zeros ~a\" xs)",
+      "  (dolist (k '(0 3 4294967295))",
+      "    (assert (equal (bend.frames:sub xs k) (ref-sub xs k)) () \"sub ~a ~a\" xs k)",
+      "    (assert (equal (bend.frames:two xs k) (ref-two xs k)) () \"two ~a ~a\" xs k))",
+      "  (assert (equal (bend.frames:total_list xs) (ref-total-list xs)) () \"total_list ~a\" xs)",
+      "  (assert (= (bend.frames:total_count xs) (ref-total-count xs)) () \"total_count ~a\" xs))",
+      // the newest frame first: the first element's frame is applied last
+      "(assert (equal (bend.frames:inc '(1 2 3)) '(2 3 4)) () \"inc (1 2 3)\")",
+      "(dolist (xs '(() (7) (1 2) (5 1 9) (10 0 4294967295 3) (1 2 3 4 5 6 7 8 9 10 11))) (check xs))",
+      // 1,000,000 elements: a frame of the control stack each overflowed it
+      "(let ((xs (loop for i below 1000000 collect (u32 (* i 2654435761)))))",
+      "  (check xs)",
+      // a frame of total is one cons for the value its hole reads, and the result one cons an element:
+      // 32 bytes; a tuple made each frame was 32 more, a closure 48
+      "  (bend.frames:total_list xs)",
+      "  (let ((b (sb-ext:get-bytes-consed)))",
+      "    (bend.frames:total_list xs)",
+      "    (let ((d (- (sb-ext:get-bytes-consed) b)))",
+      "      (assert (< d 40000000) () \"total_list of 1000000 conses ~a bytes\" d))))",
+      // a closure made in a frame of chain reads that frame's pair, not one made after it
+      "(assert (equal (mapcar #'bend.frames:answer '(0 1 2 3 4)) '(10 10 11 12 13)) () \"answer ~a\" (mapcar #'bend.frames:answer '(0 1 2 3 4)))",
+      "(assert (equal (bend.frames:cons_c '(1 2 3)) '(1 2 3)) () \"cons_c\")",
+      '(write-line "FRAMES_OK")',
+    ].join("\n");
+    // SBCL's default control stack: no --control-stack-size
+    const r = await runCmd([SBCL, "--noinform", "--non-interactive", "--load", emitted.frames.faslPath, "--eval", `(progn ${script})`, "--quit"]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("FRAMES_OK");
+  }, 60_000);
+
+  test("frames: BEND_CL_FRAMES=stack leaves a self call on the control stack", async () => {
+    const res = await emitWithFrames("stack", "frames-stack");
+    const src = fs.readFileSync(res.lispPath, "utf8");
+    for (const f of ["$inc", "$two", "$sub", "$cons_c"]) {
+      const d = defText(src, f);
+      expect(d, f).not.toContain(":unwind");
+      expect(d, f).not.toContain("$k");
+      expect(d, f).not.toContain("bunwind");
+      expect(d.split(`(${f} `).length, `${f} still calls itself`).toBeGreaterThan(1);
+    }
+    expect(FRAMES_REPORT).toEqual([]);
+  });
+
+  test("frames: BEND_CL_FRAMES=closure emits, for the whole file, what the emitter made before the pass had modes", async () => {
+    // test/fixtures/frames.closure.lisp: frames.bend emitted by bend-emit-cl f361950, whose pass made only closures
+    const res = await emitWithFrames("closure", "frames-closure-golden");
+    const src = fs.readFileSync(res.lispPath, "utf8");
+    expect(src).toBe(fs.readFileSync(path.join(FIXTURES, "frames.closure.lisp"), "utf8"));
+  });
+
+  test("frames: a hole that reads a local the pass did not see bound keeps a closure, beside a frame of values", async () => {
+    // A loop's body as the tail-call pass leaves it, with a site under a binder
+    // the pass does not follow: the hole of the first site reads _a_0 and _b_0,
+    // which only a closure made there can see; the second's are in its scope.
+    const input = [
+      "(declaim (ftype (function (list fixnum) (values list &optional)) $mix))",
+      "(defun $mix ($0 $1)",
+      "  (declare (type list $0) (type fixnum $1))",
+      "  (cl:prog ()",
+      "   :loop",
+      "    (let* ((_xs_0 $0)",
+      "          (_n_0 $1))",
+      "        (cond",
+      "    ((null _xs_0)",
+      "     (cl:return nil))",
+      "    ((consp (car _xs_0))",
+      "     (destructuring-bind (_a_0 . _b_0) (car _xs_0)",
+      "       (cl:return (cons (+ _a_0 _b_0) ($mix (cdr _xs_0) _n_0)))))",
+      "    (t",
+      "     (let* ((_x_0 (car _xs_0))",
+      "        (_t_0 (cdr _xs_0)))",
+      "    (cl:return (cons (+ _x_0 _n_0) ($mix _t_0 (+ _n_0 1))))))))))",
+      "",
+    ].join("\n");
+    const was = process.env.BEND_CL_FRAMES;
+    delete process.env.BEND_CL_FRAMES;
+    let out: string;
+    try {
+      [out] = unwindCl([input]);
+    } finally {
+      if (was !== undefined) process.env.BEND_CL_FRAMES = was;
+    }
+    expect(FRAMES_REPORT).toEqual([["$mix", 2, 0, 1, false]]);
+    const d = defText(out, "$mix");
+    expect(d).toContain(":unwind");
+    expect(d).toContain("(cl:case");
+    // the first site pushes a closure, the second the values its hole reads
+    expect(d).toContain("(cl:push (cl:lambda ($r) (cons (+ _a_0 _b_0) $r)) $k)");
+    expect(d).toContain("(cl:push _x_0 $k)");
+    expect(d).toContain("(cl:push _n_0 $k)");
+    expect(d.split("($mix ").length, "$mix calls itself").toBe(1);
+
+    const dir = path.join(tmpDir, "frames-fallback");
+    fs.mkdirSync(dir, { recursive: true });
+    const inPath = path.join(dir, "in.lisp");
+    const outPath = path.join(dir, "out.lisp");
+    fs.writeFileSync(inPath, `(defpackage #:frames-in (:use #:cl))\n(in-package #:frames-in)\n${input}`);
+    fs.writeFileSync(outPath, `(defpackage #:frames-out (:use #:cl))\n(in-package #:frames-out)\n${out}`);
+    const fasls: string[] = [];
+    for (const p of [inPath, outPath]) {
+      const fasl = p.replace(/\.lisp$/, ".fasl");
+      const r = await sbclEval(
+        [
+          "(let ((w-count 0))",
+          "  (handler-bind ((sb-ext:compiler-note #'muffle-warning)",
+          "                 (warning (lambda (c) (format t \"~&WARNING: ~A~%\" c) (incf w-count))))",
+          `    (multiple-value-bind (o w f) (compile-file ${JSON.stringify(p)} :output-file ${JSON.stringify(fasl)} :verbose nil :print nil)`,
+          "      (declare (ignore o))",
+          "      (when (or (> w-count 0) w f) (sb-ext:exit :code 2)))))",
+        ].join("\n"),
+      );
+      expect(r.code, `${path.basename(p)}:\n${r.out}\n${r.err}`).toBe(0);
+      fasls.push(fasl);
+    }
+    const script = [
+      "(defun ref-mix (xs n) (loop for x in xs collect (if (consp x) (+ (car x) (cdr x)) (prog1 (+ x n) (incf n)))))",
+      "(assert (equal (frames-out::$mix '(1 (2 . 3) 4) 10) '(11 5 15)))",
+      "(dolist (xs '(() (7) ((1 . 2)) (1 (2 . 3) 4) ((5 . 5) (6 . 0) 7 8 (9 . 1)) (3 2 1)))",
+      "  (dolist (n '(0 10))",
+      "    (assert (equal (frames-out::$mix xs n) (frames-in::$mix xs n)) () \"mix ~a ~a\" xs n)",
+      "    (assert (equal (frames-out::$mix xs n) (ref-mix xs n)) () \"ref ~a ~a\" xs n)))",
+      // 1,000,000 elements, half of them closure frames: a frame of the control stack each overflowed it
+      "(let ((xs (loop for i below 1000000 collect (if (evenp i) i (cons i 1)))))",
+      "  (assert (equal (frames-out::$mix xs 0) (ref-mix xs 0))))",
+      '(write-line "FALLBACK_OK")',
+    ].join("\n");
+    // SBCL's default control stack: no --control-stack-size
+    const r = await runCmd([SBCL, "--noinform", "--non-interactive", ...fasls.flatMap((f) => ["--load", f]), "--eval", `(progn ${script})`, "--quit"]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("FALLBACK_OK");
+  }, 60_000);
 
   test("arena: an eligible public function runs in an arena and hands back the same result on the heap", async () => {
     const lispSrc = fs.readFileSync(emitted.arena.lispPath, "utf8");
