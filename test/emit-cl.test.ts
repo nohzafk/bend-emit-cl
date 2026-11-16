@@ -628,6 +628,51 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.out).toContain("BUILD_OK");
   });
 
+  test("build: an accumulator read by the loop's condition or captured by a lambda keeps bstr-con; the pair pass's twins fill a buffer", async () => {
+    const src = fs.readFileSync(emitted.build.lispPath, "utf8");
+    // the condition of the loop reads the accumulator: a match on it (pad), its length (upto)
+    // a lambda in the return captures it: lazy (wrap), strict and in the return itself (hold, and hold's $mv twin)
+    for (const f of ["$pad_go", "$upto_go", "$wrap_go", "$hold_go", "$hold_go$mv"]) {
+      expect(defText(src, f), f).not.toContain("bsb-con");
+      expect(defText(src, f), f).toContain("(bstr-con ");
+    }
+    expect(defText(src, "$hold_go$mv")).toContain("(cl:return (values (bstr-store _acc_0) (lambda ");
+    // the pair parameter split and the pair result in values: that twin is what the caller runs, and it fills a buffer
+    expect(defText(src, "$alt")).toContain("($alt_go$s1$mv ");
+    const twin = defText(src, "$alt_go$s1$mv");
+    expect(twin).toContain("(bsb-con ");
+    expect(twin).toContain("(values (bstr-store _acc_0) ");
+    expect(twin).not.toContain("(bstr-con ");
+    expect(twin).not.toContain("(make-tuple ");
+    expect(twin).not.toContain("(tuple-");
+    // bend's answers (bend run on the same calls); a Char is its code point
+    const cases: [string, string][] = [
+      ['(bend.build:pad 3 "ab")', "aaaab"],
+      ['(bend.build:pad 5 "")', ""],
+      ['(bend.build:pad 0 "xy")', "xy"],
+      ['(bend.build:upto 5 "ab")', "uuuab"],
+      ['(bend.build:upto 2 "abc")', "abc"],
+      ['(bend.build:upto 0 "")', ""],
+      ['(bend.build:upto 40 "")', "u".repeat(40)],
+      ['(bend.build:wrap 3 "s")', "wwws"],
+      ['(bend.build:wrap 0 "s")', "s"],
+      ['(bend.build:hold 3 "s")', "vvvsvvv"],
+      ['(bend.build:hold 0 "s")', "s"],
+      ['(bend.build:hold 20 "-")', `${"v".repeat(20)}-${"v".repeat(20)}`],
+      ["(bend.build:alt 4 97 98)", "ababa."],
+      ["(bend.build:alt 3 97 98)", "baba."],
+      ["(bend.build:alt 0 97 98)", "a."],
+      ["(bend.build:alt 41 120 121)", `${"yx".repeat(21)}.`],
+    ];
+    const script = [
+      ...cases.map(([call, want]) => `(let ((r ${call})) (assert (string= r ${JSON.stringify(want)}) () "~a: ~s" '${call} r))`),
+      '(write-line "BUILD_REFUSE_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [emitted.build.faslPath]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("BUILD_REFUSE_OK");
+  });
+
   test("fwd: a function that puts pieces in front of a call to itself writes them forward in a loop", async () => {
     const lispSrc = fs.readFileSync(emitted.fwd.lispPath, "utf8");
     const defOf = (name: string): string => {

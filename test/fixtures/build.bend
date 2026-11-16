@@ -121,3 +121,83 @@ def tree(n: Nat) -> String:
     case 1n+p:
       +t = tree(p)
       String.append(String.append(t, "("), t)
+
+# The accumulator decides whether to go on: a round matches on it and repeats
+# its first character, an empty one stops. Left as it is.
+def pad.go(n: Nat, +acc: String) -> String:
+  match n:
+    case 0n:
+      acc
+    case 1n+p:
+      match acc:
+        case SNil{}:
+          acc
+        case SCon{h, t}:
+          pad.go(p, SCon{h, acc})
+
+def pad(n: Nat, s: String) -> String:
+  pad.go(n, s)
+
+# The loop goes on while the accumulator is shorter than n: its length
+# decides. Left as it is.
+def upto.go(fuel: Nat, +n: Nat, more: Bool, +acc: String) -> String:
+  match fuel:
+    case 0n:
+      acc
+    case 1n+f:
+      match more:
+        case True{}:
+          upto.go(f, n, Nat.is_lt((String.length(acc) + 1n : Nat), n), SCon{'u', acc})
+        case False{}:
+          acc
+
+def upto(+n: Nat, +s: String) -> String:
+  upto.go(n, n, Nat.is_lt(String.length(s), n), s)
+
+# A lambda in the return captures the accumulator: left as it is. Here the
+# accumulator is lazy (the base case does not force it) and a round reads it
+# through bforce.
+def wrap.go(n: Nat, +acc: String) -> String -> String:
+  match n:
+    case 0n:
+      (s: String) => String.append(acc, s)
+    case 1n+p:
+      wrap.go(p, SCon{'w', acc})
+
+def wrap(n: Nat, s: String) -> String:
+  wrap.go(n, "")(s)
+
+# The base case forces the accumulator, so it is strict, and returns a lambda
+# that captures it: left as it is.
+def hold.go(n: Nat, +acc: String) -> String & (String -> String):
+  match n:
+    case 0n:
+      (acc, (t: String) => String.append(t, acc))
+    case 1n+p:
+      hold.go(p, SCon{'v', acc})
+
+def hold.of(s: String, r: String & (String -> String)) -> String:
+  (a, f) = r
+  String.append(a, f(s))
+
+def hold(n: Nat, s: String) -> String:
+  hold.of(s, hold.go(n, ""))
+
+# A pair parameter read apart and a pair result beside the accumulator: the
+# Pair Values Pass makes the twins, and the twins build the string. The
+# start is "." because the pass skips a def whose text holds a "|".
+def alt.go(n: Nat, r: Char & Char, acc: String) -> String & Char:
+  match n:
+    case 0n:
+      (a, b) = r
+      (acc, a)
+    case 1n+p:
+      (+a, b) = r
+      alt.go(p, (b, a), SCon{a, acc})
+
+def alt.of(r: String & Char) -> String:
+  (s, c) = r
+  SCon{c, s}
+
+def alt(n: Nat, a: Char, b: Char) -> String:
+  alt.of(alt.go(n, (a, b), "."))
