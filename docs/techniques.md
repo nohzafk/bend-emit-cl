@@ -72,6 +72,19 @@ With `--arena`, the wrapper of an eligible public function runs the internal cal
 - **Limits:** `*arena-size*` (64 MB, kept), `*arena-growth*` (256 MB per extension, freed after the call), `*arena-extensions*` (255). On ARM64 SBCL a call that needs more than the limit ends the process. `*use-arena*` nil runs every function on the heap.
 - **Runtime:** the arena code is in the runtime only where SBCL has arenas (feature `:bend-arena`); elsewhere `arena-call` is a plain call. `bstr-flatten` caches a flat string into a heap rope on the heap, never in the arena.
 
+### Filling In a Record Instead of Making One (`reuseCl`)
+
+A value of a record declared `is Type` (one constructor, no type parameters) is never copied: Bend is affine, and a `Data` value cannot hold one. So a function that takes such a parameter apart holds the only reference to its cell once the fields are read, and can fill that cell in instead of making a new record.
+
+- **Consumers:** a function with a parameter `p` of such a type, whose every use is an init form `(S-slot p)` of the `let*` its body starts with. Where the body ends in `(make-S ..)`, the arguments are computed and then stored into `p`'s slots with `setf`; a slot whose argument is the variable read from that slot is not stored again, and its read goes.
+- **Makers and twins:** a function returning `S` (not a loop), some end of which makes an `S` or calls another maker, as it was emitted. Where a consumer ends in a call of a maker `f`, it calls `f$r` with `p` as the first argument; the twin, built from `f` as emitted, fills in that cell wherever `f` would make a record. An end that makes no record is left as it is, and the cell is dropped.
+- **Two values, two cells:** `emit_hold` binds a form once when the same text is already bound in the scope, which makes two values one Lisp object. It does so only for a Data value (by the kind of the term's type: an annotation, a literal, a constructor, a full call of a def), a variable or a forced variable. Two `mk(k)` records or two `Array.new` arrays stay two objects, since either may be updated in place.
+- A type's ftypes name the type (its own `deftype` when the constructor has another name); both names lead to the constructor's struct.
+- **Ends** are found through `let`, `let*`, `progn`, `if`, `cond` and `the`.
+- A reused type's slots lose `:read-only`. A record passed in by the host is filled in, as an `Array` passed to `Array.set` is: the host must not use a value after passing it in.
+- **Off:** with `BEND_CL_REUSE=off`, with `--arena` (a heap cell must not come to point into an arena), when an emitted def is `@unsafe` (it may use a Type value twice), and for types from another package (`--iface`, Base).
+- **Effect:** the hub's json writer `W` made a new record per byte written: json allocates 289 -> 148 MB per 1 MB round trip, mean time 81 -> 71 ms (best 50 -> 47 ms). csv and markdown have no such type and emit the same code.
+
 ---
 
 ## 4. Control Flow, Tail Loops, Lambdas, and Scope Hygiene

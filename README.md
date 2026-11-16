@@ -66,6 +66,7 @@ Environment variables:
 - `BEND_CL_INLINE_MAX`: maximum emitted body length eligible for `(declaim (inline ...))` (default `400`).
 - `BEND_CL_INLINE_EXP_MAX`: expanded inline budget ceiling (default `3 * BEND_CL_INLINE_MAX`).
 - `BEND_CL_LAZY_REPORT`: print inferred lazy parameter masks when non-empty.
+- `BEND_CL_REUSE=off`: make a new record where a function would fill in the `is Type` record it took apart (see `docs/techniques.md`).
 
 > Imported `.bend` modules are bundled into the emitted `.lisp` package unless `--iface` is given; see [Many cores in one image](#many-cores-in-one-image).
 

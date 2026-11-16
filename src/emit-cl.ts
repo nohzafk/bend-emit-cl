@@ -1322,13 +1322,54 @@ function withScope(sc: Scope, fn: (inner: Scope) => string): string {
   return `(let* (${bindings})\n${ig}    ${body})`;
 }
 
-function emit_hold(sc: Scope, exprs: string[], k: string): string[] {
-  return exprs.map((ex) => {
+// The type of a term, where the term says it: an annotation, a literal, a
+// constructor of a type without parameters, or a full call of a def.
+function term_ty(tm: HTerm): HTerm | "data" | null {
+  const x = term_force(tm);
+  if (x.$ === "Ann") return x.T;
+  if (x.$ === "Lit") return "data";
+  if (x.$ === "Ctr") {
+    const f = FL.book.ctrs[x.k]?.f;
+    const t = f ? tld_of(f) : undefined;
+    return t?.$ === "ADT" && t.n === 0 ? { $: "ADT", k: f!, x: [], r: [] } : null;
+  }
+  const sp = term_spine(tm);
+  if (sp.tld?.$ !== "Def" || sp.t.$ !== "Ref") return null;
+  if (tele_unbind(sp.tld.T).doms.length !== sp.all.length) return null;
+  try {
+    return tele_fill(sp.tld.T, sp.all);
+  } catch {
+    return null;
+  }
+}
+
+// A type whose values Bend may copy (`is Data`): never updated in place.
+// Arrays and `is Type` records may be (Array.set, the Cell Reuse Pass).
+function ty_data(A: HTerm | "data" | null): boolean {
+  if (A === "data") return true;
+  const t = ty_erased_wnf(A);
+  if (t?.$ !== "ADT") return false;
+  const tld = tld_of(t.k);
+  if (tld?.$ !== "ADT") return false;
+  try {
+    const K = ty_wnf(tele_fill(tld.T, t.x));
+    const g = K?.$ === "Typ" ? ty_wnf(K.g) : null;
+    return g?.$ === "Qua" && g.q.$ === "Many";
+  } catch {
+    return false;
+  }
+}
+
+function emit_hold(sc: Scope, exprs: string[], k: string, terms?: HTerm[]): string[] {
+  return exprs.map((ex, i) => {
     // Bend is pure and every local name is unique in its function, so a form
     // already bound in this scope is the same value: bind it once.
     // (pow2(p) + pow2(p) is otherwise 2^p calls; bend's runtime shares them.)
+    // Only a Data value: two arrays or two `is Type` records with the same
+    // text are two values, each of which may be updated in place. A variable
+    // or a forced variable is the one value it names either way.
     const prior = sc.binds.find(([, e]) => e === ex);
-    if (prior) return prior[0];
+    if (prior && (/^[^()\s]+$/.test(ex) || /^\(bforce [^()\s]+\)$/.test(ex) || (terms?.[i] !== undefined && ty_data(term_ty(terms[i]))))) return prior[0];
     const al = name_local(sc, k);
     sc.binds.push([al, ex]);
     return al;
@@ -1391,7 +1432,7 @@ function cl_open(sc: Scope, x: Of<"Let">): HTerm {
   let_live(x).forEach((on, j) =>
     FL.names.set(
       o.ps[j].i,
-      !on ? "nil" : emit_hold(sc, [cl_expr(sc, x.v[j])], x.k[j])[0],
+      !on ? "nil" : emit_hold(sc, [cl_expr(sc, x.v[j])], x.k[j], [x.v[j]])[0],
     ),
   );
   return o.b;
@@ -1449,7 +1490,7 @@ function cl_call(sc: Scope, k: Name, args: HTerm[], all?: HTerm[], live?: boolea
   }
   const intr = intr_of(k);
   if (intr) {
-    const held = exprs.map((e, i) => (op_bare(args[i]) ? e : emit_hold(sc, [e], "x")[0]));
+    const held = exprs.map((e, i) => (op_bare(args[i]) ? e : emit_hold(sc, [e], "x", [args[i]])[0]));
     if (op_name(k) === "f32_read") {
       FL.usedCtrs.add("None");
       FL.usedCtrs.add("Some");
@@ -4138,6 +4179,249 @@ function pairCl(defTexts: string[]): string[] {
   return out.flatMap((t, i) => [t, ...(extra.get(i) ?? [])]);
 }
 
+// ---- Cell Reuse Pass ----
+// A value of a Type-kinded record (`type W is Type`, one constructor, no
+// parameters) is never copied: Bend is affine, and a Data-kinded value cannot
+// hold one. So a function that takes such a parameter apart, reading its
+// fields at the head of its body and using it nowhere else, holds the only
+// reference to that cell once the fields are read. Where its result is a new
+// record of the same type, it fills in the cell it was given instead of
+// making one; where its result comes from a function that makes one (a
+// maker), it calls that function's twin, `f$r`, which takes the cell as its
+// first argument and fills it in wherever f would make a record.
+// A record handed in by the host is filled in too, as an Array passed to
+// Array.set is: the host must not use a value after passing it in.
+// BEND_CL_REUSE=off, and --arena (a heap cell must not come to point into an
+// arena), switch the pass off.
+
+export let REUSE_REPORT: string[] = [];
+let REUSED = new Set<string>();
+type ReuseType = { sym: string; slots: string[] };
+
+function reuseTypes(defs: Name[]): Map<string, ReuseType> {
+  const out = new Map<string, ReuseType>();
+  if (process.env.BEND_CL_REUSE === "off" || ARENA) return out;
+  // an @unsafe def may use a Type value twice
+  if (defs.some((k) => { const t = tld_of(k); return t?.$ === "Def" && t.u === true; })) return out;
+  for (const [k, t] of Object.entries(FL.book.tlds)) {
+    if (t.$ !== "ADT" || t.n !== 0 || t.c.length !== 1) continue;
+    const T = t.T as HTerm;
+    if (T.$ !== "Typ" || T.g.$ !== "Qua" || T.g.q.$ !== "Lone") continue;
+    if (CL_OPTIMIZED[k] || WORDS[k] || RUNTIME_BUILTINS.has(k)) continue;
+    const ck = t.c[0].k;
+    const ctr = FL.book.ctrs[ck];
+    if (!ctr || externOf(ck, "ctor") || ifaceOf(ck, "ctor") || isBuiltinCtr(ck)) continue;
+    const flds = ctr_live(ctr);
+    if (flds.length === 0) continue;
+    const sym = ctorName(ck);
+    const rt = { sym, slots: flds.map(([, f]) => clSlotSym(f)) };
+    out.set(sym, rt);
+    // ftypes name the type, which is its own deftype when it differs from the constructor
+    out.set(typeName(k), rt);
+  }
+  return out;
+}
+
+type ReuseFn = { name: string; params: string[]; decls: Sx[]; body: Sx; orig: Sx; types: Sx[] | null; ret: Sx | null; inline: boolean; at: number };
+
+function reuseCl(defTexts: string[], types: Map<string, ReuseType>): string[] {
+  REUSE_REPORT = [];
+  REUSED = new Set();
+  if (types.size === 0) return defTexts;
+
+  const fns = new Map<string, ReuseFn>();
+  const prefix: string[] = defTexts.map(() => "");
+  defTexts.forEach((def, at) => {
+    const d = def.search(/^\(defun /m);
+    if (d < 0 || def.indexOf("\n(defun ", d + 1) >= 0 || def.includes("|")) return;
+    const head = sx_parse(def.slice(0, d));
+    const forms = sx_parse(def.slice(d));
+    if (forms.length !== 1 || !head.every((f) => typeof f !== "string" && f[0] === "declaim")) return;
+    const form = forms[0] as Sx[];
+    const [, name, params] = form;
+    if (typeof name !== "string" || !name.startsWith("$") || typeof params === "string") return;
+    if (!params.every((p) => typeof p === "string" && !p.startsWith("&"))) return;
+    let rest = form.slice(3);
+    const decls: Sx[] = [];
+    while (rest.length > 1 && typeof rest[0] !== "string" && rest[0][0] === "declare") {
+      decls.push(rest[0]);
+      rest = rest.slice(1);
+    }
+    if (rest.length !== 1) return;
+    let ftypes: Sx[] | null = null;
+    let ret: Sx | null = null;
+    let inline = false;
+    for (const f of head as Sx[][]) {
+      const spec = f[1];
+      if (typeof spec === "string") continue;
+      if (spec[0] === "ftype" && spec[2] === name && typeof spec[1] !== "string" && spec[1][0] === "function") {
+        const ft = spec[1];
+        if (typeof ft[1] !== "string" && ft[1].length === params.length) {
+          ftypes = ft[1];
+          ret = ft[2];
+        }
+      }
+      if (spec[0] === "inline" && spec.includes(name)) inline = true;
+    }
+    prefix[at] = def.slice(0, d);
+    fns.set(name, { name, params: params as string[], decls, body: rest[0], orig: rest[0], types: ftypes, ret, inline, at });
+  });
+
+  const retSym = (f: ReuseFn): string | null => {
+    const r = f.ret;
+    const s = typeof r === "string" ? r : r && r[0] === "values" && r.length === 3 && r[2] === "&optional" ? r[1] : null;
+    return typeof s === "string" && types.has(s) ? types.get(s)!.sym : null;
+  };
+  const isMake = (e: Sx, S: string): boolean =>
+    typeof e !== "string" && e[0] === `make-${S}` && e.length - 1 === types.get(S)!.slots.length;
+  const callOf = (e: Sx): ReuseFn | null => {
+    if (typeof e === "string" || typeof e[0] !== "string") return null;
+    const g = fns.get(e[0]);
+    return g && g.params.length === e.length - 1 ? g : null;
+  };
+  // The forms e ends in, rewritten by fn, through let, let*, progn, if, cond and the.
+  const mapEnds = (e: Sx, fn: (x: Sx) => Sx): Sx => {
+    if (typeof e === "string" || typeof e[0] !== "string") return fn(e);
+    const h = e[0];
+    const last = (): Sx => [...e.slice(0, -1), mapEnds(e.at(-1)!, fn)];
+    if ((h === "let" || h === "let*") && e.length >= 3 && typeof e[1] !== "string") return last();
+    if ((h === "progn" || h === "cl:progn") && e.length >= 2) return last();
+    if (h === "if" && e.length === 4) return [h, e[1], mapEnds(e[2], fn), mapEnds(e[3], fn)];
+    if (h === "cond" && e.length >= 2 && e.slice(1).every((cl) => typeof cl !== "string" && cl.length >= 2))
+      return [h, ...e.slice(1).map((cl) => [...(cl as Sx[]).slice(0, -1), mapEnds((cl as Sx[]).at(-1)!, fn)])];
+    if (h === "the" && e.length === 3) return [h, e[1], mapEnds(e[2], fn)];
+    return fn(e);
+  };
+  const endsOf = (e: Sx): Sx[] => {
+    const xs: Sx[] = [];
+    mapEnds(e, (x) => (xs.push(x), x));
+    return xs;
+  };
+
+  // Makers of S: functions returning S, not loops, some end of which makes an
+  // S or calls a maker of S. Their other ends stay as they are: the twin
+  // then returns that value and the cell it was given is dropped.
+  const makers = new Map<string, string>();
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const f of fns.values()) {
+      const S = retSym(f);
+      if (!S || makers.has(f.name)) continue;
+      if (typeof f.orig !== "string" && f.orig[0] === "cl:prog") continue;
+      if (endsOf(f.orig).some((x) => isMake(x, S) || makers.get(callOf(x)?.name ?? "") === S)) {
+        makers.set(f.name, S);
+        changed = true;
+      }
+    }
+  }
+  if (makers.size === 0) return defTexts;
+
+  const want: string[] = [];
+  // Fill in cell c of type S where e makes an S; known maps a variable to the
+  // slot of c it was read from, so storing it back is skipped.
+  const reuseEnd = (S: string, c: string, known: Map<string, string>) => (e: Sx): Sx => {
+    if (isMake(e, S)) {
+      const { slots } = types.get(S)!;
+      const binds: Sx[] = [];
+      const sets: Sx[] = [];
+      (e as Sx[]).slice(1).forEach((a, i) => {
+        if (typeof a === "string" && known.get(a) === slots[i]) return;
+        const v = typeof a === "string" ? a : `$u${binds.length}`;
+        if (typeof a !== "string") binds.push([v, a]);
+        sets.push([`${S}-${slots[i]}`, c], v);
+      });
+      REUSED.add(S);
+      const body: Sx[] = sets.length ? [["setf", ...sets], c] : [c];
+      return binds.length ? ["let", binds, ...body] : ["cl:progn", ...body];
+    }
+    const g = callOf(e);
+    if (g && makers.get(g.name) === S) {
+      want.push(g.name);
+      return [`${g.name}$r`, c, ...(e as Sx[]).slice(1)];
+    }
+    return e;
+  };
+
+  const out = defTexts.slice();
+  const show = (name: string, params: string[], decls: Sx[], body: Sx): string =>
+    `(defun ${name} (${params.join(" ")})\n` + decls.map((d) => `  ${sx_flat(d)}\n`).join("") + `  ${sx_show(body, 2)})\n`;
+  const binders = (x: Sx, m = new Map<string, number>()): Map<string, number> => {
+    if (typeof x === "string") return m;
+    const h = x[0];
+    const add = (v: Sx) => {
+      const n = typeof v === "string" ? v : v[0];
+      if (typeof n === "string") m.set(n, (m.get(n) ?? 0) + 1);
+    };
+    if ((h === "let" || h === "let*" || h === "multiple-value-bind" || h === "lambda" || h === "cl:lambda" || h === "cl:prog") && typeof x[1] !== "string")
+      (x[1] as Sx[]).forEach(add);
+    x.forEach((y) => binders(y, m));
+    return m;
+  };
+  const count = (x: Sx, p: string): number => (typeof x === "string" ? (x === p ? 1 : 0) : x.reduce((n: number, y) => n + count(y, p), 0));
+
+  // Consumers: a parameter p of type S whose every use is an init form
+  // (S-slot p) of the let* the body starts with.
+  for (const f of fns.values()) {
+    const b = f.body;
+    if (!f.types || typeof b === "string" || b[0] !== "let*" || b.length < 3 || typeof b[1] === "string") continue;
+    const binds = b[1] as Sx[];
+    for (let i = 0; i < f.params.length; i++) {
+      const S0 = f.types[i];
+      if (typeof S0 !== "string" || !types.has(S0)) continue;
+      const S = types.get(S0)!.sym;
+      const p = f.params[i];
+      const known = new Map<string, string>();
+      let reads = 0;
+      for (const bd of binds) {
+        if (typeof bd === "string" || bd.length !== 2 || typeof bd[0] !== "string") continue;
+        const init = bd[1];
+        if (typeof init === "string" || init.length !== 2 || init[1] !== p || typeof init[0] !== "string") continue;
+        const slot = types.get(S)!.slots.find((s) => init[0] === `${S}-${s}`);
+        if (slot === undefined) continue;
+        known.set(bd[0], slot);
+        reads++;
+      }
+      if (reads === 0 || count(b, p) !== reads) continue;
+      // a variable bound again inside the body may no longer hold the slot's value
+      const bound = binders(b);
+      for (const v of [...known.keys()]) if ((bound.get(v) ?? 0) > 1) known.delete(v);
+      const before = sx_flat(b);
+      let nb = mapEnds(b, reuseEnd(S, p, known));
+      if (sx_flat(nb) === before) continue;
+      // a slot read whose value is no longer stored back nor used goes
+      if (typeof nb !== "string" && nb[0] === "let*") {
+        const all = nb;
+        const keep = (all[1] as Sx[]).filter((bd) => typeof bd === "string" || typeof bd[0] !== "string" || !known.has(bd[0]) || count(all, bd[0]) > 1);
+        nb = ["let*", keep, ...all.slice(2)];
+      }
+      f.body = nb;
+      out[f.at] = prefix[f.at] + show(f.name, f.params, f.decls, nb);
+      REUSE_REPORT.push(`${f.name} ${p}`);
+      break;
+    }
+  }
+
+  // Twins of the makers asked for, and of the makers they ask for.
+  const extra = new Map<number, string>();
+  const done = new Set<string>();
+  while (want.length > 0) {
+    const k = want.shift()!;
+    if (done.has(k)) continue;
+    done.add(k);
+    const g = fns.get(k)!;
+    const S = makers.get(k)!;
+    const name = `${k}$r`;
+    // from the body as emitted: where g fills in its own parameter, its twin fills in $cell
+    const body = mapEnds(g.orig, reuseEnd(S, "$cell", new Map()));
+    let head = "";
+    if (g.types && g.ret) head += `(declaim (ftype (function (${S} ${g.types.map(sx_flat).join(" ")}) ${sx_flat(g.ret)}) ${name}))\n`;
+    if (g.inline) head += `(declaim (inline ${name}))\n`;
+    extra.set(g.at, head + show(name, ["$cell", ...g.params], g.decls, body));
+    REUSE_REPORT.push(name);
+  }
+  return out.flatMap((t, i) => (extra.has(i) ? [t, extra.get(i)!] : [t]));
+}
+
 type PairTwin = { name: string; f: PairFn; head: string; def: string; body: Sx };
 
 // The twins declared inline. A twin of an inline function is inline, as its
@@ -4395,7 +4679,7 @@ export async function emitCl(
   }
   LAZY_REPORT = [...LAZY].filter(([, v]) => v.some(Boolean)).map(([k, v]) => [k, v]);
   THUNKFREE_REPORT = LAZY_REPORT.map(([k, v]) => [k, v.map((l, i) => l && thunkFree(k, i))]);
-  const defTexts = loopTypesCl(pairCl(unwindCl(peelCl(rawDefTexts))));
+  const defTexts = loopTypesCl(reuseCl(pairCl(unwindCl(peelCl(rawDefTexts))), reuseTypes(reachableDefs.map(([k]) => k))));
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
   // (Base has no public functions: a core calls Base's by their own symbols)
@@ -4486,7 +4770,7 @@ export async function emitCl(
             s.ty === "boolean" ||
             s.ty === "t";
           const typeSpec = hasValidInit ? ` :type ${s.ty}` : "";
-          return `  (${s.name} ${init}${typeSpec} :read-only t)`;
+          return `  (${s.name} ${init}${typeSpec}${REUSED.has(sym) ? "" : " :read-only t"})`;
         })
         .join("\n");
       structLines.push(

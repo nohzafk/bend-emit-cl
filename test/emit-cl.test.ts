@@ -50,7 +50,7 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "loops", "arena", "pick", "eager"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "loops", "arena", "pick", "eager", "reuse"] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
 
@@ -416,6 +416,64 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const r = await sbclEval(`(progn ${script})`, [emitted.eager.faslPath]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("EAGER_OK");
+  });
+
+  test("reuse: a function that takes a Type-kinded record apart fills in its cell instead of making a new one", async () => {
+    const lispSrc = fs.readFileSync(emitted.reuse.lispPath, "utf8");
+    const body = (f: string) => lispSrc.slice(lispSrc.indexOf(`(defun ${f} `), lispSrc.indexOf("\n\n", lispSrc.indexOf(`(defun ${f} `)));
+    // c.store makes a C in each arm: its twin fills in the cell it is given
+    expect(lispSrc).toContain("(defun $c_store$r ($cell ");
+    expect(body("$c_store$r")).not.toContain("make-c");
+    expect(body("$c_put")).toContain("($c_store$r _o_0 ");
+    // c.bump stores only the slot that changes
+    expect(body("$c_bump")).not.toContain("make-c");
+    expect(body("$c_bump")).toContain("(setf (c-w _o_0) ");
+    expect(body("$c_bump")).not.toContain("(c-buf _o_0) _buf_0");
+    expect(body("$c_out")).not.toContain("setf");
+    expect(lispSrc).toMatch(/\(defstruct \(c [^\n]*\n  \(buf nil\)\n/);
+    // D is Data: a value may be shared, so it is never filled in
+    expect(body("$d_put")).toContain("(make-d ");
+    expect(lispSrc).not.toContain("(setf (d-");
+    expect(lispSrc).toContain("(n 0 :type bend-u32 :read-only t)");
+    // two lets with the same text that are not Data are two values
+    expect(body("$two")).toContain("(_y_0 ($mk _k_0))");
+    expect(body("$two_ctr")).toContain("(_y_0 (make-e _k_0 0))");
+    expect(body("$two_arr")).toContain("(_y_0 (array-new 2 _k_0))");
+    // a maker that fills in its own parameter: its twin fills in the cell it is given
+    expect(body("$e_add$r")).toContain("(setf (e-n $cell)");
+    // ftypes name the type F, the struct is its constructor Mk
+    expect(body("$f_bump")).not.toContain("make-mk");
+
+    const script = [
+      "(defun ref-crun (k)",
+      "  (let ((buf (make-array 8 :initial-element 0)) (n 0) (w 0))",
+      "    (dotimes (i k)",
+      "      (let ((w2 (logand #xffffffff (+ w 3))))",
+      "        (if (= (logand n 1) 1)",
+      "            (setf (aref buf (logand n 7)) w2 w 0)",
+      "            (setf w w2))",
+      "        (setf n (logand #xffffffff (1+ n)) w (logand #xffffffff (1+ w)))))",
+      "    (logand #xffffffff (+ n (* w 1000) (* 7 (aref buf 3))))))",
+      "(dolist (k '(0 1 2 3 4 5 11 12 1000))",
+      "  (assert (= (bend.reuse:crun k) (ref-crun k)) () \"crun ~a: ~a /= ~a\" k (bend.reuse:crun k) (ref-crun k)))",
+      "(dolist (n '(0 1 41))",
+      "  (assert (= (bend.reuse:dtwice n) (+ (+ n 6) (* 1000 (+ n 8)))) () \"dtwice ~a: ~a\" n (bend.reuse:dtwice n)))",
+      "(assert (= (bend.reuse:two 5) 1))",
+      "(assert (= (bend.reuse:two-ctr 5) 1))",
+      "(assert (= (bend.reuse:two-arr 5) 57))",
+      "(assert (= (bend.reuse:mvw 4) 7))",
+      "(assert (= (bend.reuse:frun 10) 21))",
+      // a round makes two records without reuse: 64 MB over a million rounds
+      "(bend.reuse:crun 1000)",
+      "(let ((b (sb-ext:get-bytes-consed)))",
+      "  (assert (= (bend.reuse:crun 1000000) (ref-crun 1000000)))",
+      "  (let ((d (- (sb-ext:get-bytes-consed) b)))",
+      "    (assert (< d 8000000) () \"crun conses ~a bytes\" d)))",
+      '(write-line "REUSE_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [emitted.reuse.faslPath]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("REUSE_OK");
   });
 
   test("arena: an eligible public function runs in an arena and hands back the same result on the heap", async () => {
