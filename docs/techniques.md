@@ -113,6 +113,15 @@ Unconditional call-by-value breaks pure Bend programs when an unforced branch wo
    - Base's `Bool.pick(c, a, b)` forces exactly the argument `c` selects, so a call emits `(if c a b)`, each arm in its own scope, instead of a thunk for each arm. Bend code writes most if/else chains as `Bool.pick`, so these thunks were 33–87% of all thunks in the hub's csv, json and markdown packages.
    - A self call in an arm is now in tail position, and the loop passes (`unwindCl`) turn it into a loop round. `sx_tails` moves a `(the t ...)` around a branch onto its arms, so the declared value type of a pick does not hide those calls.
    - `BEND_CL_PICK=call` emits the call with thunks as before, for comparisons.
+6. **Cheap arguments are computed before the call (`cheapSx`, `beager`)**:
+   - A thunk exists only so that work the callee may not need is not done. When the argument is a few operations that always end without an error, computing it costs about as much as making the thunk, so `lazy_arg` passes `(beager expr)` instead. `beager` is an inline identity; `sx_strict` reads it as no use, so the `LAZY` masks are what they would be with a thunk there.
+   - Cheap (`cheapSx`): constants and variables; U32 and Bool operations, comparisons, `if`/`cond`/`let*`/`the` of cheap forms; constructors, field reads and constructor tests; a closure (made, not run); a call of a def in `CHEAP_DEFS`. At most `CHEAP_MAX` forms, a called def charged its body. Not cheap: any other call, Nat arithmetic (it fails on overflow), division, F32 work (a comparison with a NaN signals under SBCL's float traps, so F32 comparisons go through `f32-lt` and kin, not `<`), string work, and `(bforce p)`.
+   - `CHEAP_DEFS`: a def that is not a loop and whose emitted body is cheap. It is rebuilt in each round of emission, callees first, so a recursive def never joins and a def that comes to read a parameter through `bforce` drops out.
+7. **Thunk-free lazy parameters (`THUNKFREE`)**:
+   - A lazy parameter that no call site in the unit passes a thunk holds a value on every call. It is read without `bforce` and keeps its real type in the `ftype`, so loops over it are typed. The flags start true and a round of emission turns false every parameter some call site passed a thunk (`THUNKED`); they only turn false, so the rounds settle. `--lazy-report` prints them as `thunk-free` lines.
+   - Off with `--iface`: a core of another module may call any def of the unit and pass it a thunk.
+   - The hub's csv package ran 47% faster and allocated 55% less (json 3%, markdown none: its cost is strings); the regex core 10–35%. `BEND_CL_EAGER=off` turns off both the eager arguments and the thunk-free parameters, for comparisons.
+   - The accumulator rule (item 4) applies only to an `acc` read through `bforce`. A thunk-free `acc` holds a value, so no chain can form, and a round argument that is not cheap stays a thunk; that marks `acc`, which is then read through `bforce` and the rule applies.
 
 ---
 

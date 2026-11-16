@@ -116,12 +116,12 @@ const CL_OPERATIONS: Record<string, string> = Object.setPrototypeOf(
     f32_mul: "(f32-round (* $0 $1))",
     f32_div: "(f32-round (/ $0 $1))",
     f32_neg: "(- $0)",
-    f32_is_eq: "(= $0 $1)",
-    f32_is_ne: "(/= $0 $1)",
-    f32_is_lt: "(< $0 $1)",
-    f32_is_le: "(<= $0 $1)",
-    f32_is_gt: "(> $0 $1)",
-    f32_is_ge: "(>= $0 $1)",
+    f32_is_eq: "(f32-eq $0 $1)",
+    f32_is_ne: "(f32-ne $0 $1)",
+    f32_is_lt: "(f32-lt $0 $1)",
+    f32_is_le: "(f32-le $0 $1)",
+    f32_is_gt: "(f32-gt $0 $1)",
+    f32_is_ge: "(f32-ge $0 $1)",
     f32_sqrt: "(f32-round (sqrt $0))",
     f32_exp: "(f32-round (exp $0))",
     f32_log: "(f32-round (log $0))",
@@ -263,6 +263,26 @@ let LAZYSYM = new Set<string>();
 const DEFPARAMS = new Map<Name, string[]>();
 let ANALYSIS = new Map<Name, { params: string[]; body: string }>();
 export let LAZY_REPORT: [Name, boolean[]][] = [];
+// Thunk-free lazy parameters. A lazy parameter whose every caller passes a
+// value, never a thunk, is read without bforce and typed like a strict one:
+// an argument that is cheap and total is computed before the call (see
+// lazy_arg), so whether the callee needs it no longer matters. THUNKFREE holds
+// one flag per live parameter, true until some call site passes a thunk there
+// (THUNKED, filled in one round of emission); it only turns false, so the
+// rounds settle. Only where every call site is in this unit: with an
+// interface, a core of another module may call any def.
+let THUNKFREE = new Map<Name, boolean[]>();
+let THUNKED = new Map<Name, boolean[]>();
+export let THUNKFREE_REPORT: [Name, boolean[]][] = [];
+function thunkFree(k: Name, i: number): boolean {
+  return !IFACE_DIR && process.env.BEND_CL_EAGER !== "off" && (LAZY.get(k)?.[i] ?? false) && (THUNKFREE.get(k)?.[i] ?? true);
+}
+function markThunked(k: Name | null, i: number): void {
+  if (k === null) return;
+  const v = THUNKED.get(k) ?? [];
+  v[i] = true;
+  THUNKED.set(k, v);
+}
 // Heap Frames Pass: [function, self-calls whose frame went to the heap, self-calls left on the stack]
 export let FRAMES_REPORT: [string, number, number][] = [];
 
@@ -523,8 +543,9 @@ const CL_RUNTIME_SYMBOLS = new Set([
   "word-to-u32", "u32-to-word",
   "nat-chk", "nat-in", "nat-divmod",
   "bthunk", "make-bthunk", "bthunk-p", "bthunk-fn", "bthunk-val", "bthunk-done",
-  "bforce", "bpass", "bunwind",
+  "bforce", "bpass", "beager", "bunwind",
   "f32-round", "f32-bits", "f32-from-bits", "f32-read-raw", "f32-show",
+  "f32-eq", "f32-ne", "f32-lt", "f32-le", "f32-gt", "f32-ge",
   "bstr-slice", "make-bstr-slice", "bstr-slice-p", "bstr-slice-str", "bstr-slice-pos", "bstr-slice-len",
   "bstr-cat", "make-bstr-cat", "bstr-cat-p", "bstr-cat-left", "bstr-cat-right", "bstr-cat-len", "bstr-cat-flat",
   "bstr-flatten", "bstr-norm", "+ascii-strings+", "+bstr-link-min+",
@@ -1420,7 +1441,8 @@ function cl_call(sc: Scope, k: Name, args: HTerm[], all?: HTerm[], live?: boolea
   }
   const ext = intr0 || k === CLO_APPLY ? null : externFn(k);
   const lz = intr0 || k === CLO_APPLY ? [] : (ext?.lazy ?? LAZY.get(k) ?? []);
-  const exprs = args.map((x, i) => (lz[i] ? lazy_arg(sc, x) : cl_expr(sc, x)));
+  const local = ext || intr0 || k === CLO_APPLY ? null : k;
+  const exprs = args.map((x, i) => (lz[i] ? lazy_arg(sc, x, null, local, i) : cl_expr(sc, x)));
   if (k === CLO_APPLY) {
     const [f, x] = exprs;
     return `(funcall ${f} ${x})`;
@@ -1485,7 +1507,13 @@ function polyRetType(k: Name, all: HTerm[] | undefined): string | null {
 // the chain at the end recurses once per round (csv's rows, 39k rounds deep).
 // A call that is not a tail call is left lazy: its chain is no deeper than the
 // recursion that built it, which the stack already held.
-function lazy_arg(sc: Scope, x: HTerm, acc: string | null = null): string {
+//
+// An argument that is cheap and total (cheapSx) is computed before the call,
+// marked with beager so the strictness pass reads it as no use: if the callee
+// does not need it, a few operations are lost instead of a thunk made. CALLEE
+// and AT name the parameter, for THUNKFREE; null when it is not a def of this
+// unit.
+function lazy_arg(sc: Scope, x: HTerm, acc: string | null = null, callee: Name | null = null, at = 0): string {
   if (acc && term_strip(x).$ !== "Var" && !term_const(term_strip(x))) {
     const peek = withScope(sc, (inner) => cl_expr(inner, x));
     if (peek.includes(`(bforce ${acc})`)) return cl_expr(sc, x);
@@ -1495,10 +1523,86 @@ function lazy_arg(sc: Scope, x: HTerm, acc: string | null = null): string {
     const nm = FL.names.get(s.i) ?? name_clean(s.k);
     if (nm === "nil") return nm;
     const m = nm.match(/^\(bforce (\S+)\)$/);
+    if (m) markThunked(callee, at);
     return `(bpass ${m ? m[1] : nm})`;
   }
   if (term_const(s)) return cl_expr(sc, x);
-  return `(make-bthunk (lambda () ${withScope(sc, (inner) => cl_expr(inner, x))}))`;
+  const body = withScope(sc, (inner) => cl_expr(inner, x));
+  if (process.env.BEND_CL_EAGER !== "off" && cheapSx(sx_parse(body)[0] ?? "nil", { n: CHEAP_MAX })) return `(beager ${body})`;
+  markThunked(callee, at);
+  return `(make-bthunk (lambda () ${body}))`;
+}
+
+// Cheap and total: an expression that always ends, without an error, in a
+// few operations. Constants and variables (a lazy parameter that may hold a
+// thunk is read as (bforce p) or (bpass p), so a plain symbol is a value);
+// U32 and Bool operations, U32 comparisons, conditionals and lets of such; a
+// constructor, a field read or a test of a data type; a closure, which is made
+// and not run. No call of a def, no Nat arithmetic (it fails on overflow), no
+// division, no F32 work (a comparison with a NaN signals), no string work,
+// nothing that forces a thunk. At most CHEAP_MAX
+// forms, so computing one that is not needed costs about as much as the thunk.
+const CHEAP_MAX = 40;
+const CHEAP_OPS = new Set([
+  "+", "-", "*", "logand", "logior", "logxor", "lognot", "ash", "<", "<=", ">", ">=", "=", "/=",
+  "eql", "eq", "not", "null", "and", "or", "if", "when", "unless", "cond", "progn", "values",
+  "1+", "1-", "min", "max", "zerop", "bpass", "beager",
+  "make-tuple", "tuple-fst", "tuple-snd", "cons", "car", "cdr", "eq-p", "lt-p", "gt-p", "cmp-new",
+  "u32-to-word", "word-to-u32",
+]);
+// Defs whose whole body is cheap, by Lisp name, with the size of the body: a
+// call of one is cheap too and costs its body. Not a loop, and its body calls
+// only defs already here, so a recursive def never joins. Filled anew in each
+// round of emission from each emitted body (updateLazy), callees first; a def
+// whose lazy parameter stops being thunk-free reads it through bforce and
+// drops out. A change from the last round runs another.
+let CHEAP_DEFS = new Map<string, number>();
+const NOT_CHEAP_MAKERS = new Set(["make-string", "make-array", "make-list", "make-sequence", "make-hash-table"]);
+let ACCESSORS: { book: unknown; set: Set<string> } | null = null;
+function accessorSyms(): Set<string> {
+  const memo = ACCESSORS;
+  if (memo && memo.book === FL.book) return memo.set;
+  const set = new Set<string>();
+  for (const ck of Object.keys(FL.book.ctrs)) {
+    if (isBuiltinCtr(ck)) continue;
+    let sym: string;
+    try { sym = ctorName(ck); } catch { continue; }
+    set.add(`${sym}-p`);
+    for (const [, f] of ctr_live(FL.book.ctrs[ck])) set.add(`${sym}-${clSlotSym(f)}`);
+  }
+  ACCESSORS = { book: FL.book, set };
+  return set;
+}
+function cheapSx(e: Sx, budget: { n: number }): boolean {
+  if (--budget.n < 0) return false;
+  if (typeof e === "string") return true;
+  if (e.length === 0) return true;
+  const [h0, ...xs] = e;
+  if (typeof h0 !== "string") return false;
+  const h = h0.startsWith("cl:") ? h0.slice(3) : h0;
+  switch (h) {
+    case "lambda": case "function": case "quote":
+      return true;
+    case "the":
+      return cheapSx(xs[1] ?? "nil", budget);
+    case "let": case "let*": {
+      const binds = (xs[0] as Sx[]) ?? [];
+      if (!Array.isArray(binds)) return false;
+      for (const b of binds) {
+        if (Array.isArray(b) && b.length > 1 && !cheapSx(b[1], budget)) return false;
+      }
+      return xs.slice(1).every((y) => (Array.isArray(y) && y[0] === "declare") || cheapSx(y, budget));
+    }
+    case "cond":
+      return xs.every((cl) => Array.isArray(cl) && cl.every((y) => cheapSx(y, budget)));
+  }
+  const callCost = CHEAP_DEFS.get(h0);
+  if (callCost !== undefined) {
+    budget.n -= callCost;
+    if (budget.n < 0) return false;
+  }
+  const ok = callCost !== undefined || CHEAP_OPS.has(h) || (h.startsWith("make-") && !NOT_CHEAP_MAKERS.has(h)) || accessorSyms().has(h0);
+  return ok && xs.every((y) => cheapSx(y, budget));
 }
 
 function cl_expr(sc: Scope, tm: HTerm, ty0: HTerm | null = null): string {
@@ -1620,7 +1724,7 @@ function cl_func(
   if (at >= 0) {
     const lz = LAZY.get(ck.k!) ?? [];
     const own = ck.k === sc.def ? (DEFPARAMS.get(sc.def) ?? []) : [];
-    const nexts = ck.xs.map((a, i) => `$${i} ${lz[i] ? lazy_arg(sc, a, own[i] ?? null) : cl_expr(sc, a)}`);
+    const nexts = ck.xs.map((a, i) => `$${i} ${lz[i] ? lazy_arg(sc, a, own[i] ?? null, ck.k!, i) : cl_expr(sc, a)}`);
     if (loop.length > 1) {
       nexts.push(`$pc ${at}`);
     }
@@ -1869,7 +1973,7 @@ function cl_def(k: Name): string {
   const loop = loop_of(k);
   const fname = name_id("$", k);
   const lzk = LAZY.get(k) ?? [];
-  const paramTypes = live.map(([, , A], i) => (lzk[i] ? "t" : clTypeOf(A, false)));
+  const paramTypes = live.map(([, , A], i) => (lzk[i] && !thunkFree(k, i) ? "t" : clTypeOf(A, false)));
   const retType = clTypeOf(ret, false);
   LAZYSYM = new Set();
   const ftypeDecl = `(declaim (ftype (function (${paramTypes.join(" ")}) (values ${retType} &optional)) ${fname}))\n`;
@@ -1877,7 +1981,7 @@ function cl_def(k: Name): string {
 
   if (loop.length === 0) {
     const params = live.map(([, x]) => name_local(sc, x));
-    params.forEach((p, i) => lzk[i] && LAZYSYM.add(p));
+    params.forEach((p, i) => lzk[i] && !thunkFree(k, i) && LAZYSYM.add(p));
     DEFPARAMS.set(k, params);
     const body = withScope(sc, (inner) =>
       cl_func(inner, h!, tld_of(k).T, params, false),
@@ -1919,7 +2023,7 @@ function cl_def(k: Name): string {
     const ps = fun_of(d).live.map(([, x]) => name_local(fx, x));
     ps.forEach((p, j) => fx.binds.push([p, `$${j}`]));
     const lzd = LAZY.get(d) ?? [];
-    ps.forEach((p, j) => lzd[j] && LAZYSYM.add(p));
+    ps.forEach((p, j) => lzd[j] && !thunkFree(d, j) && LAZYSYM.add(p));
     DEFPARAMS.set(d, ps);
     const innerBody = cl_func(fx, fun_of(d).h!, tld_of(d).T, ps, true);
     const bindings = fx.binds.map(([v, e]) => `(${v} ${e})`).join("\n          ");
@@ -2237,6 +2341,21 @@ const CL_RUNTIME = `
 ;; A variable passed to a lazy parameter: the value, or the thunk, as it is.
 ;; It exists so the strictness pass can tell this passing from a use.
 (defun bpass (x) x)
+
+;; An argument computed before the call for a lazy parameter, because it is
+;; cheap and total. It exists so the strictness pass can tell it from a use.
+(declaim (inline beager))
+(defun beager (x) x)
+
+;; F32 comparisons, apart from the U32 ones: a comparison with a NaN signals
+;; under SBCL's default float traps, so it is not cheap (see cheapSx).
+(declaim (inline f32-eq f32-ne f32-lt f32-le f32-gt f32-ge))
+(defun f32-eq (a b) (declare (type single-float a b)) (= a b))
+(defun f32-ne (a b) (declare (type single-float a b)) (/= a b))
+(defun f32-lt (a b) (declare (type single-float a b)) (< a b))
+(defun f32-le (a b) (declare (type single-float a b)) (<= a b))
+(defun f32-gt (a b) (declare (type single-float a b)) (> a b))
+(defun f32-ge (a b) (declare (type single-float a b)) (>= a b))
 
 ;; The frames of a function that calls itself and then goes on (see the Heap
 ;; Frames Pass in the emitter): K holds one closure for each call that waits,
@@ -2798,7 +2917,7 @@ function sx_strict(f: Sx, p: string): boolean {
   const any = (ys: Sx[]) => ys.some((y) => sx_strict(y, p));
   if (typeof h !== "string") return any(f);
   switch (h) {
-    case "bpass": case "make-bthunk": case "lambda": case "quote": case "function": case "declare":
+    case "bpass": case "beager": case "make-bthunk": case "lambda": case "quote": case "function": case "declare":
     case "cl:go":
       return false;
     case "and": case "or":
@@ -4176,6 +4295,11 @@ export async function emitCl(
       const now = params.map((q, j) => old[j] || !tree.some((t) => sx_strict(t, q)));
       if (now.some((v, j) => v !== old[j])) changed = true;
       LAZY.set(d, now);
+      const fname = name_id("$", d);
+      if (process.env.BEND_CL_EAGER !== "off" && loop_of(d).length === 0 && tree.length === 1) {
+        const budget = { n: CHEAP_MAX };
+        if (cheapSx(tree[0], budget)) CHEAP_DEFS.set(fname, CHEAP_MAX - budget.n);
+      }
     }
     ANALYSIS.clear();
     return changed;
@@ -4185,19 +4309,39 @@ export async function emitCl(
   // turns lazy, so this ends. Updating after each def lets callees' laziness
   // propagate up topological order in the same round.
   LAZY = new Map();
+  THUNKFREE = new Map();
+  CHEAP_DEFS = new Map();
   let rawDefTexts: string[] = [];
-  const maxRounds = Math.max(100, reachableDefs.length * 2 + 20);
+  // Each round that changes something turns a parameter lazy, turns one not
+  // thunk-free, or drops a def from SINGLE_CALL; CHEAP_DEFS follows from those.
+  const paramCount = reachableDefs.reduce((n, [k]) => n + fun_of(k).live.length, 0);
+  const maxRounds = Math.max(100, (reachableDefs.length + 2 * paramCount) * 2 + 20);
   for (let round = 0; ; round++) {
     INLINE_COST = new Map();
     EXP_COST = new Map();
     TWIN_INLINE = new Set();
     ANALYSIS = new Map();
+    THUNKED = new Map();
+    const lastCheap = CHEAP_DEFS;
+    CHEAP_DEFS = new Map();
     let changed = false;
     rawDefTexts = [];
     for (const [k] of reachableDefs) {
       const def = cl_def(k);
       if (def) rawDefTexts.push(def);
       if (updateLazy()) changed = true;
+    }
+    if (CHEAP_DEFS.size !== lastCheap.size || [...CHEAP_DEFS].some(([f, n]) => lastCheap.get(f) !== n)) changed = true;
+    // A parameter some call site passed a thunk is no longer thunk-free.
+    for (const [k, v] of THUNKED) {
+      const tf = THUNKFREE.get(k) ?? [];
+      v.forEach((got, i) => {
+        if (got && tf[i] !== false) {
+          tf[i] = false;
+          if (LAZY.get(k)?.[i]) changed = true;
+        }
+      });
+      THUNKFREE.set(k, tf);
     }
     // A single-call helper whose caller is inlined and called from several
     // places is expanded wherever the caller is: it has as many call sites, so
@@ -4215,6 +4359,7 @@ export async function emitCl(
     if (round > maxRounds) die(`lazy parameters did not settle in ${maxRounds} rounds`);
   }
   LAZY_REPORT = [...LAZY].filter(([, v]) => v.some(Boolean)).map(([k, v]) => [k, v]);
+  THUNKFREE_REPORT = LAZY_REPORT.map(([k, v]) => [k, v.map((l, i) => l && thunkFree(k, i))]);
   const defTexts = loopTypesCl(pairCl(unwindCl(peelCl(rawDefTexts))));
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
@@ -4682,6 +4827,7 @@ if (import.meta.main) {
     }
     if (lazyReport) {
       for (const [k, v] of LAZY_REPORT) console.log(`lazy ${k}: ${v.map((b) => (b ? "L" : ".")).join("")}`);
+      for (const [k, v] of THUNKFREE_REPORT) if (v.some(Boolean)) console.log(`thunk-free ${k}: ${v.map((b) => (b ? "V" : ".")).join("")}`);
     }
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));

@@ -1,0 +1,134 @@
+import Base
+
+# x is used only when c holds: a lazy parameter.
+def keep(c: Bool, x: U32) -> U32:
+  match c:
+    case True{}:
+      x
+    case False{}:
+      0
+
+# A body that is cheap, so a call of it is cheap too.
+def inc(x: U32) -> U32:
+  (x + 1 : U32)
+
+# The only caller of keep passes a cheap argument, computed before the call:
+# keep's x never holds a thunk.
+def sum_keep(n: Nat, +acc: U32) -> U32:
+  match n:
+    case 0n:
+      acc
+    case 1n+p:
+      sum_keep(p, (acc + keep(U32.is_eq((acc .&. 1 : U32), 0), inc((acc * 3 : U32))) : U32))
+
+# n rounds of recursion that is not a tail call.
+def deep(n: Nat) -> U32:
+  match n:
+    case 0n:
+      0
+    case 1n+p:
+      (deep(p) + 1 : U32)
+
+def keep2(c: Bool, x: U32) -> U32:
+  match c:
+    case True{}:
+      x
+    case False{}:
+      0
+
+# deep(n) is not cheap: keep2's x gets a thunk here, so it may hold one.
+def guard(c: Bool, n: Nat) -> U32:
+  keep2(c, deep(n))
+
+def guard2(c: Bool, k: U32) -> U32:
+  keep2(c, (k + 1 : U32))
+
+def keep3(c: Bool, x: U32) -> U32:
+  match c:
+    case True{}:
+      x
+    case False{}:
+      0
+
+# y is read only in an argument computed before the call: that is no use of
+# y, so y stays lazy and guard3's deep(n) is not run when c fails.
+def pass(c: Bool, y: U32) -> U32:
+  keep3(c, (y + 1 : U32))
+
+def guard3(c: Bool, n: Nat) -> U32:
+  pass(c, deep(n))
+
+# bump's body is cheap while its x is read as a value. g passes x a thunk, so
+# x is read through bforce and a call of bump is no longer cheap: keep4's
+# argument stays a thunk, and deep(n) does not run when d fails.
+def bump(c: Bool, x: U32) -> U32:
+  match c:
+    case True{}:
+      (x + 1 : U32)
+    case False{}:
+      0
+
+def keep4(d: Bool, x: U32) -> U32:
+  match d:
+    case True{}:
+      x
+    case False{}:
+      0
+
+def g(c: Bool, d: Bool, n: Nat) -> U32:
+  keep4(d, bump(c, deep(n)))
+
+# acc is lazy (unused when c fails) and only ever gets values. Its round
+# argument is no cheap expression: it stays a thunk, deep(m) runs only if
+# acc_h's x is needed, and acc is read through bforce from then on.
+def acc_h(c: Bool, x: U32, m: Nat) -> U32:
+  match c:
+    case True{}:
+      x
+    case False{}:
+      deep(m)
+
+def acc_lp(n: Nat, +c: Bool, +m: Nat, acc: U32) -> U32:
+  match n:
+    case 0n:
+      match c:
+        case True{}:
+          acc
+        case False{}:
+          0
+    case 1n+p:
+      acc_lp(p, c, m, acc_h(c, acc, m))
+
+def acc_h5(c: Bool, x: U32, k: U32) -> U32:
+  match c:
+    case True{}:
+      (x + k : U32)
+    case False{}:
+      k
+
+# k is unused when n is 0 and c fails: lazy, so acc_main's deep(m) is not run.
+def acc_lp2(n: Nat, +c: Bool, +k: U32, acc: U32) -> U32:
+  match n:
+    case 0n:
+      match c:
+        case True{}:
+          (acc + k : U32)
+        case False{}:
+          0
+    case 1n+p:
+      acc_lp2(p, c, 0, acc_h5(c, acc, k))
+
+def acc_main(n: Nat, m: Nat) -> U32:
+  acc_lp2(n, False{}, deep(m), 0)
+
+def keepb(c: Bool, x: Bool) -> Bool:
+  match c:
+    case True{}:
+      x
+    case False{}:
+      False{}
+
+# An F32 comparison is no cheap argument: with a NaN it signals, so it waits
+# until keepb needs it.
+def fcmp(c: Bool, f: F32) -> Bool:
+  keepb(c, F32.is_lt(f, 1.0))

@@ -50,7 +50,7 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "loops", "arena", "pick"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "loops", "arena", "pick", "eager"] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
 
@@ -303,7 +303,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       expect(body(f), f).not.toContain("make-bthunk");
       expect(body(f), f).not.toContain("$bool_pick");
     }
-    expect(body("$guard")).toContain("(the bend-u32 (if _c_0 7 ($deep (bforce _n_0))))");
+    expect(body("$guard")).toContain("(the bend-u32 (if _c_0 7 ($deep _n_0)))");
     expect(body("$walk")).toContain("(cl:go :loop)");
 
     const script = [
@@ -326,6 +326,57 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const r = await sbclEval(`(progn ${script})`, [emitted.pick.faslPath]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("PICK_OK");
+  });
+
+  test("eager: a cheap argument for a lazy parameter is computed before the call; a parameter no caller passes a thunk is read as a value", async () => {
+    const lispSrc = fs.readFileSync(emitted.eager.lispPath, "utf8");
+    const body = (f: string) => lispSrc.slice(lispSrc.indexOf(`(defun ${f} `), lispSrc.indexOf("\n\n", lispSrc.indexOf(`(defun ${f} `)));
+    const ftype = (f: string) => lispSrc.split("\n").find((l) => l.startsWith("(declaim (ftype (function (") && l.endsWith(` ${f}))`))?.match(/^\(declaim \(ftype \(function \(([^)]*)\)/)?.[1];
+    // keep's only caller passes U32 work and a call of a cheap def: no thunk
+    expect(body("$sum_keep")).toContain("(beager");
+    expect(body("$sum_keep")).not.toContain("make-bthunk");
+    expect(body("$keep")).not.toContain("bforce");
+    expect(ftype("$keep")).toMatch(/ bend-u32$/);
+    // guard passes keep2 a thunk for deep(n): keep2's x stays a maybe-thunk
+    expect(body("$guard")).toContain("make-bthunk");
+    expect(body("$guard2")).toContain("(beager");
+    expect(body("$keep2")).toContain("(bforce");
+    expect(ftype("$keep2")).toMatch(/ t$/);
+    // pass's y is read only inside an eager argument: still lazy, so guard3 thunks deep(n)
+    expect(body("$guard3")).toContain("make-bthunk");
+    // bump reads x through bforce once g passes it a thunk: a call of it is no longer cheap
+    expect(body("$bump")).toContain("(bforce");
+    expect(body("$g")).not.toContain("(beager");
+    expect(body("$fcmp")).toContain("make-bthunk");
+
+    const script = [
+      "(defun ref-sum (n)",
+      "  (let ((acc 0))",
+      "    (dotimes (k n acc)",
+      "      (setf acc (logand #xffffffff (+ acc (if (evenp acc) (logand #xffffffff (1+ (* acc 3))) 0)))))))",
+      "(dolist (n '(0 1 2 7 1000 100000))",
+      "  (assert (= (bend.eager:sum-keep n 0) (ref-sum n)) () \"sum-keep ~a\" n))",
+      // deep(10^12) would never end: it must not run when c fails
+      "(assert (= (bend.eager:guard nil (expt 10 12)) 0))",
+      "(assert (= (bend.eager:guard t 1000) 1000))",
+      "(assert (= (bend.eager:guard2 t 41) 42))",
+      "(assert (= (bend.eager:guard2 nil 41) 0))",
+      "(assert (= (bend.eager:guard3 nil (expt 10 12)) 0))",
+      "(assert (= (bend.eager:guard3 t 1000) 1001))",
+      "(assert (= (bend.eager:g t nil (expt 10 12)) 0))",
+      "(assert (= (bend.eager:g t t 1000) 1001))",
+      // a lazy accumulator handed to another def's lazy parameter: deep(4*10^9) never runs
+      "(assert (= (bend.eager:acc-lp 1 nil 4000000000 0) 0))",
+      "(assert (= (bend.eager:acc-lp 3 t 5 7) 7))",
+      "(assert (= (bend.eager:acc-main 1 4000000000) 0))",
+      // a comparison with a NaN is not run when keepb does not need it
+      "(assert (eq (bend.eager:fcmp nil (sb-kernel:make-single-float #x7fc00000)) nil))",
+      "(assert (eq (bend.eager:fcmp t 0.5f0) t))",
+      '(write-line "EAGER_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [emitted.eager.faslPath]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("EAGER_OK");
   });
 
   test("arena: an eligible public function runs in an arena and hands back the same result on the heap", async () => {
