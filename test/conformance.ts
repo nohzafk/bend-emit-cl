@@ -454,10 +454,12 @@ const lispSrc = (sel: Sel, compile: boolean) => `(setf *compile-verbose* nil *co
             (loop for (f . rest) on (third c)
                   do (show (funcall (first f) x) (second f) out) (when rest (write-string ", " out)))
             (write-char #\\} out)))))
+;; an error's text is printed as a string literal, so splitTop keeps its
+;; brackets and commas inside the one case it belongs to
 (defmacro one (form d)
   \`(handler-case (sb-ext:with-timeout ${CASE_SECS} (with-output-to-string (o) (show ,form ',d o)))
      (sb-ext:timeout () "<lisp: timeout>")
-     (serious-condition (e) (format nil "<lisp: ~a>" (substitute #\\space #\\newline (princ-to-string e))))))
+     (serious-condition (e) (format nil "<lisp: ~s>" (substitute #\\space #\\newline (princ-to-string e))))))
 ${adtTable}
 (write-string "Out{")
 ${sel

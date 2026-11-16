@@ -15,7 +15,7 @@ bun test ./test
 
 echo "==> conformance tests (Bend vs SBCL)"
 if [ -n "$BEND" ] || [ -x "$BEND_TOOLCHAINS/bend-$(cat BEND_VERSION)/bin/bend" ] || command -v bend >/dev/null 2>&1; then
-  for f in test/fixtures/basic.bend test/fixtures/strings.bend test/fixtures/symbols.bend test/fixtures/module_user.bend test/fixtures/nested_pairs.bend test/fixtures/frames.bend test/fixtures/rebuild.bend; do
+  for f in test/fixtures/basic.bend test/fixtures/strings.bend test/fixtures/symbols.bend test/fixtures/module_user.bend test/fixtures/nested_pairs.bend test/fixtures/frames.bend test/fixtures/rebuild.bend test/fixtures/pairs.bend; do
     bun test/conformance.ts "$f" --cases 15 --seed 1
   done
 else

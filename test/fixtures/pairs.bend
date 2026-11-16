@@ -10,8 +10,14 @@ def fill.go(n: Nat, a: Array<U32>, +i: U32) -> Array<U32>:
     case 1n+p:
       fill.go(p, Array.set(U32, a, i, (i * 3 : U32)), (i + 1 : U32))
 
+# An array of 2^(3 + depth mod 3) slots: 8 to 32 whatever depth a caller
+# passes, so index 7 (swap_sum's highest) is always in range.
+def bound.of(r: Nat & Nat) -> Nat:
+  (q, m) = r
+  (3n + m : Nat)
+
 def fill(depth: Nat, n: Nat) -> Array<U32>:
-  fill.go(n, Array.new(U32, depth, 0), 0)
+  fill.go(n, Array.new(U32, bound.of(Nat.divmod(depth, 3n)), 0), 0)
 
 # Array.get returns the array with the element; the loop carries the pair.
 def sum.go(n: Nat, r: Array<U32> & U32, +i: U32, +acc: U32) -> U32:
