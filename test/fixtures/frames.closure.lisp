@@ -129,15 +129,33 @@
 (declaim (inline beager))
 (defun beager (x) x)
 
-;; F32 comparisons, apart from the U32 ones: a comparison with a NaN signals
-;; under SBCL's default float traps, so it is not cheap (see cheapSx).
-(declaim (inline f32-eq f32-ne f32-lt f32-le f32-gt f32-ge))
-(defun f32-eq (a b) (declare (type single-float a b)) (= a b))
-(defun f32-ne (a b) (declare (type single-float a b)) (/= a b))
-(defun f32-lt (a b) (declare (type single-float a b)) (< a b))
-(defun f32-le (a b) (declare (type single-float a b)) (<= a b))
-(defun f32-gt (a b) (declare (type single-float a b)) (> a b))
-(defun f32-ge (a b) (declare (type single-float a b)) (>= a b))
+;; BODY with the float traps that SBCL starts with masked, so F32 operations
+;; give IEEE 754's answers (NaN, inf) as bend does (see F32 Traps in the
+;; emitter). A public function that can reach F32 work runs under it.
+(defmacro ieee-floats (&body body)
+  #+sbcl `(sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero) ,@body)
+  #-sbcl `(progn ,@body))
+
+;; F32 comparisons, apart from the U32 ones. Bend compares as IEEE 754 does
+;; with its traps off: with a NaN on either side, quiet or signalling, is_ne
+;; is true and the other five are false. Under SBCL's default float traps,
+;; < <= > >= signal on any NaN and = /= on a signalling one, so each tests
+;; both operands for a NaN by their bits first; a test of a constant folds
+;; away, and none switches the float traps. Under ieee-floats the plain
+;; comparisons would answer so too, but a closure in a public function's
+;; result (a List of functions) runs when the host calls it, outside
+;; ieee-floats.
+(declaim (inline f32-nan-p f32-eq f32-ne f32-lt f32-le f32-gt f32-ge))
+(defun f32-nan-p (x)
+  (declare (type single-float x))
+  #+sbcl (sb-ext:float-nan-p x)
+  #-sbcl (/= x x))
+(defun f32-eq (a b) (declare (type single-float a b)) (and (not (f32-nan-p a)) (not (f32-nan-p b)) (= a b)))
+(defun f32-ne (a b) (declare (type single-float a b)) (not (and (not (f32-nan-p a)) (not (f32-nan-p b)) (= a b))))
+(defun f32-lt (a b) (declare (type single-float a b)) (and (not (f32-nan-p a)) (not (f32-nan-p b)) (< a b)))
+(defun f32-le (a b) (declare (type single-float a b)) (and (not (f32-nan-p a)) (not (f32-nan-p b)) (<= a b)))
+(defun f32-gt (a b) (declare (type single-float a b)) (and (not (f32-nan-p a)) (not (f32-nan-p b)) (> a b)))
+(defun f32-ge (a b) (declare (type single-float a b)) (and (not (f32-nan-p a)) (not (f32-nan-p b)) (>= a b)))
 
 ;; The frames of a function that calls itself and then goes on (see the Heap
 ;; Frames Pass in the emitter): K holds one closure for each call that waits,
@@ -162,6 +180,51 @@
   (declare (type (unsigned-byte 32) u))
   #+sbcl (sb-kernel:make-single-float (if (logbitp 31 u) (- u #x100000000) u))
   #-sbcl (coerce u 'single-float))
+
+;; F32 operations whose CL function gives no NaN outside its domain, where bend
+;; gives one: CL's sqrt, log, asin and acos give a complex number there, and
+;; expt one for a negative base and a fractional power; rem signals on a zero
+;; divisor, and gives no -0 and no x for (rem x inf), as C's fmod does. Each
+;; runs under ieee-floats, with its operations' traps masked.
+;; X as a NaN: X quieted when it is a NaN, else the default NaN.
+(declaim (inline f32-nan f32-sqrt f32-log f32-asin f32-acos f32-pow))
+(defun f32-nan (x)
+  (declare (type single-float x))
+  (+ x (f32-from-bits #x7fc00000)))
+(defun f32-sqrt (x)
+  (declare (type single-float x))
+  (if (< x 0.0f0) (f32-nan x) (sqrt x)))
+(defun f32-log (x &optional base)
+  (declare (type single-float x))
+  (cond ((< x 0.0f0) (f32-nan x))
+        ;; in double, as C's log2 and log10 are: in single, log10(2) is 1 ulp off
+        (base (coerce (log (coerce x 'double-float) (coerce (the single-float base) 'double-float)) 'single-float))
+        (t (log x))))
+(defun f32-asin (x)
+  (declare (type single-float x))
+  (if (<= -1.0f0 x 1.0f0) (asin x) (f32-nan x)))
+(defun f32-acos (x)
+  (declare (type single-float x))
+  (if (<= -1.0f0 x 1.0f0) (acos x) (f32-nan x)))
+(defun f32-pow (x y)
+  (declare (type single-float x y))
+  (cond ((= y 0.0f0) 1.0f0)
+        ((= x 1.0f0) 1.0f0)
+        ((or (f32-nan-p x) (f32-nan-p y)) (+ x y))
+        ;; a float of magnitude 2^24 or more is a whole number; C's pow(-inf, y) is inf or 0
+        ((and (< (f32-from-bits #xff800000) x 0.0f0) (< (abs y) 16777216.0f0) (/= y (ftruncate y)))
+         (f32-nan x))
+        (t (coerce (expt x y) 'single-float))))
+(defun f32-mod (x y)
+  (declare (type single-float x y))
+  #+sbcl
+  (cond ((or (f32-nan-p x) (f32-nan-p y)) (+ x y))
+        ((or (= y 0.0f0) (sb-ext:float-infinity-p x)) (f32-nan x))
+        ((sb-ext:float-infinity-p y) x)
+        ;; exact, as fmod is: the remainder of two floats is a float
+        (t (let ((r (coerce (rem (rational x) (rational y)) 'single-float)))
+             (if (= r 0.0f0) (float-sign x 0.0f0) r))))
+  #-sbcl (rem x y))
 
 (defun f32-read-raw (str)
   (declare (type (simple-array character (*)) str))

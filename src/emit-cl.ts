@@ -122,16 +122,16 @@ const CL_OPERATIONS: Record<string, string> = Object.setPrototypeOf(
     f32_is_le: "(f32-le $0 $1)",
     f32_is_gt: "(f32-gt $0 $1)",
     f32_is_ge: "(f32-ge $0 $1)",
-    f32_sqrt: "(f32-round (sqrt $0))",
+    f32_sqrt: "(f32-sqrt $0)",
     f32_exp: "(f32-round (exp $0))",
-    f32_log: "(f32-round (log $0))",
-    f32_log2: "(f32-round (log $0 2.0f0))",
-    f32_log10: "(f32-round (log $0 10.0f0))",
+    f32_log: "(f32-log $0)",
+    f32_log2: "(f32-log $0 2.0f0)",
+    f32_log10: "(f32-log $0 10.0f0)",
     f32_sin: "(f32-round (sin $0))",
     f32_cos: "(f32-round (cos $0))",
     f32_tan: "(f32-round (tan $0))",
-    f32_asin: "(f32-round (asin $0))",
-    f32_acos: "(f32-round (acos $0))",
+    f32_asin: "(f32-asin $0)",
+    f32_acos: "(f32-acos $0)",
     f32_atan: "(f32-round (atan $0))",
     f32_sinh: "(f32-round (sinh $0))",
     f32_cosh: "(f32-round (cosh $0))",
@@ -141,9 +141,9 @@ const CL_OPERATIONS: Record<string, string> = Object.setPrototypeOf(
     f32_trunc: "(f32-round (ftruncate $0))",
     f32_abs: "(abs $0)",
     f32_atan2: "(f32-round (atan $0 $1))",
-    f32_pow: "(f32-round (expt $0 $1))",
-    f32_mod: "(f32-round (rem $0 $1))",
-    f32_to_u32: "(if (and (>= $0 1.0f0) (< $0 4294967296.0f0)) (values (floor $0)) 0)",
+    f32_pow: "(f32-pow $0 $1)",
+    f32_mod: "(f32-mod $0 $1)",
+    f32_to_u32: "(if (and (not (f32-nan-p $0)) (>= $0 1.0f0) (< $0 4294967296.0f0)) (values (floor $0)) 0)",
     f32_bits: "(f32-bits $0)",
     f32_show: "(f32-show $0)",
     f32_read: "__F32_READ__",
@@ -377,7 +377,9 @@ function clCtorSym(tag: string): string {
 interface Iface {
   package: string;
   source: string;
-  fns: Record<string, { sym: string; lazy: boolean[] }>;
+  // f32: whether the function can reach F32 work (see F32 Traps); an interface
+  // without it is read as true
+  fns: Record<string, { sym: string; lazy: boolean[]; f32?: boolean }>;
   ctors: Record<string, string>;
   types: Record<string, string>;
   pubs: Record<string, string>; // the public defun of each of the module's own functions
@@ -558,7 +560,8 @@ const CL_RUNTIME_SYMBOLS = new Set([
   "bthunk", "make-bthunk", "bthunk-p", "bthunk-fn", "bthunk-val", "bthunk-done",
   "bforce", "bpass", "beager", "bunwind",
   "f32-round", "f32-bits", "f32-from-bits", "f32-read-raw", "f32-show",
-  "f32-eq", "f32-ne", "f32-lt", "f32-le", "f32-gt", "f32-ge",
+  "f32-eq", "f32-ne", "f32-lt", "f32-le", "f32-gt", "f32-ge", "f32-nan-p", "ieee-floats",
+  "f32-nan", "f32-sqrt", "f32-log", "f32-asin", "f32-acos", "f32-pow", "f32-mod",
   "bstr-slice", "make-bstr-slice", "bstr-slice-p", "bstr-slice-str", "bstr-slice-pos", "bstr-slice-len",
   "bstr-cat", "make-bstr-cat", "bstr-cat-p", "bstr-cat-left", "bstr-cat-right", "bstr-cat-len", "bstr-cat-flat",
   "bstr-flatten", "bstr-norm", "+ascii-strings+", "+bstr-link-min+",
@@ -2488,6 +2491,74 @@ function host_out(A: HTerm | null, x: string): string {
   return k === "String" ? `(bstr->string ${x})` : x;
 }
 
+// ---- F32 Traps ----
+// Bend computes F32 as IEEE 754 does with its traps off: 0/0 and inf-inf are
+// NaN, 1/0 and an overflow are inf, a comparison with a NaN is false. SBCL
+// starts with the :overflow, :invalid and :divide-by-zero traps on, and its
+// float operations signal there. A public function that can reach F32 work
+// runs its body under ieee-floats, which masks those three traps for the call:
+// one switch of the float modes per call, none per operation. A thunk never
+// leaves the call that made it (a constructor's argument forces a lazy
+// parameter), a function-typed result is the public function's further
+// parameters, the arena runs the call on the same thread, and another
+// package's function (--iface, Base with --base) runs inside an importer's
+// public entry, which counts its F32 work from the interface. A closure inside
+// a result (a List of functions) is the one way out: the host calls it after
+// ieee-floats has ended, so its F32 work runs under SBCL's traps, and the F32
+// comparisons keep their own NaN tests (f32-eq).
+// F32_WORK holds the defs of this file that can reach F32 work.
+let F32_WORK = new Set<Name>();
+
+// An F32 operation: one of the primitives on F32 (CL_OPERATIONS f32_*).
+function f32Prim(k: Name): boolean {
+  return Boolean(intr_of(k)) && op_name(k).startsWith("f32_");
+}
+
+// The defs among ks that can reach F32 work, through the calls and function
+// values in their bodies: a def that does an F32 operation, that calls one of
+// another package whose interface says it can (or does not say), or that
+// calls one of these. Found by the least fixpoint over the call graph.
+function f32Work(ks: Name[]): Set<Name> {
+  const own = new Set(ks);
+  const work = new Set<Name>();
+  const callers = new Map<Name, Name[]>();
+  for (const k of ks) {
+    let direct = false;
+    term_any(fun_of(k).h!, (s) => {
+      if (s.$ !== "Ref") return false;
+      if (f32Prim(s.k)) direct = true;
+      else if (intr_of(s.k)) return false;
+      else if (own.has(s.k)) {
+        const cs = callers.get(s.k) ?? [];
+        cs.push(k);
+        callers.set(s.k, cs);
+      } else if (externOf(s.k, "def")) {
+        if (ifaceOf(s.k, "def")?.fns[s.k.slice(s.k.indexOf(":") + 1)]?.f32 !== false) direct = true;
+      }
+      return false;
+    });
+    if (direct) work.add(k);
+  }
+  const todo = [...work];
+  while (todo.length > 0) {
+    for (const c of callers.get(todo.pop()!) ?? []) {
+      if (!work.has(c)) {
+        work.add(c);
+        todo.push(c);
+      }
+    }
+  }
+  return work;
+}
+
+// body, run with the float traps masked when the public function k can reach
+// F32 work or takes an F32 from the host (f32-round of a double past the
+// largest F32 overflows).
+function f32Entry(k: Name, body: string): string {
+  const takes = fun_of(k).live.some(([, , A]) => ty_adt(A)?.k === "F32");
+  return F32_WORK.has(k) || takes ? `(ieee-floats\n    ${body})` : body;
+}
+
 // ---- Runtime Preamble in Common Lisp ----
 
 const CL_RUNTIME = `
@@ -2591,15 +2662,33 @@ const CL_RUNTIME = `
 (declaim (inline beager))
 (defun beager (x) x)
 
-;; F32 comparisons, apart from the U32 ones: a comparison with a NaN signals
-;; under SBCL's default float traps, so it is not cheap (see cheapSx).
-(declaim (inline f32-eq f32-ne f32-lt f32-le f32-gt f32-ge))
-(defun f32-eq (a b) (declare (type single-float a b)) (= a b))
-(defun f32-ne (a b) (declare (type single-float a b)) (/= a b))
-(defun f32-lt (a b) (declare (type single-float a b)) (< a b))
-(defun f32-le (a b) (declare (type single-float a b)) (<= a b))
-(defun f32-gt (a b) (declare (type single-float a b)) (> a b))
-(defun f32-ge (a b) (declare (type single-float a b)) (>= a b))
+;; BODY with the float traps that SBCL starts with masked, so F32 operations
+;; give IEEE 754's answers (NaN, inf) as bend does (see F32 Traps in the
+;; emitter). A public function that can reach F32 work runs under it.
+(defmacro ieee-floats (&body body)
+  #+sbcl \`(sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero) ,@body)
+  #-sbcl \`(progn ,@body))
+
+;; F32 comparisons, apart from the U32 ones. Bend compares as IEEE 754 does
+;; with its traps off: with a NaN on either side, quiet or signalling, is_ne
+;; is true and the other five are false. Under SBCL's default float traps,
+;; < <= > >= signal on any NaN and = /= on a signalling one, so each tests
+;; both operands for a NaN by their bits first; a test of a constant folds
+;; away, and none switches the float traps. Under ieee-floats the plain
+;; comparisons would answer so too, but a closure in a public function's
+;; result (a List of functions) runs when the host calls it, outside
+;; ieee-floats.
+(declaim (inline f32-nan-p f32-eq f32-ne f32-lt f32-le f32-gt f32-ge))
+(defun f32-nan-p (x)
+  (declare (type single-float x))
+  #+sbcl (sb-ext:float-nan-p x)
+  #-sbcl (/= x x))
+(defun f32-eq (a b) (declare (type single-float a b)) (and (not (f32-nan-p a)) (not (f32-nan-p b)) (= a b)))
+(defun f32-ne (a b) (declare (type single-float a b)) (not (and (not (f32-nan-p a)) (not (f32-nan-p b)) (= a b))))
+(defun f32-lt (a b) (declare (type single-float a b)) (and (not (f32-nan-p a)) (not (f32-nan-p b)) (< a b)))
+(defun f32-le (a b) (declare (type single-float a b)) (and (not (f32-nan-p a)) (not (f32-nan-p b)) (<= a b)))
+(defun f32-gt (a b) (declare (type single-float a b)) (and (not (f32-nan-p a)) (not (f32-nan-p b)) (> a b)))
+(defun f32-ge (a b) (declare (type single-float a b)) (and (not (f32-nan-p a)) (not (f32-nan-p b)) (>= a b)))
 
 ;; The frames of a function that calls itself and then goes on (see the Heap
 ;; Frames Pass in the emitter): K holds one closure for each call that waits,
@@ -2624,6 +2713,51 @@ const CL_RUNTIME = `
   (declare (type (unsigned-byte 32) u))
   #+sbcl (sb-kernel:make-single-float (if (logbitp 31 u) (- u #x100000000) u))
   #-sbcl (coerce u 'single-float))
+
+;; F32 operations whose CL function gives no NaN outside its domain, where bend
+;; gives one: CL's sqrt, log, asin and acos give a complex number there, and
+;; expt one for a negative base and a fractional power; rem signals on a zero
+;; divisor, and gives no -0 and no x for (rem x inf), as C's fmod does. Each
+;; runs under ieee-floats, with its operations' traps masked.
+;; X as a NaN: X quieted when it is a NaN, else the default NaN.
+(declaim (inline f32-nan f32-sqrt f32-log f32-asin f32-acos f32-pow))
+(defun f32-nan (x)
+  (declare (type single-float x))
+  (+ x (f32-from-bits #x7fc00000)))
+(defun f32-sqrt (x)
+  (declare (type single-float x))
+  (if (< x 0.0f0) (f32-nan x) (sqrt x)))
+(defun f32-log (x &optional base)
+  (declare (type single-float x))
+  (cond ((< x 0.0f0) (f32-nan x))
+        ;; in double, as C's log2 and log10 are: in single, log10(2) is 1 ulp off
+        (base (coerce (log (coerce x 'double-float) (coerce (the single-float base) 'double-float)) 'single-float))
+        (t (log x))))
+(defun f32-asin (x)
+  (declare (type single-float x))
+  (if (<= -1.0f0 x 1.0f0) (asin x) (f32-nan x)))
+(defun f32-acos (x)
+  (declare (type single-float x))
+  (if (<= -1.0f0 x 1.0f0) (acos x) (f32-nan x)))
+(defun f32-pow (x y)
+  (declare (type single-float x y))
+  (cond ((= y 0.0f0) 1.0f0)
+        ((= x 1.0f0) 1.0f0)
+        ((or (f32-nan-p x) (f32-nan-p y)) (+ x y))
+        ;; a float of magnitude 2^24 or more is a whole number; C's pow(-inf, y) is inf or 0
+        ((and (< (f32-from-bits #xff800000) x 0.0f0) (< (abs y) 16777216.0f0) (/= y (ftruncate y)))
+         (f32-nan x))
+        (t (coerce (expt x y) 'single-float))))
+(defun f32-mod (x y)
+  (declare (type single-float x y))
+  #+sbcl
+  (cond ((or (f32-nan-p x) (f32-nan-p y)) (+ x y))
+        ((or (= y 0.0f0) (sb-ext:float-infinity-p x)) (f32-nan x))
+        ((sb-ext:float-infinity-p y) x)
+        ;; exact, as fmod is: the remainder of two floats is a float
+        (t (let ((r (coerce (rem (rational x) (rational y)) 'single-float)))
+             (if (= r 0.0f0) (float-sign x 0.0f0) r))))
+  #-sbcl (rem x y))
 
 (defun f32-read-raw (str)
   (declare (type (simple-array character (*)) str))
@@ -6017,6 +6151,8 @@ export async function emitCl(
     else die(why);
   }
 
+  F32_WORK = f32Work(reachableDefs.map(([k]) => k));
+
   const defPos = new Map<Name, number>(reachableDefs.map(([k], i) => [k, i]));
   NO_INLINE = new Set<Name>();
   PAIR_PARTS = new Map();
@@ -6271,6 +6407,7 @@ export async function emitCl(
         body = binds.length ? `(let (${binds.join(" ")})\n    ${arms})` : arms;
       }
     }
+    body = f32Entry(k, body);
 
     const taken = (s: string) => funSyms.has(s) || CL_LOCKED_SYMBOLS.has(s);
     // Avoid shadowing CL symbols or clobbering runtime/struct functions:
@@ -6342,7 +6479,7 @@ export async function emitCl(
     const iface: Iface = { package: pkgName, source: BASE_SELF ? "Base" : fullPath, fns: {}, ctors: {}, types: {}, pubs: pubName };
     for (const [k] of reachableDefs) {
       const lz = LAZY.get(k) ?? [];
-      iface.fns[k] = { sym: name_id("$", k), lazy: fun_of(k).live.map((_, i) => Boolean(lz[i])) };
+      iface.fns[k] = { sym: name_id("$", k), lazy: fun_of(k).live.map((_, i) => Boolean(lz[i])), f32: F32_WORK.has(k) };
     }
     for (const k of emittedTags) iface.ctors[k] = st.ctor.get(k) ?? clCtorSym(js_tag(k));
     for (const k of usedAdts) {
