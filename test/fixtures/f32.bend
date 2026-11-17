@@ -82,8 +82,49 @@ def bin_ops(+a: F32, +b: F32) -> List<&2, U32>:
    F32.bits(F32.pow(a, b)),
    F32.bits(F32.atan2(a, b))]
 
+# u, or the quiet NaN 2143289344 when u is the bits of a NaN
+def canon.pick(nan: Bool, u: U32) -> U32:
+  match nan:
+    case True{}:
+      2143289344
+    case False{}:
+      u
+
+# whether m, the bits of an F32 without its sign, are a NaN's: in U32 alone, so
+# bend run answers canon
+def canon.nan(m: U32) -> Bool:
+  (m > 2139095040 : U32)
+
+def canon(+u: U32) -> U32:
+  canon.pick(canon.nan((u % 2147483648 : U32)), u)
+
+def canon_all(us: List<&2, U32>) -> List<&2, U32>:
+  match us:
+    case []:
+      []
+    case u <> rest:
+      canon(u) <> canon_all(rest)
+
+# un_ops and bin_ops with every NaN as one: IEEE 754 leaves the sign and payload
+# of a NaN result open, and bend's native build takes them from the platform's
+# libm (on arm64 macOS, asin(-4) is the NaN 4290772992, the Lisp's 2143289344).
+# conformance: skip un_ops bin_ops -- a NaN's sign comes from libm, compared as un_ops.canon and bin_ops.canon
+def un_ops.canon(+a: F32) -> List<&2, U32>:
+  canon_all(un_ops(a))
+
+def bin_ops.canon(+a: F32, +b: F32) -> List<&2, U32>:
+  canon_all(bin_ops(a, b))
+
 def show(a: F32) -> String:
   F32.show(a)
+
+# No parameters, so called once: -0 and literals that round when stored.
+def specials() -> List<&2, F32>:
+  [F32.neg(0.0), 0.1, 1.0e-40, 3.4028235e38, 16777217.0]
+
+# No parameters and no F32: bend run answers it.
+def answer() -> U32:
+  (6 * 7 : U32)
 
 # No F32 work: its public function runs with SBCL's float traps as they are.
 def no_float(n: U32) -> U32:

@@ -15,9 +15,9 @@
 // it is there, loaded after the cores it imports.
 //
 // For every public function of the core whose parameters and result are data
-// the harness can build and print (Nat, U32, Char, Bool, String, Cmp, lists,
-// pairs, and data types made of those), it generates N inputs from a seeded
-// generator and writes them twice:
+// the harness can build and print (Nat, U32, Char, Bool, String, Cmp, F32,
+// lists, pairs, and data types made of those), it generates N inputs from a
+// seeded generator (a function with no parameters: one call) and writes them twice:
 //   <dir>/_conform.bend   main() -> Out{[f(x1), ...], ...}, run by `bend`
 //                         (and, with --native, built with `bend -o` and run)
 //   <tmp>/conform.lisp    the same calls on the emitted package, printed in
@@ -25,6 +25,10 @@
 //                         result's type
 // The two outputs must be equal byte for byte. Any difference is reported per
 // function, with the input that produced it.
+//
+// bend's interpreter does not compute F32: `bend <file>` prints F32.add(1.5, 2.25)
+// as that term. A function whose parameters or result hold an F32 is run by bend's
+// native build (`bend -o`) in its own driver; a native build that fails fails the run.
 //
 // Exit 0: every compared case equal. Exit 1: a difference, a lane failed, or no
 // function could be compared. The last line, `summary …`, counts what was
@@ -177,10 +181,13 @@ function isTy(t: Ty): boolean {
 }
 const qty = (t: Ty) => (isTy(t) ? "&1" : "&2");
 
+// describe gives F32 as a type it does not describe; the harness builds and prints it
+const isF32 = (t: Ty): boolean => t.k === "no" && t.why === "F32";
+
 function supported(t: Ty, seen = new Set<string>()): boolean {
   switch (t.k) {
     case "no":
-      return false;
+      return isF32(t);
     case "list":
       return supported(t.e, seen);
     case "pair":
@@ -197,14 +204,46 @@ function supported(t: Ty, seen = new Set<string>()): boolean {
   }
 }
 
+// A fixture leaves a function out of the comparison, and says why, with a line
+//   # conformance: skip <def> [<def> ...] -- <why>
+// The function is counted as skipped, with that reason.
+const SKIP = new Map<string, string>();
+for (const line of fs.readFileSync(corePath, "utf8").split("\n")) {
+  const m = /^#\s*conformance:\s*skip\s+(.*?)\s+--\s+(.+)$/.exec(line.trim());
+  if (!m) continue;
+  for (const k of m[1].split(/\s+/).filter(Boolean)) {
+    if (!fns.some((f) => f.key === k)) {
+      console.error(`${corePath}: "# conformance: skip" names ${k}, which is not a public function of the core`);
+      process.exit(1);
+    }
+    SKIP.set(k, `skipped by the fixture: ${m[2].trim()}`);
+  }
+}
+
 const skipped: { fn: string; why: string }[] = [];
 const tested: FnD[] = [];
 for (const f of fns) {
-  if (f.erased > 0) skipped.push({ fn: f.key, why: "erased parameters" });
-  else if (f.params.length === 0) skipped.push({ fn: f.key, why: "no parameters" });
+  if (SKIP.has(f.key)) skipped.push({ fn: f.key, why: SKIP.get(f.key)! });
+  else if (f.erased > 0) skipped.push({ fn: f.key, why: "erased parameters" });
   else if (![...f.params.map((p) => p.ty), f.ret].every((t) => supported(t))) skipped.push({ fn: f.key, why: "a type the harness cannot build or print" });
   else tested.push(f);
 }
+
+// Whether a type holds an F32 anywhere: its function's reference is bend's native build.
+function hasF32(t: Ty, seen = new Set<string>()): boolean {
+  switch (t.k) {
+    case "no": return isF32(t);
+    case "list": return hasF32(t.e, seen);
+    case "pair": return hasF32(t.a, seen) || hasF32(t.b, seen);
+    case "adt": {
+      if (seen.has(t.id)) return false;
+      seen.add(t.id);
+      return adts[t.id].ctors.some((c) => c.fields.some((f) => hasF32(f.ty, seen)));
+    }
+    default: return false;
+  }
+}
+const nativeFn = (f: FnD): boolean => [...f.params.map((p) => p.ty), f.ret].some((t) => hasF32(t));
 
 // ---- names in Bend source ----
 const mods = new Map<string, string>();
@@ -236,7 +275,9 @@ function bty(t: Ty): string {
       const n = qual(d.key, d.base);
       return d.args.length ? `${n}<${d.args.some(isTy) ? "&1" : "&2"}, ${d.args.map(bty).join(", ")}>` : n;
     }
-    case "no": throw new Error("unsupported type");
+    case "no":
+      if (isF32(t)) return "F32";
+      throw new Error("unsupported type");
   }
 }
 
@@ -262,6 +303,27 @@ const U32S = () => (rnd() < 0.6 ? below(6) : pick([10, 13, 32, 44, 65, 255, 256,
 // Characters printed the same way in a string and in a character literal.
 const CHARS = ["a", "b", "z", "A", "0", "9", " ", ",", ":", ";", "-", "_", "{", "}", "[", "]", "/", "é", "ß", "中", "😀", "\n", "\r", "\t", "\"", "\\", "\u0001"];
 const CHARS_C = CHARS.filter((c) => c !== "\"" && c !== "\\");
+// An F32 is generated as its bits, which say it exactly: NaNs, -0 and subnormals too.
+const f32Bits = (x: number): number => {
+  const v = new DataView(new ArrayBuffer(4));
+  v.setFloat32(0, x);
+  return v.getUint32(0);
+};
+const F32_SPECIAL = [
+  0, 0x80000000, // 0, -0
+  0x7fc00000, 0x7f800001, 0xffc00000, // quiet NaN, signalling NaN, negative NaN
+  0x7f800000, 0xff800000, // inf, -inf
+  0x00000001, 0x007fffff, 0x80000001, 0x00800000, // subnormals, the smallest normal
+  0x7f7fffff, 0xff7fffff, // the largest finite, both signs
+];
+// doubles that round when stored as F32, very large and very small ones among them
+const F32_ROUNDED = [0.1, -0.1, 1 / 3, 2 / 3, 0.3, 16777217, -16777219, Math.PI, Math.E, 1e-40, -1e-42, 1e30, 3.4e38, 1e-7, 2.5e-3, 123456.789, 1e21, 1e-6];
+const F32S = () =>
+  rnd() < 0.3
+    ? pick(F32_SPECIAL)
+    : rnd() < 0.4
+      ? f32Bits(pick(F32_ROUNDED))
+      : f32Bits(rnd() < 0.5 ? below(11) - 5 : rnd() < 0.5 ? (below(41) - 20) / 4 : (rnd() - 0.5) * 2 ** below(40));
 
 type V =
   | { t: "num"; v: number }
@@ -317,6 +379,9 @@ function gen(t: Ty, depth: number): V {
       return { t: "list", xs: Array.from({ length: n }, () => gen(t.e, depth - 1)) };
     }
     case "pair": return { t: "pair", a: gen(t.a, depth - 1), b: gen(t.b, depth - 1) };
+    case "no":
+      if (isF32(t)) return { t: "num", v: F32S() };
+      throw new Error("unsupported type");
     case "adt": {
       const d = adts[t.id];
       let cs = d.ctors;
@@ -328,7 +393,6 @@ function gen(t: Ty, depth: number): V {
       const c = pick(cs);
       return { t: "ctr", c, xs: c.fields.map((f) => gen(f.ty, depth - 1)) };
     }
-    case "no": throw new Error("unsupported type");
   }
 }
 
@@ -360,7 +424,9 @@ function bval(t: Ty, v: V): string {
       const { c, xs } = v as Extract<V, { t: "ctr" }>;
       return `${qual(c.key, d.base)}{${xs.map((x, i) => bval(c.fields[i].ty, x)).join(", ")}}`;
     }
-    case "no": throw new Error("unsupported type");
+    case "no":
+      if (isF32(t)) return `f32_of_bits(${(v as any).v})`;
+      throw new Error("unsupported type");
   }
 }
 
@@ -382,7 +448,9 @@ function lval(t: Ty, v: V): string {
         ? q(c.sym, (n) => `+${n}+`)
         : `(${q(c.sym, (n) => `make-${n}`)} ${xs.map((x, i) => lval(c.fields[i].ty, x)).join(" ")})`;
     }
-    case "no": throw new Error("unsupported type");
+    case "no":
+      if (isF32(t)) return `(${P}f32-from-bits ${(v as any).v})`;
+      throw new Error("unsupported type");
   }
 }
 
@@ -392,6 +460,7 @@ function ldesc(t: Ty): string {
     case "list": return `(:list ${ldesc(t.e)})`;
     case "pair": return `(:pair ${ldesc(t.a)} ${ldesc(t.b)})`;
     case "adt": return `(:adt ${JSON.stringify(t.id)})`;
+    case "no": return isF32(t) ? "(:f32)" : "(:no)";
     default: return `(:${t.k})`;
   }
 }
@@ -406,7 +475,8 @@ const cases = new Map<string, Case[]>();
 for (const f of tested) {
   const cs: Case[] = [];
   natCap = NAT_MAX.get(f.key) ?? NAT_MAX.get("*") ?? Infinity;
-  for (let i = 0; i < N; i++) {
+  // a function with no parameters answers the same each call: it is called once
+  for (let i = 0; i < (f.params.length ? N : 1); i++) {
     const depth = 1 + (i % 4);
     const vs = f.params.map((p) => gen(p.ty, depth));
     const bargs = f.params.map((p, j) => bval(p.ty, vs[j]));
@@ -431,6 +501,9 @@ const bendSrc = (sel: Sel) =>
     // module aliases are filled in once every name has been qualified
     "@@MODS@@",
     "",
+    ...(sel.some(({ f }) => nativeFn(f))
+      ? ["def f32_of_bits(u: U32) -> F32:", "  match u:", "    case U32{w}:", "      F32{w}", ""]
+      : []),
     "type Out is Type:",
     `  Out{${sel.map(({ f }, i) => `f${i}: List<&1, ${bty(f.ret)}>`).join(", ")}}`,
     "",
@@ -497,8 +570,16 @@ const lispSrc = (sel: Sel, compile: boolean, src = lispPath, fasl = FASL) => `(s
           ((= c 0) (write-string "\\\\0" out))
           ((or (< c 32) (= c 127) (<= #xd800 c #xdfff)) (format out "\\\\u{~(~x~)}" c))
           (t (write-char ch out)))))
+;; bend prints an F32 as F32.show.dot(F32.show(x)) does: the runtime's f32-show,
+;; with a point before an e, or at the end, when it has none before an n or an i
+(defun f32-dot (s)
+  (let ((stop (position-if (lambda (c) (find c ".nie")) s)))
+    (cond ((null stop) (concatenate 'string s ".0"))
+          ((char= (char s stop) #\\e) (concatenate 'string (subseq s 0 stop) ".0" (subseq s stop)))
+          (t s))))
 (defun show (x d out)
   (ecase (first d)
+    (:f32 (write-string (f32-dot (${P}ieee-floats (${P}f32-show x))) out))
     (:nat (format out "~dn" x))
     (:u32 (format out "~d" x))
     (:char (write-char #\\' out) (esc (code-char x) #\\' out) (write-char #\\' out))
@@ -600,7 +681,8 @@ if (tested.length === 0) {
 
 // One lane run over a selection: the printed values per function per case,
 // or null when the lane did not print a whole Out.
-type Lane = { vals: string[][] | null; out: string; err: string; code: number; ms: number };
+// built: false when bend's native build of the driver failed.
+type Lane = { vals: string[][] | null; out: string; err: string; code: number; ms: number; built?: boolean };
 async function bendRun(sel: Sel): Promise<Lane> {
   fs.writeFileSync(bendFile, bendSrc(sel).replace("@@MODS@@", modLines));
   // one case alone gets a short limit: bend takes minutes on some big inputs
@@ -608,6 +690,17 @@ async function bendRun(sel: Sel): Promise<Lane> {
   const ok = r.code === 0 && r.out.startsWith("Out{");
   if (!ok && r.code === 143) r.err += `timed out`;
   return { ...r, vals: ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null };
+}
+// bend's native build of the driver, run: the reference of the F32 functions.
+const nativeBin = path.join(tmp, "conform-bin");
+async function nativeRun(sel: Sel): Promise<Lane> {
+  fs.writeFileSync(bendFile, bendSrc(sel).replace("@@MODS@@", modLines));
+  const c = await run([BEND, "_conform.bend", "-o", nativeBin], coreDir);
+  if (c.code !== 0) return { ...c, vals: null, built: false };
+  const r = await run([nativeBin], coreDir, sel.length === 1 && sel[0].js.length === 1 ? CASE_SECS * 5000 : TIMEOUT);
+  const ok = r.code === 0 && r.out.startsWith("Out{");
+  if (!ok && r.code === 143) r.err += `timed out`;
+  return { ...r, ms: c.ms + r.ms, vals: ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null };
 }
 // A Lisp lane over one emitted file: its driver, and its fasl once compiled.
 function lispRunner(src: string, fasl: string, driver: string): (sel: Sel) => Promise<Lane> {
@@ -636,15 +729,17 @@ const rejected = (r: Lane): boolean => /SOME PROOFS FAIL/.test(r.out + r.err);
 // Run every case; when the whole run fails, run each function alone, and when
 // that fails (and perCase), each of its cases alone. A case the lane cannot
 // run stays null; the first error line is kept for the report.
-async function lane(runner: (s: Sel) => Promise<Lane>, perCase: boolean) {
-  const all: Sel = tested.map((f) => ({ f, js: cases.get(f.key)!.map((_, j) => j) }));
+// A native build that fails is not retried: the run has failed.
+async function lane(runner: (s: Sel) => Promise<Lane>, perCase: boolean, over: FnD[] = tested) {
+  const all: Sel = over.map((f) => ({ f, js: cases.get(f.key)!.map((_, j) => j) }));
   const full = await runner(all);
-  const got: (string | null)[][] = tested.map((f) => cases.get(f.key)!.map(() => null));
+  const got: (string | null)[][] = over.map((f) => cases.get(f.key)!.map(() => null));
   const errs = new Map<string, { n: number; why: string; rejected: boolean }>();
   if (full.vals) {
     full.vals.forEach((v, i) => v.forEach((s, j) => (got[i][j] = s)));
     return { full, got, errs };
   }
+  if (full.built === false) return { full, got, errs };
   for (const [i, s] of all.entries()) {
     const one = await runner([s]);
     if (one.vals) {
@@ -672,35 +767,51 @@ async function lane(runner: (s: Sel) => Promise<Lane>, perCase: boolean) {
 // Bend's interpreter can overflow its stack where the Lisp does not (a Nat of
 // 65535 walked one step at a time); such cases are not run and are counted.
 // A case the Lisp lane cannot run is a failure.
-const B = await lane(bendRun, true);
+// The functions with an F32 are bend's native build's; the rest bend run's.
+const interp = tested.filter((f) => !nativeFn(f));
+const native = tested.filter((f) => nativeFn(f));
+const BI = interp.length ? await lane(bendRun, true, interp) : null;
+const BN = native.length ? await lane(nativeRun, true, native) : null;
+// the reference's answers, one row per tested function
+const Bgot = tested.map((f) => (nativeFn(f) ? BN!.got[native.indexOf(f)] : BI!.got[interp.indexOf(f)]));
 const Lr = await lane(lispRun, false);
-say(`bend run ${B.full.ms} ms, exit ${B.full.code}; sbcl ${Lr.full.ms} ms, exit ${Lr.full.code}`);
-if (!B.full.vals) say(`bend could not run the whole file: ${firstLine(B.full)}`);
+say(
+  [BI && `bend run ${BI.full.ms} ms, exit ${BI.full.code}`, BN && `bend native build and run ${BN.full.ms} ms, exit ${BN.full.code}`, `sbcl ${Lr.full.ms} ms, exit ${Lr.full.code}`]
+    .filter(Boolean)
+    .join("; "),
+);
+if (BI && !BI.full.vals) say(`bend could not run the whole file: ${firstLine(BI.full)}`);
+if (BN && BN.full.built === false) {
+  say(`NATIVE BUILD FAILED:\n${(BN.full.out + BN.full.err).slice(0, 2000)}`);
+  fail = true;
+} else if (BN && !BN.full.vals) say(`bend's native build could not run the whole file: ${firstLine(BN.full)}`);
 if (!Lr.full.vals) {
   say(`LISP LANE FAILED on the whole file: ${firstLine(Lr.full)}`);
   fail = true;
 }
-for (const [k, e] of B.errs) {
+for (const [k, e] of [...(BI?.errs ?? []), ...(BN?.errs ?? [])]) {
+  const n = cases.get(k)!.length;
   if (e.rejected) {
-    say(`HARNESS FAULT: bend rejected the driver for ${k}: ${e.n}/${N} cases (${e.why})`);
+    say(`HARNESS FAULT: bend rejected the driver for ${k}: ${e.n}/${n} cases (${e.why})`);
     fail = true;
-  } else say(`NOT RUN by bend: ${k}: ${e.n}/${N} cases (${e.why})`);
+  } else say(`NOT RUN by bend: ${k}: ${e.n}/${n} cases (${e.why})`);
 }
 for (const [k, e] of Lr.errs) {
-  say(`LISP LANE FAILED: ${k}: ${e.n}/${N} cases (${e.why})`);
+  say(`LISP LANE FAILED: ${k}: ${e.n}/${cases.get(k)!.length} cases (${e.why})`);
   fail = true;
 }
 
-if (NATIVE && B.full.vals) {
-  const bin = path.join(tmp, "conform-bin");
-  const c = await run([BEND, "_conform.bend", "-o", bin], coreDir);
+// --native: the functions bend run answers, built natively too, must answer the same
+if (NATIVE && BI?.full.vals) {
+  fs.writeFileSync(bendFile, bendSrc(interp.map((f) => ({ f, js: cases.get(f.key)!.map((_, j) => j) }))).replace("@@MODS@@", modLines));
+  const c = await run([BEND, "_conform.bend", "-o", nativeBin], coreDir);
   if (c.code !== 0) {
     say(`NATIVE BUILD FAILED:\n${(c.out + c.err).slice(0, 2000)}`);
     fail = true;
   } else {
-    const nat = await run([bin], coreDir);
-    say(`native build ${c.ms} ms, run ${nat.ms} ms, exit ${nat.code}; ${nat.out === B.full.out ? "same output as bend run" : "DIFFERS from bend run"}`);
-    if (nat.out !== B.full.out) fail = true;
+    const nat = await run([nativeBin], coreDir);
+    say(`native build ${c.ms} ms, run ${nat.ms} ms, exit ${nat.code}; ${nat.out === BI.full.out ? "same output as bend run" : "DIFFERS from bend run"}`);
+    if (nat.out !== BI.full.out) fail = true;
   }
 }
 
@@ -731,7 +842,7 @@ for (const m of MODES) {
   const M = await lane(lispRunner(em.lispPath, path.join(dir, "core.fasl"), path.join(dir, "conform.lisp")), false);
   if (!M.full.vals) say(`MODE ${m}: LISP LANE FAILED on the whole file: ${firstLine(M.full)}`);
   for (const [k, e] of M.errs) {
-    say(`MODE ${m}: LISP LANE FAILED: ${k}: ${e.n}/${N} cases (${e.why})`);
+    say(`MODE ${m}: LISP LANE FAILED: ${k}: ${e.n}/${cases.get(k)!.length} cases (${e.why})`);
     fail = true;
   }
   let bad = 0;
@@ -759,7 +870,7 @@ let unrun = 0;
 {
   tested.forEach((f, i) => {
     const cs = cases.get(f.key)!;
-    const be = B.got[i];
+    const be = Bgot[i];
     const le = Lr.got[i];
     const both = cs.map((_, j) => j).filter((j) => be[j] !== null && le[j] !== null);
     unrun += cs.length - both.length;
@@ -771,7 +882,9 @@ let unrun = 0;
       say(`DIFF ${f.key}: ${bad.length}/${cs.length} cases\n  input: ${cs[j].input}\n  bend:  ${be[j]}\n  lisp:  ${le[j]}`);
     }
   });
-  if (diff === 0 && unrun === 0 && B.full.out.trim() === Lr.full.out.trim()) say(`equal: ${same} cases, byte for byte`);
+  // the reference's whole output, its lanes' answers in the order of the Lisp's
+  const whole = `Out{${Bgot.map((g) => `[${g.join(", ")}]`).join(", ")}}`;
+  if (diff === 0 && unrun === 0 && whole === Lr.full.out.trim()) say(`equal: ${same} cases, byte for byte`);
   else if (diff === 0) say(`equal: ${same} cases; ${unrun} not run`);
   else {
     say(`${same} cases equal, ${diff} differ, ${unrun} not run`);

@@ -133,6 +133,11 @@ Each comparison ends with a `summary` line: the core's functions, how many were 
 
 
 A fixture states the Nats its functions are meant for with `# conformance: nat-max <N> [<def> ...]` (no def named: all of them); a generated Nat above `N` becomes `N`, and a name that is not a public function of the core fails the run. It is for counts bend's interpreter cannot finish (its stack, or minutes of work), not for hiding a Lisp failure.
+
+A function whose parameters or result hold an `F32` is answered by bend's native build (`bend -o`), since `bend <file>` leaves F32 operations as terms; every other function by `bend <file>`. A native build that fails fails the run. A function with no parameters is called once.
+
+A fixture leaves functions out with `# conformance: skip <def> [<def> ...] -- <why>`; each is counted as skipped, with that reason, in the summary.
+
 ## License
 
 MIT (`LICENSE`). Bend's source under `vendor/bend/` carries its own license, `vendor/bend/LICENSE`.
