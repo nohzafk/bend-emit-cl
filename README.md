@@ -127,6 +127,8 @@ Run the full verification gate (TypeScript check, SBCL zero-warning compilation,
 bun test
 ```
 
+`./test.sh` runs each fixture with `--modes all`: the core is emitted again with each optional pass off (`BEND_CL_PICK=call`, `EAGER=off`, `BUILD=off`, `FWD=off`, `REBUILD=off`, `REUSE=off`, `PAIRS=heap|shallow`, `FRAMES=stack|closure`, `INLINE_MAX=0`), one at a time and all at once, and its answers must equal those of the Lisp with every pass on.
+
 Each comparison ends with a `summary` line: the core's functions, how many were compared and why the others were skipped, and its cases, equal, differing, and not run by bend. `./test.sh` prints those lines and their total. A core with no function compared fails.
 
 ## License

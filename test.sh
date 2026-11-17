@@ -28,9 +28,11 @@ fi
 all=$(mktemp)
 one=$(mktemp)
 trap 'rm -f "$all" "$one"' EXIT
-for f in test/fixtures/basic.bend test/fixtures/strings.bend test/fixtures/symbols.bend test/fixtures/module_user.bend test/fixtures/nested_pairs.bend test/fixtures/frames.bend test/fixtures/rebuild.bend test/fixtures/pairs.bend; do
+# --modes all: each core, emitted again with its optional passes off, one at a time and
+# all at once, must answer as the Lisp with every pass on
+for f in basic strings symbols module_user nested_pairs frames rebuild pairs pick loops lazy higher_order pair_slots f32; do
   rc=0
-  bun test/conformance.ts "$f" --cases 15 --seed 1 > "$one" || rc=$?
+  bun test/conformance.ts "test/fixtures/$f.bend" --cases 15 --seed 1 --modes all > "$one" || rc=$?
   cat "$one"
   cat "$one" >> "$all"
   [ "$rc" = 0 ] || exit 1
@@ -40,6 +42,6 @@ echo "==> conformance summary"
 grep '^summary ' "$all"
 # each "<n> <word>" of the summary lines, added up by word
 awk '/^summary /{for(i=2;i<NF;i++) if($i ~ /^[0-9]+$/){k=$(i+1); gsub(/[^a-z]/,"",k); c[k]+=$i}}
-  END{printf "total: %d functions, %d compared, %d skipped; %d cases, %d equal, %d not run\n", c["functions"], c["compared"], c["skipped"], c["cases"], c["equal"], c["not"]}' "$all"
+  END{printf "total: %d functions, %d compared, %d skipped; %d cases, %d equal, %d not run; %d mode cases equal\n", c["functions"], c["compared"], c["skipped"], c["cases"], c["equal"], c["not"], c["mode"]}' "$all"
 
 echo "==> all checks passed"
