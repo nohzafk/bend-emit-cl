@@ -27,7 +27,7 @@ By default an emitted file stands alone: it carries the runtime, Base's data typ
 
 - [Bun](https://bun.sh) (runs the TypeScript CLI and tests)
 - [SBCL](https://www.sbcl.org) (tested with SBCL 2.6.8 and 2.6.9)
-- Optional: `bend` CLI (for running live cross-lane conformance tests via `test/conformance.ts`)
+- The `bend` CLI of the version in `BEND_VERSION` (`$BEND`, `$BEND_TOOLCHAINS/bend-<version>/bin/bend`, or `bend` on PATH): the reference `test/conformance.ts` compares against. `./test.sh` fails without it; `SKIP_CONFORMANCE=1 ./test.sh` skips the comparison and says so on its last line.
 
 ## Quick Start
 
@@ -126,6 +126,8 @@ Run the full verification gate (TypeScript check, SBCL zero-warning compilation,
 # or:
 bun test
 ```
+
+Each comparison ends with a `summary` line: the core's functions, how many were compared and why the others were skipped, and its cases, equal, differing, and not run by bend. `./test.sh` prints those lines and their total. A core with no function compared fails.
 
 ## License
 

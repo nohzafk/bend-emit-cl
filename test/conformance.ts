@@ -22,7 +22,9 @@
 // The two outputs must be equal byte for byte. Any difference is reported per
 // function, with the input that produced it.
 //
-// Exit 0: every compared case equal. Exit 1: a difference, or a lane failed.
+// Exit 0: every compared case equal. Exit 1: a difference, a lane failed, or no
+// function could be compared. The last line, `summary …`, counts what was
+// compared and what was skipped or not run; test.sh adds those lines up.
 
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -520,10 +522,13 @@ const report: string[] = [];
 const say = (s: string) => report.push(s);
 say(`core ${path.relative(process.cwd(), corePath)}: ${fns.length} public functions, ${tested.length} compared, ${skipped.length} skipped; ${N} cases each, seed ${SEED}`);
 
+// A core with no function compared has checked nothing: a failure, not a pass.
 if (tested.length === 0) {
   console.log(report.join("\n"));
   for (const s of skipped) console.log(`  skip ${s.fn}: ${s.why}`);
-  process.exit(0);
+  console.log(`summary ${path.relative(ROOT, corePath)}: ${fns.length} functions, 0 compared, ${skipped.length} skipped; 0 cases, 0 equal, 0 differ, 0 not run`);
+  console.log("NOTHING COMPARED: no public function of this core has parameters and a result the harness can build and print");
+  process.exit(1);
 }
 
 // One lane run over a selection: the printed values per function per case,
@@ -628,10 +633,10 @@ if (NATIVE && B.full.vals) {
   }
 }
 
+let same = 0;
+let diff = 0;
+let unrun = 0;
 {
-  let same = 0;
-  let diff = 0;
-  let unrun = 0;
   tested.forEach((f, i) => {
     const cs = cases.get(f.key)!;
     const be = B.got[i];
@@ -655,6 +660,16 @@ if (NATIVE && B.full.vals) {
 }
 
 for (const s of skipped) say(`  skip ${s.fn}: ${s.why}`);
+// One line test.sh adds up: what was compared and what was not.
+{
+  const why = new Map<string, number>();
+  for (const s of skipped) why.set(s.why, (why.get(s.why) ?? 0) + 1);
+  const skips = [...why].map(([w, n]) => `${n} ${w}`).join(", ");
+  say(
+    `summary ${path.relative(ROOT, corePath)}: ${fns.length} functions, ${tested.length} compared, ${skipped.length} skipped${skips ? ` (${skips})` : ""}; ` +
+      `${same + diff + unrun} cases, ${same} equal, ${diff} differ, ${unrun} not run`,
+  );
+}
 console.log(report.join("\n"));
 if (KEEP) console.log(`kept: ${bendFile}, ${lispFile}`);
 else {
