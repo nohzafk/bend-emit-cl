@@ -3342,6 +3342,33 @@ function sx_parse(src: string): Sx[] {
   return out;
 }
 
+// True when src holds text sx_parse does not read as Lisp does: a | or a \ in
+// a symbol, which quotes or escapes characters there (|a b|, a\ b), or the |
+// of a #|block comment|#. sx_parse would split such a symbol, or read the
+// comment as forms. A | or \ in a string, in a ; comment or as the character
+// of #\| is read alike by both. A pass that reads a def back and prints it
+// leaves such a def as it is.
+function sx_unreadable(src: string): boolean {
+  if (!src.includes("|") && !src.includes("\\")) return false;
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    if (c === " " || c === "\n" || c === "\t" || c === "\r" || c === "(" || c === ")") { i++; continue; }
+    if (c === ";") { while (i < src.length && src[i] !== "\n") i++; continue; }
+    if (c === '"') {
+      let j = i + 1;
+      while (j < src.length && src[j] !== '"') j += src[j] === "\\" ? 2 : 1;
+      i = j + 1;
+      continue;
+    }
+    let j = i;
+    if (src.startsWith("#\\", j)) j += 3;
+    for (; j < src.length && !" \n\t\r()\";".includes(src[j]); j++) if (src[j] === "|" || src[j] === "\\") return true;
+    i = Math.max(j, i + 1);
+  }
+  return false;
+}
+
 function sx_strict(f: Sx, p: string): boolean {
   if (typeof f === "string") return f === p;
   if (f.length === 0) return false;
@@ -3415,7 +3442,7 @@ function buildCl(defTexts: string[]): string[] {
   return defTexts.map((def) => {
     if (!def.includes("(cl:go :loop)") || !def.includes("(bstr-con ") || def.includes("($pc ")) return def;
     const d = def.search(/^\(defun /m);
-    if (d < 0 || def.indexOf("\n(defun ", d + 1) >= 0 || def.includes("|")) return def;
+    if (d < 0 || def.indexOf("\n(defun ", d + 1) >= 0 || sx_unreadable(def)) return def;
     const forms = sx_parse(def.slice(d));
     if (forms.length !== 1) return def;
     const form = forms[0] as Sx[];
@@ -3572,7 +3599,7 @@ function fwdCl(defTexts: string[]): string[] {
 function fwdDef(def: string): string | null {
   if (!def.includes("(bstr-con ") && !def.includes("(bstr-append ")) return null;
   const at = def.search(/^\(defun /m);
-  if (at < 0 || def.indexOf("\n(defun ", at + 1) >= 0 || def.includes("|") || /fwd\$|\$fb|\$fp/.test(def)) return null;
+  if (at < 0 || def.indexOf("\n(defun ", at + 1) >= 0 || sx_unreadable(def) || /fwd\$|\$fb|\$fp/.test(def)) return null;
   const forms = sx_parse(def.slice(at));
   if (forms.length !== 1) return null;
   const form = forms[0] as Sx[];
@@ -3903,7 +3930,7 @@ export function rebuildCl(defTexts: string[], ctors: RebuildCtor[]): string[] {
   const isVar = (s: Sx): s is string => typeof s === "string" && /^[A-Za-z_$]/.test(s) && s !== "nil" && s !== "t";
   return defTexts.map((def) => {
     const at = def.search(/^\(defun /m);
-    if (at < 0 || def.indexOf("\n(defun ", at + 1) >= 0 || def.includes("|") || !def.includes("make-")) return def;
+    if (at < 0 || def.indexOf("\n(defun ", at + 1) >= 0 || sx_unreadable(def) || !def.includes("make-")) return def;
     const forms = sx_parse(def.slice(at));
     if (forms.length !== 1) return def;
     const form = forms[0] as Sx[];
@@ -5052,7 +5079,7 @@ function pairCl(defTexts: string[]): string[] {
   const prefix: string[] = defTexts.map(() => "");
   defTexts.forEach((def, at) => {
     const d = def.search(/^\(defun /m);
-    if (d < 0 || def.indexOf("\n(defun ", d + 1) >= 0 || def.includes("|")) return;
+    if (d < 0 || def.indexOf("\n(defun ", d + 1) >= 0 || sx_unreadable(def)) return;
     const head = sx_parse(def.slice(0, d));
     const forms = sx_parse(def.slice(d));
     if (forms.length !== 1 || !head.every((f) => typeof f !== "string" && f[0] === "declaim")) return;
@@ -5790,7 +5817,7 @@ function reuseCl(defTexts: string[], types: Map<string, ReuseType>): string[] {
   const prefix: string[] = defTexts.map(() => "");
   defTexts.forEach((def, at) => {
     const d = def.search(/^\(defun /m);
-    if (d < 0 || def.indexOf("\n(defun ", d + 1) >= 0 || def.includes("|")) return;
+    if (d < 0 || def.indexOf("\n(defun ", d + 1) >= 0 || sx_unreadable(def)) return;
     const head = sx_parse(def.slice(0, d));
     const forms = sx_parse(def.slice(d));
     if (forms.length !== 1 || !head.every((f) => typeof f !== "string" && f[0] === "declaim")) return;

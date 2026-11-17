@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe as testSuite, expect, test } from "bun:te
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe as describeBend, emitCl, FRAMES_REPORT, REBUILD_REPORT, rebuildCl, unwindCl } from "../src/emit-cl.ts";
+import { BUILD_REPORT, describe as describeBend, emitCl, FRAMES_REPORT, FWD_REPORT, PAIRS_REPORT, REBUILD_REPORT, REUSE_REPORT, rebuildCl, unwindCl } from "../src/emit-cl.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURES = path.join(ROOT, "test/fixtures");
@@ -50,7 +50,7 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "rebuild", "f32"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "rebuild", "f32", "pipe"] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
 
@@ -1157,6 +1157,58 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     } finally {
       if (was === undefined) delete process.env.BEND_CL_REBUILD;
       else process.env.BEND_CL_REBUILD = was;
+    }
+  });
+
+  test("pipe: a | in a string or a character leaves a def to every pass; a | or \\ in a symbol or a #| comment keeps it as it is", async () => {
+    // pipe.bend: each def holds "|" in a string literal, and each pass rewrites one of them
+    const dir = path.join(tmpDir, "pipe-reports");
+    fs.mkdirSync(dir, { recursive: true });
+    const res = await emitCl(path.join(FIXTURES, "pipe.bend"), dir);
+    expect(FWD_REPORT).toEqual(["$bars"]);
+    expect(BUILD_REPORT).toEqual(["$fence_go $1"]);
+    expect(REBUILD_REPORT).toEqual(["$q_keep make-q _o_0"]);
+    expect([...PAIRS_REPORT].sort()).toEqual(["$cut_go$mv", "$cut_of$s0"]);
+    expect(REUSE_REPORT).toEqual(["$r_bump _o_0"]);
+    const src = fs.readFileSync(res.lispPath, "utf8");
+    for (const f of ["$bars", "$fence_go", "$q_keep", "$cut_go$mv", "$cut_of$s0", "$r_bump"]) expect(defText(src, f), f).toContain('"|"');
+    expect(defText(src, "$bars")).toContain("(bfwd-done ");
+    expect(defText(src, "$fence_go")).toContain("(bsb-con ");
+    expect(defText(src, "$q_keep")).toContain(" _o_0 (make-q ");
+    expect(defText(src, "$r_bump")).not.toContain("make-r");
+    // bend's answers (bend run on the same calls)
+    const cases: [string, string][] = [
+      ['(bend.pipe:bars (list "a" "bc"))', '"a|bc||"'],
+      ["(bend.pipe:bars nil)", '"|"'],
+      ["(bend.pipe:fence 0)", '"|"'],
+      ["(bend.pipe:fence 3)", '"|xxx"'],
+      ["(bend.pipe:fence 40)", JSON.stringify("|" + "x".repeat(40))],
+      ['(bend.pipe:keep 1 2 "|")', "2001"],
+      ['(bend.pipe:keep 1 2 "x")', "1002"],
+      ['(bend.pipe:cut 0 "a")', '"a|"'],
+      ['(bend.pipe:cut 3 "a")', '"a||"'],
+      ["(bend.pipe:rrun 0)", '""'],
+      ["(bend.pipe:rrun 5)", '"|||||"'],
+    ];
+    const script = [
+      ...cases.map(([call, want]) => `(let ((r ${call})) (assert (equal r ${want}) () "~a: ~s" '${call} r))`),
+      '(write-line "PIPE_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [emitted.pipe.faslPath]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("PIPE_OK");
+
+    // the reader the passes share reads a | in a string or a character as Lisp does
+    const ctors = [{ make: "make-x", acc: ["x-a", "x-b"] }];
+    const def = (body: string) => `(defun $f (v w)\n  ${body})\n`;
+    const reads = "((a (x-a v)) (b (x-b v)))";
+    for (const x of ['"|"', '"a (b|"', '"\\"|"', "#\\|", "#\\\\"]) {
+      expect(rebuildCl([def(`(let* ${reads} (cons ${x} (make-x a b)))`)], ctors), x).toEqual([def(`(cons ${x} v)`)]);
+    }
+    // a | or \ in a symbol, and a #| comment, it does not: the def is left as it is
+    for (const x of ["'|a (b|", "'a\\ b", "'a|b|", "#|(make-x a b)|# w"]) {
+      const d = def(`(let* ${reads} (cons ${x} (make-x a b)))`);
+      expect(rebuildCl([d], ctors), x).toEqual([d]);
     }
   });
 

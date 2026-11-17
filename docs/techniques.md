@@ -165,6 +165,7 @@ Unconditional call-by-value breaks pure Bend programs when an unforced branch wo
 
 1. **Syntactic strictness prover (`sx_parse`, `sx_strict`)**:
    - Emitted Lisp definitions are parsed into S-expression trees (`Sx`), and `sx_strict(body, param)` determines whether `param` is forced on every terminating control path across `let`/`let*`, `cond`, `if`, `and`/`or`, `prog`/`progn`, and interprocedural strict parameter positions.
+   - `sx_parse` reads strings (with `\` escapes), `;` comments and characters (`#\|`) as Lisp does, but not a `|` or `\` in a symbol (`|a b|`, `a\ b`) or a `#|…|#` comment. The passes that read a def back and print it again (`buildCl`, `fwdCl`, `rebuildCl`, `pairCl`, `reuseCl`) leave a def that holds one of those as it is (`sx_unreadable`); a `|` in a string literal does not stop them. The emitter writes neither form itself.
 2. **Fixed-point convergence (`LAZY`)**:
    - Unproven parameters enter `LAZY` (inspectable via `--lazy-report` or `BEND_CL_LAZY_REPORT`). Iteration repeats until convergence.
 3. **Once-memoized thunks (`bthunk`, `bforce`, `bpass`)**:
