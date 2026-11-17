@@ -131,6 +131,8 @@ bun test
 
 Each comparison ends with a `summary` line: the core's functions, how many were compared and why the others were skipped, and its cases, equal, differing, and not run by bend. `./test.sh` prints those lines and their total. A core with no function compared fails.
 
+
+A fixture states the Nats its functions are meant for with `# conformance: nat-max <N> [<def> ...]` (no def named: all of them); a generated Nat above `N` becomes `N`, and a name that is not a public function of the core fails the run. It is for counts bend's interpreter cannot finish (its stack, or minutes of work), not for hiding a Lisp failure.
 ## License
 
 MIT (`LICENSE`). Bend's source under `vendor/bend/` carries its own license, `vendor/bend/LICENSE`.

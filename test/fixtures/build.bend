@@ -1,5 +1,10 @@
 import Base
 
+# bend's interpreter overflows its stack or runs for minutes on counts in the
+# tens of thousands, and tree(n) doubles its string n times.
+# conformance: nat-max 1000
+# conformance: nat-max 7 tree
+
 # A loop that puts one character in front of its accumulator each round and
 # reads it only when it returns: the emitter keeps the characters in a buffer.
 def fill.go(n: Nat, +c: Char, acc: String) -> String:
@@ -12,13 +17,22 @@ def fill.go(n: Nat, +c: Char, acc: String) -> String:
 def fill(n: Nat, tail: String) -> String:
   fill.go(n, 'x', tail)
 
-# Code points k, k+1, ..: ASCII, two-byte, surrogates, astral, out of range.
+# A Unicode scalar for any U32: itself if it is one; a surrogate moved past the
+# surrogates, a code past U+10FFFF into the planes 1 to 16. The Lisp has no
+# character for a code that is not a scalar (bchar makes it U+FFFD) while bend
+# keeps it, so the public functions build Chars only from what this returns.
+def scalar(+k: U32) -> U32:
+  Bool.pick(U32, U32.is_lt(k, 55296), k,
+    Bool.pick(U32, U32.is_lt(k, 57344), (k + 2048 : U32),
+      Bool.pick(U32, U32.is_lt(k, 1114112), k, (65536 + U32.and(k, 65535) : U32))))
+
+# Code points k, k+1, .. made scalars: ASCII, two-byte, astral.
 def codes.go(n: Nat, +k: U32, acc: String) -> String:
   match n:
     case 0n:
       acc
     case 1n+p:
-      codes.go(p, (k + 1 : U32), SCon{Char.from_u32(k), acc})
+      codes.go(p, (k + 1 : U32), SCon{Char.from_u32(scalar(k)), acc})
 
 def codes(n: Nat, k: U32) -> String:
   codes.go(n, k, "")

@@ -651,8 +651,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(defOf("$mark_go")).not.toContain("bsb-con");
     expect(defOf("$mark_go")).toContain("(bstr-con ");
     const script = [
-      "(defun ref-char (c) (if (and (< c char-code-limit) (or (< c #xd800) (> c #xdfff))) (code-char c) (code-char #xfffd)))",
-      "(defun ref-codes (n k) (let ((s (make-string n))) (dotimes (i n s) (setf (char s (- n 1 i)) (ref-char (+ k i))))))",
+      "(defun ref-scalar (c) (cond ((< c #xd800) c) ((< c #xe000) (+ c #x800)) ((< c #x110000) c) (t (+ #x10000 (logand c #xffff)))))",
+      "(defun ref-codes (n k) (let ((s (make-string n))) (dotimes (i n s) (setf (char s (- n 1 i)) (code-char (ref-scalar (logand (+ k i) #xffffffff)))))))",
       "(defun ref-tree (n) (if (= n 0) \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef!\" (let ((u (ref-tree (1- n)))) (concatenate 'string u \"(\" u))))",
       "(defun rep (n s) (apply #'concatenate 'string (make-list n :initial-element s)))",
       // the buffer grows past its first 16 characters; the starting string stays at the end, short or long
@@ -660,9 +660,15 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(assert (string= (bend.build:bend-fill 5 \"\") \"xxxxx\"))",
       "(assert (string= (bend.build:bend-fill 40 \"ab\") (concatenate 'string (make-string 40 :initial-element #\\x) \"ab\")))",
       "(assert (string= (bend.build:bend-fill 3 (make-string 100 :initial-element #\\q)) (concatenate 'string \"xxx\" (make-string 100 :initial-element #\\q))))",
-      // code points as bstr-con reads them: ASCII to two bytes, surrogates and past the last code point to U+FFFD, astral
-      "(dolist (nk '((300 0) (40 #xd7f0) (40 #x10fff0) (20 #x1f600)))",
+      // code points made scalars by the fixture: ASCII to two bytes, past the surrogates, astral, past the last code point
+      "(dolist (nk '((300 0) (40 #xd7f0) (40 #x10fff0) (20 #x1f600) (3 #xffffffff)))",
       "  (assert (string= (bend.build:codes (first nk) (second nk)) (ref-codes (first nk) (second nk))) () \"codes ~a\" nk))",
+      // a Char that is not a Unicode scalar, a surrogate or a code past U+10FFFF, is U+FFFD in the Lisp
+      // (bchar), as bsb-con reads it; bend keeps the code and prints it as \u{hex}: a known divergence
+      "(dolist (c '(#xd800 #xdfff #x110000 #xffffffff))",
+      "  (assert (char= (bend.build::bchar c) (code-char #xfffd)) () \"bchar ~x\" c)",
+      "  (multiple-value-bind (bb bp) (bend.build::bsb-con \"\" 0 c)",
+      "    (assert (string= (bend.build::bstr->string (bend.build::bsb-done bb bp \"a\")) (coerce (list (code-char #xfffd) #\\a) 'string)) () \"bsb-con ~x\" c)))",
       "(assert (= (bend.build:lenof 0 \"\") 0))",
       "(assert (= (bend.build:lenof 1000 \"ab\") 1002))",
       "(assert (string= (bend.build:two 3) \"aaabbb|\"))",
@@ -762,11 +768,11 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(defOf("$twice")).toContain("($twice ");
     expect(defOf("$twice")).not.toContain("bfwd");
     // expected values: bend's run of the fixture (bend fwd.bend), but for the code
-    // points bend has no string for, which are the runtime's (bchar), and the
+    // points that are not Unicode scalars, which are the runtime's (bchar), and the
     // 1,000,000 characters, which bend's interpreter does not get through
     const script = [
-      "(defun ref-char (c) (if (and (< c char-code-limit) (or (< c #xd800) (> c #xdfff))) (code-char c) (code-char #xfffd)))",
-      "(defun ref-codes (n k) (let ((s (make-string n))) (dotimes (i n s) (setf (char s i) (ref-char (+ k i))))))",
+      "(defun ref-scalar (c) (cond ((< c #xd800) c) ((< c #xe000) (+ c #x800)) ((< c #x110000) c) (t (+ #x10000 (logand c #xffff)))))",
+      "(defun ref-codes (n k) (let ((s (make-string n))) (dotimes (i n s) (setf (char s i) (code-char (ref-scalar (logand (+ k i) #xffffffff)))))))",
       "(defun holds (x big) (cond ((bend.fwd::bstr-slice-p x) (eq (bend.fwd::bstr-slice-str x) big)) ((bend.fwd::bstr-cat-p x) (or (holds (bend.fwd::bstr-cat-left x) big) (holds (bend.fwd::bstr-cat-right x) big))) (t (eq x big))))",
       // a char in front, the base past the last round
       "(assert (string= (bend.fwd:clean (coerce (list (code-char 0) #\\a (code-char 0) #\\b #\\c) 'string)) \"?a?bc\"))",
@@ -798,8 +804,12 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(assert (string= (bend.fwd:codes 5 65) \"ABCDE\"))",
       "(assert (string= (bend.fwd:codes 3 233) (coerce (mapcar #'code-char '(233 234 235)) 'string)))",
       "(assert (string= (bend.fwd:codes 2 128512) (coerce (mapcar #'code-char '(128512 128513)) 'string)))",
-      "(dolist (nk '((300 0) (40 #xd7f0) (40 #x10fff0)))",
+      "(dolist (nk '((300 0) (40 #xd7f0) (40 #x10fff0) (3 #xffffffff)))",
       "  (assert (string= (bend.fwd:codes (first nk) (second nk)) (ref-codes (first nk) (second nk))) () \"codes ~a\" nk))",
+      // a code that is not a Unicode scalar, as bfwd-con writes it: U+FFFD (bchar)
+      "(dolist (c '(#xd800 #xdfff #x110000 #xffffffff))",
+      "  (multiple-value-bind (fb fp) (bend.fwd::bfwd-con \"\" 0 c)",
+      "    (assert (string= (bend.fwd::bstr->string (bend.fwd::bfwd-done fb fp \"a\")) (coerce (list (code-char #xfffd) #\\a) 'string)) () \"bfwd-con ~x\" c)))",
       // the call read twice
       "(assert (string= (bend.fwd:twice \"ab\") \"ab!!b!!\"))",
       "(assert (string= (bend.fwd:twice \"\") \"!\"))",

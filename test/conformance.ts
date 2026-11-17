@@ -270,9 +270,29 @@ function weight(t: Ty, seen = new Set<string>()): number {
   return 1;
 }
 
+// A fixture states the Nats its functions are meant for with a line
+//   # conformance: nat-max <N> [<def> ...]
+// (no def named: every function of the core). A generated Nat above N becomes N;
+// the generator draws the same random numbers either way, so a cap on one
+// function leaves every other function's inputs as they were.
+const NAT_MAX = new Map<string, number>();
+for (const line of fs.readFileSync(corePath, "utf8").split("\n")) {
+  const m = /^#\s*conformance:\s*nat-max\s+(\d+)\s*(.*)$/.exec(line.trim());
+  if (!m) continue;
+  const names = m[2].split(/\s+/).filter(Boolean);
+  for (const k of names.length ? names : ["*"]) NAT_MAX.set(k, Number(m[1]));
+}
+for (const k of NAT_MAX.keys()) {
+  if (k !== "*" && !fns.some((f) => f.key === k)) {
+    console.error(`${corePath}: "# conformance: nat-max" names ${k}, which is not a public function of the core`);
+    process.exit(1);
+  }
+}
+let natCap = Infinity;
+
 function gen(t: Ty, depth: number): V {
   switch (t.k) {
-    case "nat": return { t: "num", v: NATS() };
+    case "nat": return { t: "num", v: Math.min(NATS(), natCap) };
     case "u32": return { t: "num", v: U32S() };
     case "char": return { t: "num", v: pick(CHARS_C).codePointAt(0)! };
     case "bool": return { t: "bool", v: rnd() < 0.5 };
@@ -376,6 +396,7 @@ type Case = { bend: string; lisp: string; input: string };
 const cases = new Map<string, Case[]>();
 for (const f of tested) {
   const cs: Case[] = [];
+  natCap = NAT_MAX.get(f.key) ?? NAT_MAX.get("*") ?? Infinity;
   for (let i = 0; i < N; i++) {
     const depth = 1 + (i % 4);
     const vs = f.params.map((p) => gen(p.ty, depth));
@@ -458,6 +479,9 @@ const lispSrc = (sel: Sel, compile: boolean, src = lispPath, fasl = FASL) => `(s
 (in-package #:conform)
 (defvar *adts* (make-hash-table :test 'equal))
 (defun str (codes) (map '(simple-array character (*)) #'code-char codes))
+;; A character as bend's chr_show prints it: its escapes (newline, tab, return,
+;; NUL, backslash, the quote), then u{hex} for a code below 32, 127 or a
+;; surrogate; a code past #x10ffff has no Lisp character.
 (defun esc (ch q out)
   (let ((c (char-code ch)))
     (cond ((char= ch #\\\\) (write-string "\\\\\\\\" out))
@@ -465,7 +489,8 @@ const lispSrc = (sel: Sel, compile: boolean, src = lispPath, fasl = FASL) => `(s
           ((= c 10) (write-string "\\\\n" out))
           ((= c 13) (write-string "\\\\r" out))
           ((= c 9) (write-string "\\\\t" out))
-          ((< c 32) (format out "\\\\u{~(~x~)}" c))
+          ((= c 0) (write-string "\\\\0" out))
+          ((or (< c 32) (= c 127) (<= #xd800 c #xdfff)) (format out "\\\\u{~(~x~)}" c))
           (t (write-char ch out)))))
 (defun show (x d out)
   (ecase (first d)
