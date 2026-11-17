@@ -2,7 +2,7 @@
 // conform: the emitted Lisp of a core against bend's own run of the same core,
 // on the same generated inputs.
 //
-//   bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--modules <dir>] [--modes all|<mode>,...]
+//   bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--modules <dir>] [--modes all|<mode>,...] [--no-record] [--variant <json>]
 //
 // With --modes, the core is emitted again once per mode, each with some optional passes
 // off (OFF below), and the same calls run on it must answer as the Lisp with every pass
@@ -33,6 +33,10 @@
 // A failing function leaves a record: for each kind of failure (bend against the Lisp, a
 // mode against every pass on, a case the Lisp lane cannot run), its first failing case,
 // shrunk to a local minimum, is written to test/repros/<name>/ with a copy of the core.
+// With --no-record, a failure is named (NOT RECORDED <kind> [<mode>] <function>) and not
+// shrunk or written. With --variant <json>, a record holds that JSON as its "variant": the
+// template, settings and seed of a generated core (test/variants.ts).
+//
 //   bun test/conformance.ts --repro <record dir>
 // runs a record's shrunk case again on its two lanes: exit 1 while it still fails, 0 once
 // they agree, 2 when bend cannot run it.
@@ -100,6 +104,8 @@ let CASE_SECS = 2; // one Lisp call; a call over it prints <lisp: timeout>
 let MODULES = ""; // a directory of emitted packages, one per core
 let MODES: string[] = []; // optional passes to turn off, each mode compared with the Lisp of every pass on
 let REPRO = ""; // a record directory to run again
+let NO_RECORD = false; // name each failure, record none
+let VARIANT: unknown = null; // the generated core's template, settings and seed, kept in its records
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === "--cases") N = Number(argv[++i]);
@@ -110,6 +116,8 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === "--modules") MODULES = path.resolve(argv[++i]);
   else if (a === "--modes") MODES = argv[++i] === "all" ? Object.keys(OFF) : argv[i].split(",");
   else if (a === "--repro") REPRO = path.resolve(argv[++i]);
+  else if (a === "--no-record") NO_RECORD = true;
+  else if (a === "--variant") VARIANT = JSON.parse(argv[++i]);
   else corePath = a;
 }
 // --repro: the record says the core, the function, its lanes and its case
@@ -138,7 +146,7 @@ if (REPRO) {
   N = record.cases;
 }
 if (!corePath) {
-  console.error("usage: bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--modules <dir>] [--modes all|<mode>,...] | --repro <record dir>");
+  console.error("usage: bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--modules <dir>] [--modes all|<mode>,...] [--no-record] [--variant <json>] | --repro <record dir>");
   process.exit(2);
 }
 for (const m of MODES)
@@ -1117,6 +1125,7 @@ async function recordFailure(fl: Fl): Promise<void> {
     output: { original: { [an]: first.a, [bn]: first.b }, shrunk: { [an]: out.a, [bn]: out.b } },
     shrink: { steps, rounds, seconds: secs, budget: { rounds: SHRINK_ROUNDS, seconds: SHRINK_SECS }, budgetRanOut: ranOut },
     emitter: emitterCommit(),
+    ...(VARIANT ? { variant: VARIANT } : {}),
     bend: { version: fs.readFileSync(path.join(ROOT, "BEND_VERSION"), "utf8").trim(), path: BEND },
   };
   fs.writeFileSync(path.join(dir, "record.json"), JSON.stringify(rec, null, 2) + "\n");
@@ -1288,7 +1297,10 @@ let unrun = 0;
 }
 
 // every failure found: its first case shrunk and written down
-for (const fl of failures) await recordFailure(fl);
+for (const fl of failures) {
+  if (NO_RECORD) say(`NOT RECORDED ${label(fl, fl.f.key)}`);
+  else await recordFailure(fl);
+}
 
 for (const s of skipped) say(`  skip ${s.fn}: ${s.why}`);
 // One line test.sh adds up: what was compared and what was not.

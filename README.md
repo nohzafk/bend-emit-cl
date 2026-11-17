@@ -148,6 +148,29 @@ Shrinking is greedy: from the failing input, every input one step smaller is tri
 
 `bun test/conformance.ts --repro <record dir>` reruns a record's shrunk case from its own copy of the core, on the lanes of its kind (the reference and the Lisp, or every pass on and its mode), prints both answers, and exits 1 while it still fails, 0 once they agree, and 2 when bend cannot run the case. `test/repro.test.ts` checks records, shrinking and `--repro` on the fixtures in `test/repro-fixtures/`, which `./test.sh`'s conformance loop does not run.
 
+### Generated variants
+
+Besides the fixtures, the harness runs programs written by templates (`test/templates.ts`). A variant is a template, its settings and a seed; its name, `<template>:<setting>=<value>,...:<seed>`, is written in the header of every file it writes and writes it again byte for byte (`bun test/variants.ts --write <name> <dir>`). Each setting's values go from the smallest or simplest to the largest; the seed picks only constants. The templates:
+
+| Template | What it writes | Settings, smallest first |
+|---|---|---|
+| `untaken` | A branch whose untaken arm holds work that would hang or fail if evaluated: a loop to 4·10⁹ (`spin`), a recursion 4·10⁹ deep (`deep`), or 2¹⁰⁰, past the Lisp's immediate Nat (`overflow`). Its size is computed from the condition, so the arm is cheap when taken. | `form`: match-bool, pick, match-list, match-maybe; `slow` (the arm with the work): second, first; `cond`: param, computed; `work`: spin, deep, overflow; `inarg` (the work is an argument of a function that branches and does not use it on that path): no, yes |
+| `pairs` | A linear pair `A0 & A1 & ...` updated each round, carried as a loop's state or captured by a closure. | `depth` (number of `&`): 1, 2, 3; `elem`: u32, nat, string, list, pair (`U32 & U32`), mixed; `shape`: right, left (`(U32 & A0) & ...`); `carrier`: loop, lambda, fnvalue (a function returns the closure), loop-lambda (each round goes through a closure) |
+| `once` | A value used at most once, consumed differently on each branch: taken apart and made anew by another function, passed whole, updated, or rebuilt as it was. | `kind`: rec (`is Type`), pair, array; `branches`: 2, 3, 4; `rot` (which operation each branch does): 0 to 3; `payload` (its field or element type): u32, string, list; `loop` (the branch runs in a loop): no, yes |
+| `module` | A main module that imports a local module and calls it. | `cross` (what crosses): pair, record (`is Type`), fnvalue, unused (an argument the callee does not use on one path); `hops`: 1, 2 (lib imports deep, which owns the definitions); `dir`: same, sub (`./sub/lib.bend`) |
+
+Every program must pass bend's checker (`bend <main> --check-only`); one bend rejects is reported as `GENERATOR FAULT <variant>` and fails the run. Each variant is written under `.variants/` (gitignored), run with `--modes all` and `--seed <its seed>`, and a `module` variant is also emitted one package per module (`--iface`, runtime and Base shared, as `harness/gen/emit-all.ts` does) and run with `--modules`.
+
+A variant that fails is shrunk by its settings first: each setting in turn moves one step toward its smallest value, and the change is kept while the variant fails the same way (its first failure: the same kind, mode and function, in the same run), until no single step still fails. The last variant is run again with records on: the harness shrinks its input as above, and `record.json` holds `variant`, with the template, settings, seed, the variant the shrinking started from, and the failure. `conformance.ts --no-record` names each failure (`NOT RECORDED <kind> [<mode>] <function>`) without shrinking or writing it; `--variant <json>` puts that JSON in the records.
+
+`./test.sh` runs a fixed set (`test/variants.ts --fixed`: three or four variants of each template), and counts its summary lines in the total as it does the fixtures'. `./variants.sh` runs many:
+
+```sh
+./variants.sh [--seed S] [--count N] [--template untaken,pairs,once,module] [--jobs J] [--cases C] [--modes all|none|<mode>,...] [--keep]
+```
+
+`--count` variants of each template (25), drawn from `--seed` (a random one when not given; the first line names it), six at a time by default, 10 cases each. A passing variant prints `ok <name>` and its summary lines; a failing one its reports, its shrinking and its records, and a `VARIANT FAILED` line at the end. Exit 1 if any variant failed. `test/variants.test.ts` checks the settings shrinking on a planted fault.
+
 ## License
 
 MIT (`LICENSE`). Bend's source under `vendor/bend/` carries its own license, `vendor/bend/LICENSE`.

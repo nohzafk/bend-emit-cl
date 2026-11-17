@@ -38,6 +38,14 @@ for f in basic strings symbols module_user nested_pairs frames rebuild pairs pic
   [ "$rc" = 0 ] || exit 1
 done
 
+echo "==> generated variants, the fixed set (test/variants.ts --fixed)"
+# a few variants of each program template, each run as a fixture is; ./variants.sh runs many
+rc=0
+bun test/variants.ts --fixed --cases 15 > "$one" || rc=$?
+cat "$one"
+cat "$one" >> "$all"
+[ "$rc" = 0 ] || exit 1
+
 echo "==> conformance summary"
 grep '^summary ' "$all"
 # each "<n> <word>" of the summary lines, added up by word
