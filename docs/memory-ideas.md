@@ -112,6 +112,12 @@ memory its caller provides (destination passing, DPS).
 - **Raw memory:** Goose compiles to C. The emitter makes Lisp objects that SBCL's GC manages.
   Narrow offsets would turn each field read into an array read plus a decode. Passing a subtree
   would mean passing (buffer, offset), which is the kind of pair the emitter works to avoid.
+- **Links do not cross buffers:** inside one buffer, two parents can link to the same child, so
+  a shared `is Data` subtree need not be copied there. A 32-bit offset cannot reach into another
+  buffer, though, so a value built in another call's buffer must be copied in.
+- **A buffer lives as long as anything in it:** the GC frees a buffer whole or not at all, so
+  one small value still reachable keeps the whole buffer alive. Delayed values and results
+  that leave a call make that the usual case.
 - **Little to gain here:** after the `Bool.pick` change, the packages' own data types were
   csv 0.3%, json 20% (one type, `W`) and markdown 0.6% of what they allocated. A flat layout
   can act only on that share.
