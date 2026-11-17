@@ -262,7 +262,6 @@ let LAZYSYM = new Set<string>();
 // The Lisp parameters of each def, as named in its own body.
 const DEFPARAMS = new Map<Name, string[]>();
 let ANALYSIS = new Map<Name, { params: string[]; body: string }>();
-export let LAZY_REPORT: [Name, boolean[]][] = [];
 // Thunk-free lazy parameters. A lazy parameter whose every caller passes a
 // value, never a thunk, is read without bforce and typed like a strict one:
 // an argument that is cheap and total is computed before the call (see
@@ -273,15 +272,70 @@ export let LAZY_REPORT: [Name, boolean[]][] = [];
 // interface, a core of another module may call any def.
 let THUNKFREE = new Map<Name, boolean[]>();
 let THUNKED = new Map<Name, boolean[]>();
-export let THUNKFREE_REPORT: [Name, boolean[]][] = [];
+// Why a parameter got a thunk, for the report: the first call site that passed one in the
+// round at hand (THUNK_WHY, filled anew each round as THUNKED is), and in the round where
+// the parameter stopped being thunk-free (THUNK_WHY_FIRST, kept over the rounds).
+let THUNK_WHY = new Map<Name, string[]>();
+let THUNK_WHY_FIRST = new Map<Name, (string | undefined)[]>();
 function thunkFree(k: Name, i: number): boolean {
   return !IFACE_DIR && process.env.BEND_CL_EAGER !== "off" && (LAZY.get(k)?.[i] ?? false) && (THUNKFREE.get(k)?.[i] ?? true);
 }
-function markThunked(k: Name | null, i: number): void {
+function markThunked(k: Name | null, i: number, why: () => string): void {
   if (k === null) return;
   const v = THUNKED.get(k) ?? [];
   v[i] = true;
   THUNKED.set(k, v);
+  const w = THUNK_WHY.get(k) ?? [];
+  w[i] ??= why();
+  THUNK_WHY.set(k, w);
+}
+
+// ---- Report: what an optional pass did with each candidate ----
+// --report prints, for each pass it names, one line per candidate: a def that had the
+// shape the pass looks for, and whether the pass applied there or which check stopped it.
+//   <pass> <Bend def> [<Lisp name>]: applied[, <detail>]
+//   <pass> <Bend def> [<Lisp name>]: declined: <condition>
+// A pass records its lines while it runs, under the Lisp name of the defun; a text may
+// name another defun as reportRef(name), which becomes that defun's Bend def when the
+// report is written (reportLines), once every name has its origin. Recording changes
+// nothing emitted.
+export const REPORT_PASSES = ["eager", "pairs", "reuse"] as const;
+type ReportRec = { pass: string; fn: string; text: string };
+let REPORT: ReportRec[] = [];
+// True while emitCl runs with --report: a pass that is switched off, or that stops before
+// it looks at each def, then still finds its candidates, to say why it stopped.
+let REPORTING = false;
+const REPORT_REF = "\u0000";
+function reportRef(lisp: string): string {
+  return `${REPORT_REF}${lisp}${REPORT_REF}`;
+}
+function report(pass: string, fn: string, text: string): void {
+  REPORT.push({ pass, fn, text });
+}
+// The defs of this unit by the Lisp names of their defuns.
+function reportDefSyms(): Map<string, Name> {
+  const out = new Map<string, Name>();
+  for (const [key, id] of FL.ids) if (key.startsWith("$") && tld_of(key.slice(1))?.$ === "Def") out.set(id, key.slice(1));
+  return out;
+}
+// The Bend name of parameter i of the defun fn, whose Lisp name for it is v: the def's
+// own name for it where fn is a def's own defun (a loop's parameters are $0, $1, ...).
+function reportParam(syms: Map<string, Name>, fn: string, i: number, v: string): string {
+  const k = syms.get(fn);
+  const live = k === undefined ? undefined : fun_of(k).live;
+  return live && i < live.length && /^\$\d+$/.test(v) ? live[i][1] : reportLocal(v);
+}
+// The Bend name of a Lisp local: a parameter as its def names it; a pair's component
+// (v$f, v$s) as that part of v.
+function reportLocal(v: string): string {
+  const k = FL.locals.get(v);
+  if (k !== undefined) return k;
+  const cut = v.indexOf("$");
+  if (cut > 0 && FL.locals.has(v.slice(0, cut))) {
+    const parts = v.slice(cut + 1).split("$").map((s) => (s === "f" ? "first" : "second"));
+    return `the ${parts.reverse().map((p) => `${p} component`).join(" of the ")} of ${FL.locals.get(v.slice(0, cut))}`;
+  }
+  return v;
 }
 // Heap Frames Pass: [function, self-calls whose frame went to the heap, self-calls
 // left on the stack, heap frames that hold a closure, whether a pair result goes
@@ -1575,18 +1629,23 @@ function lazy_arg(sc: Scope, x: HTerm, acc: string | null = null, callee: Name |
     const peek = withScope(sc, (inner) => cl_expr(inner, x));
     if (peek.includes(`(bforce ${acc})`)) return cl_expr(sc, x);
   }
+  // the call site, for the report
+  const site = (): string => `argument for ${fun_of(callee!).live[at]?.[1] ?? `parameter ${at + 1}`} at the call in ${reportRef(name_id("$", sc.def))}`;
   const s = term_strip(x);
   if (s.$ === "Var") {
     const nm = FL.names.get(s.i) ?? name_clean(s.k);
     if (nm === "nil") return nm;
     const m = nm.match(/^\(bforce (\S+)\)$/);
-    if (m) markThunked(callee, at);
+    if (m) markThunked(callee, at, () => `${site()} is ${reportLocal(m[1])}, which may hold a thunk`);
     return `(bpass ${m ? m[1] : nm})`;
   }
   if (term_const(s)) return cl_expr(sc, x);
   const body = withScope(sc, (inner) => cl_expr(inner, x));
-  if (process.env.BEND_CL_EAGER !== "off" && cheapSx(sx_parse(body)[0] ?? "nil", { n: CHEAP_MAX })) return `(beager ${body})`;
-  markThunked(callee, at);
+  const budget: CheapBudget = { n: CHEAP_MAX };
+  if (process.env.BEND_CL_EAGER !== "off" && cheapSx(sx_parse(body)[0] ?? "nil", budget)) return `(beager ${body})`;
+  markThunked(callee, at, () =>
+    process.env.BEND_CL_EAGER === "off" ? `${site()} is a thunk: BEND_CL_EAGER=off switches the pass off` : `${site()} is not cheap: ${budget.why ?? "it is not cheap and total"}`,
+  );
   return `(make-bthunk (lambda () ${body}))`;
 }
 
@@ -1632,12 +1691,18 @@ function accessorSyms(): Set<string> {
   ACCESSORS = { book: FL.book, set };
   return set;
 }
-function cheapSx(e: Sx, budget: { n: number }): boolean {
-  if (--budget.n < 0) return false;
+// why: for the report, the first check that failed, in words.
+type CheapBudget = { n: number; why?: string };
+function cheapNo(budget: CheapBudget, why: string): false {
+  budget.why ??= why;
+  return false;
+}
+function cheapSx(e: Sx, budget: CheapBudget): boolean {
+  if (--budget.n < 0) return cheapNo(budget, `it takes more than ${CHEAP_MAX} operations, counting the bodies of the defs it calls`);
   if (typeof e === "string") return true;
   if (e.length === 0) return true;
   const [h0, ...xs] = e;
-  if (typeof h0 !== "string") return false;
+  if (typeof h0 !== "string") return cheapNo(budget, "it calls a function it computes");
   const h = h0.startsWith("cl:") ? h0.slice(3) : h0;
   switch (h) {
     case "lambda": case "function": case "quote":
@@ -1658,10 +1723,25 @@ function cheapSx(e: Sx, budget: { n: number }): boolean {
   const callCost = CHEAP_DEFS.get(h0);
   if (callCost !== undefined) {
     budget.n -= callCost;
-    if (budget.n < 0) return false;
+    if (budget.n < 0) return cheapNo(budget, `it takes more than ${CHEAP_MAX} operations, counting the bodies of the defs it calls`);
   }
   const ok = callCost !== undefined || CHEAP_OPS.has(h) || (h.startsWith("make-") && !NOT_CHEAP_MAKERS.has(h)) || accessorSyms().has(h0);
-  return ok && xs.every((y) => cheapSx(y, budget));
+  if (!ok) return cheapNo(budget, cheapWhy(h0));
+  return xs.every((y) => cheapSx(y, budget));
+}
+// In words, why a form with head h is not cheap and total. A def of this unit is named
+// as reportRef: the report writes its Bend name.
+function cheapWhy(h0: string): string {
+  const h = h0.startsWith("cl:") ? h0.slice(3) : h0;
+  if (h0.startsWith("$")) return `it calls ${reportRef(h0)}`;
+  if (h === "bforce") return "it forces a value that may be a thunk";
+  if (h === "funcall" || h === "apply") return "it calls a closure";
+  if (h.startsWith("nat-") || h === "the-nat") return "it does Nat arithmetic, which can fail on overflow";
+  if (["floor", "truncate", "mod", "rem", "/", "ceiling", "round"].includes(h)) return "it divides";
+  if (h.startsWith("bstr-") || h.includes("string") || h.includes("char")) return "it works on a string";
+  if (h.startsWith("f32-") || h.includes("float")) return "it does F32 work, which can signal on a NaN";
+  if (NOT_CHEAP_MAKERS.has(h) || h === "array-new") return "it makes an array";
+  return `it uses ${h}, which the pass does not count as cheap and total`;
 }
 
 function cl_expr(sc: Scope, tm: HTerm, ty0: HTerm | null = null): string {
@@ -4785,8 +4865,6 @@ function peelCl(defTexts: string[]): string[] {
 // apart one level only.
 
 export let PAIRS_REPORT: string[] = [];
-// Twins whose ftype declares a leaf t because the Bend type has no pair there.
-export let PAIRS_T_REPORT: string[] = [];
 // The most twins one function gets.
 const PAIR_VARIANTS = 8;
 
@@ -4966,10 +5044,20 @@ function pairParamUse(
   pairRet: boolean,
   strictPair: (e: Sx) => boolean,
   deep?: (v: Sx) => boolean,
+  why?: { why?: string },
 ): "strict" | "lazy" | null {
   let lazy = false;
+  // for the report: the heads of the forms around the one walked, and the first check
+  // that failed, in words; reportRef marks a Lisp name the report gives its Bend name
+  const where: string[] = [];
+  const no = (w: string): false => {
+    if (why) why.why ??= w;
+    return false;
+  };
+  const whole = (): false => no(`it is used whole, ${pairUseAt(where.at(-1))}`);
   const declOk = (d: Sx[], env: PairEnv): boolean =>
-    d.slice(1).every((s) => typeof s === "string" || !sx_has(s, (a) => env.aliases.has(a)) || s[0] === "ignorable" || s[0] === "ignore");
+    d.slice(1).every((s) => typeof s === "string" || !sx_has(s, (a) => env.aliases.has(a)) || s[0] === "ignorable" || s[0] === "ignore") ||
+    no("the Lisp declares its type in the body");
   const top: PairEnv = { aliases: new Set([p]), pairVars: new Set() };
   if (!decls.every((d) => declOk(d as Sx[], top))) return null;
   const copy = (env: PairEnv): PairEnv => ({ aliases: new Set(env.aliases), pairVars: new Set(env.pairVars) });
@@ -4985,14 +5073,14 @@ function pairParamUse(
   // tail: x is a value the function returns; ret: a cl:return here returns from the function
   const walk = (x: Sx, tail: boolean, ret: boolean, env: PairEnv): boolean => {
     const isAlias = (y: Sx): boolean => typeof y === "string" && env.aliases.has(y);
-    if (typeof x === "string") return !env.aliases.has(x) || (tail && pairRet);
+    if (typeof x === "string") return !env.aliases.has(x) || (tail && pairRet) || whole();
     if (x.length === 0) return true;
     const h = x[0];
     if (h === PAIR_TAKEN) return true;
     if (x.length === 2 && (h === "tuple-fst" || h === "tuple-snd") && isAlias(x[1])) return true;
     if (x.length === 2 && (h === "bforce" || h === "bpass") && isAlias(x[1])) {
       if (h === "bforce") lazy = true;
-      return tail && pairRet;
+      return (tail && pairRet) || whole();
     }
     const all = (ys: Sx[], r: boolean, e: PairEnv = env): boolean => ys.every((y) => walk(y, false, r, e));
     const body = (ys: Sx[], e: PairEnv): boolean =>
@@ -5000,7 +5088,7 @@ function pairParamUse(
     if (typeof h !== "string") return all(x, ret);
     if (h === "quote" || h === "function") return true;
     if (h === "declare") return declOk(x, env);
-    if (PAIR_BINDERS.has(h)) return !sx_has(x, (a) => env.aliases.has(a));
+    if (PAIR_BINDERS.has(h)) return !sx_has(x, (a) => env.aliases.has(a)) || no(`it is used inside a ${h} form, which the pass does not follow`);
     if (h === "cl:return" && x.length === 2) return walk(x[1], ret, ret, env);
     if (h === "cl:prog" && x.length >= 2 && typeof x[1] !== "string")
       return x[1].every((b) => typeof b === "string" || all(b.slice(1), false)) && all(x.slice(2), tail, hide(env, sx_bound(x[1])));
@@ -5008,7 +5096,12 @@ function pairParamUse(
       return all(x.slice(2), false, hide(env, sx_bound(x[1])));
     if (h === "prog" && x.length >= 2 && typeof x[1] !== "string")
       return x[1].every((b) => typeof b === "string" || all(b.slice(1), false)) && all(x.slice(2), false, hide(env, sx_bound(x[1])));
-    if (PAIR_NEST.has(h)) return all(x.slice(1), false);
+    if (PAIR_NEST.has(h)) {
+      where.push(h);
+      const ok = all(x.slice(1), false);
+      where.pop();
+      return ok;
+    }
     if ((h === "let" || h === "let*") && x.length >= 2 && typeof x[1] !== "string") {
       // inner: the scope of the body. A let* binding's value is read in the scope
       // so far, a let binding's in the scope outside.
@@ -5016,7 +5109,7 @@ function pairParamUse(
       for (const b of x[1]) {
         const at = h === "let*" ? copy(inner) : env;
         const name = typeof b === "string" ? b : b[0];
-        if (typeof name !== "string") return false;
+        if (typeof name !== "string") return no("a let binds a name the pass does not read");
         inner.aliases.delete(name);
         inner.pairVars.delete(name);
         if (typeof b === "string") continue;
@@ -5045,17 +5138,40 @@ function pairParamUse(
         if (x[i] === p) {
           const u = sx_unwrap(v);
           if (isAlias(u)) continue;
-          if (!strictPair(v) && !(typeof u === "string" && env.pairVars.has(u))) return false;
-          if (deep && !deep(v)) return false;
+          if (!strictPair(v) && !(typeof u === "string" && env.pairVars.has(u))) return no(`the loop sets it to ${pairValue(u)}, which is not known to be a pair made there`);
+          if (deep && !deep(v)) return no("the loop sets it to a value with no pair in that component");
         }
         if (!walk(v, false, ret, env)) return false;
       }
       return true;
     }
-    return all(x.slice(1), ret);
+    where.push(h);
+    const ok = all(x.slice(1), ret);
+    where.pop();
+    return ok;
   };
   if (!walk(body, true, false, top)) return null;
   return lazy ? "lazy" : "strict";
+}
+
+// For the report: where a pair is used whole, by the head of the form around it, in words.
+function pairUseAt(h: string | undefined): string {
+  if (h === undefined) return "not only through its two components";
+  if (h.startsWith("$")) return `passed to ${reportRef(h)}`;
+  if (h === "make-tuple") return "put into a pair";
+  if (h === "lambda" || h === "cl:lambda" || h === "function") return "inside a closure";
+  if (h === "make-bthunk") return "inside a thunk";
+  if (h === "funcall") return "passed to a closure";
+  if (h.startsWith("make-")) return "stored in a record";
+  return `in the Lisp form ${h}`;
+}
+// For the report: a value, a variable or the head of a form, in words.
+function pairValue(u: Sx): string {
+  if (typeof u === "string") return /^[-0-9]/.test(u) || u === "nil" ? `the constant ${u}` : reportLocal(u);
+  const h = typeof u[0] === "string" ? u[0] : "";
+  if (h.startsWith("$")) return `the result of ${reportRef(h)}`;
+  if (h === "make-bthunk") return "a thunk";
+  return `the value of the Lisp form ${h}`;
 }
 
 // The values a body can end in: the forms it hands back, through let, if, cond
@@ -5086,10 +5202,41 @@ function sx_pair_tails(x: Sx, out: Sx[]): void {
   out.push(x);
 }
 
+// For the report: why a pass that reads a def's Lisp back did not read it.
+const readBackWhy = {
+  several: (def: string): string =>
+    `its Lisp text also holds ${[...def.matchAll(/^\(defun (\S+)/gm)].slice(1).map((m) => m[1]).join(", ")}, and the pass reads only a def emitted alone`,
+  unreadable: "a symbol in its Lisp holds | or \\, which the pass cannot read back",
+  notDeclaim: "its Lisp has a form beside the defun that is not a declaration",
+  name: "its defun has a name or a parameter list the pass does not read",
+  lambdaList: "its defun has a lambda-list keyword (&optional, &rest, ...)",
+  body: "its body is more than one form",
+};
+
 function pairCl(defTexts: string[]): string[] {
   PAIRS_REPORT = [];
-  PAIRS_T_REPORT = [];
-  if (process.env.BEND_CL_PAIRS === "heap") return defTexts;
+  // For the report. A candidate: a def whose Bend type has a pair parameter or a pair
+  // result. Its lines, with the index of its text, are sorted by that index at the end.
+  const recs: { at: number; fn: string; text: string }[] = [];
+  const pairShape = (name: string): { params: number[]; ret: boolean } | null => {
+    const pp = PAIR_PARTS.get(name);
+    if (!pp) return null;
+    const params = pp.params.flatMap((x, i) => (x ? [i] : []));
+    return params.length > 0 || pp.ret ? { params, ret: pp.ret !== null } : null;
+  };
+  const skip = (def: string, at: number, why: string): void => {
+    if (!REPORTING) return;
+    for (const m of def.matchAll(/^\(defun (\S+)/gm)) if (pairShape(m[1])) recs.push({ at, fn: m[1], text: `declined: ${why}` });
+  };
+  const flush = (): void => {
+    recs.sort((a, b) => a.at - b.at);
+    for (const r of recs) report("pairs", r.fn, r.text);
+  };
+  if (process.env.BEND_CL_PAIRS === "heap") {
+    defTexts.forEach((def, at) => skip(def, at, "BEND_CL_PAIRS=heap switches the pass off"));
+    flush();
+    return defTexts;
+  }
   const PAIRS_DEEP = process.env.BEND_CL_PAIRS !== "shallow";
 
   // The functions this file defines, read back.
@@ -5097,21 +5244,23 @@ function pairCl(defTexts: string[]): string[] {
   const prefix: string[] = defTexts.map(() => "");
   defTexts.forEach((def, at) => {
     const d = def.search(/^\(defun /m);
-    if (d < 0 || def.indexOf("\n(defun ", d + 1) >= 0 || sx_unreadable(def)) return;
+    if (d < 0) return;
+    if (def.indexOf("\n(defun ", d + 1) >= 0) return skip(def, at, readBackWhy.several(def));
+    if (sx_unreadable(def)) return skip(def, at, readBackWhy.unreadable);
     const head = sx_parse(def.slice(0, d));
     const forms = sx_parse(def.slice(d));
-    if (forms.length !== 1 || !head.every((f) => typeof f !== "string" && f[0] === "declaim")) return;
+    if (forms.length !== 1 || !head.every((f) => typeof f !== "string" && f[0] === "declaim")) return skip(def, at, readBackWhy.notDeclaim);
     const form = forms[0] as Sx[];
     const [, name, params] = form;
-    if (typeof name !== "string" || !name.startsWith("$") || typeof params === "string") return;
-    if (!params.every((p) => typeof p === "string" && !p.startsWith("&"))) return;
+    if (typeof name !== "string" || !name.startsWith("$") || typeof params === "string") return skip(def, at, readBackWhy.name);
+    if (!params.every((p) => typeof p === "string" && !p.startsWith("&"))) return skip(def, at, readBackWhy.lambdaList);
     let rest = form.slice(3);
     const decls: Sx[] = [];
     while (rest.length > 1 && typeof rest[0] !== "string" && rest[0][0] === "declare") {
       decls.push(rest[0]);
       rest = rest.slice(1);
     }
-    if (rest.length !== 1) return;
+    if (rest.length !== 1) return skip(def, at, readBackWhy.body);
     let types: Sx[] | null = null;
     let ret: Sx | null = null;
     let inline = false;
@@ -5159,9 +5308,13 @@ function pairCl(defTexts: string[]): string[] {
   };
   // evaluates to a pair, never to a thunk
   const strictPair = (e: Sx): boolean => ends(e).every((t) => isMake(t) || isRuntime(t) || Boolean(localCall(t)?.pairRet));
+  // for the report: why each parameter not split is not
+  const useWhy = new Map<string, (string | undefined)[]>();
   for (const f of fns.values()) {
     f.params.forEach((p, i) => {
-      const use = pairParamUse(f.body, f.decls, p, f.pairRet, strictPair);
+      const why: { why?: string } = {};
+      const use = pairParamUse(f.body, f.decls, p, f.pairRet, strictPair, undefined, why);
+      if (!use) useWhy.set(f.name, Object.assign(useWhy.get(f.name) ?? [], { [i]: why.why }));
       if (use) f.split.add(i);
       if (use === "lazy" && f.loop) f.lazy.add(i);
     });
@@ -5414,13 +5567,21 @@ function pairCl(defTexts: string[]): string[] {
   const variants = new Set<string>();
   const queue: [PairFn, Map<number, PairSh>, PairSh, string][] = [];
   const perFn = new Map<string, number>();
+  // for the report: the split parameters ("mv": the result) of a twin refused by the cap
+  const capped = new Map<string, Set<number | "mv">>();
   const variant = (f: PairFn, S: Map<number, PairSh>, mv: PairSh): string | null => {
     if (S.size === 0 && !mv) return f.name;
     const keys = [...S.keys()].sort((a, b) => a - b);
     const name = f.name + (keys.length ? `$s${keys.map((i) => `${i}${sh_code(S.get(i)!)}`).join("_")}` : "") + (mv ? `$mv${sh_code(mv)}` : "");
     if (variants.has(name)) return name;
     const n = perFn.get(f.name) ?? 0;
-    if (n >= PAIR_VARIANTS) return null;
+    if (n >= PAIR_VARIANTS) {
+      const c = capped.get(f.name) ?? new Set();
+      for (const i of keys) c.add(i);
+      if (mv) c.add("mv");
+      capped.set(f.name, c);
+      return null;
+    }
     perFn.set(f.name, n + 1);
     variants.add(name);
     queue.push([f, new Map(keys.map((i) => [i, S.get(i)!])), mv, name]);
@@ -5743,8 +5904,12 @@ function pairCl(defTexts: string[]): string[] {
     if (sx_flat(body) !== sx_flat(f.body)) out[f.at] = prefix[f.at] + show(f.name, f.params, f.decls, body);
   }
   const twins: PairTwin[] = [];
+  // for the report: each twin made, what it takes apart, and the leaves it declares t
+  const made: { f: PairFn; S: number[]; mv: boolean; name: string; leafT: string[] }[] = [];
   while (queue.length > 0) {
     const [f, S, mv, name] = queue.shift()!;
+    const leafT: string[] = [];
+    made.push({ f, S: [...S.keys()], mv: mv !== null, name, leafT });
     const vars = new Map([...S].map(([i, sh]) => [f.params[i], sh]));
     const body0 = takeApartDeep(f.body, vars);
     const decls = f.decls.map((d) => takeApartDeep(d, vars));
@@ -5762,7 +5927,8 @@ function pairCl(defTexts: string[]): string[] {
         ([0, 1] as const).flatMap((k) => {
           const s = sh![k];
           if (s === null) return [ps?.[k].t ?? "t"];
-          if (!ps?.[k].sub) PAIRS_T_REPORT.push(`${name}: t below ${at}${k ? "s" : "f"}`);
+          // a leaf declared t because the Bend type has no pair there, for the report
+          if (!ps?.[k].sub) leafT.push(at + (k ? "s" : "f"));
           return leafTypes(ps?.[k].sub ?? null, s, at + (k ? "s" : "f"));
         });
       const types = f.types.flatMap((t, i) => (S.has(i) ? leafTypes(parts?.params[i] ?? null, S.get(i)!, "") : [t]));
@@ -5771,6 +5937,40 @@ function pairCl(defTexts: string[]): string[] {
     }
     twins.push({ name, f, head: lines.join(""), def: show(name, params, decls, body), body });
     PAIRS_REPORT.push(name);
+  }
+  if (REPORTING) {
+    const syms = reportDefSyms();
+    for (const f of fns.values()) {
+      const pname = (i: number): string => reportParam(syms, f.name, i, f.params[i]);
+      const sh = pairShape(f.name);
+      if (!sh) continue;
+      const rec = (text: string): number => recs.push({ at: f.at, fn: f.name, text });
+      const mine = made.filter((t) => t.f === f);
+      for (const t of mine) {
+        const what = [
+          ...(t.S.length ? [`takes ${t.S.map(pname).join(" and ")} apart`] : []),
+          ...(t.mv ? ["returns the result as values"] : []),
+        ];
+        const leaf = t.leafT.length ? `, declaring t below the ${t.leafT.join(", ")} component, where the Bend type has no pair` : "";
+        rec(`applied, twin ${t.name} ${what.join(" and ")}${leaf}`);
+      }
+      const cap = `${PAIR_VARIANTS} twins already made for this def`;
+      for (const i of sh.params) {
+        if (mine.some((t) => t.S.includes(i))) continue;
+        const p = `parameter ${pname(i)}`;
+        if (!f.split.has(i)) rec(`declined: ${p}: ${useWhy.get(f.name)?.[i] ?? "it is not only read apart"}`);
+        else if (capped.get(f.name)?.has(i)) rec(`declined: ${p}: ${cap}`);
+        else rec(`declined: ${p}: no call passes it a pair made at the call`);
+      }
+      if (sh.ret && !mine.some((t) => t.mv)) {
+        if (!f.pairRet) rec(`declined: the result: its Lisp type is ${f.ret === null ? "not declared" : sx_flat(f.ret)}, not a pair`);
+        else if (!good.has(f.name))
+          rec("declined: the result: no end of the body makes a pair (a pair made there, an array read or swap, a Nat division, or a call of a def that makes one)");
+        else if (capped.get(f.name)?.has("mv")) rec(`declined: the result: ${cap}`);
+        else rec("declined: the result: no call takes it apart where it is made");
+      }
+    }
+    flush();
   }
   const inline = pairInline(twins, fns, bodies);
   const extra = new Map<number, string[]>();
@@ -5798,13 +5998,24 @@ function pairCl(defTexts: string[]): string[] {
 
 export let REUSE_REPORT: string[] = [];
 let REUSED = new Set<string>();
-type ReuseType = { sym: string; slots: string[] };
+// bend: the type's name in Bend, for the report
+type ReuseType = { sym: string; slots: string[]; bend: string };
 
-function reuseTypes(defs: Name[]): Map<string, ReuseType> {
+// The record types the pass fills in, and, when it is off for the unit, why (the types
+// are then found only for the report).
+function reuseTypes(defs: Name[]): { types: Map<string, ReuseType>; off: string | null } {
   const out = new Map<string, ReuseType>();
-  if (process.env.BEND_CL_REUSE === "off" || ARENA) return out;
-  // an @unsafe def may use a Type value twice
-  if (defs.some((k) => { const t = tld_of(k); return t?.$ === "Def" && t.u === true; })) return out;
+  const unsafe = defs.find((k) => { const t = tld_of(k); return t?.$ === "Def" && t.u === true; });
+  const off =
+    process.env.BEND_CL_REUSE === "off"
+      ? "BEND_CL_REUSE=off switches the pass off"
+      : ARENA
+        ? "with --arena the pass is off: a cell on the heap must not come to point into an arena"
+        : unsafe !== undefined
+          ? // an @unsafe def may use a Type value twice
+            `the core has an @unsafe def, ${REPORTING ? reportRef(name_id("$", unsafe)) : unsafe}, which may use a record twice`
+          : null;
+  if (off && !REPORTING) return { types: out, off };
   for (const [k, t] of Object.entries(FL.book.tlds)) {
     if (t.$ !== "ADT" || t.n !== 0 || t.c.length !== 1) continue;
     const T = t.T as HTerm;
@@ -5816,40 +6027,101 @@ function reuseTypes(defs: Name[]): Map<string, ReuseType> {
     const flds = ctr_live(ctr);
     if (flds.length === 0) continue;
     const sym = ctorName(ck);
-    const rt = { sym, slots: flds.map(([, f]) => clSlotSym(f)) };
+    const rt = { sym, slots: flds.map(([, f]) => clSlotSym(f)), bend: js_tag(k) };
     out.set(sym, rt);
     // ftypes name the type, which is its own deftype when it differs from the constructor
     out.set(typeName(k), rt);
   }
-  return out;
+  return { types: out, off };
+}
+
+// For the report: the first use of p in the let* body b that is neither a read of one of
+// its fields (slots of S) bound at the head nor an end of b, in words.
+function reuseStray(b: Sx[], p: string, S: string, slots: string[]): string {
+  const marked = (typeof b[1] === "string" ? b : [b[0], (b[1] as Sx[]).map((bd) => {
+    if (typeof bd === "string" || bd.length !== 2) return bd;
+    const init = bd[1];
+    return typeof init !== "string" && init.length === 2 && init[1] === p && slots.some((s) => init[0] === `${S}-${s}`) ? [bd[0], "nil"] : bd;
+  }), ...b.slice(2)]) as Sx[];
+  let found: string | undefined | null = null;
+  const walk = (y: Sx, h: string | undefined, end: boolean): void => {
+    if (found !== null) return;
+    if (typeof y === "string") {
+      if (y === p && !end) found = h;
+      return;
+    }
+    const hh = typeof y[0] === "string" ? y[0] : undefined;
+    // the forms an end of y is: as mapEnds walks them
+    const tail = (j: number): boolean => {
+      if (!end || hh === undefined) return false;
+      if ((hh === "let" || hh === "let*" || hh === "progn" || hh === "cl:progn") && j === y.length - 1) return true;
+      if (hh === "if" && y.length === 4 && j >= 2) return true;
+      if (hh === "the" && y.length === 3 && j === 2) return true;
+      return false;
+    };
+    if (hh === "cond" && end)
+      return y.slice(1).forEach((cl) => (typeof cl === "string" ? undefined : cl.forEach((z, j) => walk(z, "cond", j === cl.length - 1))));
+    y.forEach((z, j) => walk(z, j === 0 ? h : hh, tail(j)));
+  };
+  walk(marked, undefined, true);
+  if (found === null) return "it is used whole";
+  const slot = slots.find((s) => found === `${S}-${s}`);
+  if (slot !== undefined) return `its field ${slot} is read past the head of the body`;
+  return `it is ${pairUseAt(found)}`;
 }
 
 type ReuseFn = { name: string; params: string[]; decls: Sx[]; body: Sx; orig: Sx; types: Sx[] | null; ret: Sx | null; inline: boolean; at: number };
 
-function reuseCl(defTexts: string[], types: Map<string, ReuseType>): string[] {
+function reuseCl(defTexts: string[], rt: { types: Map<string, ReuseType>; off: string | null }): string[] {
   REUSE_REPORT = [];
   REUSED = new Set();
+  const types = rt.types;
   if (types.size === 0) return defTexts;
+
+  // For the report. A candidate: a parameter of a record type the pass fills in, of a def
+  // that reads a field of it and builds a record of that type (makes one, or calls a def
+  // that returns one) as its result. A def the pass does not read back is a candidate
+  // where its Bend type takes and returns such a record. Lines are sorted by text index.
+  const recs: { at: number; fn: string; text: string }[] = [];
+  const syms = REPORTING ? reportDefSyms() : new Map<string, Name>();
+  const byBend = new Map<string, ReuseType>([...types.values()].map((t) => [t.bend, t]));
+  const skip = (def: string, at: number, why: string): void => {
+    if (!REPORTING) return;
+    for (const m of def.matchAll(/^\(defun (\S+)/gm)) {
+      const k = syms.get(m[1]);
+      if (k === undefined) continue;
+      const { live, ret } = fun_of(k);
+      const r = ty_adt(ret)?.k;
+      if (r === undefined || !byBend.has(js_tag(r))) continue;
+      for (const [, p, A] of live) if (ty_adt(A)?.k === r) recs.push({ at, fn: m[1], text: `declined: parameter ${p}: ${rt.off ?? why}` });
+    }
+  };
+  const flush = (): void => {
+    recs.sort((a, b) => a.at - b.at);
+    for (const r of recs) report("reuse", r.fn, r.text);
+  };
 
   const fns = new Map<string, ReuseFn>();
   const prefix: string[] = defTexts.map(() => "");
   defTexts.forEach((def, at) => {
     const d = def.search(/^\(defun /m);
-    if (d < 0 || def.indexOf("\n(defun ", d + 1) >= 0 || sx_unreadable(def)) return;
+    if (d < 0) return;
+    if (def.indexOf("\n(defun ", d + 1) >= 0) return skip(def, at, readBackWhy.several(def));
+    if (sx_unreadable(def)) return skip(def, at, readBackWhy.unreadable);
     const head = sx_parse(def.slice(0, d));
     const forms = sx_parse(def.slice(d));
-    if (forms.length !== 1 || !head.every((f) => typeof f !== "string" && f[0] === "declaim")) return;
+    if (forms.length !== 1 || !head.every((f) => typeof f !== "string" && f[0] === "declaim")) return skip(def, at, readBackWhy.notDeclaim);
     const form = forms[0] as Sx[];
     const [, name, params] = form;
-    if (typeof name !== "string" || !name.startsWith("$") || typeof params === "string") return;
-    if (!params.every((p) => typeof p === "string" && !p.startsWith("&"))) return;
+    if (typeof name !== "string" || !name.startsWith("$") || typeof params === "string") return skip(def, at, readBackWhy.name);
+    if (!params.every((p) => typeof p === "string" && !p.startsWith("&"))) return skip(def, at, readBackWhy.lambdaList);
     let rest = form.slice(3);
     const decls: Sx[] = [];
     while (rest.length > 1 && typeof rest[0] !== "string" && rest[0][0] === "declare") {
       decls.push(rest[0]);
       rest = rest.slice(1);
     }
-    if (rest.length !== 1) return;
+    if (rest.length !== 1) return skip(def, at, readBackWhy.body);
     let ftypes: Sx[] | null = null;
     let ret: Sx | null = null;
     let inline = false;
@@ -5900,6 +6172,33 @@ function reuseCl(defTexts: string[], types: Map<string, ReuseType>): string[] {
     return xs;
   };
 
+  // The report's candidates of f: the indices of its parameters of a record type S that
+  // it reads a field of, where it returns an S and builds one.
+  const candidates = (f: ReuseFn): number[] => {
+    const S = retSym(f);
+    if (!REPORTING || !S || !f.types) return [];
+    const builds = sx_has(f.orig, (a) => a === `make-${S}` || (fns.has(a) && retSym(fns.get(a)!) === S));
+    if (!builds) return [];
+    const reads = (p: string): boolean => {
+      const walk = (x: Sx): boolean =>
+        typeof x !== "string" && ((x.length === 2 && x[1] === p && types.get(S)!.slots.some((s) => x[0] === `${S}-${s}`)) || x.some(walk));
+      return walk(f.orig);
+    };
+    return f.params.flatMap((p, i) => {
+      const t = f.types![i];
+      return typeof t === "string" && types.has(t) && types.get(t)!.sym === S && reads(p) ? [i] : [];
+    });
+  };
+  const pname = (f: ReuseFn, i: number): string => reportParam(syms, f.name, i, f.params[i]);
+  const declineAll = (why: (f: ReuseFn) => string): void => {
+    for (const f of fns.values()) for (const i of candidates(f)) recs.push({ at: f.at, fn: f.name, text: `declined: parameter ${pname(f, i)}: ${why(f)}` });
+  };
+  if (rt.off) {
+    declineAll(() => rt.off!);
+    flush();
+    return defTexts;
+  }
+
   // Makers of S: functions returning S, not loops, some end of which makes an
   // S or calls a maker of S. Their other ends stay as they are: the twin
   // then returns that value and the cell it was given is dropped.
@@ -5916,7 +6215,11 @@ function reuseCl(defTexts: string[], types: Map<string, ReuseType>): string[] {
       }
     }
   }
-  if (makers.size === 0) return defTexts;
+  if (makers.size === 0) {
+    declineAll((f) => `no def of this core that is not a loop returns a ${types.get(retSym(f)!)!.bend} it makes`);
+    flush();
+    return defTexts;
+  }
 
   const want: string[] = [];
   // Fill in cell c of type S where e makes an S; known maps a variable to the
@@ -5965,13 +6268,26 @@ function reuseCl(defTexts: string[], types: Map<string, ReuseType>): string[] {
   // (S-slot p) of the let* the body starts with, or an end of the body.
   for (const f of fns.values()) {
     const b = f.body;
-    if (!f.types || typeof b === "string" || b[0] !== "let*" || b.length < 3 || typeof b[1] === "string") continue;
+    const cands = candidates(f);
+    const rec = (i: number, text: string): void => {
+      if (cands.includes(i)) recs.push({ at: f.at, fn: f.name, text });
+    };
+    const no = (i: number, why: string): void => rec(i, `declined: parameter ${pname(f, i)}: ${why}`);
+    if (!f.types || typeof b === "string" || b[0] !== "let*" || b.length < 3 || typeof b[1] === "string") {
+      for (const i of cands) no(i, "the body does not start by reading its fields in a let");
+      continue;
+    }
     const binds = b[1] as Sx[];
+    let filled: number | null = null;
     for (let i = 0; i < f.params.length; i++) {
       const S0 = f.types[i];
       if (typeof S0 !== "string" || !types.has(S0)) continue;
       const S = types.get(S0)!.sym;
       const p = f.params[i];
+      if (filled !== null) {
+        no(i, `the def already fills in ${pname(f, filled)}`);
+        continue;
+      }
       const known = new Map<string, string>();
       let reads = 0;
       for (const bd of binds) {
@@ -5986,13 +6302,23 @@ function reuseCl(defTexts: string[], types: Map<string, ReuseType>): string[] {
       // an end that is p itself, as the Rebuild Pass leaves a record made from p's
       // own slots, is the record that end would fill in with them
       const whole = endsOf(b).filter((x) => x === p).length;
-      if (reads === 0 || count(b, p) !== reads + whole) continue;
+      if (reads === 0) {
+        no(i, "no binding at the head of the body reads one of its fields");
+        continue;
+      }
+      if (count(b, p) !== reads + whole) {
+        no(i, `it is used other than by reading its fields at the head of the body or being returned whole: ${REPORTING ? reuseStray(b, p, S, types.get(S)!.slots) : ""}`);
+        continue;
+      }
       // a variable bound again inside the body may no longer hold the slot's value
       const bound = binders(b);
       for (const v of [...known.keys()]) if ((bound.get(v) ?? 0) > 1) known.delete(v);
       const before = sx_flat(b);
       let nb = mapEnds(b, reuseEnd(S, p, known));
-      if (sx_flat(nb) === before) continue;
+      if (sx_flat(nb) === before) {
+        no(i, `no end of the body makes a ${types.get(S)!.bend} or calls a def that returns one it makes`);
+        continue;
+      }
       // a slot read whose value is no longer stored back nor used goes
       if (typeof nb !== "string" && nb[0] === "let*") {
         const all = nb;
@@ -6002,9 +6328,12 @@ function reuseCl(defTexts: string[], types: Map<string, ReuseType>): string[] {
       f.body = nb;
       out[f.at] = prefix[f.at] + show(f.name, f.params, f.decls, nb);
       REUSE_REPORT.push(`${f.name} ${p}`);
-      break;
+      const twins = endsOf(nb).flatMap((x) => (typeof x !== "string" && typeof x[0] === "string" && x[0].endsWith("$r") && x[1] === p ? [x[0]] : []));
+      rec(i, `applied, fills in ${pname(f, i)}${twins.length ? `, handing it to ${[...new Set(twins)].join(", ")}` : ""}`);
+      filled = i;
     }
   }
+  flush();
 
   // Twins of the makers asked for, and of the makers they ask for.
   const extra = new Map<number, string>();
@@ -6181,10 +6510,16 @@ export async function emitCl(
   corePath: string,
   outDir: string,
   pkgOverride?: string,
-  opts?: { arena?: boolean; origins?: boolean },
-): Promise<{ lispPath: string; exports: string[]; pub: Record<Name, string> }> {
+  opts?: { arena?: boolean; origins?: boolean; report?: readonly string[] },
+): Promise<{ lispPath: string; exports: string[]; pub: Record<Name, string>; report: string[] }> {
   ARENA = Boolean(opts?.arena);
   ARENA_REPORT = [];
+  const wanted = opts?.report ?? [];
+  for (const p of wanted) if (!(REPORT_PASSES as readonly string[]).includes(p)) die(`unknown pass for the report: ${p} (known: ${REPORT_PASSES.join(", ")})`);
+  REPORT = [];
+  REPORTING = wanted.length > 0;
+  THUNK_WHY = new Map();
+  THUNK_WHY_FIRST = new Map();
   const fullPath = path.resolve(corePath);
   ROOT_DIR = path.dirname(fullPath);
   const book = Bend.book_nil();
@@ -6345,6 +6680,7 @@ export async function emitCl(
     TWIN_INLINE = new Set();
     ANALYSIS = new Map();
     THUNKED = new Map();
+    THUNK_WHY = new Map();
     const lastCheap = CHEAP_DEFS;
     CHEAP_DEFS = new Map();
     let changed = false;
@@ -6361,6 +6697,9 @@ export async function emitCl(
       v.forEach((got, i) => {
         if (got && tf[i] !== false) {
           tf[i] = false;
+          const first = THUNK_WHY_FIRST.get(k) ?? [];
+          first[i] = THUNK_WHY.get(k)?.[i];
+          THUNK_WHY_FIRST.set(k, first);
           if (LAZY.get(k)?.[i]) changed = true;
         }
       });
@@ -6381,8 +6720,22 @@ export async function emitCl(
     if (!changed) break;
     if (round > maxRounds) die(`lazy parameters did not settle in ${maxRounds} rounds`);
   }
-  LAZY_REPORT = [...LAZY].filter(([, v]) => v.some(Boolean)).map(([k, v]) => [k, v]);
-  THUNKFREE_REPORT = LAZY_REPORT.map(([k, v]) => [k, v.map((l, i) => l && thunkFree(k, i))]);
+  // Eager arguments: each lazy parameter, thunk-free or not, and why not.
+  for (const [k] of reachableDefs) {
+    const lz = LAZY.get(k) ?? [];
+    fun_of(k).live.forEach(([, p], i) => {
+      if (!lz[i]) return;
+      const fn = name_id("$", k);
+      if (thunkFree(k, i)) return report("eager", fn, `applied, parameter ${p} never holds a thunk`);
+      const why =
+        process.env.BEND_CL_EAGER === "off"
+          ? `parameter ${p} may hold a thunk: BEND_CL_EAGER=off switches the pass off`
+          : IFACE_DIR
+            ? `parameter ${p} may hold a thunk: with --iface a core of another module may call ${reportRef(fn)} and pass one`
+            : (THUNK_WHY.get(k)?.[i] ?? THUNK_WHY_FIRST.get(k)?.[i] ?? `parameter ${p} may hold a thunk: a call passed one`);
+      report("eager", fn, `declined: ${why}`);
+    });
+  }
   const defTexts = loopTypesCl(buildCl(reuseCl(pairCl(unwindCl(rebuildCl(peelCl(fwdCl(rawDefTexts)), rebuildCtors()))), reuseTypes(reachableDefs.map(([k]) => k)))));
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
@@ -6631,7 +6984,27 @@ export async function emitCl(
     fs.writeFileSync(`${to}.${process.pid}.tmp`, JSON.stringify(iface, null, 1) + "\n");
     fs.renameSync(`${to}.${process.pid}.tmp`, to);
   }
-  return { lispPath, exports: [...exportSyms].sort(), pub: pubName };
+  const reportOut = reportLines(wanted, origin);
+  REPORT = [];
+  REPORTING = false;
+  return { lispPath, exports: [...exportSyms].sort(), pub: pubName, report: reportOut };
+}
+
+// The report's lines for the passes asked for, in REPORT_PASSES order, each pass's lines in
+// the order it recorded them. A reference to a defun becomes its Bend def; a name that is
+// no defun's stays as it is.
+function reportLines(passes: readonly string[], origin: (name: string) => Origin): string[] {
+  const def = (name: string): string => {
+    try {
+      return origin(name).def;
+    } catch {
+      return name;
+    }
+  };
+  const refs = (t: string): string => t.replace(new RegExp(`${REPORT_REF}([^${REPORT_REF}]*)${REPORT_REF}`, "g"), (_, n: string) => def(n));
+  return REPORT_PASSES.filter((p) => passes.includes(p)).flatMap((p) =>
+    REPORT.filter((r) => r.pass === p).map((r) => `${p} ${def(r.fn)} [${r.fn}]: ${refs(r.text)}`),
+  );
 }
 
 // ---- describe: the root module's functions and the data they take ----
@@ -6765,7 +7138,8 @@ function cliHelp(): string {
     "  --runtime <outdir>      Write that package as <outdir>/runtime.lisp and stop (with --runtime-package)",
     "  --iface <dir>           One package per Bend module: read the imports' interfaces from <dir>, write this core's there",
     "  --base <outdir>         Write Base's data types and functions as <outdir>/base.lisp and stop (with --base-package, --iface)",
-    "  --lazy-report           Print inferred lazy parameter masks",
+    "  --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;",
+    "                          default: all of eager, pairs, reuse): whether the pass applied, or what stopped it",
     "  --arena                 Run each public function in an arena (SBCL), where its types allow it",
     "  -V, --version           Print tool and pinned Bend version",
     "  -h, --help              Show this help text",
@@ -6774,14 +7148,25 @@ function cliHelp(): string {
     "  BEND_LIB                BendHub package cache directory (default ~/.bend/lib)",
     "  BEND_CL_INLINE_MAX      Max body chars for (declaim (inline ...)) (default 400)",
     "  BEND_CL_INLINE_EXP_MAX  Max expanded inline chars (default 3 * BEND_CL_INLINE_MAX)",
-    "  BEND_CL_LAZY_REPORT     Set non-empty to print inferred lazy masks",
   ].join("\n");
 }
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
   let pkg: string | undefined;
-  let lazyReport = Boolean(process.env.BEND_CL_LAZY_REPORT);
+  let reportPasses: string[] | null = null;
+  // a word after --report taken for the core or the output directory
+  let afterReport: string | null = null;
+  // A report's pass list: a usage error, exit 2, when it names a pass the report does not know.
+  const passList = (s: string): string[] => {
+    const ps = s.split(",");
+    const bad = ps.filter((p) => !(REPORT_PASSES as readonly string[]).includes(p));
+    if (bad.length > 0) {
+      console.error(`--report: unknown pass ${bad.join(", ")} (known: ${REPORT_PASSES.join(", ")})`);
+      process.exit(2);
+    }
+    return ps;
+  };
   let arena = false;
   let runtimeOut: string | undefined;
   let baseOut: string | undefined;
@@ -6816,8 +7201,18 @@ if (import.meta.main) {
     } else if (a === "--base") {
       if (i + 1 >= args.length) die("--base requires an output directory");
       baseOut = args[++i];
-    } else if (a === "--lazy-report") {
-      lazyReport = true;
+    } else if (a === "--report") {
+      // the next argument is the pass list when it is one: names joined by commas, at
+      // least one known or more than one; else the core or the output directory
+      const next = args[i + 1];
+      const names = next !== undefined && /^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$/.test(next) ? next.split(",") : [];
+      if (names.length > 1 || names.some((p) => (REPORT_PASSES as readonly string[]).includes(p))) reportPasses = passList(args[++i]);
+      else {
+        reportPasses = [...REPORT_PASSES];
+        if (names.length === 1) afterReport = next;
+      }
+    } else if (a.startsWith("--report=")) {
+      reportPasses = passList(a.slice("--report=".length));
     } else if (a === "--arena") {
       arena = true;
     } else if (a.startsWith("-")) {
@@ -6850,21 +7245,20 @@ if (import.meta.main) {
     process.exit(0);
   }
   const [core, out] = pos;
+  // one argument too many, the word after --report among them: a pass name misspelt
+  if (pos.length === 3 && afterReport !== null && pos.includes(afterReport)) passList(afterReport);
   if (!core || !out || pos.length > 2) {
-    console.error("usage: bend-emit-cl <core.bend> <outdir> [--package <pkg>] [--iface <dir>] [--base-package <pkg>] [--runtime-package <pkg>] [--lazy-report] [--arena]");
+    console.error("usage: bend-emit-cl <core.bend> <outdir> [--package <pkg>] [--iface <dir>] [--base-package <pkg>] [--runtime-package <pkg>] [--report [<passes>]] [--arena]");
     process.exit(2);
   }
   try {
-    const res = await emitCl(core, out, pkg, { arena });
+    const res = await emitCl(core, out, pkg, { arena, report: reportPasses ?? [] });
     console.log(`wrote ${res.lispPath} (${res.exports.length} exported symbols)`);
     if (arena) {
       console.log(`arena: ${ARENA_REPORT.filter(([, why]) => !why).length} of ${ARENA_REPORT.length} public functions`);
       for (const [k, why] of ARENA_REPORT) if (why) console.log(`arena: ${k} stays on the heap: ${why}`);
     }
-    if (lazyReport) {
-      for (const [k, v] of LAZY_REPORT) console.log(`lazy ${k}: ${v.map((b) => (b ? "L" : ".")).join("")}`);
-      for (const [k, v] of THUNKFREE_REPORT) if (v.some(Boolean)) console.log(`thunk-free ${k}: ${v.map((b) => (b ? "V" : ".")).join("")}`);
-    }
+    for (const l of res.report) console.log(l);
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
@@ -6872,10 +7266,6 @@ if (import.meta.main) {
   if (process.env.BEND_CL_FRAMES_REPORT) {
     for (const [k, heap, stack, closures, pair] of FRAMES_REPORT)
       console.log(`frames ${k}: ${heap} on the heap (${closures} as closures), ${stack} on the stack${pair ? ", pair in two values" : ""}`);
-  }
-  if (process.env.BEND_CL_PAIRS_REPORT) {
-    for (const k of PAIRS_REPORT) console.log(`pairs ${k}`);
-    for (const k of PAIRS_T_REPORT) console.log(`pairs leaf type ${k}`);
   }
   if (process.env.BEND_CL_FWD_REPORT) {
     for (const k of FWD_REPORT) console.log(`fwd ${k}`);

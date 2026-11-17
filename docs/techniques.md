@@ -97,6 +97,7 @@ A value of a record declared `is Type` (one constructor, no type parameters) is 
 - **Ends** are found through `let`, `let*`, `progn`, `if`, `cond` and `the`.
 - A reused type's slots lose `:read-only`. A record passed in by the host is filled in, as an `Array` passed to `Array.set` is: the host must not use a value after passing it in.
 - **Off:** with `BEND_CL_REUSE=off`, with `--arena` (a heap cell must not come to point into an arena), when an emitted def is `@unsafe` (it may use a Type value twice), and for types from another package (`--iface`, Base).
+- **Report:** `--report reuse` prints a line per parameter of a reused type that its def reads a field of, where the def returns a record of that type it builds (makes one, or calls a def that returns one): the cell filled in, or the check that stopped the pass there. A type from another package is no candidate: the pass does not know it as a reused type.
 - **Effect:** the hub's json writer `W` made a new record per byte written: json allocates 289 -> 148 MB per 1 MB round trip, mean time 81 -> 71 ms (best 50 -> 47 ms). csv and markdown have no such type and emit the same code.
 
 ### Pairs Kept in Values (`pairCl`)
@@ -110,6 +111,7 @@ A Bend pair is a `tuple` struct, and `A & B & C` is `(A, (B, C))`: two of them. 
 - Twins declare each leaf with its component's type when that is one of `PAIR_PART_TYPES` (the numbers, `boolean`, `simple-vector`, `list`, `tuple`), and `t` otherwise, at every depth.
 - Nothing runs sooner than it did, the original function stays for every other caller (public wrappers, `#'f`, a pair kept whole), twins are made only for calls that use them, and a component taken apart is never a thunk: a pair's components are values made before it.
 - **Off:** `BEND_CL_PAIRS=heap` switches the pass off; `BEND_CL_PAIRS=shallow` takes pairs apart one level only, as before nested pairs, for comparisons.
+- **Report:** `--report pairs` prints, for each def whose Bend type has a pair parameter or a pair result, the twins made and what each takes apart or returns as values, and for a pair parameter or result no twin covers, the check that stopped it (`pairParamUse` names the use that is not a read apart). A twin that declares a leaf `t` says so in its line.
 - **Effect:** the hub's json parser scans with a loop on `Array<U32> & U32 & Bool`, refilled each byte: one level left a `(U32, Bool)` tuple per byte, 941k per 1 MB parsed. Taken apart to the leaves, json allocates 75.6 -> 42.7 MB per 1 MB, mean time 45.5 -> 38.7 ms (GC 4.2 -> 0 ms). csv and markdown have no nested pair to take apart and emit the same code.
 
 ---
@@ -168,7 +170,7 @@ Unconditional call-by-value breaks pure Bend programs when an unforced branch wo
    - Emitted Lisp definitions are parsed into S-expression trees (`Sx`), and `sx_strict(body, param)` determines whether `param` is forced on every terminating control path across `let`/`let*`, `cond`, `if`, `and`/`or`, `prog`/`progn`, and interprocedural strict parameter positions.
    - `sx_parse` reads strings (with `\` escapes), `;` comments and characters (`#\|`) as Lisp does, but not a `|` or `\` in a symbol (`|a b|`, `a\ b`) or a `#|…|#` comment. The passes that read a def back and print it again (`buildCl`, `fwdCl`, `rebuildCl`, `pairCl`, `reuseCl`) leave a def that holds one of those as it is (`sx_unreadable`); a `|` in a string literal does not stop them. The emitter writes neither form itself.
 2. **Fixed-point convergence (`LAZY`)**:
-   - Unproven parameters enter `LAZY` (inspectable via `--lazy-report` or `BEND_CL_LAZY_REPORT`). Iteration repeats until convergence.
+   - Unproven parameters enter `LAZY` (`--report eager` prints a line for each). Iteration repeats until convergence.
 3. **Once-memoized thunks (`bthunk`, `bforce`, `bpass`)**:
    - Non-trivial expressions at lazy call arguments wrap in `(bthunk (lambda () expr))` (`lazy_arg`); atoms/locals pass directly through `(bpass val)`.
    - `(bforce x)` executes the thunk at most once, caches the value, drops the closure reference for GC, and returns the cached result thereafter.
@@ -184,7 +186,7 @@ Unconditional call-by-value breaks pure Bend programs when an unforced branch wo
    - `CHEAP_DEFS`: a def that is not a loop and whose emitted body is cheap. It is rebuilt in each round of emission, callees first, so a recursive def never joins and a def that comes to read a parameter through `bforce` drops out.
    - The pair pass (`pairCl`, see §3) drops every `beager` before it reads a body, and takes apart a pair argument that ends in a pair being made through `let*`, `if`, `cond` and `the` (`ends`). An eager array read at a computed index is such a `let*`; without this a loop parameter that used to get a thunk, which the pass took apart, would get a whole tuple each round. A byte loop over Bytes (`peek` passed to the next round) now makes neither a thunk nor a tuple per byte: the hub's json package allocates 44% less and runs 45% faster, csv 38% less and 28% faster.
 7. **Thunk-free lazy parameters (`THUNKFREE`)**:
-   - A lazy parameter that no call site in the unit passes a thunk holds a value on every call. It is read without `bforce` and keeps its real type in the `ftype`, so loops over it are typed. The flags start true and a round of emission turns false every parameter some call site passed a thunk (`THUNKED`); they only turn false, so the rounds settle. `--lazy-report` prints them as `thunk-free` lines.
+   - A lazy parameter that no call site in the unit passes a thunk holds a value on every call. It is read without `bforce` and keeps its real type in the `ftype`, so loops over it are typed. The flags start true and a round of emission turns false every parameter some call site passed a thunk (`THUNKED`); they only turn false, so the rounds settle. `--report eager` prints each lazy parameter as `applied` when it is thunk-free, else `declined` with the first call site that passed it a thunk and why that argument is not cheap (`THUNK_WHY`).
    - Off with `--iface`: a core of another module may call any def of the unit and pass it a thunk.
    - The hub's csv package ran 47% faster and allocated 55% less (json 3%, markdown none: its cost is strings); the regex core 10–35%. `BEND_CL_EAGER=off` turns off both the eager arguments and the thunk-free parameters, for comparisons.
    - The accumulator rule (item 4) applies only to an `acc` read through `bforce`. A thunk-free `acc` holds a value, so no chain can form, and a round argument that is not cheap stays a thunk; that marks `acc`, which is then read through `bforce` and the rule applies.

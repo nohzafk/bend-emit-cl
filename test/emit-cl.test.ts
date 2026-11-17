@@ -1654,20 +1654,20 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.out).toContain("ERR: bend: @unsafe def Array.fork uses a (Array<T>) more than once: duplicating a non-Data value is not supported");
   }, 120_000);
 
-  test("CLI flags (--version, --help, --package, --lazy-report) and structured error handling", async () => {
+  test("CLI flags (--version, --help, --package, --report) and structured error handling", async () => {
     const ver = await runCmd(["bun", CLI, "--version"]);
     expect(ver.code).toBe(0);
     expect(ver.out.trim()).toMatch(/^bend-emit-cl \d+\.\d+\.\d+ \(bend 2\.0\.40\)$/);
 
     const help = await runCmd(["bun", CLI, "--help"]);
     expect(help.code).toBe(0);
-    expect(help.out).toContain("--lazy-report");
+    expect(help.out).toContain("--report");
     expect(help.out).toContain("--iface");
 
     const customOut = path.join(tmpDir, "cli_out");
-    const custom = await runCmd(["bun", CLI, path.join(FIXTURES, "lazy.bend"), customOut, "--package", "custom.lazy.pkg", "--lazy-report"]);
+    const custom = await runCmd(["bun", CLI, path.join(FIXTURES, "lazy.bend"), customOut, "--package", "custom.lazy.pkg", "--report", "eager"]);
     expect(custom.code).toBe(0);
-    expect(custom.out).toContain("lazy lazy_choice: .L");
+    expect(custom.out).toContain("eager lazy_choice [$lazy_choice]: applied, parameter n never holds a thunk");
     expect(fs.readFileSync(path.join(customOut, "lazy.lisp"), "utf8")).toContain("(defpackage #:custom.lazy.pkg");
 
     const badBend = path.join(tmpDir, "bad_atomic.bend");

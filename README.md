@@ -55,7 +55,8 @@ Options:
   --runtime <outdir>      Write that package as <outdir>/runtime.lisp and stop (with --runtime-package)
   --iface <dir>           One package per Bend module: read the imports' interfaces from <dir>, write this core's there
   --base <outdir>         Write Base's data types and functions as <outdir>/base.lisp and stop (with --base-package, --iface)
-  --lazy-report           Print inferred lazy parameter masks
+  --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;
+                          default: all of eager, pairs, reuse): whether the pass applied, or what stopped it
   --arena                 Run each public function in an arena (SBCL), where its types allow it
   -V, --version           Print tool and pinned Bend version
   -h, --help              Show this help text
@@ -66,13 +67,49 @@ Environment variables:
 - `BEND_LIB`: BendHub package cache directory (defaults to `~/.bend/lib`).
 - `BEND_CL_INLINE_MAX`: maximum emitted body length eligible for `(declaim (inline ...))` (default `400`).
 - `BEND_CL_INLINE_EXP_MAX`: expanded inline budget ceiling (default `3 * BEND_CL_INLINE_MAX`).
-- `BEND_CL_LAZY_REPORT`: print inferred lazy parameter masks when non-empty.
 - `BEND_CL_REUSE=off`: make a new record where a function would fill in the `is Type` record it took apart (see `docs/techniques.md`).
 - `BEND_CL_BUILD=off`: build a loop's string with a rope node per character instead of a buffer (see `docs/techniques.md`).
 - `BEND_CL_FWD=off`: emit a function that puts characters or strings in front of a call to itself as that call, a stack frame and a rope node per piece, instead of a loop that writes them into a buffer (see `docs/techniques.md`). `BEND_CL_FWD_REPORT=1` prints each function rewritten so.
 - `BEND_CL_FRAMES=stack`: leave a function that calls itself and then goes on with the answer as a frame of the Lisp control stack per call; `BEND_CL_FRAMES=closure`: keep its waiting calls on the heap as one closure each instead of the values each one needs (see `docs/techniques.md`). `BEND_CL_FRAMES_REPORT=1` prints each function rewritten so, with its sites on the heap, those kept as closures, and whether a pair result goes through as two values.
 - `BEND_CL_REBUILD=off`: make a record where a function makes one from the fields it just read off a record of the same constructor, in order, instead of handing back that record (see `docs/techniques.md`). `BEND_CL_REBUILD_REPORT=1` prints each make replaced, with its function and the record.
 - `BEND_CL_PAIRS=heap`: keep every pair in a `tuple` instead of taking pairs apart into multiple values; `BEND_CL_PAIRS=shallow`: take a pair apart one level only, leaving a component that is itself a pair (as in `A & B & C`) a `tuple` (see `docs/techniques.md`).
+
+### What the optional passes did (`--report`)
+
+`--report` prints, after the `wrote …` line, one line for each candidate of each pass it
+names: a def that had the shape the pass looks for, and whether the pass applied there or
+which check stopped it. `--report` alone reports every pass it knows; `--report eager,pairs`
+(or `--report=eager,pairs`) only those; a name it does not know is a usage error (exit 2).
+A line is
+
+```text
+<pass> <Bend def> [<Lisp name>]: applied[, <detail>]
+<pass> <Bend def> [<Lisp name>]: declined: <condition>
+```
+
+where `<Bend def>` is the def as its file names it (as in the `;; bend:` origin lines) and
+`<Lisp name>` the defun's name in the `.lisp`. Where a candidate is finer than a def (a
+parameter, a call site), the detail or the condition names it by its Bend name. A def that
+never had a pass's shape gets no line for it. The lines come in a fixed order, and the
+emitted `.lisp` and `.map.json` are the same with and without `--report`.
+
+- `eager` (eager arguments): each parameter the strictness pass makes lazy. Applied: no call
+  passes it a thunk, so it is read as a value. Declined: the first call that passes one, and
+  why its argument is no cheap one (`argument for x at the call in g is not cheap: it calls
+  deep`), or `BEND_CL_EAGER=off`, or `--iface`.
+- `pairs` (pairs taken apart): each pair parameter and pair result. Applied: a twin made, and
+  what it takes apart or returns as values. Declined: the parameter is used whole (and where),
+  the loop sets it to a value that is no pair made there, no call passes it a pair made at the
+  call or takes the result apart, the body makes no pair, the cap of 8 twins per def, or
+  `BEND_CL_PAIRS=heap`.
+- `reuse` (record reuse): each parameter of an `is Type` record type of a def that reads one of
+  its fields and returns a record of that type it builds. Applied: the cell it fills in, and
+  the maker's twin it hands it to. Declined: the body does not start by reading its fields,
+  no end of the body makes one, another parameter is already filled in, the core has an
+  `@unsafe` def, no def of the core returns a record it makes, `BEND_CL_REUSE=off` or
+  `--arena`.
+
+`test/fixtures/report.bend` has a def for each of these; `test/report.test.ts` holds its lines.
 
 > Imported `.bend` modules are bundled into the emitted `.lisp` package unless `--iface` is given; see [Many cores in one image](#many-cores-in-one-image).
 
