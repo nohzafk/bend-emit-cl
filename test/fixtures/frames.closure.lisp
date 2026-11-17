@@ -584,7 +584,15 @@
   (not (null (search (bstr->string p) (bstr->string s)))))
 
 ;; Array helpers
+;; 2^d slots of one word each: a depth whose slots pass array-total-size-limit or
+;; whose bytes pass the whole dynamic space signals before anything is allocated.
+;; d is compared first, so a huge d never builds 2^d itself.
 (defun array-new (d v)
+  (when (or (>= d (integer-length array-total-size-limit))
+            (>= (ash 1 d) array-total-size-limit)
+            (> (* (ash 1 d) sb-vm:n-word-bytes) (sb-ext:dynamic-space-size)))
+    (error "bend: Array.new of depth ~d asks for 2^~d slots, more than this Lisp can allocate (~d bytes of dynamic space)"
+           d d (sb-ext:dynamic-space-size)))
   (make-array (ash 1 d) :initial-element v))
 
 (defun array-node (a b)

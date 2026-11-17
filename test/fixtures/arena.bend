@@ -3,6 +3,13 @@ import Base
 # Public functions that an emitter run with --arena wraps in an arena, and the
 # ones it must leave on the heap.
 
+# A tree of n levels has 2^n forks, dup(n) prints 2^n paths, and bend's
+# interpreter overflows its stack on a Nat sum or product past about 10^4.
+# conformance: nat-max 1000
+# conformance: nat-max 6 build names text
+# conformance: nat-max 10 dup
+# conformance: nat-max 20 cube
+
 type Tree is Data:
   Tip{}
   Fork{left: Tree, name: String, size: Nat, right: Tree}

@@ -153,9 +153,13 @@ def sumb.go(n: Nat, r: Array<U32> & U32, +i: U32, +acc: U32) -> U32:
       (a, +c) = r
       sumb.go(k, peekb(a, (i + 1 : U32)), (i + 1 : U32), (acc + c : U32))
 
-# The sum of the first n bytes of 2^depth words that each hold bytes 1, 2, 3, 4.
+# The Lisp array of Array.new(depth) is 2^depth words; bend shares its subtrees.
+# conformance: nat-max 3 sumb sumw
+# n is taken mod 256, so a loop ends in 255 rounds at most.
+
+# The sum of the first n mod 256 bytes of 2^depth words that each hold bytes 1, 2, 3, 4.
 def sumb(+depth: Nat, +n: U32) -> U32:
-  sumb.go(U32.to_nat(n), peekb(Array.new(U32, depth, 67305985), 0), 0, 0)
+  sumb.go(U32.to_nat((n .&. 255 : U32)), peekb(Array.new(U32, depth, 67305985), 0), 0, 0)
 
 # The argument for r is an array read at a computed index: a let* that ends
 # in the read, computed before the call. The loop still takes r apart.
@@ -167,6 +171,6 @@ def sumw.go(n: Nat, r: Array<U32> & U32, +i: U32, +acc: U32) -> U32:
       (a, +w) = r
       sumw.go(k, Array.get(U32, a, ((i + 4 : U32) >> 2n : U32)), (i + 4 : U32), (acc + w : U32))
 
-# The sum of the first n of 2^depth words that each hold 7.
+# The sum of the first n mod 256 of 2^depth words that each hold 7.
 def sumw(+depth: Nat, +n: U32) -> U32:
-  sumw.go(U32.to_nat(n), Array.get(U32, Array.new(U32, depth, 7), 0), 0, 0)
+  sumw.go(U32.to_nat((n .&. 255 : U32)), Array.get(U32, Array.new(U32, depth, 7), 0), 0, 0)

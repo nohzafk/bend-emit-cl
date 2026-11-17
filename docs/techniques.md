@@ -56,7 +56,7 @@ This gives the Lisp backend three properties by construction:
 | `Sigma<A, B>` | `tuple` struct | Immutable `(:read-only t)` struct (`make-tuple`, `tuple-fst`, `tuple-snd`). |
 | `Cmp` | `bend-cmp` | Pre-allocated singletons `+lt+`, `+eq+`, `+gt+`. |
 | `Word` | `bend-word` (`wnil` / `wcon`) | Immutable structs for balanced bit-word literals. |
-| `Array<T>` | `simple-vector` | Power-of-two node vectors (`array-new`, `array-node`, `array-set`, `array-get`, `array-swap`) using power-of-two index masking. |
+| `Array<T>` | `simple-vector` | Power-of-two node vectors (`array-new`, `array-node`, `array-set`, `array-get`, `array-swap`) using power-of-two index masking. A known divergence from bend, which shares an array's subtrees: `Array.new(T, d, x)` is 2^d slots here, so `array-new` signals `bend: Array.new of depth D …` before allocating when 2^D slots reach `array-total-size-limit` or their words exceed `(sb-ext:dynamic-space-size)`; below that, heap exhaustion from memory in use is still possible. `test/array-limits.test.ts` checks the error. |
 | User `Data` | `defstruct` + `deftype` | Non-empty constructors with fields become immutable `(:read-only t)` `defstruct`s with typed slots and valid default initializers (`clSlotDefault` / `hasValidInit`). Nullary constructors share one load-time `defparameter` `+ctor+` singleton. Sum ADTs emit a `(deftype <name> () '(or ...))`. |
 
 ### Public Wrapper Conversions (`host_in` / `host_out`)
