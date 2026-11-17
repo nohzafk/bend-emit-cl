@@ -116,6 +116,7 @@ const info = await describe("src/core.bend");
 
 - Detailed architecture, lowering passes, optimizations, and BendHub sweep data: [`docs/techniques.md`](./docs/techniques.md).
 - Compiler improvement suggestions, code references, and validation goals: [`docs/compiler-improvements.md`](./docs/compiler-improvements.md).
+- Speed and allocation of emitted code on three BendHub packages (JSON, markdown, CSV), one emitter or two side by side: [`bench/`](./bench/README.md).
 - Bend's source is the submodule `vendor/bend` (`github.com/nohzafk/bend`, one commit deep): `git submodule update --init` after a clone. To move to another Bend version, fetch and check out its commit in `vendor/bend`, write the version to `BEND_VERSION`, and commit the new pin.
 
 Run the full verification gate (TypeScript check, SBCL zero-warning compilation, SBCL runtime semantics tests, and Bend-vs-SBCL byte-for-byte conformance tests):
