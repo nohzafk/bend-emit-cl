@@ -12,8 +12,9 @@
 // Each variant is written to a directory of its own under .variants/ (gitignored), checked
 // by bend (`bend <main> --check-only`; a program bend rejects is a GENERATOR FAULT, a
 // failure), and run by test/conformance.ts with --modes (default all), --cases C (default
-// 10) and --seed <the variant's seed>. A variant of the module template is also emitted one
-// package per module (--iface, as harness/gen/emit-all.ts does) and run with --modules.
+// 10) and --seed <the variant's seed>. A variant of more than one file (the module template,
+// rebuild with mod=other) is also emitted one package per module (--iface, as
+// harness/gen/emit-all.ts does) and run with --modules.
 //
 // A variant that fails is shrunk by its settings: each setting in turn is moved one step
 // toward its smallest value, and the change is kept when the variant still fails the same
@@ -62,6 +63,17 @@ export const FIXED = [
   "module:cross=unused,hops=2,dir=same:2",
   "module:cross=fnvalue,hops=1,dir=sub:3",
   "module:cross=pair,hops=1,dir=same:4",
+  "build:start=short,chars=ascii,reads=once,accs=1,form=loop,wrap=no:1",
+  "build:start=slice,chars=four,reads=twice,accs=2,form=fwd,wrap=pair:2",
+  "build:start=empty,chars=two,reads=twice,accs=2,form=loop,wrap=pair:3",
+  "reuse:kind=rec,ctor=other,field=array,bind=two,init=literal,carry=loop,maker=twin:1",
+  "reuse:kind=array,ctor=same,field=u32,bind=two,init=call,carry=direct,maker=make:2",
+  "rebuild:kind=type,fields=3,change=one,where=loop,mod=same:1",
+  "rebuild:kind=data,fields=3,change=swap,where=loop,mod=other:2",
+  "rebuild:kind=type,fields=2,change=one,where=frames,mod=other:3",
+  "frames:depth=2,into=ctor,capture=none:1",
+  "frames:depth=1,into=list,capture=two:2",
+  "frames:depth=2,into=list,capture=closure:3",
 ];
 
 // ---- arguments ----
@@ -224,7 +236,7 @@ async function runVariant(v: Variant, record: unknown = null): Promise<Result> {
   const modes = MODES === "none" ? [] : ["--modes", MODES];
   const r = await exec(["bun", ...common, ...modes], ROOT);
   res.runs.push({ what: "", out: r.out, code: r.code, labels: labelsOf(r.out, r.code, "") });
-  if (v.template === "module") {
+  if (Object.keys(g.files).length > 1) {
     const em = await emitModules(dir, g.main);
     if ("error" in em) res.runs.push({ what: "modules", out: em.error, code: 1, labels: ["modules emit-fail"] });
     else {

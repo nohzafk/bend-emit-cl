@@ -449,7 +449,374 @@ const mod: Template = {
   },
 };
 
-export const TEMPLATES: Template[] = [untaken, pairs, once, mod];
+// ---- build: a string built one character at a time in front of what came before ----
+// form=loop: go puts ch(i) in front of an accumulator it reads only at its return (the
+// String Builder Loop Pass, buildCl); with accs=2, a second accumulator beside it.
+// form=fwd: go puts ch(i) (accs=2: and a second character) in front of its call on the
+// rest, SCon{c, go(..)} (the Forward String Pass, fwdCl), and returns the start at the end.
+// start: what the string starts as: "", a short literal, or a few characters skipped
+// into a long literal (a short slice of a long string). chars: the characters' kind,
+// ASCII, two bytes or four in UTF-8, always Unicode scalars. reads=twice: the return
+// reads the accumulator (the start) twice. wrap=pair: the result is in a pair, made by
+// the loop itself (form=loop) or by its caller (form=fwd).
+const build: Template = {
+  id: "build",
+  about: "a string built one character at a time in front of an accumulator or of a call on the rest",
+  settings: [
+    ["start", ["empty", "short", "slice"]],
+    ["chars", ["ascii", "two", "four"]],
+    ["reads", ["once", "twice"]],
+    ["accs", ["1", "2"]],
+    ["form", ["loop", "fwd"]],
+    ["wrap", ["no", "pair"]],
+  ],
+  write(s, rnd) {
+    const [B, R] = {
+      ascii: [33 + below(rnd, 10), 64],
+      two: [0x80 + below(rnd, 0x100), 0x300],
+      four: [0x10000 + below(rnd, 0x1000), 0x800],
+    }[s.chars]!;
+    const D = 1 + below(rnd, 50);
+    const PIECES = ["a", "q", "Z", "-", "é", "ж"];
+    const SHORT = Array.from({ length: 1 + below(rnd, 4) }, () => PIECES[below(rnd, PIECES.length)]).join("");
+    const LEN = 70 + below(rnd, 20);
+    const LONG = Array.from({ length: LEN }, () => "abcdefghij"[below(rnd, 10)]).join("");
+    const KEEP = 1 + below(rnd, 4);
+    const start = { empty: '""', short: `"${SHORT}"`, slice: `skip(${LEN - KEEP}n, "${LONG}")` }[s.start]!;
+    const twice = s.reads === "twice";
+    const two = s.accs === "2";
+    const pair = s.wrap === "pair";
+    const pl = twice ? "+" : "";
+    const parts: string[] = [];
+    if (s.start === "slice")
+      parts.push(
+        lines(
+          "def skip(n: Nat, s: String) -> String:",
+          "  match n:",
+          "    case 0n:",
+          "      s",
+          "    case 1n+p:",
+          "      match s:",
+          "        case SNil{}:",
+          "          SNil{}",
+          "        case SCon{_, t}:",
+          "          skip(p, t)",
+        ),
+      );
+    parts.push(lines("def ch(+i: U32) -> Char:", `  Char.from_u32((${B} + (i % ${R} : U32) : U32))`));
+    if (s.form === "loop") {
+      const res = two
+        ? twice
+          ? "String.append(String.append(acc, acc2), String.append(acc2, acc))"
+          : "String.append(acc, acc2)"
+        : twice
+          ? "String.append(acc, acc)"
+          : "acc";
+      const RT = pair ? "String & U32" : "String";
+      parts.push(
+        lines(
+          `def go(n: Nat, +i: U32, ${pl}acc: String${two ? `, ${pl}acc2: String` : ""}) -> ${RT}:`,
+          "  match n:",
+          "    case 0n:",
+          `      ${pair ? `(${res}, i)` : res}`,
+          "    case 1n+p:",
+          `      go(p, (i + 1 : U32), SCon{ch(i), acc}${two ? `, SCon{ch((i + ${D} : U32)), acc2}` : ""})`,
+        ),
+      );
+      parts.push(lines(`def run(n: Nat, +k: U32) -> ${RT}:`, `  go(n, k, ${start}${two ? `, ${start}` : ""})`));
+    } else {
+      const call = "go(p, (i + 1 : U32), start)";
+      parts.push(
+        lines(
+          `def go(n: Nat, +i: U32, ${pl}start: String) -> String:`,
+          "  match n:",
+          "    case 0n:",
+          `      ${twice ? "String.append(start, start)" : "start"}`,
+          "    case 1n+p:",
+          `      ${two ? `SCon{ch(i), SCon{ch((i + ${D} : U32)), ${call}}}` : `SCon{ch(i), ${call}}`}`,
+        ),
+      );
+      parts.push(
+        pair
+          ? lines("def run(n: Nat, +k: U32) -> String & U32:", `  (go(n, k, ${start}), k)`)
+          : lines("def run(n: Nat, +k: U32) -> String:", `  go(n, k, ${start})`),
+      );
+    }
+    // bend's interpreter overflows its stack on a forward recursion in the thousands
+    return { "build.bend": ["import Base", "", "# conformance: nat-max 300", "", parts.join("\n\n"), ""].join("\n") };
+  },
+};
+
+// ---- reuse: an `is Type` record (or an Array) taken apart and made again ----
+// The Cell Reuse Pass (reuseCl) fills in the record bump takes apart instead of making a
+// new one; with maker=twin, bump ends in a call of add, a maker, and calls add's twin
+// with its cell. kind=array: an Array updated by Array.set instead. ctor=other: the
+// constructor is named Mk, not R. field=array: the record holds an Array too. bind=two:
+// run binds x and y to two records (arrays) of the same text, bumps x and reads y, which
+// must not change; init says whether that text is a call of mk or the constructor (an
+// Array.new) itself. carry=loop: the record goes round a loop, bumped each round.
+const reuse: Template = {
+  id: "reuse",
+  about: "an is-Type record or an Array taken apart and made again, two of the same text bound at once",
+  settings: [
+    ["kind", ["rec", "array"]],
+    ["ctor", ["same", "other"]],
+    ["field", ["u32", "array"]],
+    ["bind", ["one", "two"]],
+    ["init", ["call", "literal"]],
+    ["carry", ["direct", "loop"]],
+    ["maker", ["make", "twin"]],
+  ],
+  write(s, rnd) {
+    const M = 2 + below(rnd, 8);
+    const K = 1 + below(rnd, 99);
+    const rec = s.kind === "rec";
+    const C = s.ctor === "same" ? "R" : "Mk";
+    const arr = s.field === "array";
+    const T = rec ? "R" : "Array<U32>";
+    const parts: string[] = [];
+    let lit: (k: string) => string;
+    if (rec) {
+      lit = (k) => `{${C}{${k}, 0${arr ? `, Array.new(U32, 1n, ${k})` : ""}} : R}`;
+      const pat = `${C}{+n, +w${arr ? ", a" : ""}}`;
+      const remake = (n: string, w: string, x: string) => `${C}{${n}, ${w}${arr ? `, Array.set(U32, a, 1, ${x})` : ""}}`;
+      parts.push(lines("type R is Type:", `  ${C}{n: U32, w: U32${arr ? ", a: Array<U32>" : ""}}`));
+      parts.push(lines("def mk(+k: U32) -> R:", `  ${C}{k, 0${arr ? ", Array.new(U32, 1n, k)" : ""}}`));
+      if (s.maker === "make") parts.push(lines("def bump(o: R, +b: U32) -> R:", `  ${pat} = o`, `  ${remake("n", "(w + b : U32)", "(n + b : U32)")}`));
+      else {
+        parts.push(lines("def add(o: R, +x: U32) -> R:", `  ${pat} = o`, `  ${remake("n", "(w + x : U32)", "(n + x : U32)")}`));
+        parts.push(
+          lines("def bump(o: R, +b: U32) -> R:", `  ${pat} = o`, `  add(${C}{(n + ${M} : U32), w${arr ? ", a" : ""}}, b)`),
+        );
+      }
+      if (arr)
+        parts.push(
+          lines(
+            "def fin(+n: U32, +w: U32, r: Array<U32> & U32) -> U32:",
+            "  (a, +x) = r",
+            "  ((n + (w * 1000 : U32) : U32) + (x * 7 : U32) : U32)",
+          ),
+          lines("def out(o: R) -> U32:", `  ${C}{+n, +w, a} = o`, "  fin(n, w, Array.get(U32, a, 1))"),
+        );
+      else parts.push(lines("def out(o: R) -> U32:", `  ${C}{+n, +w} = o`, "  (n + (w * 1000 : U32) : U32)"));
+    } else {
+      lit = (k) => `Array.new(U32, 1n, ${k})`;
+      parts.push(lines("def mk(+k: U32) -> Array<U32>:", "  Array.new(U32, 1n, k)"));
+      parts.push(lines("def bump(a: Array<U32>, +b: U32) -> Array<U32>:", `  Array.set(U32, a, 0, (b * ${M} : U32))`));
+      parts.push(lines("def fin(r: Array<U32> & U32) -> U32:", "  (a, +x) = r", "  x"));
+      parts.push(lines("def out(a: Array<U32>) -> U32:", "  fin(Array.get(U32, a, 0))"));
+    }
+    const loop = s.carry === "loop";
+    if (loop)
+      parts.push(
+        lines(
+          `def go(n: Nat, o: ${T}, +b: U32) -> ${T}:`,
+          "  match n:",
+          "    case 0n:",
+          "      o",
+          "    case 1n+p:",
+          "      go(p, bump(o, b), (b + 1 : U32))",
+        ),
+      );
+    const step = (o: string) => (loop ? `go(n, ${o}, b)` : `bump(${o}, b)`);
+    const make = s.init === "call" ? `mk((k + ${K} : U32))` : lit(`(k + ${K} : U32)`);
+    const head = `def run(${loop ? "n: Nat, " : ""}+k: U32, +b: U32) -> U32:`;
+    if (s.bind === "one") parts.push(lines(head, `  out(${step(make)})`));
+    else {
+      parts.push(lines(`def out2(x: ${T}, y: ${T}) -> U32:`, "  (out(x) + (out(y) * 10 : U32) : U32)"));
+      parts.push(lines(head, `  x = ${make}`, `  y = ${make}`, `  out2(${step("x")}, y)`));
+    }
+    return { "reuse.bend": ["import Base", "", "# conformance: nat-max 200", "", parts.join("\n\n"), ""].join("\n") };
+  },
+};
+
+// ---- rebuild: a record taken apart and made again from its own fields ----
+// keep takes P apart and makes it again: as it was (the Rebuild Pass, rebuildCl, hands
+// back the record itself), or, picked by k, with change=one one field changed, swap its
+// first two fields swapped, all every field changed. kind: P is Data or Type; fields: 2
+// or 3 U32s. where=plain: run calls keep once; loop: go takes P apart and rebuilds it
+// each round; frames: walk does so for each record of a list, the rebuilt one in front of
+// its call on the rest (a hole of the Heap Frames Pass). mod=other: everything but run is
+// in lib.bend, which main imports.
+const rebuild: Template = {
+  id: "rebuild",
+  about: "a record taken apart and made again from its own fields, some of them changed",
+  settings: [
+    ["kind", ["data", "type"]],
+    ["fields", ["2", "3"]],
+    ["change", ["none", "one", "swap", "all"]],
+    ["where", ["plain", "loop", "frames"]],
+    ["mod", ["same", "other"]],
+  ],
+  write(s, rnd) {
+    const M = 2 + below(rnd, 8);
+    const S = below(rnd, 3);
+    const three = s.fields === "3";
+    const fs = three ? ["a", "b", "c"] : ["a", "b"];
+    const other = s.mod === "other";
+    const L = other ? "L." : "";
+    const Q = s.kind === "type" ? "&1" : "&2";
+    const P = (xs: string[]) => `P{${xs.join(", ")}}`;
+    const pat = P(fs.map((f) => "+" + f));
+    const same = P(fs);
+    const changed = {
+      none: null,
+      one: P(["a", "(b + k : U32)", ...fs.slice(2)]),
+      swap: P(["b", "a", ...fs.slice(2)]),
+      all: P(["(a + k : U32)", `(b * ${M} : U32)`, ...(three ? ["(c + 1 : U32)"] : [])]),
+    }[s.change];
+    const made = changed ? `Bool.pick(P, U32.is_eq((k % 3 : U32), ${S}), ${same}, ${changed})` : same;
+    const lib: string[] = [];
+    lib.push(lines(`type P is ${s.kind === "type" ? "Type" : "Data"}:`, `  P{${fs.map((f) => `${f}: U32`).join(", ")}}`));
+    lib.push(
+      lines(
+        "def psum(o: P) -> U32:",
+        `  ${pat} = o`,
+        `  ${three ? "((a + (b * 1000 : U32) : U32) + (c * 7 : U32) : U32)" : "(a + (b * 1000 : U32) : U32)"}`,
+      ),
+    );
+    const args = fs.map((f) => `+${f}: U32`).join(", ");
+    const main: string[] = [];
+    switch (s.where) {
+      case "plain":
+        lib.push(lines("def keep(o: P, +k: U32) -> P:", `  ${pat} = o`, `  ${made}`));
+        main.push(lines(`def run(${args}, +k: U32) -> U32:`, `  ${L}psum(${L}keep(${L}${same}, k))`));
+        break;
+      case "loop":
+        lib.push(
+          lines(
+            "def go(n: Nat, o: P, +k: U32) -> P:",
+            "  match n:",
+            "    case 0n:",
+            "      o",
+            "    case 1n+p:",
+            `      ${pat} = o`,
+            `      go(p, ${made}, (k + 1 : U32))`,
+          ),
+        );
+        main.push(lines(`def run(n: Nat, ${args}, +k: U32) -> U32:`, `  ${L}psum(${L}go(n, ${L}${same}, k))`));
+        break;
+      case "frames":
+        lib.push(
+          lines(
+            `def walk(xs: List<${Q}, P>, +k: U32) -> List<${Q}, P>:`,
+            "  match xs:",
+            "    case Nil{}:",
+            "      Nil{}",
+            "    case Con{o, t}:",
+            `      ${pat} = o`,
+            `      Con{${made}, walk(t, (k + 1 : U32))}`,
+          ),
+          lines(
+            `def mkl(xs: List<&2, U32>) -> List<${Q}, P>:`,
+            "  match xs:",
+            "    case []:",
+            "      Nil{}",
+            "    case +x <> t:",
+            `      Con{${P(["x", "(x + 1 : U32)", ...(three ? [`(x * ${M} : U32)`] : [])])}, mkl(t)}`,
+          ),
+          lines(
+            `def outl(xs: List<${Q}, P>) -> List<&2, U32>:`,
+            "  match xs:",
+            "    case Nil{}:",
+            "      []",
+            "    case Con{o, t}:",
+            "      psum(o) <> outl(t)",
+          ),
+        );
+        main.push(lines("def run(xs: List<&2, U32>, +k: U32) -> List<&2, U32>:", `  ${L}outl(${L}walk(${L}mkl(xs), k))`));
+        break;
+    }
+    const file = (imports: string[], defs: string[]) =>
+      ["import Base", ...imports, "", "# conformance: nat-max 200", "", defs.join("\n\n"), ""].join("\n");
+    const out: Record<string, string> = {};
+    if (other) {
+      out["lib.bend"] = file([], lib);
+      out["rebuild.bend"] = file(["import ./lib.bend as L"], main);
+    } else out["rebuild.bend"] = file([], [...lib, ...main]);
+    return out;
+  },
+};
+
+// ---- frames: a self call whose pair result goes into a cons or a constructor ----
+// walk(xs, k) calls itself on the rest of xs and hands its result, a pair L & U32 (depth=2:
+// L & U32 & U32), to con, which puts a head in front of the L and updates the rest: a
+// hole of the Heap Frames Pass (unwindCl) that reads the pair apart. into: L is a list or
+// a user type of Node and Leaf. capture: what the hole reads besides the pair: nothing (a
+// constant head), x, or x and y = x * M + k computed before the call (x - y: their order
+// matters); closure: con returns a closure that reads the pair when run, after the frames
+// below it have been unwound, and run applies it.
+const frames: Template = {
+  id: "frames",
+  about: "a self call whose pair result a hole takes apart into a cons or a constructor",
+  settings: [
+    ["depth", ["1", "2"]],
+    ["into", ["list", "ctor"]],
+    ["capture", ["none", "one", "two", "closure"]],
+  ],
+  write(s, rnd) {
+    const M = 2 + below(rnd, 8);
+    const C = below(rnd, 100);
+    const deep = s.depth === "2";
+    const list = s.into === "list";
+    const L = list ? "List<&2, U32>" : "T";
+    const cons = (h: string, t: string) => (list ? `${h} <> ${t}` : `Node{${h}, ${t}}`);
+    const NIL = list ? "[]" : "Leaf{}";
+    const parts: string[] = [];
+    if (!list) parts.push(lines("type T is Data:", "  Leaf{}", "  Node{v: U32, rest: T}"));
+    const walkHead = (R: string) => [`def walk(xs: List<&2, U32>, +k: U32) -> ${R}:`, "  match xs:", "    case []:"];
+    if (s.capture === "closure") {
+      const FR = `(U32 -> ${L}) & U32${deep ? " & U32" : ""}`;
+      parts.push(
+        lines(
+          `def app(r: ${FR}, +z: U32) -> ${L}:`,
+          `  (g, n${deep ? ", m" : ""}) = r`,
+          `  ${cons(deep ? "((z + n : U32) + m : U32)" : "(z + n : U32)", "g(z)")}`,
+        ),
+      );
+      parts.push(
+        lines(
+          `def con(+x: U32, r: ${FR}) -> ${FR}:`,
+          `  ((y: U32) => app(r, (y + x : U32)), (x + ${C} : U32)${deep ? `, (x * ${M} : U32)` : ""})`,
+        ),
+      );
+      parts.push(
+        lines(
+          ...walkHead(FR),
+          `      ((z: U32) => ${cons("z", NIL)}, k${deep ? ", 1" : ""})`,
+          "    case +x <> t:",
+          "      con(x, walk(t, (k + 1 : U32)))",
+        ),
+      );
+      parts.push(lines(`def run(xs: List<&2, U32>, +k: U32, +z: U32) -> ${L}:`, "  app(walk(xs, k), z)"));
+    } else {
+      const R = `${L} & U32${deep ? " & U32" : ""}`;
+      const ps = { none: "", one: "+x: U32, ", two: "+x: U32, +y: U32, " }[s.capture]!;
+      const head = { none: String(C), one: `(x + ${C} : U32)`, two: "(x - y : U32)" }[s.capture]!;
+      const n2 = s.capture === "none" ? "(n + 1 : U32)" : "(n + x : U32)";
+      parts.push(
+        lines(
+          `def con(${ps}r: ${R}) -> ${R}:`,
+          `  (t, ${deep ? "+n, m" : "n"}) = r`,
+          `  (${cons(head, "t")}, ${n2}${deep ? ", ((m * 3 : U32) + n : U32)" : ""})`,
+        ),
+      );
+      const as = { none: "", one: "x, ", two: "x, y, " }[s.capture]!;
+      parts.push(
+        lines(
+          ...walkHead(R),
+          `      (${NIL}, k${deep ? ", 1" : ""})`,
+          "    case +x <> t:",
+          s.capture === "two" && `      +y = ((x * ${M} : U32) + k : U32)`,
+          `      con(${as}walk(t, (k + 1 : U32)))`,
+        ),
+      );
+    }
+    return { "frames.bend": ["import Base", "", parts.join("\n\n"), ""].join("\n") };
+  },
+};
+
+export const TEMPLATES: Template[] = [untaken, pairs, once, mod, build, reuse, rebuild, frames];
 export const templateOf = (id: string): Template => {
   const t = TEMPLATES.find((t) => t.id === id);
   if (!t) throw new Error(`no template ${id}: one of ${TEMPLATES.map((t) => t.id).join(", ")}`);
