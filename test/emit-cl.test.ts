@@ -958,7 +958,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
   });
 
   test("frames: BEND_CL_FRAMES=closure emits, for the whole file, what the emitter made before the pass had modes", async () => {
-    // test/fixtures/frames.closure.lisp: frames.bend emitted by bend-emit-cl f361950, whose pass made only closures
+    // test/fixtures/frames.closure.lisp: frames.bend emitted by bend-emit-cl f361950, whose pass made only closures;
+    // its runtime section is today's, so a runtime change rewrites that section of the file
     const res = await emitWithFrames("closure", "frames-closure-golden");
     const src = fs.readFileSync(res.lispPath, "utf8");
     expect(src).toBe(fs.readFileSync(path.join(FIXTURES, "frames.closure.lisp"), "utf8"));

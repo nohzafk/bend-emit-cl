@@ -114,7 +114,7 @@ const CL_OPERATIONS: Record<string, string> = Object.setPrototypeOf(
     f32_add: "(f32-round (+ $0 $1))",
     f32_sub: "(f32-round (- $0 $1))",
     f32_mul: "(f32-round (* $0 $1))",
-    f32_div: "(f32-round (/ $0 $1))",
+    f32_div: "(f32-round (f32-div $0 $1))",
     f32_neg: "(- $0)",
     f32_is_eq: "(f32-eq $0 $1)",
     f32_is_ne: "(f32-ne $0 $1)",
@@ -559,7 +559,7 @@ const CL_RUNTIME_SYMBOLS = new Set([
   "nat-chk", "nat-in", "nat-divmod",
   "bthunk", "make-bthunk", "bthunk-p", "bthunk-fn", "bthunk-val", "bthunk-done",
   "bforce", "bpass", "beager", "bunwind",
-  "f32-round", "f32-bits", "f32-from-bits", "f32-read-raw", "f32-show",
+  "f32-round", "f32-div", "f32-bits", "f32-from-bits", "f32-read-raw", "f32-show",
   "f32-eq", "f32-ne", "f32-lt", "f32-le", "f32-gt", "f32-ge", "f32-nan-p", "ieee-floats",
   "f32-nan", "f32-sqrt", "f32-log", "f32-asin", "f32-acos", "f32-pow", "f32-mod",
   "bstr-slice", "make-bstr-slice", "bstr-slice-p", "bstr-slice-str", "bstr-slice-pos", "bstr-slice-len",
@@ -2700,9 +2700,19 @@ const CL_RUNTIME = `
     (cl:setq v (cl:funcall (cl:the cl:function (cl:car k)) v)
              k (cl:cdr k))))
 
-(declaim (inline f32-round f32-bits f32-from-bits))
+(declaim (inline f32-round f32-div f32-bits f32-from-bits))
 (defun f32-round (x)
   (coerce x 'single-float))
+
+;; X / Y. SBCL derives (/ X X) as exactly 1 when it knows X's bounds, though
+;; 0/0 is a NaN, and folds a division of two constants at compile time, where a
+;; zero divisor signals. So the divisor reaches the division through its word:
+;; the compiler sees neither the dividend nor a constant there.
+(defun f32-div (x y)
+  (declare (type single-float x y))
+  (/ x #+sbcl (sb-ext:truly-the single-float
+                (sb-kernel:%make-lisp-obj (sb-kernel:get-lisp-obj-address y)))
+       #-sbcl y))
 
 (defun f32-bits (x)
   (declare (type single-float x))

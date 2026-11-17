@@ -167,9 +167,19 @@
     (cl:setq v (cl:funcall (cl:the cl:function (cl:car k)) v)
              k (cl:cdr k))))
 
-(declaim (inline f32-round f32-bits f32-from-bits))
+(declaim (inline f32-round f32-div f32-bits f32-from-bits))
 (defun f32-round (x)
   (coerce x 'single-float))
+
+;; X / Y. SBCL derives (/ X X) as exactly 1 when it knows X's bounds, though
+;; 0/0 is a NaN, and folds a division of two constants at compile time, where a
+;; zero divisor signals. So the divisor reaches the division through its word:
+;; the compiler sees neither the dividend nor a constant there.
+(defun f32-div (x y)
+  (declare (type single-float x y))
+  (/ x #+sbcl (sb-ext:truly-the single-float
+                (sb-kernel:%make-lisp-obj (sb-kernel:get-lisp-obj-address y)))
+       #-sbcl y))
 
 (defun f32-bits (x)
   (declare (type single-float x))

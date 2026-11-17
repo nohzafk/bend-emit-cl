@@ -122,6 +122,25 @@ def show(a: F32) -> String:
 def specials() -> List<&2, F32>:
   [F32.neg(0.0), 0.1, 1.0e-40, 3.4028235e38, 16777217.0]
 
+# Literal divisions by zero: a NaN and two infinities, divided when the code
+# runs, so the Lisp compiler neither folds them nor warns.
+def div_zero() -> List<&2, F32>:
+  [F32.div(0.0, 0.0), F32.div(1.0, 0.0), F32.div(F32.neg(1.0), 0.0)]
+
+# A value divided by itself, where the Lisp compiler knows the value's bounds:
+# 0/0 is a NaN, not 1.
+def self_div(+x: F32) -> F32:
+  F32.div(x, x)
+
+def div_self(c: Bool) -> F32:
+  self_div(Bool.pick(F32, c, 0.0, 0.5))
+
+def ratio(a: F32, b: F32) -> F32:
+  F32.div(a, b)
+
+def div_inlined() -> F32:
+  ratio(0.0, 0.0)
+
 # No parameters and no F32: bend run answers it.
 def answer() -> U32:
   (6 * 7 : U32)
