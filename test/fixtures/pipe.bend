@@ -1,5 +1,8 @@
 import Base
 
+# A loop to a count of 65535 takes bend's interpreter seconds per case.
+# conformance: nat-max 1000 r.run rrun
+
 # Every def below holds a "|" in a string literal. Lisp reads it as a
 # character of the string, and so does the emitter's reader (sx_parse): each
 # pass rewrites these defs as it would without the "|".

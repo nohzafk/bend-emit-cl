@@ -1,5 +1,8 @@
 import Base
 
+# A loop to a count of 65535 takes bend's interpreter seconds per case.
+# conformance: nat-max 1000 c.run crun f.run frun
+
 # A Type-kinded record is never copied: a function that takes one apart
 # holds the only reference to it.
 type C is Type:

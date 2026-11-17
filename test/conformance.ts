@@ -35,6 +35,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import "./setup-env.ts";
 import { configure, describe, emitCl, type AdtD, type CtorD, type FnD, type Ty } from "../src/emit-cl.ts";
+import * as Bend from "../vendor/bend/bend2/bend.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 // bend: $BEND, else the toolchain of the version in BEND_VERSION, else bend on PATH
@@ -145,6 +146,37 @@ const q = (sym: string, form: (name: string) => string = (name) => name): string
   return i >= 0 ? `${sym.slice(0, i)}::${form(sym.slice(i + 2))}` : `${PKG}::${form(sym)}`;
 };
 
+// A type declared `is Type` holds values used at most once; one declared `is Data` may
+// be copied. Bend's book says which: the kind its declaration ends in.
+const book = Bend.book_nil();
+await Bend.book_load(book, corePath, "", new Map());
+const typeKinded = new Map<string, boolean>();
+function adtIsType(key: string): boolean {
+  let k = typeKinded.get(key);
+  if (k === undefined) {
+    const kind = Bend.term_wnf(book, Bend.tele_unbind(book, book.tlds[key].T).ret);
+    const g = kind.$ === "Typ" ? Bend.term_wnf(book, kind.g) : null;
+    k = g?.$ === "Qua" && g.q.$ === "Lone";
+    typeKinded.set(key, k);
+  }
+  return k;
+}
+// A value of Type kind: a linear pair, a record of a type declared `is Type`, or a
+// list or Maybe of such values. A list's quantity is not in Ty: the harness writes
+// List<&1, A> where A is Type (List<&2, A> needs A to be Data) and List<&2, A> otherwise.
+function isTy(t: Ty): boolean {
+  switch (t.k) {
+    case "pair": return !!t.lin;
+    case "list": return isTy(t.e);
+    case "adt": {
+      const d = adts[t.id];
+      return d.args.length ? d.args.some(isTy) : adtIsType(d.key);
+    }
+    default: return false;
+  }
+}
+const qty = (t: Ty) => (isTy(t) ? "&1" : "&2");
+
 function supported(t: Ty, seen = new Set<string>()): boolean {
   switch (t.k) {
     case "no":
@@ -194,7 +226,7 @@ function bty(t: Ty): string {
     case "bool": return "Bool";
     case "string": return "String";
     case "cmp": return "Cmp";
-    case "list": return `List<&2, ${bty(t.e)}>`;
+    case "list": return `List<${qty(t.e)}, ${bty(t.e)}>`;
     case "pair":
       // & is right-associative: a linear pair on the left needs parentheses
       if (t.lin) return `${t.a.k === "pair" && t.a.lin ? `(${bty(t.a)})` : bty(t.a)} & ${bty(t.b)}`;
@@ -202,39 +234,16 @@ function bty(t: Ty): string {
     case "adt": {
       const d = adts[t.id];
       const n = qual(d.key, d.base);
-      return d.args.length ? `${n}<&2, ${d.args.map(bty).join(", ")}>` : n;
+      return d.args.length ? `${n}<${d.args.some(isTy) ? "&1" : "&2"}, ${d.args.map(bty).join(", ")}>` : n;
     }
     case "no": throw new Error("unsupported type");
   }
 }
 
-// A result is collected in Out, which is Data; a linear pair (A & B, which is
-// Type) is not. Such a result goes through a converter that takes it apart
-// and builds the same value as Data: (a, (b, c)) as +Sigma pairs.
-const dataTy = (t: Ty): Ty => (t.k === "pair" ? { k: "pair", a: dataTy(t.a), b: dataTy(t.b) } : t);
-const hasLin = (t: Ty): boolean => t.k === "pair" && (!!t.lin || hasLin(t.a) || hasLin(t.b));
-const convs: string[] = [];
-const convOf = new Map<string, string>(); // bty of a result -> its converter's name
-function converter(t: Ty): string {
-  const key = bty(t);
-  let name = convOf.get(key);
-  if (name) return name;
-  name = `conv${convOf.size}`;
-  convOf.set(key, name);
-  let n = 0;
-  const body: string[] = [];
-  // the statements that take v apart; returns the expression of its Data copy
-  const take = (u: Ty, v: string): string => {
-    if (u.k !== "pair" || !u.lin) return v;
-    const a = `x${n++}`;
-    const b = `x${n++}`;
-    body.push(`  (${a}, ${b}) = ${v}`);
-    return `(${take(u.a, a)}, ${take(u.b, b)})`;
-  };
-  const out = take(t, "r");
-  convs.push([`def ${name}(r: ${key}) -> ${bty(dataTy(t))}:`, ...body, `  ${out}`, ""].join("\n"));
-  return name;
-}
+// A result is collected in Out, which is Type: it holds a result of any kind as it is,
+// a linear pair or a record of a type declared `is Type` included, and bend prints
+// each one whole. Every call is written with its own arguments, so no Type value is
+// shared between calls.
 
 // ---- generated values ----
 let rs = SEED >>> 0 || 1;
@@ -422,16 +431,12 @@ const bendSrc = (sel: Sel) =>
     // module aliases are filled in once every name has been qualified
     "@@MODS@@",
     "",
-    ...sel.filter(({ f }) => hasLin(f.ret)).map(({ f }) => converter(f.ret)).filter((c, i, cs) => cs.indexOf(c) === i).map((c) => convs[Number(c.slice(4))]),
-    "type Out is Data:",
-    `  Out{${sel.map(({ f }, i) => `f${i}: List<&2, ${bty(dataTy(f.ret))}>`).join(", ")}}`,
+    "type Out is Type:",
+    `  Out{${sel.map(({ f }, i) => `f${i}: List<&1, ${bty(f.ret)}>`).join(", ")}}`,
     "",
     "def main() -> Out:",
     `  Out{${sel
-      .map(({ f, js }) => {
-        const wrap = (call: string) => (hasLin(f.ret) ? `${converter(f.ret)}(${call})` : call);
-        return `[${js.map((j) => wrap(cases.get(f.key)![j].bend)).join(", ")}]`;
-      })
+      .map(({ f, js }) => `[${js.map((j) => cases.get(f.key)![j].bend).join(", ")}]`)
       .join(",\n    ")}}`,
     "",
   ].join("\n");
