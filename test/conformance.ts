@@ -30,6 +30,13 @@
 // as that term. A function whose parameters or result hold an F32 is run by bend's
 // native build (`bend -o`) in its own driver; a native build that fails fails the run.
 //
+// A failing function leaves a record: for each kind of failure (bend against the Lisp, a
+// mode against every pass on, a case the Lisp lane cannot run), its first failing case,
+// shrunk to a local minimum, is written to test/repros/<name>/ with a copy of the core.
+//   bun test/conformance.ts --repro <record dir>
+// runs a record's shrunk case again on its two lanes: exit 1 while it still fails, 0 once
+// they agree, 2 when bend cannot run it.
+//
 // Exit 0: every compared case equal. Exit 1: a difference, a lane failed, or no
 // function could be compared. The last line, `summary …`, counts what was
 // compared and what was skipped or not run; test.sh adds those lines up.
@@ -92,6 +99,7 @@ let TIMEOUT = 120_000;
 let CASE_SECS = 2; // one Lisp call; a call over it prints <lisp: timeout>
 let MODULES = ""; // a directory of emitted packages, one per core
 let MODES: string[] = []; // optional passes to turn off, each mode compared with the Lisp of every pass on
+let REPRO = ""; // a record directory to run again
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === "--cases") N = Number(argv[++i]);
@@ -101,10 +109,36 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === "--timeout") TIMEOUT = Number(argv[++i]) * 1000;
   else if (a === "--modules") MODULES = path.resolve(argv[++i]);
   else if (a === "--modes") MODES = argv[++i] === "all" ? Object.keys(OFF) : argv[i].split(",");
+  else if (a === "--repro") REPRO = path.resolve(argv[++i]);
   else corePath = a;
 }
+// --repro: the record says the core, the function, its lanes and its case
+type Kind = "diff" | "mode-diff" | "lisp-fail";
+type ReproRecord = {
+  core: string; // relative to the record when selfContained, else the original path
+  selfContained: boolean;
+  modules: string | null;
+  function: string;
+  kind: Kind;
+  mode: string | null;
+  seed: number;
+  cases: number;
+  input: { original: CaseRec; shrunk: CaseRec };
+};
+// values: the arguments as JSON (toJson); bend: the arguments as bend source; bendCall and
+// lisp: the call as each driver wrote it
+type CaseRec = { values: unknown[]; bend: string; bendCall: string; lisp: string };
+let record: ReproRecord | null = null;
+if (REPRO) {
+  record = JSON.parse(fs.readFileSync(path.join(REPRO, "record.json"), "utf8")) as ReproRecord;
+  corePath = record.selfContained ? path.join(REPRO, record.core) : record.core;
+  MODULES = record.modules ?? "";
+  MODES = record.mode ? [record.mode] : [];
+  SEED = record.seed;
+  N = record.cases;
+}
 if (!corePath) {
-  console.error("usage: bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--modules <dir>] [--modes all|<mode>,...]");
+  console.error("usage: bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--modules <dir>] [--modes all|<mode>,...] | --repro <record dir>");
   process.exit(2);
 }
 for (const m of MODES)
@@ -112,7 +146,7 @@ for (const m of MODES)
     console.error(`unknown mode ${m}: one of ${Object.keys(OFF).join(", ")}, or all`);
     process.exit(2);
   }
-if (MODES.length && MODULES) {
+if (MODES.length && MODULES && !record) {
   console.error("--modes emits the core itself; it does not go with --modules");
   process.exit(2);
 }
@@ -227,6 +261,15 @@ for (const f of fns) {
   else if (f.erased > 0) skipped.push({ fn: f.key, why: "erased parameters" });
   else if (![...f.params.map((p) => p.ty), f.ret].every((t) => supported(t))) skipped.push({ fn: f.key, why: "a type the harness cannot build or print" });
   else tested.push(f);
+}
+// --repro: the record's function alone, skipped by the fixture or not
+if (record) {
+  const f = fns.find((g) => g.key === record!.function);
+  if (!f || f.erased > 0 || ![...f.params.map((p) => p.ty), f.ret].every((t) => supported(t))) {
+    console.error(`${corePath}: ${record.function} is not a function the harness can compare`);
+    process.exit(2);
+  }
+  tested.splice(0, tested.length, f);
 }
 
 // Whether a type holds an F32 anywhere: its function's reference is bend's native build.
@@ -396,6 +439,139 @@ function gen(t: Ty, depth: number): V {
   }
 }
 
+// A value as JSON, and back: a constructor is written as its key, and read back by the
+// type it is a value of. An F32 is its bits.
+function toJson(v: V): unknown {
+  switch (v.t) {
+    case "list": return { t: "list", xs: v.xs.map(toJson) };
+    case "pair": return { t: "pair", a: toJson(v.a), b: toJson(v.b) };
+    case "ctr": return { t: "ctr", c: v.c.key, xs: v.xs.map(toJson) };
+    default: return v;
+  }
+}
+function fromJson(t: Ty, j: any): V {
+  switch (t.k) {
+    case "list": return { t: "list", xs: j.xs.map((x: unknown) => fromJson(t.e, x)) };
+    case "pair": return { t: "pair", a: fromJson(t.a, j.a), b: fromJson(t.b, j.b) };
+    case "adt": {
+      const c = adts[t.id].ctors.find((c) => c.key === j.c);
+      if (!c) throw new Error(`no constructor ${j.c} in ${adts[t.id].key}`);
+      return { t: "ctr", c, xs: j.xs.map((x: unknown, i: number) => fromJson(c.fields[i].ty, x)) };
+    }
+    default: return j as V;
+  }
+}
+
+// ---- shrinking ----
+// One step smaller, every way, keeping the type and the generator's domain: numbers
+// toward 0, a Char toward the first of the generator's characters, a list or string
+// with elements left out or made smaller, a pair or constructor with a smaller part, a
+// constructor replaced by a part of its own type or by the least value of a constructor
+// with fewer fields. Each candidate is strictly smaller, so steps end.
+const ints = (x: number): number[] => {
+  const out: number[] = [];
+  for (let d = x; d >= 1; d = Math.floor(d / 2)) if (!out.includes(x - d)) out.push(x - d);
+  return out;
+};
+const tyEq = (a: Ty, b: Ty) => JSON.stringify(a) === JSON.stringify(b);
+const fieldsWeight = (c: CtorD) => c.fields.reduce((s, f) => s + weight(f.ty), 0);
+// the least value of a type, or null where it has none within a few levels
+function least(t: Ty, depth = 4): V | null {
+  switch (t.k) {
+    case "nat": case "u32": return { t: "num", v: 0 };
+    case "char": return { t: "num", v: CHARS_C[0].codePointAt(0)! };
+    case "bool": return { t: "bool", v: false };
+    case "cmp": return { t: "cmp", v: "LT" };
+    case "string": return { t: "str", v: "" };
+    case "list": return { t: "list", xs: [] };
+    case "pair": {
+      const a = least(t.a, depth - 1);
+      const b = least(t.b, depth - 1);
+      return a && b ? { t: "pair", a, b } : null;
+    }
+    case "no": return isF32(t) ? { t: "num", v: 0 } : null;
+    case "adt": {
+      if (depth <= 0) return null;
+      const cs = [...adts[t.id].ctors].sort((x, y) => fieldsWeight(x) - fieldsWeight(y) || x.fields.length - y.fields.length);
+      for (const c of cs) {
+        const xs = c.fields.map((f) => least(f.ty, depth - 1));
+        if (xs.every(Boolean)) return { t: "ctr", c, xs: xs as V[] };
+      }
+      return null;
+    }
+  }
+}
+function shrinkV(t: Ty, v: V): V[] {
+  switch (t.k) {
+    case "nat": case "u32": return ints((v as any).v).map((n) => ({ t: "num", v: n }));
+    case "no": return isF32(t) ? ints((v as any).v).map((n) => ({ t: "num", v: n })) : [];
+    case "char": {
+      const codes = CHARS_C.map((c) => c.codePointAt(0)!);
+      const at = codes.indexOf((v as any).v);
+      return (at < 0 ? [codes[0]] : codes.slice(0, at)).map((n) => ({ t: "num", v: n }));
+    }
+    case "bool": return (v as any).v ? [{ t: "bool", v: false }] : [];
+    case "cmp": {
+      const order = ["LT", "EQ", "GT"] as const;
+      return order.slice(0, order.indexOf((v as any).v)).map((c) => ({ t: "cmp", v: c }));
+    }
+    case "string": {
+      const cs = [...(v as any).v as string];
+      const out: string[] = [];
+      if (cs.length) out.push("");
+      if (cs.length > 2) out.push(cs.slice(cs.length >> 1).join(""), cs.slice(0, cs.length >> 1).join(""));
+      for (let i = 0; i < cs.length; i++) out.push([...cs.slice(0, i), ...cs.slice(i + 1)].join(""));
+      for (let i = 0; i < cs.length; i++) if (cs[i] !== CHARS[0]) out.push([...cs.slice(0, i), CHARS[0], ...cs.slice(i + 1)].join(""));
+      return out.map((s) => ({ t: "str", v: s }));
+    }
+    case "list": {
+      const xs = (v as Extract<V, { t: "list" }>).xs;
+      const out: V[][] = [];
+      if (xs.length) out.push([]);
+      if (xs.length > 2) out.push(xs.slice(xs.length >> 1), xs.slice(0, xs.length >> 1));
+      for (let i = 0; i < xs.length; i++) out.push([...xs.slice(0, i), ...xs.slice(i + 1)]);
+      for (let i = 0; i < xs.length; i++) for (const y of shrinkV(t.e, xs[i])) out.push([...xs.slice(0, i), y, ...xs.slice(i + 1)]);
+      return out.map((ys) => ({ t: "list", xs: ys }));
+    }
+    case "pair": {
+      const { a, b } = v as Extract<V, { t: "pair" }>;
+      return [...shrinkV(t.a, a).map((x): V => ({ t: "pair", a: x, b })), ...shrinkV(t.b, b).map((y): V => ({ t: "pair", a, b: y }))];
+    }
+    case "adt": {
+      const { c, xs } = v as Extract<V, { t: "ctr" }>;
+      const out: V[] = [];
+      c.fields.forEach((f, i) => tyEq(f.ty, t) && out.push(xs[i]));
+      for (const d of adts[t.id].ctors) {
+        // smaller: fewer fields of list or data type, or as many and fewer fields
+        const [wd, wc] = [fieldsWeight(d), fieldsWeight(c)];
+        if (!(wd < wc || (wd === wc && d.fields.length < c.fields.length))) continue;
+        const ys = d.fields.map((f) => least(f.ty));
+        if (ys.every(Boolean)) out.push({ t: "ctr", c: d, xs: ys as V[] });
+      }
+      c.fields.forEach((f, i) => {
+        for (const y of shrinkV(f.ty, xs[i])) out.push({ t: "ctr", c, xs: [...xs.slice(0, i), y, ...xs.slice(i + 1)] });
+      });
+      return out;
+    }
+  }
+}
+// Every argument list one step smaller than vs, each once.
+function shrinkArgs(f: FnD, vs: V[]): V[][] {
+  const seen = new Set<string>();
+  const out: V[][] = [];
+  f.params.forEach((p, i) => {
+    for (const x of shrinkV(p.ty, vs[i])) {
+      const ws = [...vs.slice(0, i), x, ...vs.slice(i + 1)];
+      const k = JSON.stringify(ws.map(toJson));
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(ws);
+      }
+    }
+  });
+  return out;
+}
+
 // ---- values as Bend source ----
 function escChar(ch: string, q: string): string {
   const c = ch.codePointAt(0)!;
@@ -470,23 +646,30 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "conform-"));
 const { lispPath, pub } = modulePubs ? { lispPath: "", pub: modulePubs } : await emitCl(corePath, tmp, PKG);
 
 // ---- the cases ----
-type Case = { bend: string; lisp: string; input: string };
+type Case = { bend: string; lisp: string; input: string; vs: V[] };
+function mkCase(f: FnD, vs: V[]): Case {
+  const bargs = f.params.map((p, j) => bval(p.ty, vs[j]));
+  const head = bargs.slice(0, f.declared).join(", ");
+  const rest = bargs.slice(f.declared).map((a) => `(${a})`).join("");
+  return {
+    bend: `${qual(f.key, false)}(${head})${rest}`,
+    lisp: `(${P}${pub[f.key] ?? f.pub} ${f.params.map((p, j) => lval(p.ty, vs[j])).join(" ")})`,
+    input: bargs.join(", "),
+    vs,
+  };
+}
 const cases = new Map<string, Case[]>();
 for (const f of tested) {
+  if (record) {
+    cases.set(f.key, [mkCase(f, record.input.shrunk.values.map((j, i) => fromJson(f.params[i].ty, j)))]);
+    continue;
+  }
   const cs: Case[] = [];
   natCap = NAT_MAX.get(f.key) ?? NAT_MAX.get("*") ?? Infinity;
   // a function with no parameters answers the same each call: it is called once
   for (let i = 0; i < (f.params.length ? N : 1); i++) {
     const depth = 1 + (i % 4);
-    const vs = f.params.map((p) => gen(p.ty, depth));
-    const bargs = f.params.map((p, j) => bval(p.ty, vs[j]));
-    const head = bargs.slice(0, f.declared).join(", ");
-    const rest = bargs.slice(f.declared).map((a) => `(${a})`).join("");
-    cs.push({
-      bend: `${qual(f.key, false)}(${head})${rest}`,
-      lisp: `(${P}${pub[f.key] ?? f.pub} ${f.params.map((p, j) => lval(p.ty, vs[j])).join(" ")})`,
-      input: bargs.join(", "),
-    });
+    cs.push(mkCase(f, f.params.map((p) => gen(p.ty, depth))));
   }
   cases.set(f.key, cs);
 }
@@ -764,6 +947,227 @@ async function lane(runner: (s: Sel) => Promise<Lane>, perCase: boolean, over: F
   return { full, got, errs };
 }
 
+// ---- a mode: the core emitted again with some passes off ----
+// Each mode is emitted by its own process, since the switches are read from the
+// environment, some when the emitter is loaded.
+const modeRuns = new Map<string, (s: Sel) => Promise<Lane>>();
+async function modeRunner(m: string): Promise<{ run: (s: Sel) => Promise<Lane> } | { error: string }> {
+  const dir = path.join(tmp, `mode-${m}`);
+  fs.mkdirSync(dir);
+  const emitter = path.join(ROOT, "src", "emit-cl.ts");
+  const script = `const { emitCl } = await import(${JSON.stringify(emitter)}); const r = await emitCl(${JSON.stringify(corePath)}, ${JSON.stringify(dir)}, ${JSON.stringify(PKG)}); console.log(JSON.stringify({ lispPath: r.lispPath, pub: r.pub }));`;
+  const p = Bun.spawn(["bun", "-e", script], { cwd: ROOT, stdout: "pipe", stderr: "pipe", env: { ...process.env, ...OFF[m] } });
+  const [o, e] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  if ((await p.exited) !== 0) return { error: `EMIT FAILED: ${(o + e).trim().split("\n").slice(-3).join(" / ").slice(0, 300)}` };
+  const em = JSON.parse(o.trim().split("\n").at(-1)!) as { lispPath: string; pub: Record<string, string> };
+  if (JSON.stringify(em.pub) !== JSON.stringify(pub)) return { error: "the public names differ from those with every pass on" };
+  const run = lispRunner(em.lispPath, path.join(dir, "core.fasl"), path.join(dir, "conform.lisp"));
+  modeRuns.set(m, run);
+  return { run };
+}
+
+// ---- failures, shrunk and recorded ----
+// A failure is between two lanes: bend (or its native build) and the Lisp with every
+// pass on, or the Lisp with every pass on and a mode. a and b: their answers on case j.
+// A Lisp lane failure is known per function; its case is found when it is recorded.
+type Fl = { f: FnD; kind: Kind; mode: string | null; j: number; a?: string | null; b?: string | null };
+const failures: Fl[] = [];
+const refName = (f: FnD) => (nativeFn(f) ? "bend native build" : "bend");
+function lanesOf(fl: Fl): [string, (s: Sel) => Promise<Lane>][] {
+  if (fl.mode) return [["on", lispRun], ["off", modeRuns.get(fl.mode)!]];
+  return [["reference", nativeFn(fl.f) ? nativeRun : bendRun], ["lisp", lispRun]];
+}
+// Fails as the record's failure did: the same kind, on the same two lanes. A case bend
+// cannot run fails no comparison with bend.
+function failsSame(fl: Fl, a: string | null, b: string | null): boolean {
+  if (fl.kind === "lisp-fail") return b === null && (fl.mode !== null || a !== null);
+  return a !== null && b !== null && a !== b;
+}
+// One lane's answers to some cases of f, all in one driver, and each alone when that fails.
+async function runCases(runner: (s: Sel) => Promise<Lane>, f: FnD, cs: Case[]): Promise<(string | null)[]> {
+  const saved = cases.get(f.key)!;
+  cases.set(f.key, cs);
+  try {
+    const js = cs.map((_, j) => j);
+    const all = await runner([{ f, js }]);
+    if (all.vals) return js.map((j) => all.vals![0][j] ?? null);
+    if (all.built === false || cs.length === 1) return js.map(() => null);
+    const out: (string | null)[] = [];
+    for (const j of js) {
+      const r = await runner([{ f, js: [j] }]);
+      out.push(r.vals ? r.vals[0][0] : null);
+    }
+    return out;
+  } finally {
+    cases.set(f.key, saved);
+  }
+}
+async function evalCands(fl: Fl, vss: V[][]): Promise<{ a: string | null; b: string | null; fails: boolean }[]> {
+  const cs = vss.map((vs) => mkCase(fl.f, vs));
+  const [[, A], [, B]] = lanesOf(fl);
+  const bs = await runCases(B, fl.f, cs);
+  const as = await runCases(A, fl.f, cs);
+  return cs.map((_, i) => ({ a: as[i], b: bs[i], fails: failsSame(fl, as[i], bs[i]) }));
+}
+// The shrinking budget of one failure: rounds, each one run of every candidate one step
+// smaller on both lanes, and seconds; past either, the smallest failing input so far is kept.
+const SHRINK_ROUNDS = 100;
+const SHRINK_SECS = 120;
+const REPROS = path.join(ROOT, "test", "repros");
+const label = (fl: { kind: Kind; mode: string | null }, fn: string) => `${fl.kind}${fl.mode ? ` ${fl.mode}` : ""} ${fn}`;
+// The core and every local module it imports, under the least directory that holds them all.
+function localFiles(file: string, acc = new Set<string>()): Set<string> {
+  if (acc.has(file)) return acc;
+  acc.add(file);
+  for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+    const m = /^import\s+(\.{1,2}\/\S+)/.exec(line.trim());
+    if (m) localFiles(path.resolve(path.dirname(file), m[1]), acc);
+  }
+  return acc;
+}
+function emitterCommit(): { commit: string | null; dirty: boolean | null } {
+  const h = Bun.spawnSync(["git", "-C", ROOT, "rev-parse", "HEAD"], { stderr: "pipe" });
+  if (h.exitCode !== 0) return { commit: null, dirty: null };
+  const s = Bun.spawnSync(["git", "-C", ROOT, "status", "--porcelain"], { stderr: "pipe" });
+  return { commit: h.stdout.toString().trim(), dirty: s.stdout.toString().trim() !== "" };
+}
+const caseRec = (c: Case): CaseRec => ({ values: c.vs.map(toJson), bend: c.input, bendCall: c.bend, lisp: c.lisp });
+
+async function recordFailure(fl: Fl): Promise<void> {
+  const f = fl.f;
+  const orig = cases.get(f.key)!;
+  const [[an, A], [bn, B]] = lanesOf(fl);
+  let j = fl.j;
+  let first = { a: fl.a ?? null, b: fl.b ?? null };
+  if (fl.kind === "lisp-fail") {
+    const bs = await runCases(B, f, orig);
+    j = bs.findIndex((x) => x === null);
+    if (j < 0) {
+      say(`NO RECORD for ${label(fl, f.key)}: no case fails alone`);
+      return;
+    }
+    first = { a: (await runCases(A, f, [orig[j]]))[0], b: null };
+  }
+  const t0 = performance.now();
+  let cur = orig[j].vs;
+  let out = first;
+  let rounds = 0;
+  let steps = 0;
+  let ranOut = false;
+  for (;;) {
+    const cands = shrinkArgs(f, cur);
+    if (!cands.length) break;
+    if (rounds >= SHRINK_ROUNDS || performance.now() - t0 > SHRINK_SECS * 1000) {
+      ranOut = true;
+      break;
+    }
+    rounds++;
+    const rs = await evalCands(fl, cands);
+    const k = rs.findIndex((r) => r.fails);
+    if (k < 0) break;
+    cur = cands[k];
+    out = rs[k];
+    steps++;
+  }
+  const secs = Math.round((performance.now() - t0) / 100) / 10;
+  const shrunk = mkCase(f, cur);
+
+  const name = [path.basename(coreFile, ".bend"), f.key, fl.kind, fl.mode].filter(Boolean).join(".").replace(/[^A-Za-z0-9_.-]+/g, "_");
+  fs.mkdirSync(REPROS, { recursive: true });
+  // a name taken, by an earlier record or a run beside this one, gets the next number
+  let dir = path.join(REPROS, name);
+  for (let n = 2; ; n++) {
+    try {
+      fs.mkdirSync(dir);
+      break;
+    } catch (e: any) {
+      if (e.code !== "EEXIST") throw e;
+      dir = path.join(REPROS, `${name}.${n}`);
+    }
+  }
+  let core = corePath;
+  if (!MODULES) {
+    const files = [...localFiles(corePath)];
+    let base = coreDir;
+    while (!files.every((p) => p.startsWith(base + path.sep))) base = path.dirname(base);
+    for (const p of files) {
+      const to = path.join(dir, "core", path.relative(base, p));
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.copyFileSync(p, to);
+    }
+    core = path.join("core", path.relative(base, corePath));
+  }
+  const rec = {
+    core,
+    selfContained: !MODULES,
+    ...(MODULES
+      ? { note: "not self-contained: the core is tested as it is in the emitted package set of modules; core and modules are the original paths, and --repro reads them as they are now" }
+      : {}),
+    originalCore: corePath,
+    modules: MODULES || null,
+    function: f.key,
+    kind: fl.kind,
+    mode: fl.mode,
+    env: fl.mode ? OFF[fl.mode] : {},
+    reference: refName(f),
+    lanes: [an, bn],
+    seed: SEED,
+    cases: N,
+    input: { original: caseRec(orig[j]), shrunk: caseRec(shrunk) },
+    output: { original: { [an]: first.a, [bn]: first.b }, shrunk: { [an]: out.a, [bn]: out.b } },
+    shrink: { steps, rounds, seconds: secs, budget: { rounds: SHRINK_ROUNDS, seconds: SHRINK_SECS }, budgetRanOut: ranOut },
+    emitter: emitterCommit(),
+    bend: { version: fs.readFileSync(path.join(ROOT, "BEND_VERSION"), "utf8").trim(), path: BEND },
+  };
+  fs.writeFileSync(path.join(dir, "record.json"), JSON.stringify(rec, null, 2) + "\n");
+  say(`RECORD ${label(fl, f.key)}: ${dir}`);
+  say(`  shrunk input: ${shrunk.input}\n  ${an}: ${out.a ?? "<did not run>"}\n  ${bn}: ${out.b ?? "<did not run>"}`);
+  if (ranOut) say(`  shrink budget ran out after ${rounds} rounds, ${secs} s: the smallest failing input found so far is recorded`);
+}
+
+// ---- --repro: a record's shrunk case, on its two lanes ----
+if (record) {
+  const f = tested[0];
+  const fl: Fl = { f, kind: record.kind, mode: record.mode, j: 0 };
+  const done = (code: number) => {
+    if (!KEEP) {
+      fs.rmSync(bendFile, { force: true });
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+    process.exit(code);
+  };
+  console.log(`repro ${REPRO}: ${label(fl, f.key)}${fl.mode ? ` (${Object.entries(OFF[fl.mode]).map(([k, v]) => `${k}=${v}`).join(" ")})` : ""}`);
+  if (fl.mode) {
+    const mr = await modeRunner(fl.mode);
+    if ("error" in mr) {
+      console.log(`MODE ${fl.mode}: ${mr.error}`);
+      done(1);
+    }
+  }
+  const [[an], [bn]] = lanesOf(fl);
+  const c = cases.get(f.key)![0];
+  const [r] = await evalCands(fl, [c.vs]);
+  console.log(`  input: ${c.input}\n  ${an}: ${r.a ?? "<did not run>"}\n  ${bn}: ${r.b ?? "<did not run>"}`);
+  if (r.b === null) {
+    console.log(`STILL FAILS: the ${bn} lane cannot run the case`);
+    done(1);
+  }
+  if (r.a === null) {
+    if (fl.mode) {
+      console.log("STILL FAILS: the Lisp with every pass on cannot run the case");
+      done(1);
+    }
+    console.log(`NOT RUN by ${refName(f)}: nothing to compare`);
+    done(2);
+  }
+  if (r.a !== r.b) {
+    console.log("STILL FAILS: the answers differ");
+    done(1);
+  }
+  console.log("NOW AGREES");
+  done(0);
+}
+
 // Bend's interpreter can overflow its stack where the Lisp does not (a Nat of
 // 65535 walked one step at a time); such cases are not run and are counted.
 // A case the Lisp lane cannot run is a failure.
@@ -799,6 +1203,7 @@ for (const [k, e] of [...(BI?.errs ?? []), ...(BN?.errs ?? [])]) {
 for (const [k, e] of Lr.errs) {
   say(`LISP LANE FAILED: ${k}: ${e.n}/${cases.get(k)!.length} cases (${e.why})`);
   fail = true;
+  failures.push({ f: tested.find((f) => f.key === k)!, kind: "lisp-fail", mode: null, j: -1 });
 }
 
 // --native: the functions bend run answers, built natively too, must answer the same
@@ -816,34 +1221,22 @@ if (NATIVE && BI?.full.vals) {
 }
 
 // ---- the modes: the same calls with optional passes off, against every pass on ----
-// Each mode is emitted by its own process, since the switches are read from the
-// environment, some when the emitter is loaded. Every case the Lisp with every
-// pass on answered is compared, bend's or not.
+// Every case the Lisp with every pass on answered is compared, bend's or not.
 let modeSame = 0;
 let modeDiff = 0;
 for (const m of MODES) {
-  const dir = path.join(tmp, `mode-${m}`);
-  fs.mkdirSync(dir);
-  const emitter = path.join(ROOT, "src", "emit-cl.ts");
-  const script = `const { emitCl } = await import(${JSON.stringify(emitter)}); const r = await emitCl(${JSON.stringify(corePath)}, ${JSON.stringify(dir)}, ${JSON.stringify(PKG)}); console.log(JSON.stringify({ lispPath: r.lispPath, pub: r.pub }));`;
-  const p = Bun.spawn(["bun", "-e", script], { cwd: ROOT, stdout: "pipe", stderr: "pipe", env: { ...process.env, ...OFF[m] } });
-  const [o, e] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-  if ((await p.exited) !== 0) {
-    say(`MODE ${m}: EMIT FAILED: ${(o + e).trim().split("\n").slice(-3).join(" / ").slice(0, 300)}`);
+  const mr = await modeRunner(m);
+  if ("error" in mr) {
+    say(`MODE ${m}: ${mr.error}`);
     fail = true;
     continue;
   }
-  const em = JSON.parse(o.trim().split("\n").at(-1)!) as { lispPath: string; pub: Record<string, string> };
-  if (JSON.stringify(em.pub) !== JSON.stringify(pub)) {
-    say(`MODE ${m}: the public names differ from those with every pass on`);
-    fail = true;
-    continue;
-  }
-  const M = await lane(lispRunner(em.lispPath, path.join(dir, "core.fasl"), path.join(dir, "conform.lisp")), false);
+  const M = await lane(mr.run, false);
   if (!M.full.vals) say(`MODE ${m}: LISP LANE FAILED on the whole file: ${firstLine(M.full)}`);
   for (const [k, e] of M.errs) {
     say(`MODE ${m}: LISP LANE FAILED: ${k}: ${e.n}/${cases.get(k)!.length} cases (${e.why})`);
     fail = true;
+    failures.push({ f: tested.find((f) => f.key === k)!, kind: "lisp-fail", mode: m, j: -1 });
   }
   let bad = 0;
   tested.forEach((f, i) => {
@@ -858,6 +1251,7 @@ for (const m of MODES) {
     if (d.length) {
       const j = d[0];
       say(`MODE DIFF ${m} ${f.key}: ${d.length}/${cs.length} cases\n  input: ${cs[j].input}\n  on:    ${on[j]}\n  off:   ${off[j]}`);
+      failures.push({ f, kind: "mode-diff", mode: m, j, a: on[j], b: off[j] });
     }
   });
   if (bad) fail = true;
@@ -880,6 +1274,7 @@ let unrun = 0;
     if (bad.length) {
       const j = bad[0];
       say(`DIFF ${f.key}: ${bad.length}/${cs.length} cases\n  input: ${cs[j].input}\n  bend:  ${be[j]}\n  lisp:  ${le[j]}`);
+      failures.push({ f, kind: "diff", mode: null, j, a: be[j], b: le[j] });
     }
   });
   // the reference's whole output, its lanes' answers in the order of the Lisp's
@@ -891,6 +1286,9 @@ let unrun = 0;
     fail = true;
   }
 }
+
+// every failure found: its first case shrunk and written down
+for (const fl of failures) await recordFailure(fl);
 
 for (const s of skipped) say(`  skip ${s.fn}: ${s.why}`);
 // One line test.sh adds up: what was compared and what was not.
