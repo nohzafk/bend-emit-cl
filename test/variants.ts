@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // variants: generated programs (test/templates.ts) through the conformance harness.
 //
-//   bun test/variants.ts [--seed S] [--count N] [--template id,...] [--jobs J] [--cases C] [--modes all|none|<mode>,...] [--keep]
+//   bun test/variants.ts [--seed S] [--count N] [--template id,...] [--jobs J] [--cases C] [--modes all|every-pair|none|<mode>,...] [--keep]
 //   bun test/variants.ts --fixed [...]              the fixed set test.sh runs
 //   bun test/variants.ts --variant <name>... [...]  the named variants
 //   bun test/variants.ts --write <name> <dir>       write a variant's files and stop
@@ -108,7 +108,7 @@ for (let i = 0; i < argv.length; i++) {
     console.log(path.join(dir, g.main));
     process.exit(0);
   } else {
-    console.error(`unknown argument ${a}\nusage: bun test/variants.ts [--seed S] [--count N] [--template id,...] [--jobs J] [--cases C] [--modes all|none|<mode>,...] [--keep] [--fixed] [--variant <name>]... | --write <name> <dir>`);
+    console.error(`unknown argument ${a}\nusage: bun test/variants.ts [--seed S] [--count N] [--template id,...] [--jobs J] [--cases C] [--modes all|every-pair|none|<mode>,...] [--keep] [--fixed] [--variant <name>]... | --write <name> <dir>`);
     process.exit(2);
   }
 }

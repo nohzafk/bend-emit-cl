@@ -127,7 +127,7 @@ Run the full verification gate (TypeScript check, SBCL zero-warning compilation,
 bun test
 ```
 
-`./test.sh` runs each fixture with `--modes all`: the core is emitted again with each optional pass off (`BEND_CL_PICK=call`, `EAGER=off`, `BUILD=off`, `FWD=off`, `REBUILD=off`, `REUSE=off`, `PAIRS=heap|shallow`, `FRAMES=stack|closure`, `INLINE_MAX=0`), one at a time and all at once, and its answers must equal those of the Lisp with every pass on.
+`./test.sh` runs each fixture with `--modes all`: the core is emitted again with each optional pass off (`BEND_CL_PICK=call`, `EAGER=off`, `BUILD=off`, `FWD=off`, `REBUILD=off`, `REUSE=off`, `PAIRS=heap|shallow`, `FRAMES=stack|closure`, `INLINE_MAX=0`), one at a time, four pairs together (`eager+pairs`, `pick+eager`, `pairs+frames`, `eager+inline`: one pass's output is the other's input) and all at once, and its answers must equal those of the Lisp with every pass on. `--modes every-pair` runs each two of the nine single switches together (36 modes, about three times as long), on demand.
 
 Each comparison ends with a `summary` line: the core's functions, how many were compared and why the others were skipped, and its cases, equal, differing, and not run by bend. `./test.sh` prints those lines and their total. A core with no function compared fails.
 
@@ -170,7 +170,7 @@ A variant that fails is shrunk by its settings first: each setting in turn moves
 `./test.sh` runs a fixed set (`test/variants.ts --fixed`: two to four variants of each template), and counts its summary lines in the total as it does the fixtures'. `./variants.sh` runs many:
 
 ```sh
-./variants.sh [--seed S] [--count N] [--template untaken,pairs,once,module,build,reuse,rebuild,frames] [--jobs J] [--cases C] [--modes all|none|<mode>,...] [--keep]
+./variants.sh [--seed S] [--count N] [--template untaken,pairs,once,module,build,reuse,rebuild,frames] [--jobs J] [--cases C] [--modes all|every-pair|none|<mode>,...] [--keep]
 ```
 
 `--count` variants of each template (25), drawn from `--seed` (a random one when not given; the first line names it), six at a time by default, 10 cases each. A passing variant prints `ok <name>` and its summary lines; a failing one its reports, its shrinking and its records, and a `VARIANT FAILED` line at the end. Exit 1 if any variant failed. `test/variants.test.ts` checks the settings shrinking on a planted fault.

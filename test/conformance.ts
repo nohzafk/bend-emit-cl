@@ -2,7 +2,7 @@
 // conform: the emitted Lisp of a core against bend's own run of the same core,
 // on the same generated inputs.
 //
-//   bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--modules <dir>] [--modes all|<mode>,...] [--no-record] [--variant <json>]
+//   bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--modules <dir>] [--modes all|every-pair|<mode>,...] [--no-record] [--variant <json>]
 //
 // With --modes, the core is emitted again once per mode, each with some optional passes
 // off (OFF below), and the same calls run on it must answer as the Lisp with every pass
@@ -86,11 +86,28 @@ const OFF: Record<string, Record<string, string>> = {
   frames: { BEND_CL_FRAMES: "stack" },
   "frames-closure": { BEND_CL_FRAMES: "closure" },
   inline: { BEND_CL_INLINE_MAX: "0" },
+  // two passes off together, where one pass's output is the other's input: laziness with
+  // pair splitting, the if a pick becomes with eager arguments, heap frames with pair
+  // results, eager arguments with calls inlined
+  "eager+pairs": { BEND_CL_EAGER: "off", BEND_CL_PAIRS: "heap" },
+  "pick+eager": { BEND_CL_PICK: "call", BEND_CL_EAGER: "off" },
+  "pairs+frames": { BEND_CL_PAIRS: "heap", BEND_CL_FRAMES: "stack" },
+  "eager+inline": { BEND_CL_EAGER: "off", BEND_CL_INLINE_MAX: "0" },
   all: {
     BEND_CL_PICK: "call", BEND_CL_EAGER: "off", BEND_CL_BUILD: "off", BEND_CL_FWD: "off", BEND_CL_REBUILD: "off",
     BEND_CL_REUSE: "off", BEND_CL_PAIRS: "heap", BEND_CL_FRAMES: "stack", BEND_CL_INLINE_MAX: "0",
   },
 };
+const ALL_MODES = Object.keys(OFF); // --modes all
+// --modes every-pair: each two of the single switches off together (36 modes), on demand
+const SINGLE = ["pick", "eager", "build", "fwd", "rebuild", "reuse", "pairs", "frames", "inline"];
+const EVERY_PAIR: string[] = [];
+for (let i = 0; i < SINGLE.length; i++)
+  for (let j = i + 1; j < SINGLE.length; j++) {
+    const n = `${SINGLE[i]}+${SINGLE[j]}`;
+    OFF[n] ??= { ...OFF[SINGLE[i]], ...OFF[SINGLE[j]] };
+    EVERY_PAIR.push(n);
+  }
 
 // ---- arguments ----
 const argv = process.argv.slice(2);
@@ -114,7 +131,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === "--keep") KEEP = true;
   else if (a === "--timeout") TIMEOUT = Number(argv[++i]) * 1000;
   else if (a === "--modules") MODULES = path.resolve(argv[++i]);
-  else if (a === "--modes") MODES = argv[++i] === "all" ? Object.keys(OFF) : argv[i].split(",");
+  else if (a === "--modes") MODES = argv[++i] === "all" ? ALL_MODES : argv[i] === "every-pair" ? EVERY_PAIR : argv[i].split(",");
   else if (a === "--repro") REPRO = path.resolve(argv[++i]);
   else if (a === "--no-record") NO_RECORD = true;
   else if (a === "--variant") VARIANT = JSON.parse(argv[++i]);
@@ -146,7 +163,7 @@ if (REPRO) {
   N = record.cases;
 }
 if (!corePath) {
-  console.error("usage: bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--modules <dir>] [--modes all|<mode>,...] [--no-record] [--variant <json>] | --repro <record dir>");
+  console.error("usage: bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--modules <dir>] [--modes all|every-pair|<mode>,...] [--no-record] [--variant <json>] | --repro <record dir>");
   process.exit(2);
 }
 for (const m of MODES)
