@@ -2,7 +2,7 @@
 // conform: the emitted Lisp of a core against bend's own run of the same core,
 // on the same generated inputs.
 //
-//   bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--modules <dir>] [--modes all|every-pair|<mode>,...] [--no-record] [--variant <json>]
+//   bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--modules <dir>] [--modes all|every-pair|<mode>,...] [--no-record] [--variant <json>] [--debug]
 //
 // With --modes, the core is emitted again once per mode, each with some optional passes
 // off (OFF below), and the same calls run on it must answer as the Lisp with every pass
@@ -50,6 +50,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import "./setup-env.ts";
 import { configure, describe, emitCl, type AdtD, type CtorD, type FnD, type Ty } from "../src/emit-cl.ts";
+import { emittedFrames, readMap, readMaps, type OriginMap } from "../src/backtrace.ts";
 import * as Bend from "../vendor/bend/bend2/bend.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
@@ -123,6 +124,7 @@ let MODES: string[] = []; // optional passes to turn off, each mode compared wit
 let REPRO = ""; // a record directory to run again
 let NO_RECORD = false; // name each failure, record none
 let VARIANT: unknown = null; // the generated core's template, settings and seed, kept in its records
+let DEBUG = false; // emit with --debug; a Lisp failure is shown with its backtrace, translated to Bend
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === "--cases") N = Number(argv[++i]);
@@ -135,6 +137,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === "--repro") REPRO = path.resolve(argv[++i]);
   else if (a === "--no-record") NO_RECORD = true;
   else if (a === "--variant") VARIANT = JSON.parse(argv[++i]);
+  else if (a === "--debug") DEBUG = true;
   else corePath = a;
 }
 // --repro: the record says the core, the function, its lanes and its case
@@ -163,7 +166,7 @@ if (REPRO) {
   N = record.cases;
 }
 if (!corePath) {
-  console.error("usage: bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--modules <dir>] [--modes all|every-pair|<mode>,...] [--no-record] [--variant <json>] | --repro <record dir>");
+  console.error("usage: bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--modules <dir>] [--modes all|every-pair|<mode>,...] [--no-record] [--variant <json>] [--debug] | --repro <record dir>");
   process.exit(2);
 }
 for (const m of MODES)
@@ -668,7 +671,9 @@ function ldesc(t: Ty): string {
 
 // ---- the emitted package ----
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "conform-"));
-const { lispPath, pub } = modulePubs ? { lispPath: "", pub: modulePubs } : await emitCl(corePath, tmp, PKG);
+const { lispPath, pub } = modulePubs ? { lispPath: "", pub: modulePubs } : DEBUG ? await emitCl(corePath, tmp, PKG, { debug: true }) : await emitCl(corePath, tmp, PKG);
+// --debug: the origin maps of the Lisp lane, the module directory's with --modules
+const MAPS: OriginMap[] = !DEBUG ? [] : MODULES ? readMaps(MODULES) : [readMap(lispPath.replace(/\.lisp$/, ".map.json"))];
 
 // ---- the cases ----
 type Case = { bend: string; lisp: string; input: string; vs: V[] };
@@ -747,6 +752,27 @@ const adtTable = Object.values(adts)
   )
   .join("\n");
 const FASL = path.join(tmp, "core.fasl");
+// --debug: the driver writes each case's error and backtrace between these lines, under the
+// case's label, on the error output
+const TRACE_START = ";; bend-emit-cl backtrace ";
+const TRACE_END = ";; bend-emit-cl end of backtrace";
+const traceLabel = (key: string, j: number) => `${key}#${j}`;
+// the error output without the traced cases, and the traced cases by label, first trace each
+function splitTraces(err: string): { rest: string; traces: Map<string, string> } {
+  const traces = new Map<string, string>();
+  const rest = err.replace(new RegExp(`^${TRACE_START}(\\S+)\\n([\\s\\S]*?)^${TRACE_END}\\n?`, "gm"), (_m, label: string, text: string) => {
+    if (!traces.has(label)) traces.set(label, text);
+    return "";
+  });
+  return { rest, traces };
+}
+// a backtrace, translated and cut to the frames of emitted code, indented under a report line
+const traceLines = (text: string, maps: OriginMap[]): string =>
+  emittedFrames(text, maps)
+    .split("\n")
+    .filter((l) => l.trim() !== "")
+    .map((l) => `    ${l.trim()}`)
+    .join("\n");
 const lispSrc = (sel: Sel, compile: boolean, src = lispPath, fasl = FASL) => `(setf *compile-verbose* nil *compile-print* nil)
 (handler-bind ((warning #'muffle-warning))
   ${
@@ -814,17 +840,35 @@ const lispSrc = (sel: Sel, compile: boolean, src = lispPath, fasl = FASL) => `(s
             (write-char #\\} out)))))
 ;; an error's text is printed as a string literal, so splitTop keeps its
 ;; brackets and commas inside the one case it belongs to
-(defmacro one (form d)
+${
+  DEBUG
+    ? `;; --debug: a case's error, with the backtrace where it was signalled, on the error output
+(defun trace-error (e label)
+  (let ((*print-length* 8) (*print-level* 4)
+        (sb-debug:*debug-print-variable-alist* '((*print-length* . 8) (*print-level* . 4))))
+    (format *error-output* "~&${TRACE_START}~a~%~a~%" label (substitute #\\space #\\newline (princ-to-string e)))
+    (sb-debug:print-backtrace :stream *error-output* :count 40)
+    (format *error-output* "~&${TRACE_END}~%")))
+(defmacro one (form d label)
+  \`(handler-case (sb-ext:with-timeout ${CASE_SECS}
+                    (let ((traced nil))
+                      (handler-bind ((serious-condition
+                                       (lambda (e) (unless (or traced (typep e 'sb-ext:timeout)) (setf traced t) (trace-error e ,label)))))
+                        (with-output-to-string (o) (show ,form ',d o)))))
+     (sb-ext:timeout () "<lisp: timeout>")
+     (serious-condition (e) (format nil "<lisp: ~s>" (substitute #\\space #\\newline (princ-to-string e))))))`
+    : `(defmacro one (form d)
   \`(handler-case (sb-ext:with-timeout ${CASE_SECS} (with-output-to-string (o) (show ,form ',d o)))
      (sb-ext:timeout () "<lisp: timeout>")
-     (serious-condition (e) (format nil "<lisp: ~s>" (substitute #\\space #\\newline (princ-to-string e))))))
+     (serious-condition (e) (format nil "<lisp: ~s>" (substitute #\\space #\\newline (princ-to-string e))))))`
+}
 ${adtTable}
 (write-string "Out{")
 ${sel
   .map(
     ({ f, js }, i) =>
       `${i ? '(write-string ", ")\n' : ""}(format t "[~{~a~^, ~}]" (list\n${js
-        .map((j) => `  (one ${cases.get(f.key)![j].lisp} ${ldesc(f.ret)})`)
+        .map((j) => `  (one ${cases.get(f.key)![j].lisp} ${ldesc(f.ret)}${DEBUG ? ` "${traceLabel(f.key, j)}"` : ""})`)
         .join("\n")}))`,
   )
   .join("\n")}
@@ -890,7 +934,8 @@ if (tested.length === 0) {
 // One lane run over a selection: the printed values per function per case,
 // or null when the lane did not print a whole Out.
 // built: false when bend's native build of the driver failed.
-type Lane = { vals: string[][] | null; out: string; err: string; code: number; ms: number; built?: boolean };
+// traces: with --debug, the Lisp lane's traced cases by label (see splitTraces).
+type Lane = { vals: string[][] | null; out: string; err: string; code: number; ms: number; built?: boolean; traces?: Map<string, string> };
 async function bendRun(sel: Sel): Promise<Lane> {
   fs.writeFileSync(bendFile, bendSrc(sel).replace("@@MODS@@", modLines));
   // one case alone gets a short limit: bend takes minutes on some big inputs
@@ -921,7 +966,10 @@ function lispRunner(src: string, fasl: string, driver: string): (sel: Sel) => Pr
     // The fasl is reused only once a run got past loading it.
     if (r.out.startsWith("Out{")) compiled = true;
     const ok = r.code === 0 && r.out.startsWith("Out{");
-    return { ...r, vals: ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null };
+    const vals = ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null;
+    if (!DEBUG) return { ...r, vals };
+    const { rest, traces } = splitTraces(r.err);
+    return { ...r, err: rest, vals, traces };
   };
 }
 const lispRun = lispRunner(lispPath, FASL, lispFile);
@@ -940,47 +988,71 @@ const rejected = (r: Lane): boolean => /SOME PROOFS FAIL/.test(r.out + r.err);
 // A native build that fails is not retried: the run has failed.
 async function lane(runner: (s: Sel) => Promise<Lane>, perCase: boolean, over: FnD[] = tested) {
   const all: Sel = over.map((f) => ({ f, js: cases.get(f.key)!.map((_, j) => j) }));
-  const full = await runner(all);
+  // with --debug, the Lisp lane's traced cases, from every run
+  const traces = new Map<string, string>();
+  const keep = (r: Lane): Lane => {
+    for (const [l, t] of r.traces ?? []) if (!traces.has(l)) traces.set(l, t);
+    return r;
+  };
+  const full = keep(await runner(all));
   const got: (string | null)[][] = over.map((f) => cases.get(f.key)!.map(() => null));
-  const errs = new Map<string, { n: number; why: string; rejected: boolean }>();
+  // err: the error output of the last run that failed, without its traced cases
+  const errs = new Map<string, { n: number; why: string; rejected: boolean; err: string }>();
   if (full.vals) {
     full.vals.forEach((v, i) => v.forEach((s, j) => (got[i][j] = s)));
-    return { full, got, errs };
+    return { full, got, errs, traces };
   }
-  if (full.built === false) return { full, got, errs };
+  if (full.built === false) return { full, got, errs, traces };
   for (const [i, s] of all.entries()) {
-    const one = await runner([s]);
+    const one = keep(await runner([s]));
     if (one.vals) {
       one.vals[0].forEach((v, j) => (got[i][j] = v));
       continue;
     }
     if (!perCase) {
-      errs.set(s.f.key, { n: s.js.length, why: firstLine(one), rejected: rejected(one) });
+      errs.set(s.f.key, { n: s.js.length, why: firstLine(one), rejected: rejected(one), err: one.err });
       continue;
     }
     for (const j of s.js) {
-      const r = await runner([{ f: s.f, js: [j] }]);
+      const r = keep(await runner([{ f: s.f, js: [j] }]));
       if (r.vals) got[i][j] = r.vals[0][0];
       else {
-        const e = errs.get(s.f.key) ?? { n: 0, why: firstLine(r), rejected: false };
+        const e = errs.get(s.f.key) ?? { n: 0, why: firstLine(r), rejected: false, err: r.err };
         e.n++;
         if (rejected(r)) e.rejected = true;
         errs.set(s.f.key, e);
       }
     }
   }
-  return { full, got, errs };
+  return { full, got, errs, traces };
+}
+
+// --debug: a Lisp lane's failure, shown with its backtrace. For a function: the trace of its
+// first traced case, else the error output of its run (an error no case caught: SBCL's own
+// backtrace); for the whole file (key null): the error output.
+function laneTrace(l: { full: Lane; errs: Map<string, { err: string }>; traces: Map<string, string> }, key: string | null, maps: OriginMap[]): string {
+  if (!DEBUG) return "";
+  const traced = key === null ? undefined : [...l.traces].find(([label]) => label.startsWith(`${key}#`))?.[1];
+  const text = traced ?? (key === null ? l.full.err : (l.errs.get(key)?.err ?? ""));
+  const lines = traceLines(text, maps);
+  return lines ? `\n  lisp backtrace, frames of emitted code:\n${lines}` : "\n  lisp backtrace: no frame of emitted code";
+}
+// --debug: the trace of a case whose Lisp answer is an error
+function caseTrace(traces: Map<string, string>, key: string, j: number, answer: string | null, maps: OriginMap[]): string {
+  if (!DEBUG || !answer?.startsWith("<lisp: ")) return "";
+  const t = traces.get(traceLabel(key, j));
+  return t === undefined ? "\n  lisp backtrace: none traced" : `\n  lisp backtrace, frames of emitted code:\n${traceLines(t, maps)}`;
 }
 
 // ---- a mode: the core emitted again with some passes off ----
 // Each mode is emitted by its own process, since the switches are read from the
 // environment, some when the emitter is loaded.
 const modeRuns = new Map<string, (s: Sel) => Promise<Lane>>();
-async function modeRunner(m: string): Promise<{ run: (s: Sel) => Promise<Lane> } | { error: string }> {
+async function modeRunner(m: string): Promise<{ run: (s: Sel) => Promise<Lane>; maps: OriginMap[] } | { error: string }> {
   const dir = path.join(tmp, `mode-${m}`);
   fs.mkdirSync(dir);
   const emitter = path.join(ROOT, "src", "emit-cl.ts");
-  const script = `const { emitCl } = await import(${JSON.stringify(emitter)}); const r = await emitCl(${JSON.stringify(corePath)}, ${JSON.stringify(dir)}, ${JSON.stringify(PKG)}); console.log(JSON.stringify({ lispPath: r.lispPath, pub: r.pub }));`;
+  const script = `const { emitCl } = await import(${JSON.stringify(emitter)}); const r = await emitCl(${JSON.stringify(corePath)}, ${JSON.stringify(dir)}, ${JSON.stringify(PKG)}${DEBUG ? ", { debug: true }" : ""}); console.log(JSON.stringify({ lispPath: r.lispPath, pub: r.pub }));`;
   const p = Bun.spawn(["bun", "-e", script], { cwd: ROOT, stdout: "pipe", stderr: "pipe", env: { ...process.env, ...OFF[m] } });
   const [o, e] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   if ((await p.exited) !== 0) return { error: `EMIT FAILED: ${(o + e).trim().split("\n").slice(-3).join(" / ").slice(0, 300)}` };
@@ -988,7 +1060,7 @@ async function modeRunner(m: string): Promise<{ run: (s: Sel) => Promise<Lane> }
   if (JSON.stringify(em.pub) !== JSON.stringify(pub)) return { error: "the public names differ from those with every pass on" };
   const run = lispRunner(em.lispPath, path.join(dir, "core.fasl"), path.join(dir, "conform.lisp"));
   modeRuns.set(m, run);
-  return { run };
+  return { run, maps: DEBUG ? [readMap(em.lispPath.replace(/\.lisp$/, ".map.json"))] : [] };
 }
 
 // ---- failures, shrunk and recorded ----
@@ -1216,7 +1288,7 @@ if (BN && BN.full.built === false) {
   fail = true;
 } else if (BN && !BN.full.vals) say(`bend's native build could not run the whole file: ${firstLine(BN.full)}`);
 if (!Lr.full.vals) {
-  say(`LISP LANE FAILED on the whole file: ${firstLine(Lr.full)}`);
+  say(`LISP LANE FAILED on the whole file: ${firstLine(Lr.full)}${laneTrace(Lr, null, MAPS)}`);
   fail = true;
 }
 for (const [k, e] of [...(BI?.errs ?? []), ...(BN?.errs ?? [])]) {
@@ -1227,7 +1299,7 @@ for (const [k, e] of [...(BI?.errs ?? []), ...(BN?.errs ?? [])]) {
   } else say(`NOT RUN by bend: ${k}: ${e.n}/${n} cases (${e.why})`);
 }
 for (const [k, e] of Lr.errs) {
-  say(`LISP LANE FAILED: ${k}: ${e.n}/${cases.get(k)!.length} cases (${e.why})`);
+  say(`LISP LANE FAILED: ${k}: ${e.n}/${cases.get(k)!.length} cases (${e.why})${laneTrace(Lr, k, MAPS)}`);
   fail = true;
   failures.push({ f: tested.find((f) => f.key === k)!, kind: "lisp-fail", mode: null, j: -1 });
 }
@@ -1258,9 +1330,9 @@ for (const m of MODES) {
     continue;
   }
   const M = await lane(mr.run, false);
-  if (!M.full.vals) say(`MODE ${m}: LISP LANE FAILED on the whole file: ${firstLine(M.full)}`);
+  if (!M.full.vals) say(`MODE ${m}: LISP LANE FAILED on the whole file: ${firstLine(M.full)}${laneTrace(M, null, mr.maps)}`);
   for (const [k, e] of M.errs) {
-    say(`MODE ${m}: LISP LANE FAILED: ${k}: ${e.n}/${cases.get(k)!.length} cases (${e.why})`);
+    say(`MODE ${m}: LISP LANE FAILED: ${k}: ${e.n}/${cases.get(k)!.length} cases (${e.why})${laneTrace(M, k, mr.maps)}`);
     fail = true;
     failures.push({ f: tested.find((f) => f.key === k)!, kind: "lisp-fail", mode: m, j: -1 });
   }
@@ -1276,7 +1348,7 @@ for (const m of MODES) {
     bad += d.length;
     if (d.length) {
       const j = d[0];
-      say(`MODE DIFF ${m} ${f.key}: ${d.length}/${cs.length} cases\n  input: ${cs[j].input}\n  on:    ${on[j]}\n  off:   ${off[j]}`);
+      say(`MODE DIFF ${m} ${f.key}: ${d.length}/${cs.length} cases\n  input: ${cs[j].input}\n  on:    ${on[j]}\n  off:   ${off[j]}${caseTrace(Lr.traces, f.key, j, on[j], MAPS)}${caseTrace(M.traces, f.key, j, off[j], mr.maps)}`);
       failures.push({ f, kind: "mode-diff", mode: m, j, a: on[j], b: off[j] });
     }
   });
@@ -1299,7 +1371,7 @@ let unrun = 0;
     diff += bad.length;
     if (bad.length) {
       const j = bad[0];
-      say(`DIFF ${f.key}: ${bad.length}/${cs.length} cases\n  input: ${cs[j].input}\n  bend:  ${be[j]}\n  lisp:  ${le[j]}`);
+      say(`DIFF ${f.key}: ${bad.length}/${cs.length} cases\n  input: ${cs[j].input}\n  bend:  ${be[j]}\n  lisp:  ${le[j]}${caseTrace(Lr.traces, f.key, j, le[j], MAPS)}`);
       failures.push({ f, kind: "diff", mode: null, j, a: be[j], b: le[j] });
     }
   });

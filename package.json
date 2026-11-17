@@ -9,7 +9,8 @@
     "typescript": "^7.0.2"
   },
   "exports": {
-    ".": "./src/emit-cl.ts"
+    ".": "./src/emit-cl.ts",
+    "./backtrace": "./src/backtrace.ts"
   },
   "bin": {
     "bend-emit-cl": "./src/cli.js"

@@ -523,6 +523,25 @@ let RUNTIME_PKG: string | null = null;
 
 // --arena: an eligible public function runs in an arena (see the Arena section).
 let ARENA = false;
+
+// --debug: the emitted Lisp is compiled for a run that can be traced back to Bend. The
+// file's policy keeps every frame and checks every declaration (POLICY_DEBUG), and a huge
+// body's local policy lowers only speed. The Bend passes run as without it, so a failure
+// happens in the same code. A core that uses a --runtime-package carries its own policy
+// line: the runtime's declaim is global and would otherwise be the core's.
+let DEBUG = false;
+const POLICY = "(declaim (optimize (speed 3) (safety 1) (debug 0)))";
+const POLICY_DEBUG = "(declaim (optimize (speed 1) (safety 3) (debug 2)))";
+// a variable only a runtime written with --debug defines, which a debug core asks for
+const DEBUG_MARK = "*debug-runtime*";
+const policy = (): string => (DEBUG ? POLICY_DEBUG : POLICY);
+// the declare of a body too big for the file's policy
+const hugeDecl = (): string =>
+  DEBUG
+    ? "(declare (optimize (speed 1) (safety 3) (debug 2) (compilation-speed 2)))\n  "
+    : "(declare (optimize (speed 1) (safety 1) (debug 0) (compilation-speed 2)))\n  ";
+// CL_RUNTIME with the policy of this run
+const clRuntime = (): string => CL_RUNTIME.replace(POLICY, policy());
 // Each public function of the last emitCl run with the arena on, and why it
 // stays on the heap, or null when it runs in an arena.
 export let ARENA_REPORT: [Name, string | null][] = [];
@@ -541,7 +560,8 @@ function runtimeFile(pkg: string): string {
     "",
     `(in-package #:${pkg})`,
     "",
-    CL_RUNTIME,
+    clRuntime(),
+    ...(DEBUG ? [`(defparameter ${DEBUG_MARK} t)`] : []),
     ...(fwdOn() ? ["", CL_FWD_RUNTIME] : []),
     "",
     "(eval-when (:load-toplevel :execute)",
@@ -2328,7 +2348,7 @@ function cl_def(k: Name): string {
     const suppressInline = expCost > INLINE_CALLER_MAX && callees.length > 0;
     const huge = body.length > HUGE_BODY_LEN || expCost > INLINE_CALLER_MAX;
 
-    const optDecl = huge ? `(declare (optimize (speed 1) (safety 1) (debug 0) (compilation-speed 2)))\n  ` : "";
+    const optDecl = huge ? hugeDecl() : "";
     const noInlineDecl = suppressInline ? `(declare (notinline ${callees.join(" ")}))\n  ` : "";
     const used = identSet(body);
     const unused = params.filter((p) => !used.has(p));
@@ -2376,7 +2396,7 @@ function cl_def(k: Name): string {
   // propagation, local inlining and full constraint propagation, so a loop keeps the file's
   // policy up to INLINE_CALLER_MAX; HUGE_BODY_LEN is for generated tables, which run once.
   const huge = loopExpCost > INLINE_CALLER_MAX;
-  const optDecl = huge ? `(declare (optimize (speed 1) (safety 1) (debug 0) (compilation-speed 2)))\n  ` : "";
+  const optDecl = huge ? hugeDecl() : "";
   const noInlineDecl = suppressInline ? `(declare (notinline ${callees.join(" ")}))\n  ` : "";
 
   return `${pc ? "" : ftypeDecl}(defun ${fname} (${entryParams.join(" ")})\n  ${optDecl}${noInlineDecl}${loopBody})\n`;
@@ -6496,6 +6516,20 @@ function writeOriginMap(lispPath: string, pkg: string, fns: Map<string, Origin>)
   fs.writeFileSync(lispPath.replace(/\.lisp$/, ".map.json"), JSON.stringify(map, null, 1) + "\n");
 }
 
+// With --debug and a --runtime-package: the core's own policy, and a stop when the runtime
+// was not written with --debug, whose functions would keep no frames and check nothing.
+function debugRuntimeCheck(pkg: string): string[] {
+  if (!DEBUG) return [];
+  const rt = RUNTIME_PKG!.toUpperCase();
+  return [
+    POLICY_DEBUG,
+    `(eval-when (:compile-toplevel :load-toplevel :execute)`,
+    `  (unless (find-symbol "${DEBUG_MARK.toUpperCase()}" "${rt}")`,
+    `    (error "bend: ${pkg} was emitted with --debug and its runtime ${RUNTIME_PKG} was not: write it with --runtime <outdir> --runtime-package ${RUNTIME_PKG} --debug")))`,
+    ``,
+  ];
+}
+
 export function configure(o: { runtimePackage?: string; basePackage?: string; iface?: string }): void {
   RUNTIME_PKG = o.runtimePackage ?? null;
   BASE_PKG = o.basePackage ?? null;
@@ -6510,9 +6544,10 @@ export async function emitCl(
   corePath: string,
   outDir: string,
   pkgOverride?: string,
-  opts?: { arena?: boolean; origins?: boolean; report?: readonly string[] },
+  opts?: { arena?: boolean; origins?: boolean; report?: readonly string[]; debug?: boolean },
 ): Promise<{ lispPath: string; exports: string[]; pub: Record<Name, string>; report: string[] }> {
   ARENA = Boolean(opts?.arena);
+  DEBUG = Boolean(opts?.debug);
   ARENA_REPORT = [];
   const wanted = opts?.report ?? [];
   for (const p of wanted) if (!(REPORT_PASSES as readonly string[]).includes(p)) die(`unknown pass for the report: ${p} (known: ${REPORT_PASSES.join(", ")})`);
@@ -6951,7 +6986,7 @@ export async function emitCl(
     ``,
     `(in-package #:${pkgName})`,
     ``,
-    ...(RUNTIME_PKG ? [] : [`; ---- Runtime ----`, CL_RUNTIME, ...(FWD_REPORT.length > 0 ? [``, CL_FWD_RUNTIME] : []), ``]),
+    ...(RUNTIME_PKG ? debugRuntimeCheck(pkgName) : [`; ---- Runtime ----`, clRuntime(), ...(FWD_REPORT.length > 0 ? [``, CL_FWD_RUNTIME] : []), ``]),
     `; ---- Data Structures ----`,
     ...structLines,
     ...deftypeLines,
@@ -7141,6 +7176,8 @@ function cliHelp(): string {
     "  --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;",
     "                          default: all of eager, pairs, reuse): whether the pass applied, or what stopped it",
     "  --arena                 Run each public function in an arena (SBCL), where its types allow it",
+    "  --debug                 Compile for tracing a failure back to Bend: safety 3, debug 2, speed 1, every",
+    "                          pass as without it; with --runtime, a runtime for such cores",
     "  -V, --version           Print tool and pinned Bend version",
     "  -h, --help              Show this help text",
     "",
@@ -7168,6 +7205,7 @@ if (import.meta.main) {
     return ps;
   };
   let arena = false;
+  let debug = false;
   let runtimeOut: string | undefined;
   let baseOut: string | undefined;
   const pos: string[] = [];
@@ -7215,6 +7253,8 @@ if (import.meta.main) {
       reportPasses = passList(a.slice("--report=".length));
     } else if (a === "--arena") {
       arena = true;
+    } else if (a === "--debug") {
+      debug = true;
     } else if (a.startsWith("-")) {
       die(`unknown option: ${a}`);
     } else {
@@ -7223,6 +7263,7 @@ if (import.meta.main) {
   }
   if (runtimeOut !== undefined) {
     if (!RUNTIME_PKG || pos.length > 0) die("--runtime <outdir> needs --runtime-package <pkg> and no core");
+    DEBUG = debug;
     fs.mkdirSync(runtimeOut, { recursive: true });
     const file = path.join(path.resolve(runtimeOut), "runtime.lisp");
     fs.writeFileSync(file, runtimeFile(RUNTIME_PKG));
@@ -7236,7 +7277,7 @@ if (import.meta.main) {
     fs.writeFileSync(path.join(tmp, "base.bend"), "import Base\n");
     BASE_SELF = true;
     try {
-      const res = await emitCl(path.join(tmp, "base.bend"), baseOut, BASE_PKG);
+      const res = await emitCl(path.join(tmp, "base.bend"), baseOut, BASE_PKG, { debug });
       console.log(`wrote ${res.lispPath} (${res.exports.length} exported symbols)`);
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
@@ -7248,11 +7289,11 @@ if (import.meta.main) {
   // one argument too many, the word after --report among them: a pass name misspelt
   if (pos.length === 3 && afterReport !== null && pos.includes(afterReport)) passList(afterReport);
   if (!core || !out || pos.length > 2) {
-    console.error("usage: bend-emit-cl <core.bend> <outdir> [--package <pkg>] [--iface <dir>] [--base-package <pkg>] [--runtime-package <pkg>] [--report [<passes>]] [--arena]");
+    console.error("usage: bend-emit-cl <core.bend> <outdir> [--package <pkg>] [--iface <dir>] [--base-package <pkg>] [--runtime-package <pkg>] [--report [<passes>]] [--arena] [--debug]");
     process.exit(2);
   }
   try {
-    const res = await emitCl(core, out, pkg, { arena, report: reportPasses ?? [] });
+    const res = await emitCl(core, out, pkg, { arena, report: reportPasses ?? [], debug });
     console.log(`wrote ${res.lispPath} (${res.exports.length} exported symbols)`);
     if (arena) {
       console.log(`arena: ${ARENA_REPORT.filter(([, why]) => !why).length} of ${ARENA_REPORT.length} public functions`);

@@ -58,6 +58,8 @@ Options:
   --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;
                           default: all of eager, pairs, reuse): whether the pass applied, or what stopped it
   --arena                 Run each public function in an arena (SBCL), where its types allow it
+  --debug                 Compile for tracing a failure back to Bend: safety 3, debug 2, speed 1, every
+                          pass as without it; with --runtime, a runtime for such cores
   -V, --version           Print tool and pinned Bend version
   -h, --help              Show this help text
 ```
@@ -111,6 +113,52 @@ emitted `.lisp` and `.map.json` are the same with and without `--report`.
 
 `test/fixtures/report.bend` has a def for each of these; `test/report.test.ts` holds its lines.
 
+### Debug builds (`--debug`) and backtraces
+
+`--debug` emits the same Lisp under another policy: the file's
+`(declaim (optimize (speed 3) (safety 1) (debug 0)))` becomes
+`(declaim (optimize (speed 1) (safety 3) (debug 2)))`, and a huge body's local declare keeps
+`(safety 3) (debug 2)` too. Nothing else changes: every pass runs as without it, so a failure
+happens in the same code, and the `.map.json` is the same. Without `--debug` the output is
+byte for byte what it was before the option existed.
+
+What it buys: SBCL keeps a frame for each function that is called (with `debug 0` a function
+that tail-calls another leaves no frame, so the def where an error was signalled is often
+missing from the backtrace), shows its arguments, and checks every declared type at run time,
+so a wrong declaration of the emitter signals where it is instead of being trusted. A def SBCL
+inlines into its caller still has no frame of its own; the caller's frame stands for it.
+
+What it costs: on the `json` bench core, SBCL compiles the core 16% slower (420 → 485 ms), the
+fasl is 38% larger, and a workload runs about 35% slower (`json-doc` 39.5 → 52.5 ms), allocating
+the same.
+
+With `--runtime-package`, the runtime's `declaim` is global once loaded and would be the
+core's policy, so a `--debug` core carries its own policy line and stops at compile and load
+time unless its runtime was written with `--runtime <outdir> --runtime-package <pkg> --debug`
+(which defines `*debug-runtime*`). A core emitted without `--debug` and loaded after a
+debug runtime compiles under the runtime's debug policy, since it carries no policy line.
+
+`src/backtrace.ts` puts the Bend origin after each emitted function's name in a backtrace or
+an error message, from the map files only (nothing is added to the image):
+
+```sh
+bun src/backtrace.ts out/core.map.json < backtrace.txt       # every name, translated
+bun src/backtrace.ts --frames out/ < backtrace.txt           # the error and the frames of emitted code
+```
+
+A path that is a directory stands for every `*.map.json` in it. A name is translated where SBCL
+prints it package-qualified (`BEND.ARENA::$FILL`, `BEND.ARENA:BEND-FILL`) and the map of that
+package has it, and unqualified when it starts with `$` and one map has it:
+
+```text
+3: (BEND.BASIC::$SUM_LIST_GO [bend: sum_list.go basic.bend:23] (140737488355328 140737488355328) 140737488355328)
+```
+
+The public entries are in the map (`public entry`); the runtime's functions (`NAT-CHK`,
+`BSTR->STRING`, ...) and the Base functions the runtime implements are in no map, since they come
+from no Bend def: `--frames` keeps their frames, untranslated, when their package has a map.
+`translate`, `emittedFrames`, `readMap` and `readMaps` are exported for a harness.
+
 > Imported `.bend` modules are bundled into the emitted `.lisp` package unless `--iface` is given; see [Many cores in one image](#many-cores-in-one-image).
 
 ## Library API
@@ -122,7 +170,7 @@ const { lispPath, exports, pub } = await emitCl("src/core.bend", "dist", "my.cor
 const info = await describe("src/core.bend");
 ```
 
-- **`emitCl(corePath, outDir, pkgOverride?)`**: validates the Bend book, checks for `TODO` holes and unsupported foreign/law calls, and writes `<stem>.lisp` inside `outDir`. Returns `{ lispPath, exports, pub }`.
+- **`emitCl(corePath, outDir, pkgOverride?, opts?)`**: `opts.debug` is `--debug`, `opts.arena` is `--arena`, `opts.report` is `--report`'s pass list. Validates the Bend book, checks for `TODO` holes and unsupported foreign/law calls, and writes `<stem>.lisp` inside `outDir`. Returns `{ lispPath, exports, pub }`.
 - **`describe(corePath)`**: returns `{ fns, adts }` metadata describing each public pure function's live/erased parameter counts, parameter/return `Ty` descriptor tree, and ADT constructors/accessors.
 
 ## Type & Runtime Mapping
@@ -166,6 +214,8 @@ bun test
 ```
 
 `./test.sh` runs each fixture with `--modes all`: the core is emitted again with each optional pass off (`BEND_CL_PICK=call`, `EAGER=off`, `BUILD=off`, `FWD=off`, `REBUILD=off`, `REUSE=off`, `PAIRS=heap|shallow`, `FRAMES=stack|closure`, `INLINE_MAX=0`), one at a time, four pairs together (`eager+pairs`, `pick+eager`, `pairs+frames`, `eager+inline`: one pass's output is the other's input) and all at once, and its answers must equal those of the Lisp with every pass on. `--modes every-pair` runs each two of the nine single switches together (36 modes, about three times as long), on demand.
+
+`conformance.ts --debug` emits the core, and each mode, with `--debug`. Its Lisp driver then writes each case's error with the backtrace where it was signalled, and the report shows it under the case it belongs to: a `DIFF` or `MODE DIFF` whose Lisp answer is an error, and a `LISP LANE FAILED` line (for a failure no case caught, SBCL's own backtrace). The backtrace is translated by `src/backtrace.ts` and cut to the frames of emitted code. Without `--debug` the driver and the report are as before. `test/debug.test.ts` checks it on a core whose Lisp signals in Base's `Array.fork`.
 
 Each comparison ends with a `summary` line: the core's functions, how many were compared and why the others were skipped, and its cases, equal, differing, and not run by bend. `./test.sh` prints those lines and their total. A core with no function compared fails.
 

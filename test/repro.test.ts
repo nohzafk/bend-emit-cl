@@ -28,6 +28,7 @@ beforeAll(() => {
   for (const rel of ["test/conformance.ts", "test/setup-env.ts", "tools/check-sbcl.sh", "BEND_VERSION"])
     put(rel, fs.readFileSync(path.join(ROOT, rel), "utf8"));
   put("vendor/bend/bend2/bend.ts", `export * from ${JSON.stringify(path.join(ROOT, "vendor/bend/bend2/bend.ts"))};\n`);
+  put("src/backtrace.ts", `export * from ${JSON.stringify(path.join(ROOT, "src/backtrace.ts"))};\n`);
   const real = JSON.stringify(path.join(ROOT, "src/emit-cl.ts"));
   put(
     "src/emit-cl.ts",
