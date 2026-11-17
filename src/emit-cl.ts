@@ -6081,6 +6081,92 @@ function pairInline(twins: PairTwin[], fns: Map<string, PairFn>, bodies: Map<str
 // ---- Public Entry Point ----
 
 /** For a caller in the same process: the packages and the interface directory the command line's options name. */
+// ---- Origins: the Bend def each emitted function comes from ----
+// Every defun emitted from a Bend def has, on the line before it,
+//   ;; bend: <def> <file>:<line>[, <variant>]
+// and an entry under its symbol's name in <stem>.map.json beside the .lisp. <def> is
+// the name as the def's file writes it, <line> the line of its `def` header there,
+// <file> relative to the root file's directory when under it, else absolute. The
+// checker keeps no position for a def, so the line is found by reading the file the
+// def's module was loaded from; a def found there not exactly once stops the emit.
+// The variant names a generated version of the def: one piece per suffix of its
+// symbol ($s.., $mv.., $r, $peel), "public entry" for a public wrapper. The
+// runtime's functions come from no def and have neither.
+export type Origin = { def: string; file: string; line: number; variant: string | null };
+
+const ORIGIN_SUFFIXES: [RegExp, string][] = [
+  [/^s\d+[fsx]*(?:_\d+[fsx]*)*$/, "pair parameters split"],
+  [/^mv[fsx]*$/, "pair result in two values"],
+  [/^r$/, "fills in a given record"],
+  [/^peel$/, "string slice read in place"],
+];
+const ORIGIN_PUBLIC = "public entry";
+const ORIGIN_INSTANCE = "template instance";
+
+// For a defun's name, its origin. seen: the files Bend loaded, by real path, with
+// the module each was loaded as; pubs: the public wrappers' names with their defs.
+function originResolver(seen: Map<string, string | null>, pubs: Map<string, Name>): (name: string) => Origin {
+  const nsFile = new Map<string, string>();
+  for (const [file, ns] of seen) if (file !== Bend.BASE_BEND && ns !== null) nsFile.set(ns, file);
+  const symDef = new Map<string, Name>();
+  for (const [key, id] of FL.ids) {
+    if (key.startsWith("$") && tld_of(key.slice(1))?.$ === "Def") symDef.set(id, key.slice(1));
+  }
+  const rootReal = fs.realpathSync(ROOT_DIR);
+  const texts = new Map<string, string[]>();
+  const fail = (name: string, why: string): never => die(`no Bend origin for the emitted function ${name}: ${why}`);
+  const ofDef = (name: string, k: Name, variants: string[]): Origin => {
+    const tilde = k.indexOf("~");
+    const src = tilde < 0 ? k : k.slice(0, tilde);
+    if (tilde >= 0) variants.unshift(ORIGIN_INSTANCE);
+    const t = tld_of(src);
+    if (t?.$ !== "Def") return fail(name, `${src} is not a def`);
+    const ns = t.b ? "" : (t.m ?? "");
+    const file = t.b ? Bend.BASE_BEND : nsFile.get(ns);
+    if (file === undefined) return fail(name, `no file was loaded as module "${ns}"`);
+    const def = ns !== "" && src.startsWith(ns + ":") ? src.slice(ns.length + 1) : src;
+    let lines = texts.get(file);
+    if (!lines) texts.set(file, (lines = fs.readFileSync(file, "utf8").split("\n")));
+    const re = new RegExp(`^\\s*(?:@unsafe\\s+)?def\\s+${def.replace(/[.]/g, "\\.")}(?![\\w.])`);
+    const at = lines.flatMap((l, i) => (re.test(l) ? [i + 1] : []));
+    if (at.length !== 1) return fail(name, `def ${def} is in ${file} ${at.length} times`);
+    const rel = path.relative(rootReal, file);
+    const shown = rel.startsWith("..") || path.isAbsolute(rel) ? file : rel;
+    return { def, file: shown, line: at[0], variant: variants.length ? variants.join(", ") : null };
+  };
+  return (name) => {
+    const pub = pubs.get(name);
+    if (pub !== undefined) return ofDef(name, pub, [ORIGIN_PUBLIC]);
+    const cut = name.indexOf("$", 1);
+    const k = name.startsWith("$") ? symDef.get(cut < 0 ? name : name.slice(0, cut)) : undefined;
+    if (k === undefined) return fail(name, "its name is no def's");
+    const variants = (cut < 0 ? [] : name.slice(cut + 1).split("$")).map((s) => {
+      const v = ORIGIN_SUFFIXES.find(([re]) => re.test(s));
+      return v ? v[1] : fail(name, `unknown suffix $${s}`);
+    });
+    return ofDef(name, k, variants);
+  };
+}
+
+// texts with the origin line put before each defun; each defun's origin goes into out
+// under the name SBCL prints for its symbol.
+function originLines(texts: string[], origin: (name: string) => Origin, out: Map<string, Origin>): string[] {
+  return texts.map((t) =>
+    t.replace(/^\(defun (\S+)/gm, (m, name: string) => {
+      const o = origin(name);
+      const sym = name.toUpperCase();
+      if (out.has(sym)) die(`two defuns of ${name}`);
+      out.set(sym, o);
+      return `;; bend: ${o.def} ${o.file}:${o.line}${o.variant ? ", " + o.variant : ""}\n${m}`;
+    }),
+  );
+}
+
+function writeOriginMap(lispPath: string, pkg: string, fns: Map<string, Origin>): void {
+  const map = { package: pkg, functions: Object.fromEntries(fns) };
+  fs.writeFileSync(lispPath.replace(/\.lisp$/, ".map.json"), JSON.stringify(map, null, 1) + "\n");
+}
+
 export function configure(o: { runtimePackage?: string; basePackage?: string; iface?: string }): void {
   RUNTIME_PKG = o.runtimePackage ?? null;
   BASE_PKG = o.basePackage ?? null;
@@ -6095,7 +6181,7 @@ export async function emitCl(
   corePath: string,
   outDir: string,
   pkgOverride?: string,
-  opts?: { arena?: boolean },
+  opts?: { arena?: boolean; origins?: boolean },
 ): Promise<{ lispPath: string; exports: string[]; pub: Record<Name, string> }> {
   ARENA = Boolean(opts?.arena);
   ARENA_REPORT = [];
@@ -6415,6 +6501,7 @@ export async function emitCl(
   // Emit public wrapper functions for root-module defs (no ":" namespace)
   const pubLines: string[] = [];
   const pubName: Record<Name, string> = {};
+  const pubDef = new Map<string, Name>();
   for (const k of rootOuts) {
     const { live, ret } = fun_of(k);
     const ps = live.map((_, i) => `a${i}`);
@@ -6469,6 +6556,7 @@ export async function emitCl(
     }
     const exact = taken(clExactSym(k)) ? kebab : clExactSym(k);
     pubName[k] = kebab;
+    pubDef.set(kebab, k).set(exact, k);
     const ftypeSpec = `(function (${pubParamTypes.join(" ")}) (values ${pubRetType} &optional))`;
     pubLines.push(
       `(declaim (ftype ${ftypeSpec} ${kebab}))`,
@@ -6493,6 +6581,11 @@ export async function emitCl(
 
   const exportsList = [...exportSyms].sort().map((s) => `   #:${s}`).join("\n");
 
+  // opts.origins === false leaves out the origin lines and the map (for a test to compare against)
+  const withOrigins = opts?.origins !== false;
+  const origin = originResolver(seen, pubDef);
+  const origins = new Map<string, Origin>();
+
   const lisp = [
     BASE_SELF
       ? `;;;; Generated by bend-emit-cl: Base's data types${IFACE_DIR ? " and functions" : ""}, the same to every emitted core. Do not edit; rebuild.`
@@ -6511,14 +6604,15 @@ export async function emitCl(
     ...deftypeLines,
     ``,
     `; ---- Compiled Definitions ----`,
-    ...defTexts,
+    ...(withOrigins ? originLines(defTexts, origin, origins) : defTexts),
     `; ---- Public Exports ----`,
-    ...pubLines,
+    ...(withOrigins ? originLines(pubLines, origin, origins) : pubLines),
   ].join("\n");
 
   fs.mkdirSync(outDir, { recursive: true });
   const lispPath = path.join(path.resolve(outDir), `${stem}.lisp`);
   fs.writeFileSync(lispPath, lisp);
+  if (withOrigins) writeOriginMap(lispPath, pkgName, origins);
   if (IFACE_DIR) {
     const st = symtab();
     const iface: Iface = { package: pkgName, source: BASE_SELF ? "Base" : fullPath, fns: {}, ctors: {}, types: {}, pubs: pubName };
@@ -6737,6 +6831,7 @@ if (import.meta.main) {
     fs.mkdirSync(runtimeOut, { recursive: true });
     const file = path.join(path.resolve(runtimeOut), "runtime.lisp");
     fs.writeFileSync(file, runtimeFile(RUNTIME_PKG));
+    writeOriginMap(file, RUNTIME_PKG, new Map());
     console.log(`wrote ${file}`);
     process.exit(0);
   }

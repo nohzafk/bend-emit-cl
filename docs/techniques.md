@@ -39,6 +39,7 @@ This gives the Lisp backend three properties by construction:
    - A record made from the fields just read off a record of the same constructor, in order, is that record (see A Record Rebuilt From Its Own Fields below). The Heap Frames, Pair Values, Cell Reuse, string builder and loop type passes run after it.
 9. **Package assembly**:
    - Emits `(defpackage ...)` with `(:shadow ...)` if required, `(in-package ...)`, inline `CL_RUNTIME`, immutable ADT structs and `deftype` unions, compiled internal `$def` functions, and public host-boundary wrappers.
+   - Puts `;; bend: <def> <file>:<line>[, <variant>]` on the line before each defun of the compiled functions and public wrappers, and writes the same, keyed by the symbol's name as SBCL prints it, to `<stem>.map.json` beside the `.lisp` (`originResolver`, `originLines`). The def comes from the symbol (`FL.ids`, its `$s`/`$mv`/`$r`/`$peel` suffixes, the public wrappers' names); the checker keeps no position for a def, so the line is that of the def's `def` header in the file its module was loaded from, and a def found there not exactly once stops the emit. Only these lines are added: without them the file is what it was.
 
 ---
 

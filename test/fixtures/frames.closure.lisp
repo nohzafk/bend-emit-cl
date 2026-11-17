@@ -796,6 +796,7 @@
 
 ; ---- Compiled Definitions ----
 (declaim (ftype (function (list) (values list &optional)) $inc))
+;; bend: inc frames.bend:8
 (defun $inc ($0)
   (declare (type list $0))
   (cl:prog (($k nil))
@@ -811,6 +812,7 @@
               (cl:go :loop))))))))
 
 (declaim (ftype (function (list) (values list &optional)) $zeros))
+;; bend: zeros frames.bend:16
 (defun $zeros ($0)
   (declare (type list $0))
   (cl:prog (($k nil))
@@ -823,6 +825,7 @@
             (cl:progn (cl:push (cl:lambda ($r) (cons 0 $r)) $k) (cl:psetq $0 _t_0) (cl:go :loop))))))))
 
 (declaim (ftype (function (list bend-u32) (values list &optional)) $two))
+;; bend: two frames.bend:24
 (defun $two ($0 $1)
   (declare (type list $0) (type bend-u32 $1))
   (cl:prog (($k nil))
@@ -848,6 +851,7 @@
                     (cl:go :loop)))))))))))
 
 (declaim (ftype (function (list bend-u32) (values list &optional)) $sub))
+;; bend: sub frames.bend:36
 (defun $sub ($0 $1)
   (declare (type list $0) (type bend-u32 $1))
   (cl:prog (($k nil))
@@ -864,12 +868,14 @@
 
 (declaim (ftype (function (bend-u32 tuple) (values tuple &optional)) $total_con))
 (declaim (inline $total_con))
+;; bend: total.con frames.bend:44
 (defun $total_con (_x_0 _r_0)
   (let* ((_t_0 (tuple-fst _r_0))
         (_n_0 (tuple-snd _r_0)))
     (make-tuple (cons (logand #xffffffff (* _x_0 3)) _t_0) (logand #xffffffff (+ _n_0 1)))))
 
 (declaim (ftype (function (list bend-u32) (values tuple &optional)) $total))
+;; bend: total frames.bend:48
 (defun $total ($0 $1)
   (declare (type list $0) (type bend-u32 $1))
   (cl:prog (($k nil))
@@ -886,40 +892,47 @@
 
 (declaim (ftype (function (tuple) (values list &optional)) $total_ys))
 (declaim (inline $total_ys))
+;; bend: total.ys frames.bend:55
 (defun $total_ys (_r_0)
   (let* ((_ys_0 (tuple-fst _r_0)))
     _ys_0))
 
 (declaim (ftype (function (tuple) (values bend-u32 &optional)) $total_n))
 (declaim (inline $total_n))
+;; bend: total.n frames.bend:59
 (defun $total_n (_r_0)
   (let* ((_n_0 (tuple-snd _r_0)))
     _n_0))
 
 (declaim (ftype (function (list) (values list &optional)) $total_list))
 (declaim (inline $total_list))
+;; bend: total_list frames.bend:63
 (defun $total_list (_xs_0)
   ($total_ys ($total _xs_0 0)))
 
 (declaim (ftype (function (list) (values bend-u32 &optional)) $total_count))
 (declaim (inline $total_count))
+;; bend: total_count frames.bend:66
 (defun $total_count (_xs_0)
   ($total_n ($total _xs_0 0)))
 
 (declaim (ftype (function (tuple) (values bend-u32 &optional)) $count))
 (declaim (inline $count))
+;; bend: count frames.bend:73
 (defun $count (_r_0)
   (let* ((_n_0 (tuple-snd _r_0)))
     _n_0))
 
 (declaim (ftype (function (tuple bend-u32) (values bend-u32 &optional)) $apply))
 (declaim (inline $apply))
+;; bend: apply frames.bend:77
 (defun $apply (_r_0 _x_0)
   (let* ((_g_0 (tuple-fst _r_0)))
     (funcall _g_0 _x_0)))
 
 (declaim (ftype (function (tuple) (values tuple &optional)) $peek))
 (declaim (inline $peek))
+;; bend: peek frames.bend:81
 (defun $peek (_r_0)
   (let* ((_g_0 (tuple-fst _r_0))
         (_n_0 (tuple-snd _r_0)))
@@ -927,11 +940,13 @@
 
 (declaim (ftype (function (tuple) (values bend-u32 tuple &optional)) $peek$mv))
 (declaim (inline $peek$mv))
+;; bend: peek frames.bend:81, pair result in two values
 (defun $peek$mv (_r_0)
   (let* ((_g_0 (tuple-fst _r_0)) (_n_0 (tuple-snd _r_0))) (values _n_0 (make-tuple _g_0 _n_0))))
 
 (declaim (ftype (function (tuple) (values tuple &optional)) $step_go))
 (declaim (inline $step_go))
+;; bend: step.go frames.bend:85
 (defun $step_go (_t_0)
   (let* ((_n_0 (tuple-fst _t_0))
         (_s_0 (tuple-snd _t_0)))
@@ -940,6 +955,7 @@
 
 (declaim (ftype (function (bend-u32 tuple) (values tuple &optional)) $step_go$s0))
 (declaim (inline $step_go$s0))
+;; bend: step.go frames.bend:85, pair parameters split
 (defun $step_go$s0 (_t_0$f _t_0$s)
   (declare (ignorable _t_0$f _t_0$s))
   (let* ((_n_0 _t_0$f) (_s_0 _t_0$s))
@@ -949,10 +965,12 @@
 
 (declaim (ftype (function (tuple) (values tuple &optional)) $step))
 (declaim (inline $step))
+;; bend: step frames.bend:89
 (defun $step (_r_0)
   (multiple-value-bind ($t1 $t2) ($peek$mv _r_0) ($step_go$s0 $t1 $t2)))
 
 (declaim (ftype (function (bend-nat) (values tuple &optional)) $chain))
+;; bend: chain frames.bend:92
 (defun $chain ($0)
   (declare (type bend-nat $0))
   (cl:prog (($k nil))
@@ -966,15 +984,18 @@
 
 (declaim (ftype (function (bend-nat) (values bend-u32 &optional)) $answer))
 (declaim (inline $answer))
+;; bend: answer frames.bend:99
 (defun $answer (_n_0)
   ($apply ($chain _n_0) 10))
 
 (declaim (ftype (function (bend-u32 list) (values list &optional)) $c))
 (declaim (inline $c))
+;; bend: c frames.bend:104
 (defun $c (_x_0 _ys_0)
   (cons _x_0 _ys_0))
 
 (declaim (ftype (function (list) (values list &optional)) $cons_c))
+;; bend: cons_c frames.bend:107
 (defun $cons_c ($0)
   (declare (type list $0))
   (cl:prog (($k nil))
@@ -988,89 +1009,111 @@
 
 ; ---- Public Exports ----
 (declaim (ftype (function (list) (values list &optional)) inc))
+;; bend: inc frames.bend:8, public entry
 (defun inc (a0)
   ($inc a0))
 
 (declaim (ftype (function (list) (values list &optional)) zeros))
+;; bend: zeros frames.bend:16, public entry
 (defun zeros (a0)
   ($zeros a0))
 
 (declaim (ftype (function (list bend-u32) (values list &optional)) two))
+;; bend: two frames.bend:24, public entry
 (defun two (a0 a1)
   ($two a0 a1))
 
 (declaim (ftype (function (list bend-u32) (values list &optional)) sub))
+;; bend: sub frames.bend:36, public entry
 (defun sub (a0 a1)
   ($sub a0 a1))
 
 (declaim (ftype (function (bend-u32 tuple) (values tuple &optional)) total-con))
+;; bend: total.con frames.bend:44, public entry
 (defun total-con (a0 a1)
   ($total_con a0 a1))
 
 (declaim (ftype (function (list bend-u32) (values tuple &optional)) total))
+;; bend: total frames.bend:48, public entry
 (defun total (a0 a1)
   ($total a0 a1))
 
 (declaim (ftype (function (tuple) (values list &optional)) total-ys))
+;; bend: total.ys frames.bend:55, public entry
 (defun total-ys (a0)
   ($total_ys a0))
 
 (declaim (ftype (function (tuple) (values bend-u32 &optional)) total-n))
+;; bend: total.n frames.bend:59, public entry
 (defun total-n (a0)
   ($total_n a0))
 
 (declaim (ftype (function (list) (values list &optional)) total-list))
+;; bend: total_list frames.bend:63, public entry
 (defun total-list (a0)
   ($total_list a0))
 
 (declaim (ftype (function (list) (values list &optional)) total_list))
+;; bend: total_list frames.bend:63, public entry
 (defun total_list (a0)
   (total-list a0))
 
 (declaim (ftype (function (list) (values bend-u32 &optional)) total-count))
+;; bend: total_count frames.bend:66, public entry
 (defun total-count (a0)
   ($total_count a0))
 
 (declaim (ftype (function (list) (values bend-u32 &optional)) total_count))
+;; bend: total_count frames.bend:66, public entry
 (defun total_count (a0)
   (total-count a0))
 
 (declaim (ftype (function (tuple) (values bend-u32 &optional)) bend-count))
+;; bend: count frames.bend:73, public entry
 (defun bend-count (a0)
   ($count a0))
 
 (declaim (ftype (function (tuple bend-u32) (values bend-u32 &optional)) bend-apply))
+;; bend: apply frames.bend:77, public entry
 (defun bend-apply (a0 a1)
   ($apply a0 a1))
 
 (declaim (ftype (function (tuple) (values tuple &optional)) peek))
+;; bend: peek frames.bend:81, public entry
 (defun peek (a0)
   ($peek a0))
 
 (declaim (ftype (function (tuple) (values tuple &optional)) step-go))
+;; bend: step.go frames.bend:85, public entry
 (defun step-go (a0)
   ($step_go a0))
 
 (declaim (ftype (function (tuple) (values tuple &optional)) bend-step))
+;; bend: step frames.bend:89, public entry
 (defun bend-step (a0)
   ($step a0))
 
 (declaim (ftype (function (bend-nat) (values tuple &optional)) chain))
+;; bend: chain frames.bend:92, public entry
 (defun chain (a0)
   ($chain (nat-in a0)))
 
 (declaim (ftype (function (bend-nat) (values bend-u32 &optional)) answer))
+;; bend: answer frames.bend:99, public entry
 (defun answer (a0)
   ($answer (nat-in a0)))
 
 (declaim (ftype (function (bend-u32 list) (values list &optional)) c))
+;; bend: c frames.bend:104, public entry
 (defun c (a0 a1)
   ($c a0 a1))
 
 (declaim (ftype (function (list) (values list &optional)) cons-c))
+;; bend: cons_c frames.bend:107, public entry
 (defun cons-c (a0)
   ($cons_c a0))
 
 (declaim (ftype (function (list) (values list &optional)) cons_c))
+;; bend: cons_c frames.bend:107, public entry
 (defun cons_c (a0)
   (cons-c a0))
