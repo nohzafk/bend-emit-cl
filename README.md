@@ -65,6 +65,14 @@ Options:
   -h, --help              Show this help text
 ```
 
+With `--iface`, each interface records the schema version, a content hash of the emitter and
+vendored checker (including `BEND_VERSION`), the runtime and Base package names, the arena
+mode for regular modules, and SHA-256 hashes of the module source and the interfaces it used.
+An emit refuses a used interface if its fingerprint is absent, its schema, emitter or options
+differ, or its source or any recorded import interface no longer matches. The error names the
+module to emit again. Unused stale interfaces are ignored. This is a validation check, not a
+build cache.
+
 Environment variables:
 
 - `BEND_LIB`: BendHub package cache directory (defaults to `~/.bend/lib`).

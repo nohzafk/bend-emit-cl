@@ -5,6 +5,7 @@
 // Pipeline: .bend -> Bend.book_load / Bend.book_valid (vendor/bend/bend2/bend.ts) -> HTerm -> .lisp
 
 import * as crypto from "node:crypto";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -457,6 +458,7 @@ function clCtorSym(tag: string): string {
 interface Iface {
   package: string;
   source: string;
+  fingerprint?: IfaceFingerprint; // absent in interfaces written before versioning
   // f32: whether the function can reach F32 work (see F32 Traps); an interface
   // without it is read as true
   fns: Record<string, { sym: string; lazy: boolean[]; f32?: boolean }>;
@@ -464,21 +466,94 @@ interface Iface {
   types: Record<string, string>;
   pubs: Record<string, string>; // the public defun of each of the module's own functions
 }
+const IFACE_SCHEMA = 1;
+
+type IfaceOptions = {
+  runtimePackage: string | null;
+  basePackage: string | null;
+  arena?: boolean;
+};
+type IfaceFingerprint = {
+  schema: number;
+  emitter: string;
+  options: IfaceOptions;
+  source: string;
+  imports: { source: string; hash: string }[];
+};
 let IFACE_DIR: string | null = null;
-const IFACES = new Map<string, Iface>();
+const IFACES = new Map<string, { iface: Iface; hash: string }>();
+let IFACE_EMIT: { emitter: string; imports: Map<string, string> } | null = null;
+
+function contentHash(bytes: Buffer): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+const BEND_VERSION_FILE = new URL("../BEND_VERSION", import.meta.url);
+
+function emitterHash(): string {
+  // The emitter (including its runtime text) and checker are each self-contained.
+  const files = [new URL(import.meta.url), new URL("../vendor/bend/bend2/bend.ts", import.meta.url), BEND_VERSION_FILE];
+  return contentHash(Buffer.from(files.map((p) => contentHash(fs.readFileSync(p))).join("\n")));
+}
+
+function ifaceOptions(base: boolean): IfaceOptions {
+  const options: IfaceOptions = { runtimePackage: RUNTIME_PKG, basePackage: BASE_PKG };
+  // Reusing a caller's heap cell can store a pointer into its arena. Base has no
+  // non-parameterized linear record eligible for reuse, so it serves either mode.
+  if (!base) options.arena = ARENA;
+  return options;
+}
+
+function sourceHash(source: string): string | undefined {
+  try {
+    return contentHash(fs.readFileSync(source === "Base" ? Bend.BASE_BEND : source));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw e;
+  }
+}
+
+function checkIface(it: Iface, emit: NonNullable<typeof IFACE_EMIT>): void {
+  const show = (v: unknown) => JSON.stringify(v) ?? "missing";
+  const same = (field: string, recorded: unknown, current: unknown) => {
+    if (recorded !== current) {
+      die(`stale interface for ${it.package} (${it.source}): ${field}: recorded ${show(recorded)}, current ${show(current)}; emit ${it.source} again`);
+    }
+  };
+  const fp = it.fingerprint;
+  if (!fp) {
+    same("fingerprint", undefined, `schema ${IFACE_SCHEMA}`);
+    return;
+  }
+  same("schema", fp.schema, IFACE_SCHEMA);
+  same("emitter", fp.emitter, emit.emitter);
+  const options = ifaceOptions(it.source === "Base");
+  for (const key of ["runtimePackage", "basePackage", "arena"] as const) {
+    same(`options.${key}`, fp.options?.[key], options[key]);
+  }
+  same("source", fp.source, sourceHash(it.source));
+  for (const dep of fp.imports) {
+    same(`imports[${dep.source}]`, dep.hash, IFACES.get(dep.source)?.hash);
+  }
+}
 // The directory of the core being emitted: module keys are relative to it.
 let ROOT_DIR = "";
 // True while Base itself is emitted (--base).
 let BASE_SELF = false;
 
-function ifaceLoad(dir: string): void {
+function ifaceDir(dir: string): void {
   IFACE_DIR = path.resolve(dir);
   fs.mkdirSync(IFACE_DIR, { recursive: true });
+}
+
+function ifaceLoad(): void {
   IFACES.clear();
+  if (!IFACE_DIR) return;
   for (const name of fs.readdirSync(IFACE_DIR)) {
     if (!name.endsWith(".iface.json")) continue;
-    const it = JSON.parse(fs.readFileSync(path.join(IFACE_DIR, name), "utf8")) as Iface;
-    IFACES.set(it.source, it);
+    const bytes = fs.readFileSync(path.join(IFACE_DIR, name));
+    const iface = JSON.parse(bytes.toString("utf8")) as Iface;
+    IFACES.set(iface.source, { iface, hash: contentHash(bytes) });
   }
 }
 
@@ -502,7 +577,11 @@ function ifaceOf(k: Name, kind: Kind): Iface | null {
   if (source === null) return null;
   const it = IFACES.get(source);
   if (!it) die(`${source} is imported and has no interface in ${IFACE_DIR}: emit it first`);
-  return it;
+  if (IFACE_EMIT && !IFACE_EMIT.imports.has(source)) {
+    checkIface(it.iface, IFACE_EMIT);
+    IFACE_EMIT.imports.set(source, it.hash);
+  }
+  return it.iface;
 }
 
 // A function of an imported module or of Base: its symbol in that package and its lazy parameters.
@@ -604,11 +683,10 @@ function runtimeFile(pkg: string): string {
   ].join("\n");
 }
 
-// The package a name lives in when this file does not emit it: an imported
-// module's (--iface), or the one that holds what is shared of Base.
-function externOf(k: Name, kind: Kind): string | null {
-  if (k.includes(":")) return ifaceOf(k, kind)?.package ?? null;
-  return baseShared(k, kind) ? BASE_PKG : null;
+// Ownership follows from the name. Looking at an imported declaration while
+// deciding what to emit does not need that module's interface.
+function isExtern(k: Name, kind: Kind): boolean {
+  return k.includes(":") ? IFACE_DIR !== null : baseShared(k, kind);
 }
 
 // The symbol fmt makes of constructor or type k's name, in k's package.
@@ -716,7 +794,7 @@ function symtab() {
     const last = parts.at(-1) === "core" ? parts.at(-2) : parts.at(-1);
     return clCtorSym(last ?? "mod");
   };
-  const keys = Object.keys(FL.book.ctrs).filter((k) => !externOf(k, "ctor") && !isBuiltinCtr(k));
+  const keys = Object.keys(FL.book.ctrs).filter((k) => !isExtern(k, "ctor") && !isBuiltinCtr(k));
   keys.sort((a, b) => Number(a.includes(":")) - Number(b.includes(":")));
   for (const k of keys) {
     const ctr = FL.book.ctrs[k];
@@ -758,7 +836,7 @@ function typeName(k: Name): string {
     return `${it.package}::${s}`;
   }
   const s = symtab().type.get(k) ?? clCtorSym(js_tag(k));
-  const pkg = externOf(k, "type");
+  const pkg = baseShared(k, "type") ? BASE_PKG : null;
   return pkg ? `${pkg}::${s}` : s;
 }
 
@@ -770,7 +848,7 @@ function ctorName(k: Name, fmt: (s: string) => string = (s) => s): string {
     return `${it.package}::${fmt(s)}`;
   }
   const s = fmt(symtab().ctor.get(k) ?? clCtorSym(js_tag(k)));
-  const pkg = externOf(k, "ctor");
+  const pkg = baseShared(k, "ctor") ? BASE_PKG : null;
   return pkg ? `${pkg}::${s}` : s;
 }
 
@@ -1452,7 +1530,7 @@ function file_book(roots: Name[]): void {
           FL.usedCtrs.add("Some");
         }
         // a def of an imported module that has its own package is called there, not emitted here
-        if (!intr_of(s.k) && !externOf(s.k, "def")) {
+        if (!intr_of(s.k) && !isExtern(s.k, "def")) {
           FL.srcs.add(s.k);
         }
       }
@@ -2140,7 +2218,7 @@ function clTypeOf(A: HTerm | null, publicBoundary: boolean): string {
       default: {
         const tld = tld_of(adt.k);
         if (!CL_OPTIMIZED[adt.k] && !WORDS[adt.k] && !RUNTIME_BUILTINS.has(adt.k) && tld?.$ === "ADT" && tld.c.length > 0) {
-          if (!externOf(adt.k, "type")) FL.usedAdts.add(adt.k);
+          if (!isExtern(adt.k, "type")) FL.usedAdts.add(adt.k);
           return typeName(adt.k);
         }
         return "t";
@@ -2792,7 +2870,7 @@ function f32Work(ks: Name[]): Set<Name> {
         const cs = callers.get(s.k) ?? [];
         cs.push(k);
         callers.set(s.k, cs);
-      } else if (externOf(s.k, "def")) {
+      } else if (isExtern(s.k, "def")) {
         if (ifaceOf(s.k, "def")?.fns[s.k.slice(s.k.indexOf(":") + 1)]?.f32 !== false) direct = true;
       }
       return false;
@@ -7260,7 +7338,7 @@ function reuseTypes(defs: Name[]): { types: Map<string, ReuseType>; off: string 
     if (CL_OPTIMIZED[k] || WORDS[k] || RUNTIME_BUILTINS.has(k)) continue;
     const ck = t.c[0].k;
     const ctr = FL.book.ctrs[ck];
-    if (!ctr || externOf(ck, "ctor") || ifaceOf(ck, "ctor") || isBuiltinCtr(ck)) continue;
+    if (!ctr || isExtern(ck, "ctor") || isBuiltinCtr(ck)) continue;
     const flds = ctr_live(ctr);
     if (flds.length === 0) continue;
     const sym = ctorName(ck);
@@ -7767,11 +7845,8 @@ function debugRuntimeCheck(pkg: string): string[] {
 export function configure(o: { runtimePackage?: string; basePackage?: string; iface?: string }): void {
   RUNTIME_PKG = o.runtimePackage ?? null;
   BASE_PKG = o.basePackage ?? null;
-  if (o.iface) ifaceLoad(o.iface);
-  else {
-    IFACE_DIR = null;
-    IFACES.clear();
-  }
+  IFACE_DIR = null;
+  if (o.iface) ifaceDir(o.iface);
 }
 
 export async function emitCl(
@@ -7790,6 +7865,10 @@ export async function emitCl(
   THUNK_WHY = new Map();
   THUNK_WHY_FIRST = new Map();
   const fullPath = path.resolve(corePath);
+  const ifaceSource = BASE_SELF ? "Base" : fullPath;
+  ifaceLoad();
+  const source = IFACE_DIR ? sourceHash(ifaceSource) : undefined;
+  IFACE_EMIT = IFACE_DIR ? { emitter: emitterHash(), imports: new Map() } : null;
   ROOT_DIR = path.dirname(fullPath);
   const book = Bend.book_nil();
   const seen = new Map<string, string | null>();
@@ -7813,7 +7892,7 @@ export async function emitCl(
   // (for Base itself: every function of Base that runs and the runtime does not have)
   const outs = [...new Set(FL.book.order)].filter((k) => {
     const t = tld_of(k);
-    if (externOf(k, "def")) return false;
+    if (isExtern(k, "def")) return false;
     if (BASE_SELF) return false;
     if (!done_live(t) || t.b || t.x !== 0) return false;
     if (isIOType(t.T)) return false;
@@ -8045,7 +8124,7 @@ export async function emitCl(
   // constructors are emitted before `(deftype <adt> '(or ...))`.
   for (const ck of FL.usedCtrs) {
     const ctr = FL.book.ctrs[ck];
-    if (ctr && !externOf(ck, "ctor") && !CL_OPTIMIZED[ctr.f] && !WORDS[ctr.f] && !RUNTIME_BUILTINS.has(ctr.f)) {
+    if (ctr && !isExtern(ck, "ctor") && !CL_OPTIMIZED[ctr.f] && !WORDS[ctr.f] && !RUNTIME_BUILTINS.has(ctr.f)) {
       usedAdts.add(ctr.f);
     }
   }
@@ -8057,7 +8136,7 @@ export async function emitCl(
   }
 
   for (const ck of FL.usedCtrs) {
-    if (externOf(ck, "ctor") || isBuiltinCtr(ck) || emittedTags.has(ck)) continue;
+    if (isExtern(ck, "ctor") || isBuiltinCtr(ck) || emittedTags.has(ck)) continue;
     emittedTags.add(ck);
 
     const ctr = FL.book.ctrs[ck];
@@ -8232,13 +8311,16 @@ export async function emitCl(
     ...originLines(pubLines, origin, origins),
   ].join("\n");
 
+  if (IFACE_DIR && (source === undefined || source !== sourceHash(ifaceSource))) {
+    die(`${ifaceSource} changed during emit: emit it again`);
+  }
   fs.mkdirSync(outDir, { recursive: true });
   const lispPath = path.join(path.resolve(outDir), `${stem}.lisp`);
   fs.writeFileSync(lispPath, lisp);
   writeOriginMap(lispPath, pkgName, origins);
-  if (IFACE_DIR) {
+  if (IFACE_DIR && IFACE_EMIT && source !== undefined) {
     const st = symtab();
-    const iface: Iface = { package: pkgName, source: BASE_SELF ? "Base" : fullPath, fns: {}, ctors: {}, types: {}, pubs: pubName };
+    const iface: Iface = { package: pkgName, source: ifaceSource, fns: {}, ctors: {}, types: {}, pubs: pubName };
     for (const [k] of reachableDefs) {
       const lz = LAZY.get(k) ?? [];
       iface.fns[k] = { sym: name_id("$", k), lazy: fun_of(k).live.map((_, i) => Boolean(lz[i])), f32: F32_WORK.has(k) };
@@ -8248,6 +8330,11 @@ export async function emitCl(
       const adt = tld_of(k);
       if (adt?.$ === "ADT" && adt.c.length > 0) iface.types[k] = st.type.get(k) ?? clCtorSym(js_tag(k));
     }
+    const imports = [...IFACE_EMIT.imports].map(([source, hash]) => ({ source, hash }));
+    imports.sort((a, b) => a.source < b.source ? -1 : a.source > b.source ? 1 : 0);
+    iface.fingerprint = {
+      schema: IFACE_SCHEMA, emitter: IFACE_EMIT.emitter, options: ifaceOptions(BASE_SELF), source, imports,
+    };
     // Emitters run side by side and each reads every interface in the directory: the file
     // gets its name only when it is whole.
     const to = path.join(IFACE_DIR, `${pkgName}.iface.json`);
@@ -8313,6 +8400,8 @@ export interface FnD {
 }
 
 export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Record<string, AdtD> }> {
+  IFACE_EMIT = null;
+  ifaceLoad();
   ROOT_DIR = path.dirname(path.resolve(corePath));
   const book = Bend.book_nil();
   try {
@@ -8450,9 +8539,8 @@ if (import.meta.main) {
       process.exit(0);
     } else if (a === "-V" || a === "--version") {
       const pkgJsonPath = new URL("../package.json", import.meta.url);
-      const bendVerPath = new URL("../BEND_VERSION", import.meta.url);
       const version = JSON.parse(fs.readFileSync(pkgJsonPath, "utf8")).version;
-      const bendVer = fs.readFileSync(bendVerPath, "utf8").trim();
+      const bendVer = fs.readFileSync(BEND_VERSION_FILE, "utf8").trim();
       console.log(`bend-emit-cl ${version} (bend ${bendVer})`);
       process.exit(0);
     } else if (a === "--package") {
@@ -8469,7 +8557,7 @@ if (import.meta.main) {
       runtimeOut = args[++i];
     } else if (a === "--iface") {
       if (i + 1 >= args.length) die("--iface requires a directory");
-      ifaceLoad(args[++i]);
+      ifaceDir(args[++i]);
     } else if (a === "--base") {
       if (i + 1 >= args.length) die("--base requires an output directory");
       baseOut = args[++i];

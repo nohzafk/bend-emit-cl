@@ -252,7 +252,7 @@ Common Lisp's reader defaults to case-insensitive symbol interning and SBCL lock
 - **Slot disambiguation (`clSlotSym`)**: fields named `p` (colliding with `<ctor>-p`) or matching CL constants/locked symbols (`t`, `nil`, `pi`, ...) are suffixed with `-slot`.
 - **Sum type vs constructor (`symtab`)**: multi-constructor ADTs whose name matches one of their constructors emit `*-type` for the `deftype` union.
 - **Kebab & exact wrappers (`clPublicSym`, `clExactSym`)**: public exports normalize `_`/`.` to `-` (`foo-bar`) and also export lowercase `foo_bar` when different.
-- **Modular linking**: `--package`, `--runtime-package`, `--base-package`, and `--iface <dir>` (one package per module).
+- **Modular linking**: `--package`, `--runtime-package`, `--base-package`, and `--iface <dir>` (one package per module). The interface records the schema version, a SHA-256 fingerprint of the emitter (including runtime text), the vendored checker and `BEND_VERSION`, the runtime and Base package names, and the hashes of its own source and the interfaces it used (by source path). Regular modules also record `--arena`: a callee built without it can reuse a heap cell, which must not point into the caller’s arena. Base has no record eligible for that reuse. `--debug` affects compilation policy, not the calling convention or data layout; the debug core checks the runtime separately. On use, a missing fingerprint, mismatched schema, emitter or options, or changed or missing source or recorded interface is an error. The diagnostic names the module to emit again; nothing is cached.
 
 ---
 
