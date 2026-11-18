@@ -1349,6 +1349,30 @@ function cl_lits_cond(w: string, bits: number, val: number): string {
     : `(= (logand ${w} ${2 ** bits - 1}) ${val})`;
 }
 
+// The rows of a literal match that can leave. Bend checks a word a bit at a time, so
+// mat_lits gives, beside the row of each literal, a row for each place the bits stop
+// short of one: (= (logand w 255) 128) after (= w 128), with the default arm. SBCL
+// compiles a chain of (= w k) into one table lookup, and a masked test in the chain
+// keeps it a chain. A masked row leaves when its arm is the last row's (`same`) and
+// no later row that stays takes a word it takes: those words then reach the last row.
+function lits_spare(rows: Row[], same: (i: number) => boolean): Set<number> {
+  const spare = new Set<number>();
+  const under = new Set<string>();
+  const stay = new Set<string>();
+  const key = (bits: number, val: number) => `${bits}:${val % 2 ** bits}`;
+  for (let i = rows.length - 2; i >= 0; i--) {
+    const [, bits, val] = rows[i];
+    const met = () => under.has(key(bits, val)) || [...Array(bits).keys()].some((b) => stay.has(key(b, val)));
+    if (bits < 32 && same(i) && !met()) {
+      spare.add(i);
+      continue;
+    }
+    stay.add(key(bits, val));
+    for (let b = 0; b <= bits; b++) under.add(key(b, val));
+  }
+  return spare;
+}
+
 // ---- Reachability & Tail-Loop Analysis ----
 
 function loop_of(k: Name): Name[] {
@@ -2018,21 +2042,20 @@ function cl_match(
             ];
           });
 
-    if (lv.length === 1) {
-      const [, h, fs] = lv[0];
-      return withScope(sc, (inner) =>
+    const arms = lv.map(([, h, fs]) =>
+      withScope(sc, (inner) =>
         cl_func(inner, h, null, [...fs, ...args.slice(1)], inLoop),
-      );
-    }
-
-    const clauses = lv.map(([c, h, fs], i) => {
-      const cond = i === lv.length - 1 ? "t" : c;
-      const armBody = withScope(sc, (inner) =>
-        cl_func(inner, h, null, [...fs, ...args.slice(1)], inLoop),
-      );
-      return `    (${cond}\n     ${armBody})`;
-    });
-    return `(cond\n${clauses.join("\n")})`;
+      ),
+    );
+    const last = lv.length - 1;
+    const spare =
+      rows !== null && adt.k !== "Nat" && lv[last][2].length === 0
+        ? lits_spare(rows, (i) => lv[i][2].length === 0 && arms[i] === arms[last])
+        : new Set<number>();
+    const clauses = lv.flatMap(([c], i) =>
+      spare.has(i) ? [] : [`    (${i === last ? "t" : c}\n     ${arms[i]})`],
+    );
+    return clauses.length === 1 ? arms[last] : `(cond\n${clauses.join("\n")})`;
   } finally {
     if (prevSelf === undefined) FL.names.delete(self.i);
     else FL.names.set(self.i, prevSelf);

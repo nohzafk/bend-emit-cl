@@ -50,7 +50,7 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "strings", "cursor", "cursor_cap", "cursor_suffix", "cursor_refused", "cursor_capture", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "rebuild", "f32", "pipe", "records"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "strings", "cursor", "cursor_cap", "cursor_suffix", "cursor_refused", "cursor_capture", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "rebuild", "f32", "pipe", "records", "lits"] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
 
@@ -1590,6 +1590,38 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(on.split("\n").length).toBe(calls.length);
     expect(on).toContain("(bend.records:chain 1 2 3) => 20");
     expect(on).not.toContain("ERROR");
+  });
+
+  test("lits: a match on U32 literals tests each literal once, with no masked test, and holds the default arm once", async () => {
+    const src = fs.readFileSync(emitted.lits.lispPath, "utf8");
+    // the literals a def's cond tests on v, in the order Bend's bit tree gives them
+    const lits = (f: string, v: string): number[] => [...defText(src, f).matchAll(/\(\(= (_[a-z]_0) (\d+)\)/g)].filter((m) => m[1] === v).map((m) => Number(m[2]));
+    const defaults = (f: string): number => defText(src, f).match(/^ *\(t$/gm)?.length ?? 0;
+    expect(lits("$lit_tab", "_i_0")).toEqual([0, 4, 2, 6, 1, 5, 3, 7]);
+    expect(lits("$lit_far", "_i_0")).toEqual([3, 1000, 4000000000]);
+    expect(lits("$lit_self", "_i_0")).toEqual([0, 5]);
+    expect(lits("$lit_arms", "_i_0")).toEqual([0, 2, 1]);
+    expect(lits("$lit_arms", "_j_0")).toEqual([0, 9]);
+    for (const [f, n] of [["$lit_tab", 1], ["$lit_far", 1], ["$lit_self", 1], ["$lit_arms", 2]] as const) {
+      expect(defaults(f), f).toBe(n);
+      expect(defText(src, f), f).not.toMatch(/\(= \(logand /);
+    }
+
+    // the words a masked test took: they share low bits with a literal and reach the default arm
+    const big = 4000000000;
+    const want: [string, number][] = [
+      ...[11, 22, 33, 44, 55, 66, 77, 88].map((r, i): [string, number] => [`(lit-tab ${i})`, r]),
+      ["(lit-tab 8)", 99], ["(lit-tab 259)", 99], ["(lit-tab 4294967288)", 99], ["(lit-tab 4294967295)", 99],
+      ["(lit-far 3)", 1], ["(lit-far 1000)", 2], [`(lit-far ${big})`, 3], ["(lit-far 0)", 0], ["(lit-far 1)", 0], ["(lit-far 2)", 0],
+      ["(lit-far 1001)", 0], ["(lit-far 2024)", 0], [`(lit-far ${big - 2 ** 31})`, 0], [`(lit-far ${1000 + 2 ** 31})`, 0],
+      ["(lit-self 0)", 100], ["(lit-self 5)", 500], ["(lit-self 4)", 5], ["(lit-self 8)", 9], ["(lit-self 13)", 14], ["(lit-self 4294967295)", 0],
+      ["(lit-arms 0 6)", 6], [`(lit-arms 1 ${big})`, 3705032704], ["(lit-arms 2 0)", 7], ["(lit-arms 2 9)", 8], ["(lit-arms 2 25)", 30],
+      ["(lit-arms 2 16)", 21], ["(lit-arms 3 1)", 4], ["(lit-arms 6 9)", 12], ["(lit-arms 4294967294 0)", 3],
+    ];
+    const forms = want.map(([c]) => `(format t "~&~a => ~a~%" ${JSON.stringify(c)} ${c.replace("(", "(bend.lits:")})`);
+    const r = await sbclEvalForms(["(setf *compile-verbose* nil)", `(load (compile-file ${JSON.stringify(emitted.lits.lispPath)} :verbose nil))`, ...forms]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out.split("\n").filter((l) => l.includes(" => ")).join("\n")).toBe(want.map(([c, v]) => `${c} => ${v}`).join("\n"));
   });
 
   test("symbol hygiene: CL locked names become bend-*, slot p becomes -p-slot, downstream (:use :cl :bend.symbols) works", async () => {
