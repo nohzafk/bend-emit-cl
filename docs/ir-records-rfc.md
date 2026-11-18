@@ -291,7 +291,9 @@ Each step is one change with its own check.
 
 Built on branch `records-pass`: `PAIR_PARTS` holds the kind of each product (`ProdKind`),
 and `pairCl` takes an `is Data` record with one constructor apart as it does a pair.
-`BEND_CL_RECORDS=heap` switches records off.
+The checks and timings in sections 7 and 8 were taken with two switches,
+`BEND_CL_RECORDS=heap` (no record taken apart) and `BEND_CL_RECORDS=nopass` (no record
+passed on). The emitter has no `BEND_CL_*` switches now, and these two went with the rest.
 
 Checks:
 
