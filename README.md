@@ -92,7 +92,7 @@ emitted `.lisp` and `.map.json` are the same with and without `--report`.
   passes it a thunk, so it is read as a value. Declined: the first call that passes one, and
   why its argument is no cheap one (`argument for x at the call in g is not cheap: it calls
   deep`), or `--iface`.
-- `pairs` (pairs taken apart): each pair parameter and pair result. Applied: a twin made, and
+- `pairs` (pairs and `is Data` records taken apart): each pair or record parameter and result. Applied: a twin made, and
   what it takes apart or returns as values. Declined: the parameter is used whole (and where),
   the loop sets it to a value that is no pair made there, no call passes it a pair made at the
   call or takes the result apart, the body makes no pair, or the cap of 8 twins per def.

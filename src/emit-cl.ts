@@ -639,13 +639,27 @@ let EXP_COST = new Map<string, number>();
 // Functions refused inline by SINGLE_CALL alone: the Pair Values Pass may declare
 // their twins inline when a twin passes the other checks on its own body.
 let TWIN_INLINE = new Set<string>();
-// Per emitted function: the Lisp types of the two components of each pair
-// parameter and of a pair result (null where it is no pair), for the twins of
-// the Pair Values Pass, which take or return those components apart. A
-// component that is itself a pair has its own components in sub.
+// A product kind: a pair, or a record the Pair Values Pass takes apart. type: its
+// Lisp type; make: its maker; acc: its readers, in the order the maker takes the
+// components; leaf: per component, the piece a leaf's name gets (v$f, v$hi);
+// code: per component, the piece a twin's name gets (f, s; r0, r1, ...).
+type ProdKind = { type: string; make: string; acc: string[]; leaf: string[]; code: string[] };
+const TUPLE: ProdKind = { type: "tuple", make: "make-tuple", acc: ["tuple-fst", "tuple-snd"], leaf: ["f", "s"], code: ["f", "s"] };
+// For the report: what a product of kind k is called.
+const prodNoun = (k: ProdKind): string => (k === TUPLE ? "pair" : "record");
+// Per emitted function: the kind and the Lisp types of the components of each
+// parameter and of the result that is a product (null where it is none), for the
+// twins of the Pair Values Pass, which take or return those components apart. A
+// component that is itself a product has its own components in sub.
 type PairPart = { t: string; sub: PairParts };
-type PairParts = [PairPart, PairPart] | null;
+type PairParts = { k: ProdKind; parts: PairPart[] } | null;
 let PAIR_PARTS = new Map<string, { params: PairParts[]; ret: PairParts }>();
+// The unit's record types by Bend name, each with its kind, or null for one that
+// is emitted as no struct with fields.
+let RECORD_KINDS = new Map<Name, ProdKind | null>();
+// Per twin of the Pair Values Pass, by its name up to and including its $s or $mv
+// piece: whether that piece takes a record apart, and whether a pair.
+let PAIR_TWIN_KINDS = new Map<string, { rec: boolean; pair: boolean }>();
 const BUILTIN_CTRS = new Set(["Tuple", "LT", "EQ", "GT", "WNil", "WCon"]);
 const CL_RUNTIME_SYMBOLS = new Set([
   "bend-nat", "bend-u32", "bend-cmp", "bend-word", "bend-str", "bend-string-val",
@@ -2115,25 +2129,61 @@ function arenaBar(A: HTerm | null, param: boolean, seen = new Set<string>(), dep
   return null;
 }
 
-// The component types of a pair type, both of its fields live: the types of
-// Tuple's fields filled with the pair type's arguments. A snd type that depends
-// on fst is stuck there and is no ADT, so it stays t. Only types the emitter
-// declares without emitting a definition for them. A component that is a pair
-// type has its components too, to a depth of PAIR_PART_DEPTH.
+// The kind of a record type the Pair Values Pass takes apart: an `is Data` type
+// with one constructor, emitted as a struct with at least one field. A Data record
+// is never written into and has no identity, so its fields kept in values are the
+// record. An `is Type` record stays whole: the Cell Reuse Pass fills it in place.
+function recordKind(A: HTerm | null, k: Name): ProdKind | null {
+  if (!ty_data(A)) return null;
+  const hit = RECORD_KINDS.get(k);
+  if (hit !== undefined) return hit;
+  let out: ProdKind | null = null;
+  const tld = tld_of(k);
+  if (tld?.$ === "ADT" && tld.c.length === 1 && !CL_OPTIMIZED[k] && !WORDS[k] && !RUNTIME_BUILTINS.has(k)) {
+    const ck = tld.c[0].k;
+    const ctr = FL.book.ctrs[ck];
+    const flds = ctr && !isBuiltinCtr(ck) ? ctr_live(ctr) : [];
+    if (flds.length > 0) {
+      try {
+        // the names cl_expr makes it with and cl_match reads it with
+        out = {
+          type: typeName(k),
+          make: ctorName(ck, (s) => `make-${s}`),
+          acc: flds.map(([, f]) => ctorName(ck, (s) => `${s}-${clSlotSym(f)}`)),
+          leaf: flds.map(([, f]) => clSlotSym(f)),
+          code: flds.map((_, i) => `r${i}`),
+        };
+      } catch {
+        // a type of another package that does not emit it: never made here
+      }
+    }
+  }
+  RECORD_KINDS.set(k, out);
+  return out;
+}
+
+// The components of a product type, all of its fields live: for a pair, the
+// types of Tuple's fields filled with the pair type's arguments; for a record,
+// the types of its constructor's fields. A snd type that depends on fst is
+// stuck there and is no ADT, so it stays t. A component's Lisp type is one the
+// emitter declares without emitting a definition for it, else t. A component
+// that is a product has its components too, to a depth of PAIR_PART_DEPTH.
 const PAIR_PART_TYPES = new Set(["bend-u32", "bend-nat", "single-float", "boolean", "simple-vector", "list", "tuple"]);
 const PAIR_PART_DEPTH = 8;
 function pairParts(A: HTerm | null, depth = 1): PairParts {
   const adt = ty_adt(A);
-  const tld = adt?.k === "Sigma" ? tld_of(adt.k) : undefined;
+  const tld = adt ? tld_of(adt.k) : undefined;
   const ctr = tld?.$ === "ADT" && tld.c.length === 1 ? FL.book.ctrs[tld.c[0].k] : undefined;
   if (!adt || !ctr) return null;
+  const k = adt.k === "Sigma" ? TUPLE : recordKind(A, adt.k);
+  if (!k) return null;
   const doms = ctr_doms(ctr, adt.x);
-  if (doms.length !== 2) return null;
+  if (doms.length !== k.acc.length) return null;
   const part = (T: HTerm): PairPart => {
     const t = clTypeOf(T, false);
     return { t: PAIR_PART_TYPES.has(t) ? t : "t", sub: depth < PAIR_PART_DEPTH ? pairParts(T, depth + 1) : null };
   };
-  return [part(doms[0]), part(doms[1])];
+  return { k, parts: doms.map(part) };
 }
 
 function inlineCallsIn(body: string): { cost: number; callees: string[] } {
@@ -5808,73 +5858,97 @@ function cursorCl(raw: string[], pass2: string[], readers: Map<string, number>):
 // Nothing is evaluated sooner than it was: an argument taken apart is a call or
 // make-tuple that ran at that point anyway, and a component read apart is a
 // field of a pair made before it, never a thunk.
+//
+// A record is taken apart as a pair is: a value of an `is Data` type with one
+// constructor, emitted as a struct (recordKind). Its maker and its readers stand
+// where make-tuple, tuple-fst and tuple-snd do above; it has one leaf per field,
+// named by the slot (v$hi, v$lo); and a twin's name gives a field on a path as
+// r and its index (`$mvr0`). A Data record is never written into, so its fields
+// in values are the record, and its fields are values made before it, never
+// thunks: a constructor's argument forces a lazy parameter. An `is Type` record
+// stays whole, for the Cell Reuse Pass to fill in place. Each product's kind
+// (ProdKind) comes from the Bend type of the parameter or the result
+// (PAIR_PARTS); a parameter with none is taken for a pair.
 
 export let PAIRS_REPORT: string[] = [];
 // The most twins one function gets.
 const PAIR_VARIANTS = 8;
 
-// A shape: how far a pair is taken apart. null: one value, a leaf; [a, b]: a
-// pair whose components are taken apart as a and b say. The leaves of v in
-// shape [null, [null, null]] are v$f, v$s$f and v$s$s.
-type PairSh = null | [PairSh, PairSh];
-const PAIR_FLAT: PairSh = [null, null];
+// A shape: how far a product (a pair or a record) is taken apart. null: one value,
+// a leaf; else the product's kind and the shape of each component. The leaves of
+// a pair v whose second component is taken apart too are v$f, v$s$f and v$s$s; a
+// record's leaves have its slots' names, v$hi and v$lo.
+type PairSh = null | { k: ProdKind; s: PairSh[] };
+function sh_flat(k: ProdKind): { k: ProdKind; s: PairSh[] } {
+  return { k, s: k.acc.map(() => null) };
+}
+const PAIR_FLAT = sh_flat(TUPLE);
 function sh_eq(a: PairSh, b: PairSh): boolean {
-  return a === b || (a !== null && b !== null && sh_eq(a[0], b[0]) && sh_eq(a[1], b[1]));
+  return a === b || (a !== null && b !== null && a.k === b.k && a.s.every((x, i) => sh_eq(x, b.s[i])));
 }
 function sh_meet(a: PairSh, b: PairSh): PairSh {
-  return a === null || b === null ? null : [sh_meet(a[0], b[0]), sh_meet(a[1], b[1])];
+  return a === null || b === null || a.k !== b.k ? null : { k: a.k, s: a.s.map((x, i) => sh_meet(x, b.s[i])) };
 }
 function sh_join(a: PairSh, b: PairSh): PairSh {
-  return a === null ? b : b === null ? a : [sh_join(a[0], b[0]), sh_join(a[1], b[1])];
+  return a === null ? b : b === null || a.k !== b.k ? a : { k: a.k, s: a.s.map((x, i) => sh_join(x, b.s[i])) };
 }
-// sh, deeper than one level only where ps, a pair type's components, has a pair
+// sh, deeper than one level only where ps, a product type's components, has a product of that kind
 function sh_bound(sh: PairSh, ps: PairParts): PairSh {
   if (sh === null) return null;
-  return [sh[0] && ps?.[0].sub ? sh_bound(sh[0], ps[0].sub) : null, sh[1] && ps?.[1].sub ? sh_bound(sh[1], ps[1].sub) : null];
+  return {
+    k: sh.k,
+    s: sh.s.map((x, i) => {
+      const sub = ps?.k === sh.k ? ps.parts[i].sub : null;
+      return x && sub?.k === x.k ? sh_bound(x, sub) : null;
+    }),
+  };
 }
-// A twin's name piece for a shape: "" for one level; else the paths ("f", "s")
-// of the deepest components taken apart, joined by x: [null, [null, null]] -> "s".
+// A twin's name piece for a shape: "" for one level; else the paths (a pair's
+// components are f and s, a record's r0, r1, ...) of the deepest components taken
+// apart, joined by x: a pair whose second component is taken apart -> "s".
 function sh_code(sh: PairSh): string {
   const out: string[] = [];
   const walk = (s: PairSh, path: string): void => {
     if (s === null) return;
-    if (path && s[0] === null && s[1] === null) out.push(path);
-    walk(s[0], path + "f");
-    walk(s[1], path + "s");
+    if (path && s.s.every((x) => x === null)) out.push(path);
+    s.s.forEach((x, i) => walk(x, path + s.k.code[i]));
   };
   walk(sh, "");
   return out.join("x");
 }
+// A shape as one atom, for a marker; sh_dec gives back the shape of an atom sh_enc made.
+const SH_ENC = new Map<string, PairSh>();
 function sh_enc(sh: PairSh): string {
-  return sh === null ? "l" : "p" + sh_enc(sh[0]) + sh_enc(sh[1]);
+  if (sh === null) return "l";
+  const out = `p${sh.k.type}(${sh.s.map(sh_enc).join("")})`;
+  SH_ENC.set(out, sh);
+  return out;
 }
 function sh_dec(s: string): PairSh {
   const t = s.trim();
-  let i = 0;
-  const rd = (): PairSh => (t[i++] === "l" ? null : [rd(), rd()]);
-  return rd();
+  return t === "l" ? null : SH_ENC.get(t)!;
 }
 function sh_leaves(sh: PairSh, name: string): string[] {
-  return sh === null ? [name] : [...sh_leaves(sh[0], `${name}$f`), ...sh_leaves(sh[1], `${name}$s`)];
+  return sh === null ? [name] : sh.s.flatMap((x, i) => sh_leaves(x, `${name}$${sh.k.leaf[i]}`));
 }
-// Leaves at hand, as a tree: a form for one value, or a pair of trees.
-type PairLeaves = { leaf: Sx } | { pair: [PairLeaves, PairLeaves] };
+// Leaves at hand, as a tree: a form for one value, or a product of trees.
+type PairLeaves = { leaf: Sx } | { k: ProdKind; parts: PairLeaves[] };
 function sh_names(name: string, sh: PairSh): PairLeaves {
-  return sh === null ? { leaf: name } : { pair: [sh_names(`${name}$f`, sh[0]), sh_names(`${name}$s`, sh[1])] };
+  return sh === null ? { leaf: name } : { k: sh.k, parts: sh.s.map((x, i) => sh_names(`${name}$${sh.k.leaf[i]}`, x)) };
 }
 function sh_rebuild(t: PairLeaves): Sx {
-  return "leaf" in t ? t.leaf : ["make-tuple", sh_rebuild(t.pair[0]), sh_rebuild(t.pair[1])];
+  return "leaf" in t ? t.leaf : [t.k.make, ...t.parts.map(sh_rebuild)];
 }
 // The leaves of shape want read from the value of e, a variable.
 function sh_reads(e: Sx, want: PairSh): Sx[] {
-  return want === null ? [e] : [...sh_reads(["tuple-fst", e], want[0]), ...sh_reads(["tuple-snd", e], want[1])];
+  return want === null ? [e] : want.s.flatMap((x, i) => sh_reads([want.k.acc[i], e], x));
 }
-// The leaves of shape want from the leaves t: a leaf read apart, or a pair made
+// The leaves of shape want from the leaves t: a leaf read apart, or a product made
 // of leaves where want keeps it whole.
 function sh_adapt(t: PairLeaves, want: PairSh): Sx[] {
   if (want === null) return [sh_rebuild(t)];
   if ("leaf" in t) return sh_reads(t.leaf, want);
-  return [...sh_adapt(t.pair[0], want[0]), ...sh_adapt(t.pair[1], want[1])];
+  return t.parts.flatMap((x, i) => sh_adapt(x, want.s[i]));
 }
 // (PAIR_TAKEN v shape leaf...): a whole use of v, taken apart into its leaves.
 // The head is no symbol the reader makes, so it never reaches the output.
@@ -5898,6 +5972,9 @@ type PairFn = {
   // variable its psetq sets in the parameter's place: the index
   spans: Map<string, string>;
   pairRet: boolean;
+  // the kind of each parameter, were it a product, and of the result
+  kinds: ProdKind[];
+  retK: ProdKind;
   at: number;
   // per split parameter, the shape its twins take it apart to at most
   shapes: PairSh[];
@@ -5940,8 +6017,9 @@ const PAIR_RUNTIME_ARITY: Record<string, number> = { "array-get": 2, "array-swap
 // does not return from the loop around it.
 const PAIR_NEST = new Set(["cl:prog", "prog", "cl:lambda", "lambda", "block", "cl:block", "dolist", "dotimes", "loop", "cl:loop", "make-bthunk", "quote", "function"]);
 
-function sx_is_tuple_read(x: Sx, v: string): boolean {
-  return typeof x !== "string" && x.length === 2 && x[1] === v && (x[0] === "tuple-fst" || x[0] === "tuple-snd");
+// Which component of v, a product of kind k, x reads: its index, or -1.
+function sx_read_of(x: Sx, v: string, k: ProdKind): number {
+  return typeof x !== "string" && x.length === 2 && x[1] === v && typeof x[0] === "string" ? k.acc.indexOf(x[0]) : -1;
 }
 
 // x with every (beager y) replaced by y: beager is the identity.
@@ -5989,6 +6067,7 @@ function pairParamUse(
   body: Sx,
   decls: Sx[],
   p: string,
+  k: ProdKind,
   pairRet: boolean,
   strictPair: (e: Sx) => boolean,
   deep?: (v: Sx) => boolean,
@@ -6025,7 +6104,7 @@ function pairParamUse(
     if (x.length === 0) return true;
     const h = x[0];
     if (h === PAIR_TAKEN) return true;
-    if (x.length === 2 && (h === "tuple-fst" || h === "tuple-snd") && isAlias(x[1])) return true;
+    if (x.length === 2 && typeof h === "string" && k.acc.includes(h) && isAlias(x[1])) return true;
     if (x.length === 2 && (h === "bforce" || h === "bpass") && isAlias(x[1])) {
       if (h === "bforce") lazy = true;
       return (tail && pairRet) || whole();
@@ -6086,7 +6165,7 @@ function pairParamUse(
         if (x[i] === p) {
           const u = sx_unwrap(v);
           if (isAlias(u)) continue;
-          if (!strictPair(v) && !(typeof u === "string" && env.pairVars.has(u))) return no(`the loop sets it to ${pairValue(u)}, which is not known to be a pair made there`);
+          if (!strictPair(v) && !(typeof u === "string" && env.pairVars.has(u))) return no(`the loop sets it to ${pairValue(u)}, which is not known to be a ${prodNoun(k)} made there`);
           if (deep && !deep(v)) return no("the loop sets it to a value with no pair in that component");
         }
         if (!walk(v, false, ret, env)) return false;
@@ -6163,6 +6242,7 @@ const readBackWhy = {
 
 function pairCl(defTexts: string[]): string[] {
   PAIRS_REPORT = [];
+  PAIR_TWIN_KINDS = new Map();
   // For the report. A candidate: a def whose Bend type has a pair parameter or a pair
   // result. Its lines, with the index of its text, are sorted by that index at the end.
   const recs: { at: number; fn: string; text: string }[] = [];
@@ -6217,7 +6297,10 @@ function pairCl(defTexts: string[]): string[] {
       }
       if (spec[0] === "inline" && spec.includes(name)) inline = true;
     }
-    const pairRet = ret !== null && (ret === "tuple" || (typeof ret !== "string" && ret[0] === "values" && ret[1] === "tuple"));
+    const pp = PAIR_PARTS.get(name);
+    const retK = pp?.ret?.k ?? TUPLE;
+    const pairRet = ret !== null && (ret === retK.type || (typeof ret !== "string" && ret[0] === "values" && ret[1] === retK.type));
+    const kinds = params.map((_, i) => pp?.params[i]?.k ?? TUPLE);
     // (beager x) only told the strictness pass that x is no thunk; that is
     // settled, and here x itself shows whether it makes a pair.
     const body = sx_drop_eager(rest[0]);
@@ -6234,10 +6317,17 @@ function pairCl(defTexts: string[]): string[] {
     }
     const loop = typeof inner !== "string" && inner[0] === "cl:prog" && typeof inner[1] !== "string" && inner[1].length === 0;
     prefix[at] = def.slice(0, d);
-    fns.set(name, { name, params: params as string[], decls, body, types, ret, inline, split: new Set(), lazy: new Set(), loop, spans, pairRet, at, shapes: [] });
+    fns.set(name, { name, params: params as string[], decls, body, types, ret, inline, split: new Set(), lazy: new Set(), loop, spans, pairRet, kinds, retK, at, shapes: [] });
   });
 
-  const isMake = (e: Sx): boolean => typeof e !== "string" && e[0] === "make-tuple" && e.length === 3;
+  // the kind e makes: a call of a kind's maker
+  const makers = new Map<string, ProdKind>([[TUPLE.make, TUPLE]]);
+  for (const k of RECORD_KINDS.values()) if (k) makers.set(k.make, k);
+  const makeK = (e: Sx): ProdKind | null => {
+    const k = typeof e !== "string" && typeof e[0] === "string" ? makers.get(e[0]) : undefined;
+    return k && (e as Sx[]).length === k.acc.length + 1 ? k : null;
+  };
+  const isMake = (e: Sx): boolean => makeK(e) !== null;
   const isRuntime = (e: Sx): boolean => typeof e !== "string" && typeof e[0] === "string" && PAIR_RUNTIME_ARITY[e[0]] === e.length - 1;
   const localCall = (e: Sx): PairFn | null => {
     if (typeof e === "string" || typeof e[0] !== "string") return null;
@@ -6265,7 +6355,7 @@ function pairCl(defTexts: string[]): string[] {
   for (const f of fns.values()) {
     f.params.forEach((p, i) => {
       const why: { why?: string } = {};
-      const use = pairParamUse(f.body, f.decls, p, f.pairRet, strictPair, undefined, why);
+      const use = pairParamUse(f.body, f.decls, p, f.kinds[i], f.pairRet && f.retK === f.kinds[i], strictPair, undefined, why);
       if (!use) useWhy.set(f.name, Object.assign(useWhy.get(f.name) ?? [], { [i]: why.why }));
       if (use) f.split.add(i);
       if (use === "lazy" && f.loop) f.lazy.add(i);
@@ -6286,7 +6376,9 @@ function pairCl(defTexts: string[]): string[] {
     const v = x[1];
     if (h === PAIR_TAKEN) return x;
     if (x.length === 2 && typeof v === "string" && vars.has(v)) {
-      if (h === "tuple-fst" || h === "tuple-snd") return v + (h === "tuple-fst" ? "$f" : "$s");
+      const vk = vars.get(v)!.k;
+      const i = typeof h === "string" ? vk.acc.indexOf(h) : -1;
+      if (i >= 0) return `${v}$${vk.leaf[i]}`;
       if (h === "bforce" || h === "bpass") return pairMarker(v, vars.get(v)!);
     }
     const each = (ys: Sx[], vs: Map<string, PairSh>): Sx[] => ys.map((y) => takeApart(y, vs));
@@ -6310,10 +6402,10 @@ function pairCl(defTexts: string[]): string[] {
         if (typeof b !== "string" && b.length === 2 && typeof name === "string") {
           const u = sx_unwrap(b[1]);
           if (typeof u === "string" && at.has(u)) {
-            const out: Sx[] = [[`${name}$f`, `${u}$f`], [`${name}$s`, `${u}$s`]];
+            const leaf = at.get(u)!.k.leaf;
             inner.set(name, at.get(u)!);
-            made.set(`${name}$f`, name).set(`${name}$s`, name);
-            return out;
+            for (const l of leaf) made.set(`${name}$${l}`, name);
+            return leaf.map((l): Sx => [`${name}$${l}`, `${u}$${l}`]);
           }
         }
         const out = typeof b === "string" ? b : [b[0], ...each(b.slice(1), at)];
@@ -6343,7 +6435,7 @@ function pairCl(defTexts: string[]): string[] {
         "declare",
         ...x.slice(1).map((s) =>
           typeof s !== "string" && (s[0] === "ignorable" || s[0] === "ignore")
-            ? ["ignorable", ...s.slice(1).flatMap((p) => (typeof p === "string" && vars.has(p) ? [`${p}$f`, `${p}$s`] : [p]))]
+            ? ["ignorable", ...s.slice(1).flatMap((p) => (typeof p === "string" && vars.has(p) ? vars.get(p)!.k.leaf.map((l) => `${p}$${l}`) : [p]))]
             : s,
         ),
       ];
@@ -6357,8 +6449,9 @@ function pairCl(defTexts: string[]): string[] {
       x = takeApart(x, cur);
       const next = new Map<string, PairSh>();
       for (const [v, sh] of cur) {
-        if (sh![0]) next.set(`${v}$f`, sh![0]);
-        if (sh![1]) next.set(`${v}$s`, sh![1]);
+        sh!.s.forEach((x, i) => {
+          if (x) next.set(`${v}$${sh!.k.leaf[i]}`, x);
+        });
       }
       cur = next;
     }
@@ -6394,9 +6487,10 @@ function pairCl(defTexts: string[]): string[] {
   // end of a producer makes, met (undefined for an expression that is no
   // producer); a component of a make-tuple that is a producer itself is made
   // apart too.
-  const retSh = new Map<string, PairSh>([...good].map((k) => [k, PAIR_FLAT]));
+  const retSh = new Map<string, PairSh>([...good].map((k) => [k, sh_flat(fns.get(k)!.retK)]));
   const tailSh = (t: Sx): PairSh | undefined => {
-    if (isMake(t)) return [compSh((t as Sx[])[1]), compSh((t as Sx[])[2])];
+    const k = makeK(t);
+    if (k) return { k, s: (t as Sx[]).slice(1).map(compSh) };
     if (isRuntime(t)) return PAIR_FLAT;
     if (isGoodCall(t)) return retSh.get(localCall(t)!.name)!;
     return undefined;
@@ -6415,7 +6509,7 @@ function pairCl(defTexts: string[]): string[] {
     changed = false;
     for (const [k, ts] of tails) {
       if (!good.has(k)) continue;
-      let s: PairSh = PAIR_FLAT;
+      let s: PairSh = sh_flat(fns.get(k)!.retK);
       for (const t of ts) {
         const x = tailSh(t);
         if (x) s = sh_join(s, x);
@@ -6428,20 +6522,20 @@ function pairCl(defTexts: string[]): string[] {
     }
   }
 
-  // v evaluates to a value with a pair at each component on path ("s": its
-  // second component), never a thunk there: a pair made there, or a call whose
+  // v evaluates to a value with a product at each component on path (the
+  // components' indexes), never a thunk there: a pair made there, or a call whose
   // Bend return type has a pair there. A mutual loop's arms share a slot, so
   // only what each value is, not the type of the function at hand, says so.
-  const pairAt = (v: Sx, path: string): boolean =>
+  const pairAt = (v: Sx, path: number[]): boolean =>
     ends(v).every((t) => {
-      if (path === "") return isMake(t) || isRuntime(t) || Boolean(localCall(t)?.pairRet);
-      if (isMake(t)) return pairAt((t as Sx[])[path[0] === "f" ? 1 : 2], path.slice(1));
+      if (path.length === 0) return isMake(t) || isRuntime(t) || Boolean(localCall(t)?.pairRet);
+      if (isMake(t)) return pairAt((t as Sx[])[path[0] + 1], path.slice(1));
       const g = localCall(t);
       if (!g?.pairRet) return false;
       let ps = PAIR_PARTS.get(g.name)?.ret ?? null;
-      for (const k of path) {
+      for (const i of path) {
         if (!ps) return false;
-        ps = ps[k === "f" ? 0 : 1].sub;
+        ps = ps.parts[i]?.sub ?? null;
       }
       return ps !== null;
     });
@@ -6452,43 +6546,44 @@ function pairCl(defTexts: string[]): string[] {
   // same rules pairParamUse applies to the parameter itself.
   for (const f of fns.values()) {
     for (const i of f.split) {
+      const k0 = f.kinds[i];
       const p = f.params[i];
-      const rec = (body: Sx, decls: Sx[], name: string, path: string, ps: PairParts): PairSh => {
-        const one = new Map<string, PairSh>([[name, PAIR_FLAT]]);
+      const rec = (body: Sx, decls: Sx[], name: string, path: number[], k: ProdKind, ps: PairParts): PairSh => {
+        const one = new Map<string, PairSh>([[name, sh_flat(k)]]);
         const b1 = takeApart(body, one);
         const d1 = decls.map((d) => takeApart(d, one));
-        const out: [PairSh, PairSh] = [null, null];
-        for (const k of [0, 1] as const) {
-          const sub = ps?.[k].sub ?? null;
-          if (!sub) continue;
-          const cn = name + (k ? "$s" : "$f");
-          const cp = path + (k ? "s" : "f");
-          if (!sx_has(b1, (a) => a === cn)) continue;
-          if (pairParamUse(f.body, f.decls, p, f.pairRet, strictPair, (v) => pairAt(v, cp)) === null) continue;
-          if (pairParamUse(b1, d1, cn, f.pairRet, strictPair) !== "strict") continue;
-          out[k] = rec(b1, d1, cn, cp, sub);
-        }
-        return out;
+        const out: PairSh[] = k.acc.map(() => null);
+        k.acc.forEach((_, j) => {
+          const sub = ps?.k === k ? ps.parts[j].sub : null;
+          if (!sub) return;
+          const cn = `${name}$${k.leaf[j]}`;
+          const cp = [...path, j];
+          if (!sx_has(b1, (a) => a === cn)) return;
+          if (pairParamUse(f.body, f.decls, p, k0, f.pairRet && f.retK === k0, strictPair, (v) => pairAt(v, cp)) === null) return;
+          if (pairParamUse(b1, d1, cn, sub.k, f.pairRet && f.retK === sub.k, strictPair) !== "strict") return;
+          out[j] = rec(b1, d1, cn, cp, sub.k, sub);
+        });
+        return { k, s: out };
       };
-      f.shapes[i] = rec(f.body, f.decls, p, "", PAIR_PARTS.get(f.name)?.params[i] ?? null);
+      f.shapes[i] = rec(f.body, f.decls, p, [], k0, PAIR_PARTS.get(f.name)?.params[i] ?? null);
     }
   }
 
   // The shape the forms in x read v apart to, at most ps: one level, as
   // readsApart found, and each component deeper where the rest reads it only
   // apart (pairParamUse's rule, with no whole use allowed).
-  const letShape = (x: Sx, v: string, ps: PairSh): PairSh => {
-    if (ps === null) return PAIR_FLAT;
-    const rec = (form: Sx, name: string, ps: [PairSh, PairSh]): PairSh => {
-      const out: [PairSh, PairSh] = [null, null];
-      for (const k of [0, 1] as const) {
-        if (!ps[k]) continue;
-        const cn = name + (k ? "$s" : "$f");
-        if (!sx_has(form, (a) => a === cn)) continue;
-        if (pairParamUse(form, [], cn, false, strictPair) !== "strict") continue;
-        out[k] = rec(takeApart(form, new Map([[cn, PAIR_FLAT]])), cn, ps[k]!);
-      }
-      return out;
+  const letShape = (x: Sx, v: string, k: ProdKind, ps: PairSh): { k: ProdKind; s: PairSh[] } => {
+    if (ps === null) return sh_flat(k);
+    const rec = (form: Sx, name: string, ps: { k: ProdKind; s: PairSh[] }): { k: ProdKind; s: PairSh[] } => {
+      const out: PairSh[] = ps.s.map(() => null);
+      ps.s.forEach((sub, j) => {
+        if (!sub) return;
+        const cn = `${name}$${ps.k.leaf[j]}`;
+        if (!sx_has(form, (a) => a === cn)) return;
+        if (pairParamUse(form, [], cn, sub.k, false, strictPair) !== "strict") return;
+        out[j] = rec(takeApart(form, new Map([[cn, sh_flat(sub.k)]])), cn, sub);
+      });
+      return { k: ps.k, s: out };
     };
     return rec(x, v, ps);
   };
@@ -6566,7 +6661,7 @@ function pairCl(defTexts: string[]): string[] {
     if (sh_eq(have, want)) return form;
     const ts = sh_leaves(have, "").map(() => `$t${++c.n.i}`);
     let j = 0;
-    const tree = (s: PairSh): PairLeaves => (s === null ? { leaf: ts[j++] } : { pair: [tree(s[0]), tree(s[1])] });
+    const tree = (s: PairSh): PairLeaves => (s === null ? { leaf: ts[j++] } : { k: s.k, parts: s.s.map(tree) });
     return ["multiple-value-bind", ts, form, ["values", ...sh_adapt(tree(have), want)]];
   };
 
@@ -6579,7 +6674,7 @@ function pairCl(defTexts: string[]): string[] {
     if (sh === null) return [{ k: "one", e: a }];
     const tk = taken(a, c);
     if (tk) return [{ k: "forms", forms: sh_adapt(sh_names(tk[0], tk[1]), sh) }];
-    if (isMake(a)) return [...plan((a as Sx[])[1], sh[0], c, true, false), ...plan((a as Sx[])[2], sh[1], c, true, false)];
+    if (makeK(a) === sh.k) return (a as Sx[]).slice(1).flatMap((y, i) => plan(y, sh.s[i], c, true, false));
     const u = top ? sx_unwrap(a) : a;
     if (reads && typeof u === "string") return [{ k: "forms", forms: sh_reads(u, sh) }];
     return [{ k: "mv", e: a, sh }];
@@ -6622,9 +6717,10 @@ function pairCl(defTexts: string[]): string[] {
     let S = new Map<number, PairSh>();
     for (const i of [...f.split].sort((a, b) => a - b)) {
       const ps = prodSh(args[i]);
-      if (ps !== undefined) S.set(i, sh_meet(f.shapes[i], ps));
+      const m = ps === undefined ? null : sh_meet(f.shapes[i], ps);
+      if (m) S.set(i, m);
     }
-    const want = mv && sh_meet(mv, retSh.get(f.name) ?? PAIR_FLAT);
+    const want = mv && sh_meet(mv, retSh.get(f.name) ?? sh_flat(mv.k));
     let name = variant(f, S, want);
     if (name === null) {
       S = new Map();
@@ -6635,23 +6731,23 @@ function pairCl(defTexts: string[]): string[] {
     return mv ? adaptMv(out, want, mv, c) : out;
   };
 
-  // Every occurrence of v in x is read apart: through tuple-fst or tuple-snd, or
+  // Every occurrence of v, a product of kind k, in x is read apart: through k's readers, or
   // handed whole to a loop parameter that is or will be taken apart. Any other
   // occurrence, a binding of v among them, answers no: so v is never bound again
   // inside x, and x reads only the v it is asked about.
-  const readsApart = (x: Sx, v: string, c: Ctx): boolean => {
+  const readsApart = (x: Sx, v: string, k: ProdKind, c: Ctx): boolean => {
     if (typeof x === "string") return x !== v;
-    if (sx_is_tuple_read(x, v)) return true;
+    if (sx_read_of(x, v, k) >= 0) return true;
     if (x[0] === "cl:psetq" && c.f) {
       for (let i = 1; i < x.length; i += 2) {
         const val = x[i + 1] ?? "nil";
         const t = c.f.params.indexOf(x[i] as string);
         if (sx_unwrap(val) === v && t >= 0 && (c.S.has(t) || c.f.lazy.has(t))) continue;
-        if (!readsApart(val, v, c)) return false;
+        if (!readsApart(val, v, k, c)) return false;
       }
       return true;
     }
-    return x.every((y) => readsApart(y, v, c));
+    return x.every((y) => readsApart(y, v, k, c));
   };
 
   const bind = (b: Sx, c: Ctx): Sx => (typeof b === "string" ? b : [b[0], ...b.slice(1).map((y) => R(y, c))]);
@@ -6691,21 +6787,27 @@ function pairCl(defTexts: string[]): string[] {
     const i = binds.findIndex((b, j) => {
       if (typeof b === "string" || b.length !== 2 || typeof b[0] !== "string" || !producer(b[1])) return false;
       const v = b[0];
-      return binds.slice(j + 1).every((y) => readsApart(y, v, c)) && body.every((y) => readsApart(y, v, c));
+      const k = prodSh(b[1])?.k;
+      return k !== undefined && binds.slice(j + 1).every((y) => readsApart(y, v, k, c)) && body.every((y) => readsApart(y, v, k, c));
     });
     if (i < 0) return plain();
     const [v, e] = binds[i] as [string, Sx];
-    const take = (y: Sx): Sx =>
-      sx_is_tuple_read(y, v) ? v + ((y as Sx[])[0] === "tuple-fst" ? "$f" : "$s") : typeof y === "string" ? y : y.map(take);
+    const made = prodSh(e)!;
+    const k = made!.k;
+    const take = (y: Sx): Sx => {
+      const r = sx_read_of(y, v, k);
+      return r >= 0 ? `${v}$${k.leaf[r]}` : typeof y === "string" ? y : y.map(take);
+    };
     const pre = binds.slice(0, i).map((b, j) => bind(b, at(j)));
     let restBinds = binds.slice(i + 1).map(take);
     let restBody = body.map(take);
     const wrap: Sx[] = restBinds.length ? [h, restBinds, ...restBody] : ["progn", ...restBody];
-    const sh = letShape(wrap, v, prodSh(e) ?? null) as [PairSh, PairSh];
-    if (sh[0] || sh[1]) {
+    const sh = letShape(wrap, v, k, made);
+    if (sh.s.some((x) => x !== null)) {
       const comps = new Map<string, PairSh>();
-      if (sh[0]) comps.set(`${v}$f`, sh[0]);
-      if (sh[1]) comps.set(`${v}$s`, sh[1]);
+      sh.s.forEach((x, j) => {
+        if (x) comps.set(`${v}$${k.leaf[j]}`, x);
+      });
       const w = takeApartDeep(wrap, comps) as Sx[];
       if (restBinds.length) {
         restBinds = w[1] as Sx[];
@@ -6818,7 +6920,7 @@ function pairCl(defTexts: string[]): string[] {
     if (tk) return ["values", ...sh_adapt(sh_names(tk[0], tk[1]), sh)];
     if (typeof x === "string" || typeof x[0] !== "string") return fallback(x, c, sh);
     const h = x[0];
-    if (isMake(x)) return spread("values", [...plan(x[1], sh![0], c, true, false), ...plan(x[2], sh![1], c, true, false)], c);
+    if (sh !== null && makeK(x) === sh.k) return spread("values", x.slice(1).flatMap((y, i) => plan(y, sh.s[i], c, true, false)), c);
     if (isRuntime(x)) return adaptMv(PAIR_RUNTIME[h](x.slice(1).map((a) => R(a, c))), PAIR_FLAT, sh, c);
     if ((h === "let" || h === "let*") && x.length >= 3 && typeof x[1] !== "string") return letForm(x, c, (y, ci) => M(y, ci, sh));
     if ((h === "progn" || h === "cl:progn") && x.length >= 2) return [h, ...x.slice(1, -1).map((y) => R(y, c)), M(x.at(-1)!, c, sh)];
@@ -6866,6 +6968,10 @@ function pairCl(defTexts: string[]): string[] {
     const [f, S, mv, name] = queue.shift()!;
     const leafT: string[] = [];
     made.push({ f, S: [...S.keys()], mv: mv !== null, name, leafT });
+    const holds = (sh: PairSh, rec: boolean): boolean => sh !== null && ((sh.k !== TUPLE) === rec || sh.s.some((x) => holds(x, rec)));
+    const kindsOf = (shs: PairSh[]): { rec: boolean; pair: boolean } => ({ rec: shs.some((x) => holds(x, true)), pair: shs.some((x) => holds(x, false)) });
+    if (S.size) PAIR_TWIN_KINDS.set(mv ? name.slice(0, name.lastIndexOf("$mv")) : name, kindsOf([...S.values()]));
+    if (mv) PAIR_TWIN_KINDS.set(name, kindsOf([mv]));
     const vars = new Map([...S].map(([i, sh]) => [f.params[i], sh]));
     const body0 = takeApartDeep(f.body, vars);
     const decls = f.decls.map((d) => takeApartDeep(d, vars));
@@ -6880,12 +6986,12 @@ function pairCl(defTexts: string[]): string[] {
       // have the types of A and B in A & B, even where the pair parameter is lazy
       const parts = PAIR_PARTS.get(f.name);
       const leafTypes = (ps: PairParts, sh: PairSh, at: string): string[] =>
-        ([0, 1] as const).flatMap((k) => {
-          const s = sh![k];
-          if (s === null) return [ps?.[k].t ?? "t"];
-          // a leaf declared t because the Bend type has no pair there, for the report
-          if (!ps?.[k].sub) leafT.push(at + (k ? "s" : "f"));
-          return leafTypes(ps?.[k].sub ?? null, s, at + (k ? "s" : "f"));
+        sh!.s.flatMap((s, j) => {
+          const part = ps?.k === sh!.k ? ps.parts[j] : undefined;
+          if (s === null) return [part?.t ?? "t"];
+          // a leaf declared t because the Bend type has no product there, for the report
+          if (!part?.sub) leafT.push(at + sh!.k.code[j]);
+          return leafTypes(part?.sub ?? null, s, at + sh!.k.code[j]);
         });
       const types = f.types.flatMap((t, i) => (S.has(i) ? leafTypes(parts?.params[i] ?? null, S.get(i)!, "") : [t]));
       const ret = mv ? `(values ${leafTypes(parts?.ret ?? null, mv, "").join(" ")} &optional)` : sx_flat(f.ret);
@@ -6916,12 +7022,16 @@ function pairCl(defTexts: string[]): string[] {
         const p = `parameter ${pname(i)}`;
         if (!f.split.has(i)) rec(`declined: ${p}: ${useWhy.get(f.name)?.[i] ?? "it is not only read apart"}`);
         else if (capped.get(f.name)?.has(i)) rec(`declined: ${p}: ${cap}`);
-        else rec(`declined: ${p}: no call passes it a pair made at the call`);
+        else rec(`declined: ${p}: no call passes it a ${prodNoun(f.kinds[i])} made at the call`);
       }
       if (sh.ret && !mine.some((t) => t.mv)) {
-        if (!f.pairRet) rec(`declined: the result: its Lisp type is ${f.ret === null ? "not declared" : sx_flat(f.ret)}, not a pair`);
+        if (!f.pairRet) rec(`declined: the result: its Lisp type is ${f.ret === null ? "not declared" : sx_flat(f.ret)}, not a ${prodNoun(f.retK)}`);
         else if (!good.has(f.name))
-          rec("declined: the result: no end of the body makes a pair (a pair made there, an array read or swap, a Nat division, or a call of a def that makes one)");
+          rec(
+            f.retK === TUPLE
+              ? "declined: the result: no end of the body makes a pair (a pair made there, an array read or swap, a Nat division, or a call of a def that makes one)"
+              : "declined: the result: no end of the body makes a record (a record made there, or a call of a def that makes one)",
+          );
         else if (capped.get(f.name)?.has("mv")) rec(`declined: the result: ${cap}`);
         else rec("declined: the result: no call takes it apart where it is made");
       }
@@ -7376,9 +7486,21 @@ function pairInline(twins: PairTwin[], fns: Map<string, PairFn>, bodies: Map<str
 // runtime's functions come from no def and have neither.
 export type Origin = { def: string; file: string; line: number; variant: string | null };
 
-const ORIGIN_SUFFIXES: [RegExp, string][] = [
-  [/^s\d+[fsx]*(?:_\d+[fsx]*)*$/, "pair parameters split"],
-  [/^mv[fsx]*$/, "pair result in two values"],
+const ORIGIN_SUFFIXES: [RegExp, string | ((twin: string) => string)][] = [
+  [
+    /^s\d+(?:[fsx]|r\d+)*(?:_\d+(?:[fsx]|r\d+)*)*$/,
+    (twin) => {
+      const k = PAIR_TWIN_KINDS.get(twin);
+      return k?.rec ? (k.pair ? "pair and record parameters split" : "record parameters split") : "pair parameters split";
+    },
+  ],
+  [
+    /^mv(?:[fsx]|r\d+)*$/,
+    (twin) => {
+      const k = PAIR_TWIN_KINDS.get(twin);
+      return k?.rec ? (k.pair ? "pair and record result in values" : "record result in values") : "pair result in two values";
+    },
+  ],
   [/^r$/, "fills in a given record"],
   [/^peel$/, "string slice read in place"],
   [/^cur\d+(?:_\d+)*$/, "string taken as a cursor"],
@@ -7423,9 +7545,13 @@ function originResolver(seen: Map<string, string | null>, pubs: Map<string, Name
     const cut = name.indexOf("$", 1);
     const k = name.startsWith("$") ? symDef.get(cut < 0 ? name : name.slice(0, cut)) : undefined;
     if (k === undefined) return fail(name, "its name is no def's");
+    // end: where the piece at hand ends in name
+    let end = cut;
     const variants = (cut < 0 ? [] : name.slice(cut + 1).split("$")).map((s) => {
+      end += 1 + s.length;
       const v = ORIGIN_SUFFIXES.find(([re]) => re.test(s));
-      return v ? v[1] : fail(name, `unknown suffix $${s}`);
+      if (!v) return fail(name, `unknown suffix $${s}`);
+      return typeof v[1] === "string" ? v[1] : v[1](name.slice(0, end));
     });
     return ofDef(name, k, variants);
   };
@@ -7591,6 +7717,7 @@ export async function emitCl(
   const defPos = new Map<Name, number>(reachableDefs.map(([k], i) => [k, i]));
   NO_INLINE = new Set<Name>();
   PAIR_PARTS = new Map();
+  RECORD_KINDS = new Map();
   const refCount = new Map<Name, number>();
   const lastCaller = new Map<Name, Name>();
   for (let i = 0; i < reachableDefs.length; i++) {

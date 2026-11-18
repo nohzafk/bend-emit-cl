@@ -83,6 +83,9 @@ test("origins: the def, file, line and variant of a function of each kind", () =
   expect(src(path.join(FIXTURES, "nested_pairs.bend"), 23)).toStartWith("def scan.go(");
   expect(at("nested_pairs", "$SORT3$MVS")).toEqual({ def: "sort3", file: "nested_pairs.bend", line: 52, variant: "pair result in two values" });
   expect(at("nested_pairs", "$CLS$S0")).toEqual({ def: "cls", file: "nested_pairs.bend", line: 19, variant: "pair parameters split" });
+  expect(at("records", "$W_XOR$S0_1$MV")).toEqual({ def: "w.xor", file: "records.bend", line: 11, variant: "record parameters split, record result in values" });
+  expect(at("records", "$ACC_GO$MV")).toEqual({ def: "acc.go", file: "records.bend", line: 66, variant: "pair result in two values" });
+  expect(at("records", "$ACC_OUT$S0")).toEqual({ def: "acc.out", file: "records.bend", line: 73, variant: "pair parameters split" });
   // fills in a given record
   expect(at("reuse", "$C_STORE$R")).toEqual({ def: "c.store", file: "reuse.bend", line: 12, variant: "fills in a given record" });
   expect(src(path.join(FIXTURES, "reuse.bend"), 12)).toStartWith("def c.store(");

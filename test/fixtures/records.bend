@@ -1,0 +1,107 @@
+import Base
+
+# Records kept in values: the Pair Values Pass takes an `is Data` record with one
+# constructor apart as it does a pair, so a record made by one def and read by the
+# next is no struct in between.
+
+# A 64-bit word as two halves.
+type W is Data:
+  W{hi: U32, lo: U32}
+
+def w.xor(a: W, b: W) -> W:
+  match a b:
+    case W{ah, al} W{bh, bl}:
+      W{U32.xor(ah, bh), U32.xor(al, bl)}
+
+def w.add.of(+ah: U32, +bh: U32, +al: U32, +lo: U32) -> W:
+  W{(ah + bh + Bool.pick(U32, U32.is_lt(lo, al), 1, 0) : U32), lo}
+
+def w.add(a: W, b: W) -> W:
+  match a b:
+    case W{+ah, +al} W{+bh, +bl}:
+      w.add.of(ah, bh, al, (al + bl : U32))
+
+def w.swap(a: W) -> W:
+  match a:
+    case W{h, l}:
+      W{l, h}
+
+def w.fold(o: W) -> U32:
+  W{+hi, +lo} = o
+  (hi + (lo * 3 : U32) : U32)
+
+# A record made by one def and read by the next, three defs deep.
+def chain(+a: U32, +b: U32, +c: U32) -> U32:
+  w.fold(w.add(w.xor(W{a, b}, W{c, a}), w.swap(W{b, c})))
+
+# One of two records, each made in its arm.
+def pick(+c: Bool, +a: U32, +b: U32) -> U32:
+  w.fold(Bool.pick(W, c, w.swap(W{a, b}), w.add(W{a, b}, W{b, b})))
+
+# A record of records: four words, read and made again each round.
+type Q is Data:
+  Q{v0: W, v1: W, v2: W, v3: W}
+
+def q.round(s: Q) -> Q:
+  Q{v0, +v1, v2, +v3} = s
+  +a0 = w.add(v0, v1)
+  +a2 = w.add(v2, v3)
+  Q{a0, w.xor(v1, a0), w.swap(a2), w.xor(v3, a2)}
+
+def q.sum(s: Q) -> U32:
+  Q{v0, v1, v2, v3} = s
+  w.fold(w.xor(w.xor(v0, v1), w.xor(v2, v3)))
+
+def rounds.go(n: Nat, s: Q) -> Q:
+  match n:
+    case 0n:
+      s
+    case 1n+p:
+      rounds.go(p, q.round(s))
+
+def rounds(n: Nat, +a: U32, +b: U32) -> U32:
+  q.sum(rounds.go(n, Q{W{a, b}, W{b, a}, W{1, a}, W{b, 2}}))
+
+# A record a loop carries, handed back in a pair beside a count.
+def acc.go(n: Nat, +i: U32, h: W) -> U32 & W:
+  match n:
+    case 0n:
+      (i, h)
+    case 1n+p:
+      acc.go(p, (i + 1 : U32), w.add(w.xor(h, W{0, i}), W{i, 7}))
+
+def acc.out(r: U32 & W) -> U32:
+  (i, h) = r
+  (i + w.fold(h) : U32)
+
+def acc(n: Nat, +a: U32) -> U32:
+  acc.out(acc.go(n, 0, W{a, 1}))
+
+# A record with one field.
+type One is Data:
+  One{x: U32}
+
+def one.inc(o: One) -> One:
+  One{+x} = o
+  One{(x + 1 : U32)}
+
+def one.get(o: One) -> U32:
+  One{x} = o
+  x
+
+def one(+a: U32) -> U32:
+  one.get(one.inc(one.inc(One{a})))
+
+# A record used whole stays a struct: in a list, and in the hands of the host.
+def whole.sum(xs: List<&2, W>, +acc: U32) -> U32:
+  match xs:
+    case Nil{}:
+      acc
+    case Con{x, rest}:
+      whole.sum(rest, (acc + w.fold(x) : U32))
+
+def whole(+a: U32, +b: U32) -> U32:
+  whole.sum(Con{w.swap(W{a, b}), Con{w.add(W{a, b}, W{b, a}), Nil{}}}, 0)
+
+def host(+a: U32, +b: U32) -> W:
+  w.add(W{a, b}, W{b, 1})

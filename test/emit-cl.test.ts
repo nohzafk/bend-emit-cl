@@ -50,7 +50,7 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "strings", "cursor", "cursor_cap", "cursor_suffix", "cursor_refused", "cursor_capture", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "rebuild", "f32", "pipe"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "strings", "cursor", "cursor_cap", "cursor_suffix", "cursor_refused", "cursor_capture", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "rebuild", "f32", "pipe", "records"] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
 
@@ -1345,7 +1345,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "fwd bars [$bars]: applied, the pieces in front of its call of itself are written forward into a buffer, in a loop",
       "rebuild q.keep [$q_keep]: applied, the Q made from a, b is o itself",
     ]);
-    expect([...PAIRS_REPORT].sort()).toEqual(["$cut_go$mv", "$cut_of$s0"]);
+    expect([...PAIRS_REPORT].sort()).toEqual(["$cut_go$mv", "$cut_of$s0", "$q_keep$s0$mv", "$q_out$s0"]);
     expect(REUSE_REPORT).toEqual(["$r_bump _o_0"]);
     const src = fs.readFileSync(res.lispPath, "utf8");
     for (const f of ["$bars", "$fence_go", "$q_keep", "$cut_go$mv", "$cut_of$s0", "$r_bump"]) expect(defText(src, f), f).toContain('"|"');
@@ -1537,6 +1537,44 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(lispSrc).not.toContain("$first_a$s1");
     // slot 1 holds a pair in both arms of first.b, and stays split
     expect(lispSrc).toContain("($first_b$s1 _n_0 2 3)");
+  });
+
+  test("records: an `is Data` record with one constructor goes in values, as a pair does", async () => {
+    const twins = (s: string): string[] => [...s.matchAll(/^\(defun (\$[a-z0-9_]+\$\S+)/gm)].map((m) => m[1]).sort();
+    const src = fs.readFileSync(emitted.records.lispPath, "utf8");
+    // made by one def and read by the next: no struct; the leaves have the slots' names and types
+    for (const f of ["$chain", "$pick"]) expect(defText(src, f), f).not.toContain("make-w");
+    expect(src).toContain("(declaim (ftype (function (bend-u32 bend-u32 bend-u32 bend-u32) (values bend-u32 bend-u32 &optional)) $w_xor$s0_1$mv))");
+    expect(defText(src, "$w_xor$s0_1$mv")).toContain("(defun $w_xor$s0_1$mv (_a_0$hi _a_0$lo _b_0$hi _b_0$lo)");
+    expect(defText(src, "$chain")).toContain("($w_fold$s0 $t1 $t2)");
+    // one field: one value
+    expect(defText(src, "$one")).toContain("(multiple-value-bind ($t2) ($one_inc$s0$mv _a_0) ($one_inc$s0$mv $t2))");
+    // a record in a list, and one handed to the host: a struct, made by the twin that takes its arguments apart
+    expect(defText(src, "$whole")).toContain("(cons ($w_swap$s0 _a_0 _b_0) ");
+    expect(defText(src, "$host")).toContain("($w_add$s0_1 _a_0 _b_0 _b_0 1)");
+    // a record passed on whole, or put whole into a pair, stays a struct there
+    expect(twins(src).filter((n) => n.startsWith("$q_") || n.startsWith("$rounds") || n.startsWith("$acc_go$s"))).toEqual([]);
+    expect(defText(src, "$acc_go$mv")).toContain("(cl:return (values _i_0 _h_0))");
+
+    const big = 4000000000;
+    const calls = [
+      "(chain 1 2 3)", `(chain ${big} ${big} 9)`, "(pick t 5 6)", `(pick nil ${big} ${big})`, "(rounds 0 1 2)", `(rounds 5 7 ${big})`,
+      "(acc 0 9)", `(acc 6 ${big})`, "(one 41)", "(whole 3 4)", "(w-hi (host 3 4))", `(w-lo (host ${big} ${big}))`,
+    ].map((c) => c.replace(/\((?=[a-z])/g, "(bend.records:"));
+    const run = async (lispPath: string): Promise<string> => {
+      const forms = calls.map((c) => `(format t "~&~a => ~a~%" ${JSON.stringify(c)} (handler-case ${c} (error (e) (type-of e))))`);
+      const r = await sbclEvalForms(["(setf *compile-verbose* nil)", `(load (compile-file ${JSON.stringify(lispPath)} :verbose nil))`, ...forms]);
+      expect(r.code, r.err + "\n" + r.out).toBe(0);
+      return r.out
+        .split("\n")
+        .filter((l) => l.includes(" => "))
+        .join("\n");
+    };
+    // test.sh compares every def of the fixture with Bend; these calls show the twins run
+    const on = await run(emitted.records.lispPath);
+    expect(on.split("\n").length).toBe(calls.length);
+    expect(on).toContain("(bend.records:chain 1 2 3) => 20");
+    expect(on).not.toContain("ERROR");
   });
 
   test("symbol hygiene: CL locked names become bend-*, slot p becomes -p-slot, downstream (:use :cl :bend.symbols) works", async () => {
