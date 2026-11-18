@@ -11,7 +11,8 @@ import { emitCl, type Origin } from "../src/emit-cl.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURES = path.join(ROOT, "test/fixtures");
-const NAMES = fs.readdirSync(FIXTURES).filter((f) => f.endsWith(".bend")).map((f) => f.slice(0, -5)).sort();
+// a conformance run's bend driver (_conform_*.bend) is no fixture: test.sh runs those beside these tests
+const NAMES = fs.readdirSync(FIXTURES).filter((f) => f.endsWith(".bend") && !f.startsWith("_conform")).map((f) => f.slice(0, -5)).sort();
 const ARENA = new Set(["arena"]);
 
 type Emitted = { lisp: string; off: string; map: { package: string; functions: Record<string, Origin> } };

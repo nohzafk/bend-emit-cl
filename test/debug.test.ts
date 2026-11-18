@@ -12,7 +12,8 @@ import { BASE_BEND } from "../vendor/bend/bend2/bend.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURES = path.join(ROOT, "test/fixtures");
-const NAMES = fs.readdirSync(FIXTURES).filter((f) => f.endsWith(".bend")).map((f) => f.slice(0, -5)).sort();
+// a conformance run's bend driver (_conform_*.bend) is no fixture: test.sh runs those beside these tests
+const NAMES = fs.readdirSync(FIXTURES).filter((f) => f.endsWith(".bend") && !f.startsWith("_conform")).map((f) => f.slice(0, -5)).sort();
 const SBCL = process.env.SBCL && fs.existsSync(process.env.SBCL) ? process.env.SBCL : (Bun.which("sbcl") ?? "sbcl");
 const POLICY = "(declaim (optimize (speed 3) (safety 1) (debug 0)))";
 const POLICY_DEBUG = "(declaim (optimize (speed 1) (safety 3) (debug 2)))";

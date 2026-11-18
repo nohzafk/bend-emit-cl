@@ -1364,7 +1364,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     ]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("HUGE_OK");
-  });
+  }, 60_000);
 
   test("pairs: a mutual loop's slots and names, split as with the pass off", async () => {
     const lispSrc = fs.readFileSync(emitted.pair_slots.lispPath, "utf8");

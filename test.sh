@@ -6,42 +6,104 @@ cd "$(dirname "$0")"
 SBCL=$(./tools/check-sbcl.sh)
 export SBCL
 
+# JOBS: how many of the parts below run at once, each about one core busy (a bun process
+# that runs one SBCL or bend at a time). Default: half the cores, at most 6, as
+# test/variants.ts takes; JOBS=1 runs them one after another.
+if [ -z "$JOBS" ]; then
+  ncpu=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)
+  JOBS=$((ncpu / 2))
+  [ "$JOBS" -le 6 ] || JOBS=6
+  [ "$JOBS" -ge 1 ] || JOBS=1
+fi
+case $JOBS in
+  '' | *[!0-9]* | 0) echo "JOBS must be a positive whole number, not '$JOBS'"; exit 1 ;;
+esac
+
 echo "==> typecheck"
 bun tools/typecheck.ts
 
-echo "==> unit & SBCL compilation/runtime tests"
-# ./test only: vendor/bend holds Bend's own tests
-bun test ./test
-
-echo "==> conformance tests (Bend vs SBCL)"
 # bend is the reference: without it the comparison has not run, which fails, unless
 # SKIP_CONFORMANCE=1 asks to skip it; the last line then says so.
-if [ "$SKIP_CONFORMANCE" = 1 ]; then
-  echo "SKIP_CONFORMANCE=1: conformance not run"
-  echo "==> checks passed; conformance NOT RUN"
-  exit 0
-fi
-if ! { [ -n "$BEND" ] || [ -x "$BEND_TOOLCHAINS/bend-$(cat BEND_VERSION)/bin/bend" ] || command -v bend >/dev/null 2>&1; }; then
+if [ "$SKIP_CONFORMANCE" = 1 ] || ! { [ -n "$BEND" ] || [ -x "$BEND_TOOLCHAINS/bend-$(cat BEND_VERSION)/bin/bend" ] || command -v bend >/dev/null 2>&1; }; then
+  echo "==> unit & SBCL compilation/runtime tests"
+  # ./test only: vendor/bend holds Bend's own tests
+  bun test ./test
+  echo "==> conformance tests (Bend vs SBCL)"
+  if [ "$SKIP_CONFORMANCE" = 1 ]; then
+    echo "SKIP_CONFORMANCE=1: conformance not run"
+    echo "==> checks passed; conformance NOT RUN"
+    exit 0
+  fi
   echo "bend not found: set BEND or install bend $(cat BEND_VERSION); SKIP_CONFORMANCE=1 skips the comparison"
   exit 1
 fi
-all=$(mktemp)
-one=$(mktemp)
-trap 'rm -f "$all" "$one"' EXIT
+
+# The unit tests and the fixtures run as one pool of JOBS at a time, in the order of this
+# list; each one's output is held in its own file and printed whole, in this order, as soon
+# as it and those before it are done. The conformance runs share test/fixtures: each writes
+# its bend driver there under a name of its own.
 # --modes all: each core, emitted again with its optional passes off, one at a time and
 # all at once, must answer as the Lisp with every pass on
-for f in basic strings symbols module_user nested_pairs frames rebuild pairs pick loops lazy higher_order pair_slots f32 build fwd eager arena pipe reuse rebuild_type report report_unsafe report_nomaker report_passes; do
-  rc=0
-  bun test/conformance.ts "test/fixtures/$f.bend" --cases 15 --seed 1 --modes all > "$one" || rc=$?
-  cat "$one"
-  cat "$one" >> "$all"
-  [ "$rc" = 0 ] || exit 1
-done
+FIXTURES="basic strings symbols module_user nested_pairs frames rebuild pairs pick loops lazy higher_order pair_slots f32 build fwd eager arena pipe reuse rebuild_type report report_unsafe report_nomaker report_passes"
+all=$(mktemp)
+one=$(mktemp)
+out=$(mktemp -d)
+printer=
+trap '[ -z "$printer" ] || kill "$printer" 2>/dev/null; rm -rf "$all" "$one" "$out"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# one part: its stdout, its stderr, then its exit code (the file that marks it done);
+# the unit tests are those of ./test only: vendor/bend holds Bend's own tests
+part='d=$1; p=$2
+if [ "$p" = unit ]; then
+  bun test ./test
+else
+  bun test/conformance.ts "test/fixtures/$p.bend" --cases 15 --seed 1 --modes all
+fi > "$d/$p.out" 2> "$d/$p.err"
+echo $? > "$d/$p.rc.tmp"
+mv "$d/$p.rc.tmp" "$d/$p.rc"'
+
+# prints the parts in order; writes the number that failed to $out/failed
+{
+  failed=0
+  for p in unit $FIXTURES; do
+    while [ ! -f "$out/$p.rc" ]; do
+      # the pool ended and this part never finished: killed
+      if [ -f "$out/pool-done" ] && [ ! -f "$out/$p.rc" ]; then echo 1 > "$out/$p.rc"; break; fi
+      sleep 1
+    done
+    if [ "$p" = unit ]; then
+      echo "==> unit & SBCL compilation/runtime tests"
+    else
+      [ "$p" != "${FIXTURES%% *}" ] || echo "==> conformance tests (Bend vs SBCL)"
+      cat "$out/$p.out" >> "$all"
+    fi
+    cat "$out/$p.out" 2>/dev/null || true
+    cat "$out/$p.err" >&2 2>/dev/null || true
+    rc=$(cat "$out/$p.rc")
+    if [ "$rc" != 0 ]; then
+      failed=$((failed + 1))
+      if [ "$p" = unit ]; then echo "FAILED: unit tests (exit $rc)"; else echo "FAILED: fixture $p (exit $rc)"; fi
+    fi
+  done
+  echo "$failed" > "$out/failed"
+} &
+printer=$!
+# started longest first, so the rest fill the cores beside them: bend's own run of
+# nested_pairs and of pairs takes a minute or more, the unit tests about one
+# shellcheck disable=SC2086
+printf '%s\n' nested_pairs pairs unit $FIXTURES | awk '!seen[$0]++' | xargs -P "$JOBS" -n 1 sh -c "$part" sh "$out" || true
+touch "$out/pool-done"
+wait "$printer" || true
+printer=
+failed=$(cat "$out/failed" 2>/dev/null || echo 1)
+[ "$failed" = 0 ] || { echo "==> $failed of the unit tests and fixtures failed"; exit 1; }
 
 echo "==> generated variants, the fixed set (test/variants.ts --fixed)"
 # a few variants of each program template, each run as a fixture is; ./variants.sh runs many
 rc=0
-bun test/variants.ts --fixed --cases 15 > "$one" || rc=$?
+bun test/variants.ts --fixed --cases 15 --jobs "$JOBS" > "$one" || rc=$?
 cat "$one"
 cat "$one" >> "$all"
 [ "$rc" = 0 ] || exit 1

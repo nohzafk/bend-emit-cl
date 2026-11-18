@@ -304,7 +304,8 @@ const SWITCHES: Record<string, string>[] = [
 ];
 
 test("report: the Lisp and the map are the same with and without --report, for every fixture and switch", async () => {
-  const names = fs.readdirSync(FIXTURES).filter((f) => f.endsWith(".bend")).map((f) => f.slice(0, -5)).sort();
+  // a conformance run's bend driver (_conform_*.bend) is no fixture: test.sh runs those beside these tests
+  const names = fs.readdirSync(FIXTURES).filter((f) => f.endsWith(".bend") && !f.startsWith("_conform")).map((f) => f.slice(0, -5)).sort();
   const jobs: (() => Promise<void>)[] = [];
   names.forEach((name) =>
     SWITCHES.forEach((env, i) =>

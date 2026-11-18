@@ -18,8 +18,12 @@
 // the harness can build and print (Nat, U32, Char, Bool, String, Cmp, F32,
 // lists, pairs, and data types made of those), it generates N inputs from a
 // seeded generator (a function with no parameters: one call) and writes them twice:
-//   <dir>/_conform.bend   main() -> Out{[f(x1), ...], ...}, run by `bend`
-//                         (and, with --native, built with `bend -o` and run)
+//   <dir>/_conform_<pid>_<rand>.bend
+//                         main() -> Out{[f(x1), ...], ...}, run by `bend`
+//                         (and, with --native, built with `bend -o` and run);
+//                         in the core's directory so its imports resolve, under a
+//                         name of this run's own so runs on one directory at once
+//                         do not overwrite each other's
 //   <tmp>/conform.lisp    the same calls on the emitted package, printed in
 //                         bend's own output format by a printer that reads the
 //                         result's type
@@ -727,7 +731,9 @@ const bendSrc = (sel: Sel) =>
     "",
   ].join("\n");
 const modLines = [...mods].map(([m, a]) => `import ${m}.bend as ${a}`).join("\n");
-const bendFile = path.join(coreDir, "_conform.bend");
+// the driver's name, this run's own: runs on cores of one directory may run at once
+const bendName = `_conform_${process.pid}_${Math.random().toString(16).slice(2, 10)}.bend`;
+const bendFile = path.join(coreDir, bendName);
 
 // ---- the Lisp side ----
 // bend prints a constructor of an imported module as <module path>.<Name>, the
@@ -939,7 +945,7 @@ type Lane = { vals: string[][] | null; out: string; err: string; code: number; m
 async function bendRun(sel: Sel): Promise<Lane> {
   fs.writeFileSync(bendFile, bendSrc(sel).replace("@@MODS@@", modLines));
   // one case alone gets a short limit: bend takes minutes on some big inputs
-  const r = await run([BEND, "_conform.bend"], coreDir, sel.length === 1 && sel[0].js.length === 1 ? CASE_SECS * 5000 : TIMEOUT);
+  const r = await run([BEND, bendName], coreDir, sel.length === 1 && sel[0].js.length === 1 ? CASE_SECS * 5000 : TIMEOUT);
   const ok = r.code === 0 && r.out.startsWith("Out{");
   if (!ok && r.code === 143) r.err += `timed out`;
   return { ...r, vals: ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null };
@@ -948,7 +954,7 @@ async function bendRun(sel: Sel): Promise<Lane> {
 const nativeBin = path.join(tmp, "conform-bin");
 async function nativeRun(sel: Sel): Promise<Lane> {
   fs.writeFileSync(bendFile, bendSrc(sel).replace("@@MODS@@", modLines));
-  const c = await run([BEND, "_conform.bend", "-o", nativeBin], coreDir);
+  const c = await run([BEND, bendName, "-o", nativeBin], coreDir);
   if (c.code !== 0) return { ...c, vals: null, built: false };
   const r = await run([nativeBin], coreDir, sel.length === 1 && sel[0].js.length === 1 ? CASE_SECS * 5000 : TIMEOUT);
   const ok = r.code === 0 && r.out.startsWith("Out{");
@@ -1307,7 +1313,7 @@ for (const [k, e] of Lr.errs) {
 // --native: the functions bend run answers, built natively too, must answer the same
 if (NATIVE && BI?.full.vals) {
   fs.writeFileSync(bendFile, bendSrc(interp.map((f) => ({ f, js: cases.get(f.key)!.map((_, j) => j) }))).replace("@@MODS@@", modLines));
-  const c = await run([BEND, "_conform.bend", "-o", nativeBin], coreDir);
+  const c = await run([BEND, bendName, "-o", nativeBin], coreDir);
   if (c.code !== 0) {
     say(`NATIVE BUILD FAILED:\n${(c.out + c.err).slice(0, 2000)}`);
     fail = true;

@@ -256,6 +256,8 @@ bun test
 
 Each comparison ends with a `summary` line: the core's functions, how many were compared and why the others were skipped, and its cases, equal, differing, and not run by bend. `./test.sh` prints those lines and their total. A core with no function compared fails.
 
+`JOBS=<n> ./test.sh` sets how many parts run at once (default: half the cores, at most 6; `JOBS=1`: one after another). The unit tests (`bun test ./test`) and the fixtures run as one pool of `JOBS`, then the variants with `--jobs $JOBS`; each part is mostly one bun process waiting on one SBCL or bend, so about `JOBS` cores are busy (`test/report.test.ts` runs 8 emits at once for a few seconds). Each part's output is held and printed whole, in the order of the list in `test.sh`, and the variants' in their order too, so the `summary` and `total:` lines are the same for every `JOBS` (but for the `.variants/run-*` directory name). A part that fails does not stop the others: all are printed, then `./test.sh` exits 1 before the variants. Conformance runs on cores of one directory may run at once: each writes its bend driver beside the core as `_conform_<pid>_<random>.bend` and removes it at the end (`test/conform-concurrent.test.ts`).
+
 
 A fixture states the Nats its functions are meant for with `# conformance: nat-max <N> [<def> ...]` (no def named: all of them); a generated Nat above `N` becomes `N`, and a name that is not a public function of the core fails the run. It is for counts bend's interpreter cannot finish (its stack, or minutes of work), not for hiding a Lisp failure.
 
@@ -298,7 +300,7 @@ A variant that fails is shrunk by its settings first: each setting in turn moves
 ./variants.sh [--seed S] [--count N] [--template untaken,pairs,once,module,build,reuse,rebuild,frames] [--jobs J] [--cases C] [--modes all|every-pair|none|<mode>,...] [--keep]
 ```
 
-`--count` variants of each template (25), drawn from `--seed` (a random one when not given; the first line names it), six at a time by default, 10 cases each. A passing variant prints `ok <name>` and its summary lines; a failing one its reports, its shrinking and its records, and a `VARIANT FAILED` line at the end. Exit 1 if any variant failed. `test/variants.test.ts` checks the settings shrinking on a planted fault.
+`--count` variants of each template (25), drawn from `--seed` (a random one when not given; the first line names it), six at a time by default (`--jobs`), 10 cases each, each one's lines printed whole in the variants' order. A passing variant prints `ok <name>` and its summary lines; a failing one its reports, its shrinking and its records, and a `VARIANT FAILED` line at the end. Exit 1 if any variant failed. `test/variants.test.ts` checks the settings shrinking on a planted fault.
 
 ## License
 

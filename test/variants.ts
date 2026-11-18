@@ -262,9 +262,21 @@ const t0 = performance.now();
 type Outcome = { name: string; ok: boolean; fault: boolean; secs: number; shrunk?: string; primary?: string; records: string[]; kept?: string };
 const outcomes: Outcome[] = [];
 let next = 0;
+// each variant's lines are printed whole, in the order of the variants, whatever order
+// the workers finish them in: the output is the same for any number of jobs
+const held = new Map<number, string>();
+let printed = 0;
+function say(i: number, text: string) {
+  held.set(i, text);
+  for (; held.has(printed); printed++) {
+    console.log(held.get(printed));
+    held.delete(printed);
+  }
+}
 async function worker() {
   while (next < variants.length) {
-    const v = variants[next++];
+    const i = next++;
+    const v = variants[i];
     const name = nameOf(v);
     const s0 = performance.now();
     const r = await runVariant(v);
@@ -274,7 +286,7 @@ async function worker() {
       lines.push(`ok ${name} (${secs()} s)`, ...summaries(r));
       clean(r);
       outcomes.push({ name, ok: true, fault: false, secs: secs(), records: [] });
-      console.log(lines.join("\n"));
+      say(i, lines.join("\n"));
       continue;
     }
     // the reports of the run that failed, with their summary lines, which test.sh counts
@@ -282,7 +294,7 @@ async function worker() {
     clean(r);
     if (r.fault) {
       outcomes.push({ name, ok: false, fault: true, secs: secs(), records: [] });
-      console.log(lines.join("\n"));
+      say(i, lines.join("\n"));
       continue;
     }
     // shrinking by settings: one setting one step smaller at a time, while it fails the same way
@@ -320,12 +332,14 @@ async function worker() {
     if (!kept) clean(fin);
     else lines.push(`  kept for its --modules records: ${fin.dir}`);
     outcomes.push({ name, ok: false, fault: false, secs: secs(), shrunk, primary, records, kept });
-    console.log(lines.join("\n"));
+    say(i, lines.join("\n"));
   }
 }
 try {
   await Promise.all(Array.from({ length: Math.max(1, JOBS) }, worker));
 } finally {
+  // a worker that threw leaves a gap: what finished after it is printed still
+  for (const k of [...held.keys()].sort((a, b) => a - b)) console.log(held.get(k));
   if (!KEEP && !outcomes.some((o) => o.kept)) fs.rmSync(RUN, { recursive: true, force: true });
   else {
     // only the kept variants stay
