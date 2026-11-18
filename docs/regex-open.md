@@ -1,6 +1,6 @@
 # Regex speed: what is still open
 
-Measured causes of the remaining gap to cl-ppcre. §1 is fixed; §2 to §4 are open. `handover-regex.md` holds the finished work (§1 to §3).
+Measured causes of the remaining gap to cl-ppcre. §1 and §3 are fixed; §2 and §4 are open. `handover-regex.md` holds the finished work (§1 to §3).
 
 ## Where things stand
 
@@ -51,15 +51,26 @@ Every core would gain, not only the regex.
 
 Start by measuring the loop alone: nanoseconds and bytes allocated per character, and whether the emitter turned it into a loop over an index.
 
-## 3. The String DFA allocates a slice per character (emitter)
+## 3. The String DFA allocates a slice per character (emitter): fixed by peelCl's cursor pass
 
-**What happens.** Each step of the String DFA makes a new slice object for the rest of the string: 32 bytes, 49 bytes per character in total on all-uppercase text. Walking a string through slices costs 3.6 ns per character; walking it by index costs 0.75 ns.
+**Fixed.** The third pass of `peelCl` (`docs/techniques.md`, Two-Pass Loop Register Peeling) does what the fix below describes. Timings on 1M characters show the range of best times across two batches of 15 runs per build:
+
+| pattern | ms, before → after | MB allocated per call, before → after |
+|---|---|---|
+| `(?i)\w+@\w+\.zz` | 17.4–17.8 → 10.6 | 58.7 → 15.1 |
+| `[A-Z]{3}\d{5}[a-z]{4}` | 6.7 → 6.0 | 10.2 → 3.9 |
+| `"tool_use_id":"toolu_[0-9]{3}x` | 9.1 → 6.6–6.8 | 47.5 → 32.4 |
+| `\bfoo\d+bar\b` | 5.9 → 5.5 | 5.2 → 1.7 |
+
+The rest of this section is the analysis as it stood before the fix, with its figures corrected.
+
+**What happens.** Each step of the String DFA makes a new slice object for the rest of the string: 48 bytes, 49 bytes per character in total on all-uppercase text. Walking a string through slices costs 3.6 ns per character; walking it by index costs 0.75 ns.
 
 **Why the existing pass misses it.** The string-peeling pass turns a loop over a string into a loop over an index only when the string stays inside the loop. In the DFA the string also goes to other calls (`skip.lead`, `str.drop`).
 
 **The fix.** Extend the peeling pass to such loops: keep the index in the loop, and build a slice only at the calls the string escapes to.
 
-**Measured gain.** About 0.5 ms on the corpus, which has 182k DFA steps. About 3 ns per character on text where a partial match is in progress at most characters. Inlining the slice constructor alone saved only 0.3 ms.
+**Measured gain.** About 6–8 ms on `(?i)\w+@\w+\.zz` over the corpus, which has 182k DFA steps (see the table above). About 3 ns per character on text where a partial match is in progress at most characters. Inlining the slice constructor alone saved only 0.3 ms.
 
 ## 4. A full DFA cache makes the scan about 1,000 times slower (regex)
 

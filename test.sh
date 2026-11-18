@@ -44,7 +44,7 @@ fi
 # its bend driver there under a name of its own.
 # --modes all: each core, emitted again with its optional passes off, one at a time and
 # all at once, must answer as the Lisp with every pass on
-FIXTURES="basic strings symbols module_user nested_pairs frames rebuild pairs pick loops lazy higher_order pair_slots f32 build fwd eager arena pipe reuse rebuild_type report report_unsafe report_nomaker report_passes"
+FIXTURES="basic strings cursor cursor_cap cursor_suffix cursor_refused cursor_capture cursor_literal cursor_pass2_literal symbols module_user nested_pairs frames rebuild pairs pick loops lazy higher_order pair_slots f32 build fwd eager arena pipe reuse rebuild_type report report_unsafe report_nomaker report_passes"
 all=$(mktemp)
 one=$(mktemp)
 out=$(mktemp -d)

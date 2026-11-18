@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe as testSuite, expect, test } from "bun:te
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe as describeBend, emitCl, FRAMES_REPORT, PAIRS_REPORT, REBUILD_REPORT, REUSE_REPORT, rebuildCl, unwindCl } from "../src/emit-cl.ts";
+import { CUR_VARIANTS, describe as describeBend, emitCl, FRAMES_REPORT, PAIRS_REPORT, REBUILD_REPORT, REUSE_REPORT, peelCl, rebuildCl, unwindCl } from "../src/emit-cl.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURES = path.join(ROOT, "test/fixtures");
@@ -50,7 +50,7 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "strings", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "rebuild", "f32", "pipe"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "strings", "cursor", "cursor_cap", "cursor_suffix", "cursor_refused", "cursor_capture", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "rebuild", "f32", "pipe"] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
 
@@ -261,6 +261,284 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const r = await sbclEval(`(progn ${script})`, [fasl]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("LAZY_OK");
+  });
+
+  test("cursor: peelCl pass 3 carries a loop's string as a cursor through callees, a slice only where one is needed", async () => {
+    const lispSrc = fs.readFileSync(emitted.cursor.lispPath, "utf8");
+    // the text of a defun, from its line to the blank line after it
+    const defun = (name: string): string => {
+      const at = lispSrc.indexOf(`(defun ${name} (`);
+      expect(at, `no defun ${name}`).toBeGreaterThanOrEqual(0);
+      return lispSrc.slice(at, lispSrc.indexOf("\n\n", at));
+    };
+    const slices = /\(bstr-tail |\(bstr-slice-tail |\(make-bstr-slice /;
+    // (a) the rest goes to a callee that only reads it, through a loop of its own
+    const runs = defun("$runs_go");
+    expect(runs).toContain("(bstr-span $0)");
+    expect(runs).toContain("($lead$cur0 $0 _t_0_i $0_len (bpass _c_0))");
+    expect(runs).not.toMatch(slices);
+    expect(defun("$lead$cur0")).toContain("($lead_go$cur0");
+    // (b) callees that return a suffix: their variants return its index, which the loop goes on from
+    const words = defun("$words_go");
+    expect(words).toContain("(_u_0_i ($skip_n$cur1 _k_0 $1 _t_0_i $1_len))");
+    expect(words).toContain("(_v_0_i ($skip_eq$cur0 $1 _u_0_i $1_len (bpass _c_0)))");
+    expect(words).toContain("$1_i _v_0_i");
+    expect(words).not.toMatch(slices);
+    expect(lispSrc).toContain("(declaim (ftype (function (bend-nat bend-str fixnum fixnum) (values fixnum &optional)) $skip_n$cur1))");
+    // "" is the suffix at the end
+    expect(defun("$skip_n$cur1")).toContain("(cl:return $1_len)");
+    // a callee's variant never makes a slice: a callee that stores its string takes no cursor
+    for (const m of lispSrc.matchAll(/^\(defun (\S+\$cur[\d_]+) /gm)) expect(defun(m[1]), m[1]).not.toMatch(slices);
+    expect(lispSrc).not.toContain("$found_at$cur");
+    // (c) a slice made where the string itself is used: passed to a callee that stores it,
+    // kept in a list each round, returned, and put in a string by a thunk, which holds
+    // the slice made where the thunk is made
+    expect(defun("$find_go")).toContain("($found_at _i_0 (if (>= _t_0_i $0_len) \"\" (make-bstr-slice $0 _t_0_i $0_len)))");
+    expect(defun("$tails_go")).toContain("(cons\n");
+    expect(defun("$flip_go")).toMatch(
+      /\(let \(\(_t_0 \(if \(>= _t_0_i \$1_len\) "" \(make-bstr-slice \$1 _t_0_i \$1_len\)\)\)\)\s+\(declare \(ignorable _t_0\)\)\s+\(make-bthunk\s+\(lambda \(\)\s+\(let\* \(\(_x_1 \(\$string_reverse _t_0\)\)\)/,
+    );
+
+    const fasl = emitted.cursor.faslPath;
+    const P = "bend.cursor";
+    const str = (e: string): string => `(${P}::bstr->string ${e})`;
+    // a slice of a longer string, so that every index starts past 0; the public functions
+    // take a Lisp string, the defs behind them any Bend string
+    const sl = (pad: string, s: string): string => `(${P}::make-bstr-slice "${pad}${s}${pad}" ${pad.length} ${pad.length + s.length})`;
+    const script = [
+      `(assert (= (${P}:runs "aab aaa" 97) 3))`,
+      `(assert (= (${P}:runs "xaxaax" 97) 2))`,
+      `(assert (= (${P}::$runs ${sl("aa", "xaxaax")} 97) 2))`,
+      `(assert (= (${P}:words "a  b" 32 0) 2))`,
+      `(assert (= (${P}:words "ab  cd" 32 1) 2))`,
+      `(assert (= (${P}::$words ${sl("  ", "ab  cd")} 32 1) 2))`,
+      `(assert (= (${P}:words "  " 32 0) 0))`,
+      `(assert (= (${P}:words "abcdef" 32 9) 1))`,
+      `(let ((f (${P}::$find ${sl("ll", "hello")} 108)))`,
+      `  (assert (${P}:found-p f))`,
+      `  (assert (string= ${str(`(${P}:found-rest-slot f)`)} "lo")))`,
+      `(assert (${P}:missed-p (${P}:bend-find "hello" 122)))`,
+      `(assert (equal (mapcar (function ${P}::bstr->string) (${P}::$tails ${sl(",,", "a,b,,c")} 44)) '(",c" "b,,c")))`,
+      `(assert (string= ${str(`(${P}::$after ${sl("ab", "xyab")} 97)`)} "b"))`,
+      `(assert (string= ${str(`(${P}:after "xyz" 97)`)} ""))`,
+      `(assert (string= ${str(`(${P}::$flip ${sl(",x", ",xy")} 44 0)`)} "yxxy"))`,
+      `(assert (string= ${str(`(${P}:flip "a,,b" 44 1)`)} "="))`,
+      `(assert (string= ${str(`(${P}:flip "ab" 44 5)`)} "-"))`,
+      // neither loop makes a slice per char: one per step would be about 2.4 MB here
+      "(let ((s (make-string 50000 :initial-element #\\x))",
+      "      (before (sb-ext:get-bytes-consed)))",
+      `  (assert (= (${P}:runs s 97) 0))`,
+      `  (assert (= (${P}:words s 32 0) 50000))`,
+      "  (let ((consed (- (sb-ext:get-bytes-consed) before)))",
+      '    (assert (< consed 1000000) () "runs and words consed ~:D bytes" consed)))',
+      '(write-line "CURSOR_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [fasl]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("CURSOR_OK");
+  });
+
+  test("cursor_cap: a variant the cap refuses leaves the loops that step through it their string, the rest their cursor", () => {
+    const lispSrc = fs.readFileSync(emitted.cursor_cap.lispPath, "utf8");
+    const defun = (name: string): string => {
+      const at = lispSrc.indexOf(`(defun ${name} (`);
+      expect(at, `no defun ${name}`).toBeGreaterThanOrEqual(0);
+      return lispSrc.slice(at, lispSrc.indexOf("\n\n", at));
+    };
+    // the cap held: no def has more cursor variants than CUR_VARIANTS, and to0 has that many
+    const variants = new Map<string, number>();
+    for (const m of lispSrc.matchAll(/^\(defun (\S+?)\$cur[\d_]+ /gm)) variants.set(m[1], (variants.get(m[1]) ?? 0) + 1);
+    for (const [g, n] of variants) expect(n, g).toBeLessThanOrEqual(CUR_VARIANTS);
+    expect(variants.get("$to0")).toBe(CUR_VARIANTS);
+    // the eight loops whose variants fit keep their cursor; the ninth keeps its string
+    for (let i = 0; i < 8; i++) expect(defun(`$out0_${i}`), `$out0_${i}`).toContain("(bstr-span $1)");
+    expect(defun("$out0_8")).not.toContain("(bstr-span ");
+    expect(defun("$out0_8")).toContain("($wr18 ");
+  });
+
+  test("cursor_refused: a variant whose body cannot keep its string a cursor is not made, and its callers pass the string", async () => {
+    const lispSrc = fs.readFileSync(emitted.cursor_refused.lispPath, "utf8");
+    // the top-level elements of the form that opens at i
+    const elements = (i: number): string[] => {
+      const out: string[] = [];
+      let depth = 0;
+      let start = -1;
+      for (let j = i; j < lispSrc.length; j++) {
+        const ch = lispSrc[j];
+        if (ch === "(") {
+          if (depth === 1 && start < 0) start = j;
+          depth++;
+        } else if (ch === ")") {
+          depth--;
+          if (depth === 0) {
+            if (start >= 0) out.push(lispSrc.slice(start, j));
+            return out;
+          }
+        } else if (depth === 1 && /\s/.test(ch)) {
+          if (start >= 0) out.push(lispSrc.slice(start, j));
+          start = -1;
+        } else if (depth === 1 && start < 0) start = j;
+      }
+      return out;
+    };
+    const made = new Set([...lispSrc.matchAll(/^\(defun (\S+\$cur[\d_]+) /gm)].map((m) => m[1]));
+    // no call names a variant that is not made
+    for (const m of lispSrc.matchAll(/\((\$[^\s()]+\$cur[\d_]+) /g)) expect(made.has(m[1]), m[1]).toBe(true);
+    expect(made.has("$middle$cur1")).toBe(false);
+    // no variant sets the base of a cursor: its psetq sets the index, from an index
+    for (const name of made) {
+      const at = lispSrc.indexOf(`(defun ${name} (`);
+      const params = elements(lispSrc.indexOf("(", at + 1));
+      const bases = params.filter((p) => params.includes(`${p}_i`));
+      const end = lispSrc.indexOf("\n\n", at);
+      for (let i = lispSrc.indexOf("(cl:psetq", at); i >= 0 && i < end; i = lispSrc.indexOf("(cl:psetq", i + 1)) {
+        const targets = elements(i).slice(1).filter((_, k) => k % 2 === 0);
+        for (const b of bases) expect(targets, name).not.toContain(b);
+      }
+    }
+    // top keeps its cursor and passes middle the slice
+    const top = defText(lispSrc, "$top");
+    expect(top).toContain("(bstr-span $1)");
+    expect(top).toMatch(/\(\$middle 1 \(if \(>= _t_0_i \$1_len\)/);
+    const P = "bend.cursor_refused";
+    const sl = (pad: string, s: string): string => `(${P}::make-bstr-slice "${pad}${s}${pad}" ${pad.length} ${pad.length + s.length})`;
+    const r = await sbclEval(
+      `(progn (assert (= (${P}:top 1 "abcd" 0) 1)) (assert (= (${P}:top 3 "abcdefgh" 0) 12)) (assert (= (${P}::$top 3 ${sl("zz", "abcdefgh")} 5) 17)) (assert (= (${P}:top 9 "abcdef" 0) 6)) (write-line "REFUSED_OK"))`,
+      [emitted.cursor_refused.faslPath],
+    );
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("REFUSED_OK");
+  });
+
+  test("cursor_capture: a closure holds the slice made where it is made, so the string's characters can go", async () => {
+    const walk = defText(fs.readFileSync(emitted.cursor_capture.lispPath, "utf8"), "$walk");
+    expect(walk).toContain("(bstr-span $1)");
+    const P = "bend.cursor_capture";
+    // the closure walk returns for the last character of a long string: its tail is "",
+    // which holds nothing; after a full GC the characters are gone while the closure lives
+    const probe = (call: string): string => `
+      (multiple-value-bind (closure weak)
+          (funcall (compile nil '(lambda ()
+            (let* ((base (make-string 1000000 :initial-element #\\x))
+                   (last (${P}::make-bstr-slice base 999999 1000000)))
+              (values ${call} (sb-ext:make-weak-pointer base))))))
+        (sb-ext:gc :full t)
+        (assert (equal (${P}::bstr->string (funcall closure 0)) ""))
+        (assert (null (sb-ext:weak-pointer-value weak)) () "${call.replace(/"/g, "")} keeps its string's characters"))`;
+    const r = await sbclEvalForms(
+      [probe(`(${P}::$walk 0 last nil 97)`), probe(`(${P}::$walk 1 last t 97)`), '(write-line "CAPTURE_OK")'],
+      [emitted.cursor_capture.faslPath],
+    );
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("CAPTURE_OK");
+  });
+
+  test("cursor_capture: a pass-1 reader's closure does not retain the base of an empty suffix", async () => {
+    // Pass input: the reader matches pass 1's head-only shape even though the reads are delayed.
+    const defs = peelCl([
+      `(declaim (ftype (function (bend-string-val) (values function &optional)) $delayed))
+(defun $delayed (s)
+  (lambda () (incf *reads*) (if (bstr-empty-p s) 0 (bstr-head s))))
+`,
+      `(defun $direct (s)
+  (if (bstr-empty-p s) 0 (bstr-head s)))
+`,
+      `(declaim (ftype (function (bend-string-val boolean) (values function &optional)) $walk))
+(defun $walk ($0 $1)
+  (cl:prog ()
+   :loop
+   (let* ((s $0))
+     (if (bstr-empty-p s)
+         (cl:return ($delayed s))
+         (let* ((rest (bstr-tail s)))
+           (if (and $1 (= ($direct s) 120))
+               (cl:return ($delayed rest))
+               (cl:progn (cl:psetq $0 rest $1 t) (cl:go :loop))))))))
+`,
+    ]);
+    const lisp = defs.join("\n");
+    expect(lisp).toContain("(defun $delayed$peel ");
+    const walk = defText(lisp, "$walk");
+    expect(walk).toContain("(bstr-span $0)");
+    expect(walk).toContain("($direct$peel $0 s_i $0_len)");
+
+    const runtime = path.join(tmpDir, "reader-runtime");
+    const emittedRuntime = await runCmd(["bun", CLI, "--runtime", runtime, "--runtime-package", "bend.reader-runtime"]);
+    expect(emittedRuntime.code, emittedRuntime.err).toBe(0);
+    const probe = path.join(tmpDir, "reader-capture.lisp");
+    fs.writeFileSync(probe, [
+      "(defpackage #:reader-capture (:use #:cl #:bend.reader-runtime))",
+      "(in-package #:reader-capture)",
+      "(defvar *reads* 0)",
+      lisp,
+      `(defun probe (g hit)
+         (let* ((base (make-string 1000000 :element-type 'character :initial-element #\\x))
+                (last (make-bstr-slice base 999999 1000000)))
+           (values (funcall g last hit) (sb-ext:make-weak-pointer base))))`,
+      // Collect outside the frame that allocated the base, with the closure still live.
+      `(defun check (g hit)
+         (setf *reads* 0)
+         (multiple-value-bind (closure weak) (probe g hit)
+           (assert (zerop *reads*) () "The reader ran before its closure was called")
+           (sb-ext:gc :full t)
+           (assert (zerop (funcall closure)))
+           (assert (= *reads* 1))
+           (assert (null (sb-ext:weak-pointer-value weak)) () "The empty suffix retains its backing string")))`,
+    ].join("\n"));
+    const r = await sbclEvalForms([
+      `(load (compile-file ${JSON.stringify(path.join(runtime, "runtime.lisp"))} :verbose nil))`,
+      `(load (compile-file ${JSON.stringify(probe)} :verbose nil))`,
+      // One call reaches the empty loop round, the other passes the last character's tail.
+      "(reader-capture::check #'reader-capture::$walk nil)",
+      "(reader-capture::check #'reader-capture::$walk t)",
+    ]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+  });
+
+  test("cursor_suffix: a loop that steps its string only through a callee that returns a suffix carries it as a cursor", () => {
+    const lispSrc = fs.readFileSync(emitted.cursor_suffix.lispPath, "utf8");
+    const at = lispSrc.indexOf("(defun $only_step (");
+    expect(at).toBeGreaterThanOrEqual(0);
+    const only = lispSrc.slice(at, lispSrc.indexOf("\n\n", at));
+    expect(only).toContain("(bstr-span $1)");
+    expect(only).toContain("($ddrop$cur1 1 $1 _s_0_i $1_len)");
+    expect(only).toContain("$1_i _t_0_i");
+    expect(only).not.toMatch(/\(bstr-tail |\(make-bstr-slice /);
+  });
+
+  test("cursor_literal: a reader preserves call-shaped string data through its peeled entry", async () => {
+    const { lispPath } = await emitCl(path.join(FIXTURES, "cursor_literal.bend"), distDir);
+    const walk = defText(fs.readFileSync(lispPath, "utf8"), "$walk").replace(/\s+/g, " ");
+    expect(walk).toContain("(bstr-span $1)");
+    expect(walk).toContain("($read$peel $1 ($skip$cur1 0 $1 _s_0_i $1_len) $1_len)");
+
+    const r = await sbclEval(
+      '(format t "~s~%~s~%" (bend.cursor_literal:bend-read "x") (bend.cursor_literal:walk 0 "x"))',
+      [lispPath],
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.trim().split("\n")).toEqual(['"(bstr-head _s_0)"', '"(bstr-head _s_0)"']);
+  });
+
+  test("cursor_pass2_literal: a walker preserves call-shaped data with an eligible reader", async () => {
+    const { lispPath } = await emitCl(path.join(FIXTURES, "cursor_pass2_literal.bend"), distDir);
+    const lispSrc = fs.readFileSync(lispPath, "utf8");
+    expect(lispSrc).toContain("(defun $read$peel ");
+
+    const r = await sbclEval('(format t "~s~%" (bend.cursor_pass2_literal:walk "" 0))', [lispPath]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.trim()).toBe('"(bstr-head _s_0)"');
+  });
+
+  test("cursor_suffix: $peel evaluates a computed index in argument order", () => {
+    const ordered = defText(fs.readFileSync(emitted.cursor_suffix.lispPath, "utf8"), "$ordered_read").replace(/\s+/g, " ");
+    // The first strict Nat argument runs before ddrop computes the cursor index;
+    // the last strict Nat argument runs after it, even though $peel takes the index last.
+    expect(ordered).toContain(
+      "(let (($cur-arg0 (nat-chk (+ _n_0 1))) ($cur-i ($ddrop$cur1 (nat-chk (+ _n_0 2)) $1 _t_0_i $1_len))) " +
+      "($read_order$peel $cur-arg0 $1 (nat-chk (+ _m_0 3)) $cur-i $1_len))",
+    );
+    expect(ordered.split("($ddrop$cur1 ")).toHaveLength(2);
   });
 
   test("strings: peelCl Pass 1/Pass 2 register loop, bstr-store copy-out, and >=64 rope flatten", async () => {

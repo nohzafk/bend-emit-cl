@@ -8,7 +8,8 @@ import { emitCl, REPORT_PASSES } from "../src/emit-cl.ts";
 // --report: one line per candidate of each pass it covers, whether the pass applied or
 // which check stopped it. test/fixtures/report.bend has, for eager, pairs and reuse, a def
 // where the pass applies and one for each condition reachable from Bend source, and
-// report_passes.bend the same for build, fwd, rebuild, frames and pick; report_unsafe.bend
+// report_passes.bend the same for build, fwd, rebuild, frames and pick, and cursor.bend for
+// peel's applied lines; report_unsafe.bend
 // and report_nomaker.bend each hold a condition that stops a pass for a whole core.
 
 const ROOT = path.resolve(import.meta.dir, "..");
@@ -183,6 +184,36 @@ test("report: every line of build, fwd, rebuild, frames and pick for report_pass
     "pick pk.sign [$pk_sign]: applied, its 2 calls of Bool.pick are ifs",
   ]);
 });
+
+test("report: peel, a string read in place, carried as a cursor, or declined", async () => {
+  const r = await cli([path.join(FIXTURES, "cursor.bend"), path.join(tmp, "peel"), "--report", "peel"]);
+  expect(r.code, r.err).toBe(0);
+  const lines = reportOf(r.out);
+  expect(lines.every((l) => l.startsWith("peel "))).toBe(true);
+  // pass 2: the loop's string goes nowhere but its own head and tail
+  expect(lines).toContain("peel lead.go [$lead_go]: applied, its string read in place");
+  // pass 3: through callees that only read it, and that return a suffix of it
+  expect(lines).toContain("peel runs.go [$runs_go]: applied, string s carried as a cursor through lead");
+  expect(lines).toContain("peel words.go [$words_go]: applied, string s carried as a cursor through skip_n, skip_eq");
+  expect(lines).toContain(
+    "peel find.go [$find_go]: applied, string s carried as a cursor; a slice made where it is passed to found_at, which takes no cursor there; delayed in a thunk",
+  );
+  const passes = await cli([path.join(FIXTURES, "report_passes.bend"), path.join(tmp, "peel2"), "--report", "peel"]);
+  expect(passes.code, passes.err).toBe(0);
+  expect(reportOf(passes.out)).toContain("peel bd.pad.go [$bd_pad_go]: declined: parameter acc: the loop sets acc to a string it did not read from it");
+  // a loop that steps only through a callee that returns a suffix
+  const suffix = await cli([path.join(FIXTURES, "cursor_suffix.bend"), path.join(tmp, "peel3"), "--report", "peel"]);
+  expect(suffix.code, suffix.err).toBe(0);
+  expect(reportOf(suffix.out)).toContain("peel only_step [$only_step]: applied, string s carried as a cursor through ddrop");
+  // a variant past the cap: the loop that steps through it keeps its string, and says so
+  const cap = await cli([path.join(FIXTURES, "cursor_cap.bend"), path.join(tmp, "peel4"), "--report", "peel"]);
+  expect(cap.code, cap.err).toBe(0);
+  const capLines = reportOf(cap.out);
+  expect(capLines).toContain(
+    "peel out0_8 [$out0_8]: declined: a callee it steps through gives back a suffix of its string only through a variant past the cap of 8 cursor variants per def, so it gives back a string; parameter s: the loop sets s to a string it did not read from it",
+  );
+  expect(capLines).toContain("peel out0_7 [$out0_7]: applied, string s carried as a cursor through to0");
+}, 60_000);
 
 test("report: a pass list reports those passes only, in the same lines", async () => {
   const all = reportOf((await cli([path.join(FIXTURES, "report.bend"), path.join(tmp, "all2"), "--report"])).out);

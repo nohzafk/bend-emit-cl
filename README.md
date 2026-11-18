@@ -9,7 +9,7 @@ Compile pure [Bend 2](https://github.com/HigherOrderCO/Bend) packages into stand
 - **Type-directed emission from checked Bend AST** — uses `Bend.book_load` and `Bend.book_valid` directly (no standalone parser, no JS reverse-engineering, erased proof/type parameters stripped cleanly).
 - **Zero-dependency Common Lisp output** — emits an isolated `(defpackage ...)` with native SBCL declarations (`(speed 3) (safety 1) (debug 0)`), immutable `:read-only t` structs, unboxed arithmetic (`(unsigned-byte 48)` `Nat`, `(unsigned-byte 32)` `U32`, `single-float` `F32`), native `cons` lists, and boundary conversions (`host_in` / `host_out`).
 - **Lazy semantics preserved without full thunking** — S-expression fixed-point strictness analysis (`sx_strict`) detects parameters only conditionally forced and delays non-trivial calls with once-memoized `bthunk`/`bforce`, while keeping self-tail loop accumulators strict to avoid thunk-chain stack overflow and short-circuiting `Bool.and`/`Bool.or` inside lexical scopes.
-- **Fast immutable strings** — `(simple-array character (*))` backed by O(1) slice cursors (`bstr-slice`), copy-out on storage (`bstr-store`), binary rope concatenation (`bstr-cat`) at `>= 64` characters with iterative stack flattening, and two-pass loop register peeling (`peelCl`) that turns byte/char walkers into fixnum index loops without slice allocation.
+- **Fast immutable strings** — `(simple-array character (*))` backed by O(1) slice cursors (`bstr-slice`), copy-out on storage (`bstr-store`), binary rope concatenation (`bstr-cat`) at `>= 64` characters with iterative stack flattening, and loop register peeling (`peelCl`) that turns byte/char walkers into fixnum index loops without slice allocation, and carries a loop's string as a cursor (base, index, end) through the calls that only read it, walk it or return a suffix of it.
 - **Tarjan SCC tail-loop compilation** — self-recursive and mutually tail-recursive functions compile to `cl:prog` / `cl:psetq` / `cl:go` state machines with O(1) stack depth.
 - **Each function names its Bend def** — the line before every defun emitted from a Bend def is `;; bend: <def> <file>:<line>`, with `, <variant>` for a generated version of it (pairs split, pair result in two values, record filled in, string slice read in place, public entry); `<stem>.map.json` beside the `.lisp` holds the same for each function under its symbol's name. The file is relative to the core's directory when under it, else absolute (Base, hub and vendored modules). The runtime's functions have neither.
 - **Clean Common Lisp package hygiene** — automatically avoids ANSI `CL` package symbol collisions (`bend-*` prefixes), disambiguates slot names like `p` (`*-p-slot`) and same-named sum types (`*-type`), emits `(declare (ignorable ...))` for unused match variables, and budgets inlining (`BEND_CL_INLINE_MAX` / `BEND_CL_INLINE_EXP_MAX`) so large modules compile under SBCL without heap exhaustion.
@@ -56,8 +56,8 @@ Options:
   --iface <dir>           One package per Bend module: read the imports' interfaces from <dir>, write this core's there
   --base <outdir>         Write Base's data types and functions as <outdir>/base.lisp and stop (with --base-package, --iface)
   --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;
-                          default: all of eager, pairs, reuse, build, fwd, rebuild, frames, pick): whether
-                          the pass applied, or what stopped it
+                          default: all of eager, pairs, reuse, build, fwd, rebuild, frames, pick, peel):
+                          whether the pass applied, or what stopped it
   --arena                 Run each public function in an arena (SBCL), where its types allow it
   --debug                 Compile for tracing a failure back to Bend: safety 3, debug 2, speed 1, every
                           pass as without it; with --runtime, a runtime for such cores
@@ -141,13 +141,23 @@ emitted `.lisp` and `.map.json` are the same with and without `--report`.
 - `pick` (`Bool.pick` as an `if`): each def that calls `Bool.pick`, one line for the calls
   that became an `if` (`applied, its 2 calls of Bool.pick are ifs`) and one for each reason
   some stayed calls: `BEND_CL_PICK=call`.
+- `peel` (strings read in place): each loop over a string. Applied: `its string read in
+  place` (an index loop, no slice per character), or `string s carried as a cursor through
+  g, h` with the callees that take the cursor, and `; a slice made where it is …` for each
+  kind of use that still needs the string itself (`returned`, `put in a list`, `passed to
+  f, which takes no cursor there`). Declined: the string is not a parameter that never holds a
+  thunk, the loop sets it to a string it did not read from it, a closure reads the loop's own
+  string, it is used inside a form the pass does not follow, a callee it steps through gives
+  back a suffix only through a variant past the cap of cursor variants per def, or the loop is
+  shared by several defs.
 
-A pass that reads a def's Lisp back (pairs, reuse, build, fwd, rebuild) declines a def whose
+A pass that reads a def's Lisp back (pairs, reuse, build, fwd, rebuild, peel) declines a def whose
 Lisp has a `|` or `\` inside a symbol: `a symbol in its Lisp holds | or \, which the pass
 cannot read back`.
 
 `test/fixtures/report.bend` has a def for each of eager, pairs and reuse, and
-`test/fixtures/report_passes.bend` for build, fwd, rebuild, frames and pick;
+`test/fixtures/report_passes.bend` for build, fwd, rebuild, frames and pick, and
+`test/fixtures/cursor.bend`, `cursor_suffix.bend` and `cursor_cap.bend` for peel;
 `test/report.test.ts` holds their lines.
 
 ### Debug builds (`--debug`) and backtraces
