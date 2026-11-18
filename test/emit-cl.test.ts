@@ -1592,22 +1592,41 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(on).not.toContain("ERROR");
   });
 
-  test("lits: a match on U32 literals tests each literal once, with no masked test, and holds the default arm once", async () => {
+  test("lits: a match on U32 literals tests each literal once, with no masked test, and holds the default arm once; the literals 0 to n-1 with constant arms are a read of a constant vector", async () => {
     const src = fs.readFileSync(emitted.lits.lispPath, "utf8");
     // the literals a def's cond tests on v, in the order Bend's bit tree gives them
-    const lits = (f: string, v: string): number[] => [...defText(src, f).matchAll(/\(\(= (_[a-z]_0) (\d+)\)/g)].filter((m) => m[1] === v).map((m) => Number(m[2]));
+    const lits = (s: string, f: string, v: string): number[] => [...defText(s, f).matchAll(/\(\(= (_[a-z]_0) (\d+)\)/g)].filter((m) => m[1] === v).map((m) => Number(m[2]));
     const defaults = (f: string): number => defText(src, f).match(/^ *\(t$/gm)?.length ?? 0;
-    expect(lits("$lit_tab", "_i_0")).toEqual([0, 4, 2, 6, 1, 5, 3, 7]);
-    expect(lits("$lit_far", "_i_0")).toEqual([3, 1000, 4000000000]);
-    expect(lits("$lit_self", "_i_0")).toEqual([0, 5]);
-    expect(lits("$lit_arms", "_i_0")).toEqual([0, 2, 1]);
-    expect(lits("$lit_arms", "_j_0")).toEqual([0, 9]);
-    for (const [f, n] of [["$lit_tab", 1], ["$lit_far", 1], ["$lit_self", 1], ["$lit_arms", 2]] as const) {
+    expect(lits(src, "$lit_far", "_i_0")).toEqual([3, 1000, 4000000000]);
+    expect(lits(src, "$lit_self", "_i_0")).toEqual([0, 5]);
+    expect(lits(src, "$lit_arms", "_i_0")).toEqual([0, 2, 1]);
+    expect(lits(src, "$lit_arms", "_j_0")).toEqual([0, 9]);
+    // an arm that is no constant, and literals fewer than half of 0 to n-1: a cond
+    expect(lits(src, "$lit_calc", "_i_0")).toEqual([0, 4, 2, 6, 1, 5, 3, 7]);
+    expect(lits(src, "$lit_thin", "_i_0")).toEqual([0, 12, 6, 18, 3, 15, 9, 21]);
+    for (const [f, n] of [["$lit_far", 1], ["$lit_self", 1], ["$lit_arms", 2], ["$lit_calc", 1], ["$lit_thin", 1]] as const) {
       expect(defaults(f), f).toBe(n);
-      expect(defText(src, f), f).not.toMatch(/\(= \(logand /);
+      expect(defText(src, f), f).not.toMatch(/\(= \(logand |\(aref /);
     }
 
-    // the words a masked test took: they share low bits with a literal and reach the default arm
+    // a vector: its length, the width of its elements, its values, and the arm of a word past it
+    const table = (f: string): { n: number; width: number; vals: number[]; rest: string } => {
+      const m = defText(src, f).match(/\n  \(if \(< _i_0 (\d+)\) \(aref (\*\*lits-[0-9a-f]{16}\*\*) _i_0\) (.+)\)\)\n/);
+      if (!m) throw new Error(`${f} reads no vector`);
+      const g = src.match(new RegExp(`^\\(sb-ext:defglobal ${m[2].replace(/\*/g, "\\*")}\\n  \\(make-array (\\d+) :element-type '\\(unsigned-byte (\\d+)\\) :initial-contents\\n    '\\(([\\d\\s]+)\\)\\)\\)$`, "m"));
+      if (!g) throw new Error(`no global ${m[2]}`);
+      expect(src).toContain(`(declaim (type (simple-array (unsigned-byte ${g[2]}) (${g[1]})) ${m[2]}))`);
+      expect(g[1]).toBe(m[1]);
+      return { n: Number(m[1]), width: Number(g[2]), vals: g[3].trim().split(/\s+/).map(Number), rest: m[3] };
+    };
+    expect(table("$lit_tab")).toEqual({ n: 8, width: 8, vals: [11, 22, 33, 44, 55, 66, 77, 88], rest: "99" });
+    // a literal that is missing reads the default arm
+    expect(table("$lit_gap")).toEqual({ n: 10, width: 32, vals: [1000, 2000, 3000, 7, 5000, 6000, 7, 8000, 9000, 70000], rest: "7" });
+    // none missing: the default arm may be any form
+    expect(table("$lit_full")).toEqual({ n: 8, width: 16, vals: [300, 301, 302, 303, 304, 305, 306, 307], rest: "(logand #xffffffff (* _i_0 3))" });
+    expect(src.match(/^\(sb-ext:defglobal \*\*lits-/gm)?.length).toBe(3);
+
+    // the words a masked test took share low bits with a literal and reach the default arm; so does a word past a vector
     const big = 4000000000;
     const want: [string, number][] = [
       ...[11, 22, 33, 44, 55, 66, 77, 88].map((r, i): [string, number] => [`(lit-tab ${i})`, r]),
@@ -1617,11 +1636,19 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       ["(lit-self 0)", 100], ["(lit-self 5)", 500], ["(lit-self 4)", 5], ["(lit-self 8)", 9], ["(lit-self 13)", 14], ["(lit-self 4294967295)", 0],
       ["(lit-arms 0 6)", 6], [`(lit-arms 1 ${big})`, 3705032704], ["(lit-arms 2 0)", 7], ["(lit-arms 2 9)", 8], ["(lit-arms 2 25)", 30],
       ["(lit-arms 2 16)", 21], ["(lit-arms 3 1)", 4], ["(lit-arms 6 9)", 12], ["(lit-arms 4294967294 0)", 3],
+      ["(lit-gap 0)", 1000], ["(lit-gap 3)", 7], ["(lit-gap 6)", 7], ["(lit-gap 9)", 70000], ["(lit-gap 10)", 7], ["(lit-gap 16)", 7], ["(lit-gap 4294967295)", 7],
+      ["(lit-full 0)", 300], ["(lit-full 7)", 307], ["(lit-full 8)", 24], ["(lit-full 4294967295)", 4294967293],
+      ["(lit-calc 4 77)", 77], ["(lit-calc 3 77)", 13], ["(lit-calc 8 1)", 0], ["(lit-calc 12 5)", 0],
+      ["(lit-thin 0)", 40], ["(lit-thin 21)", 47], ["(lit-thin 3)", 41], ["(lit-thin 5)", 48], ["(lit-thin 20)", 48], ["(lit-thin 35)", 48],
+      ["(lit-more 4 77)", 5425], ["(lit-more 4294967295 9)", 100],
     ];
     const forms = want.map(([c]) => `(format t "~&~a => ~a~%" ${JSON.stringify(c)} ${c.replace("(", "(bend.lits:")})`);
-    const r = await sbclEvalForms(["(setf *compile-verbose* nil)", `(load (compile-file ${JSON.stringify(emitted.lits.lispPath)} :verbose nil))`, ...forms]);
-    expect(r.code, r.err + "\n" + r.out).toBe(0);
-    expect(r.out.split("\n").filter((l) => l.includes(" => ")).join("\n")).toBe(want.map(([c, v]) => `${c} => ${v}`).join("\n"));
+    const run = async (lispPath: string): Promise<string> => {
+      const r = await sbclEvalForms(["(setf *compile-verbose* nil)", `(load (compile-file ${JSON.stringify(lispPath)} :verbose nil))`, ...forms]);
+      expect(r.code, r.err + "\n" + r.out).toBe(0);
+      return r.out.split("\n").filter((l) => l.includes(" => ")).join("\n");
+    };
+    expect(await run(emitted.lits.lispPath)).toBe(want.map(([c, v]) => `${c} => ${v}`).join("\n"));
   });
 
   test("symbol hygiene: CL locked names become bend-*, slot p becomes -p-slot, downstream (:use :cl :bend.symbols) works", async () => {

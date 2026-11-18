@@ -4,6 +4,7 @@
 //
 // Pipeline: .bend -> Bend.book_load / Bend.book_valid (vendor/bend/bend2/bend.ts) -> HTerm -> .lisp
 
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -1373,6 +1374,32 @@ function lits_spare(rows: Row[], same: (i: number) => boolean): Set<number> {
   return spare;
 }
 
+// A literal match as a read of a constant vector. When the rows that stay are the
+// literals 0 to n-1, each with a constant arm, the match is (aref table w) for w < n
+// and the last row's arm otherwise: a body small enough to be inline, where a cond of
+// n arms is not. A literal that is missing reads the last row's arm, when that arm is
+// a constant and at least half of 0 to n-1 is there. The vector is a global of the
+// file, named by its contents: defglobal sets a name once in an image, so a core
+// emitted again and loaded over itself must not give other contents the same name.
+const LITS_TABLE_MIN = 8;
+// the globals of the round of emission under way: name -> its forms
+let LITS_TABLES = new Map<string, string>();
+const lits_const = (a: string): boolean => /^\d+$/.test(a) && Number(a) < 2 ** 32;
+function lits_table(vals: string[]): string {
+  const max = vals.reduce((m, v) => Math.max(m, Number(v)), 0);
+  const width = max < 2 ** 8 ? 8 : max < 2 ** 16 ? 16 : 32;
+  const hash = crypto.createHash("sha256").update(`${width} ${vals.join(" ")}`).digest("hex").slice(0, 16);
+  const name = `**lits-${hash}**`;
+  const lines: string[] = [];
+  for (let i = 0; i < vals.length; i += 8) lines.push(vals.slice(i, i + 8).join(" "));
+  LITS_TABLES.set(
+    name,
+    `(sb-ext:defglobal ${name}\n  (make-array ${vals.length} :element-type '(unsigned-byte ${width}) :initial-contents\n    '(${lines.join("\n      ")})))\n` +
+      `(declaim (type (simple-array (unsigned-byte ${width}) (${vals.length})) ${name}))\n`,
+  );
+  return name;
+}
+
 // ---- Reachability & Tail-Loop Analysis ----
 
 function loop_of(k: Name): Name[] {
@@ -1820,6 +1847,8 @@ function cheapSx(e: Sx, budget: CheapBudget): boolean {
     case "cond":
       return xs.every((cl) => Array.isArray(cl) && cl.every((y) => cheapSx(y, budget)));
   }
+  // a read of a literal match's table: the if around it tests the index against its length
+  if (h === "aref" && typeof xs[0] === "string" && xs[0].startsWith("**lits-")) return cheapSx(xs[1] ?? "nil", budget);
   const callCost = CHEAP_DEFS.get(h0);
   if (callCost !== undefined) {
     budget.n -= callCost;
@@ -2052,6 +2081,22 @@ function cl_match(
       rows !== null && adt.k !== "Nat" && lv[last][2].length === 0
         ? lits_spare(rows, (i) => lv[i][2].length === 0 && arms[i] === arms[last])
         : new Set<number>();
+    const kept = lv.map((_, i) => i).filter((i) => i !== last && !spare.has(i));
+    if (
+      rows !== null &&
+      adt.k === "U32" &&
+      kept.length >= LITS_TABLE_MIN &&
+      lv[last][2].length === 0 &&
+      kept.every((i) => rows[i][1] >= 32 && lv[i][2].length === 0 && lits_const(arms[i]))
+    ) {
+      const at = new Map<number, string>();
+      for (const i of kept) if (!at.has(rows[i][2])) at.set(rows[i][2], arms[i]);
+      const n = Math.max(...at.keys()) + 1;
+      if (at.size === n || (lits_const(arms[last]) && n <= 2 * at.size)) {
+        const vals = Array.from({ length: n }, (_, k) => at.get(k) ?? arms[last]);
+        return `(if (< ${s} ${n}) (aref ${lits_table(vals)} ${s}) ${arms[last]})`;
+      }
+    }
     const clauses = lv.flatMap(([c], i) =>
       spare.has(i) ? [] : [`    (${i === last ? "t" : c}\n     ${arms[i]})`],
     );
@@ -7889,6 +7934,7 @@ export async function emitCl(
     INLINE_COST = new Map();
     EXP_COST = new Map();
     TWIN_INLINE = new Set();
+    LITS_TABLES = new Map();
     ANALYSIS = new Map();
     THUNKED = new Map();
     THUNK_WHY = new Map();
@@ -8165,6 +8211,7 @@ export async function emitCl(
     ...structLines,
     ...deftypeLines,
     ``,
+    ...(LITS_TABLES.size > 0 ? [`; ---- Tables ----`, ...LITS_TABLES.values()] : []),
     `; ---- Compiled Definitions ----`,
     ...originLines(defTexts, origin, origins),
     `; ---- Public Exports ----`,
