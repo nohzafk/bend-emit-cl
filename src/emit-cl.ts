@@ -6442,8 +6442,21 @@ function pairCl(defTexts: string[]): string[] {
     if (h === "the" && e.length === 3) return ends(e[2]);
     return [e];
   };
-  // evaluates to a pair, never to a thunk
-  const strictPair = (e: Sx): boolean => ends(e).every((t) => isMake(t) || isRuntime(t) || Boolean(localCall(t)?.pairRet));
+  // evaluates to a product of kind k, never to a thunk
+  const strictOf =
+    (k: ProdKind) =>
+    (e: Sx): boolean =>
+      ends(e).every((t) => {
+        const g = localCall(t);
+        return makeK(t) === k || (k === TUPLE && isRuntime(t)) || (g !== null && g.pairRet && g.retK === k);
+      });
+  // the one kind of product e evaluates to, never to a thunk
+  const strictKind = (e: Sx): ProdKind | null => {
+    const t = ends(e)[0];
+    const g = localCall(t);
+    const k = makeK(t) ?? (isRuntime(t) ? TUPLE : g?.pairRet ? g.retK : null);
+    return k && strictOf(k)(e) ? k : null;
+  };
   // for the report: why each parameter not split is not
   const useWhy = new Map<string, (string | undefined)[]>();
   // Where a record parameter may stand whole and its twin still makes no more
@@ -6472,7 +6485,7 @@ function pairCl(defTexts: string[]): string[] {
       for (const i of [...f.split]) {
         const k = f.kinds[i];
         const why: { why?: string } = {};
-        const use = pairParamUse(f.body, f.decls, f.params[i], k, f.pairRet && f.retK === k, strictPair, undefined, why, wholeOk(k, true));
+        const use = pairParamUse(f.body, f.decls, f.params[i], k, f.pairRet && f.retK === k, strictOf(k), undefined, why, wholeOk(k, true));
         if (use === "lazy" && f.loop) f.lazy.add(i);
         if (use) continue;
         f.split.delete(i);
@@ -6689,8 +6702,8 @@ function pairCl(defTexts: string[]): string[] {
           const cn = `${name}$${k.leaf[j]}`;
           const cp = [...path, j];
           if (!sx_has(b1, (a) => a === cn)) return;
-          if (pairParamUse(f.body, f.decls, p, k0, f.pairRet && f.retK === k0, strictPair, (v) => pairAt(v, cp), undefined, wholeOk(k0, true)) === null) return;
-          if (pairParamUse(b1, d1, cn, sub.k, f.pairRet && f.retK === sub.k, strictPair, undefined, undefined, wholeOk(sub.k, true)) !== "strict") return;
+          if (pairParamUse(f.body, f.decls, p, k0, f.pairRet && f.retK === k0, strictOf(k0), (v) => pairAt(v, cp), undefined, wholeOk(k0, true)) === null) return;
+          if (pairParamUse(b1, d1, cn, sub.k, f.pairRet && f.retK === sub.k, strictOf(sub.k), undefined, undefined, wholeOk(sub.k, true)) !== "strict") return;
           out[j] = rec(b1, d1, cn, cp, sub.k, sub);
         });
         return { k, s: out };
@@ -6710,7 +6723,7 @@ function pairCl(defTexts: string[]): string[] {
         if (!sub) return;
         const cn = `${name}$${ps.k.leaf[j]}`;
         if (!sx_has(form, (a) => a === cn)) return;
-        if (pairParamUse(form, [], cn, sub.k, false, strictPair, undefined, undefined, wholeOk(sub.k, false)) !== "strict") return;
+        if (pairParamUse(form, [], cn, sub.k, false, strictOf(sub.k), undefined, undefined, wholeOk(sub.k, false)) !== "strict") return;
         out[j] = rec(takeApart(form, new Map([[cn, sh_flat(sub.k)]])), cn, sub);
       });
       return { k: ps.k, s: out };
@@ -6722,7 +6735,7 @@ function pairCl(defTexts: string[]): string[] {
   // parameter, mv the shape returned as values (null: one value). vars: the names
   // taken apart here by letForm, with their shapes; each is now its leaves
   // (<v>$f, <v>$s$f, ...). params: the split parameters' names and shapes.
-  // pairVars: names bound to a pair that is never a thunk. ret: a cl:return here
+  // pairVars: names bound to a product that is never a thunk, with its kind. ret: a cl:return here
   // returns from the body of a $mv twin, as values of shape rsh. vars and
   // pairVars hold the names of the scope at hand: a form that binds names gets a
   // copy, so a binding is seen only inside its own form.
@@ -6732,7 +6745,7 @@ function pairCl(defTexts: string[]): string[] {
     mv: PairSh;
     vars: Map<string, PairSh>;
     params: Map<string, PairSh>;
-    pairVars: Set<string>;
+    pairVars: Map<string, ProdKind>;
     ret: boolean;
     rsh: PairSh;
     n: { i: number };
@@ -6772,7 +6785,7 @@ function pairCl(defTexts: string[]): string[] {
   // c with the names a form binds hidden in its body
   const hideIn = (c: Ctx, names: string[]): Ctx => {
     if (!names.some((v) => c.vars.has(v) || c.pairVars.has(v))) return c;
-    const out = { ...c, vars: new Map(c.vars), pairVars: new Set(c.pairVars) };
+    const out = { ...c, vars: new Map(c.vars), pairVars: new Map(c.pairVars) };
     for (const v of names) {
       out.vars.delete(v);
       out.pairVars.delete(v);
@@ -6922,9 +6935,10 @@ function pairCl(defTexts: string[]): string[] {
       let next = after.at(-1)!;
       if (typeof name === "string") {
         next = hideIn(next, [name]);
-        if (typeof b !== "string" && b.length === 2 && strictPair(b[1])) {
-          next = next === after.at(-1)! ? { ...next, pairVars: new Set(next.pairVars) } : next;
-          next.pairVars.add(name);
+        const bk = typeof b !== "string" && b.length === 2 ? strictKind(b[1]) : null;
+        if (bk) {
+          next = next === after.at(-1)! ? { ...next, pairVars: new Map(next.pairVars) } : next;
+          next.pairVars.set(name, bk);
         }
       }
       after.push(next);
@@ -7001,12 +7015,12 @@ function pairCl(defTexts: string[]): string[] {
       const s: Sx = ["if", [">=", at, `${p}_len`], '""', ["make-bstr-slice", p, at, `${p}_len`]];
       return typeof v === "string" ? s : ["let", [[at, v]], s];
     });
-    const safe = (v: Sx): boolean => {
+    const safe = (v: Sx, k: ProdKind): boolean => {
       const u = sx_unwrap(v);
-      return strictPair(v) || taken(v, c) !== null || (typeof u === "string" && c.pairVars.has(u));
+      return strictOf(k)(v) || taken(v, c)?.[1]?.k === k || (typeof u === "string" && c.pairVars.get(u) === k);
     };
     const S = new Map(c.S);
-    for (const i of f.lazy) if (!S.has(i) && safe(vals[i])) S.set(i, f.shapes[i]);
+    for (const i of f.lazy) if (!S.has(i) && safe(vals[i], f.kinds[i])) S.set(i, f.shapes[i]);
     if (S.size === c.S.size) return null;
     const name = variant(f, S, c.mv);
     if (name === null) return null;
@@ -7025,7 +7039,7 @@ function pairCl(defTexts: string[]): string[] {
     if (h === "quote" || h === "function" || h === "declare") return x;
     if (h === "cl:return" && c.ret && x.length === 2) return ["cl:return", M(x[1], c, c.rsh)];
     if (PAIR_NEST.has(h) && c.ret) return R(x, { ...c, ret: false });
-    if (PAIR_BINDERS.has(h)) return [h, ...x.slice(1).map((y) => R(y, { ...c, pairVars: new Set() }))];
+    if (PAIR_BINDERS.has(h)) return [h, ...x.slice(1).map((y) => R(y, { ...c, pairVars: new Map() }))];
     if (h === "cl:progn") {
       const j = jump(x, c);
       if (j) return j;
@@ -7108,7 +7122,7 @@ function pairCl(defTexts: string[]): string[] {
     mv,
     vars: new Map(),
     params: new Map([...S].map(([i, sh]) => [f.params[i], sh])),
-    pairVars: new Set(),
+    pairVars: new Map(),
     ret: false,
     rsh: null,
     n: { i: 0 },

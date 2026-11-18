@@ -160,3 +160,35 @@ def kept(+a: U32, +b: U32) -> U32:
 
 def host(+a: U32, +b: U32) -> W:
   w.add(W{a, b}, W{b, 1})
+
+# A mutual loop (@unsafe: Bend checks defs in file order) whose two defs take
+# records of different types in the same argument slot: a slot is taken apart
+# only as the record type it holds in every def of the loop.
+type P is Data:
+  P{x: U32}
+
+@unsafe
+def mixed.f(n: Nat, w: W) -> P & U32:
+  match n:
+    case 0n:
+      W{h, l} = w
+      (P{h}, l)
+    case 1n+p:
+      W{h, l} = w
+      mixed.g(p, P{(h + l : U32)})
+
+@unsafe
+def mixed.g(n: Nat, q: P) -> P & U32:
+  match n:
+    case 0n:
+      (q, 7)
+    case 1n+p:
+      mixed.f(p, W{3, 4})
+
+def mixed.out(r: P & U32) -> U32:
+  (p, l) = r
+  P{x} = p
+  (x + l : U32)
+
+def mixed(n: Nat, +a: U32) -> U32:
+  mixed.out(mixed.f(n, W{a, 1}))

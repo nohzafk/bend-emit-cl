@@ -1574,7 +1574,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const calls = [
       "(chain 1 2 3)", `(chain ${big} ${big} 9)`, "(pick t 5 6)", `(pick nil ${big} ${big})`, "(rounds 0 1 2)", `(rounds 5 7 ${big})`,
       "(acc 0 9)", `(acc 6 ${big})`, "(one 41)", "(whole 3 4)",
-      "(via 1 2)", `(via ${big} 7)`, "(climbs 0 3)", `(climbs 4 ${big})`, "(spins 0 3)", `(spins 5 ${big})`, "(fields 5 6)", `(fields ${big} ${big})`, "(kept 3 4)", "(w-hi (host 3 4))", `(w-lo (host ${big} ${big}))`,
+      "(via 1 2)", `(via ${big} 7)`, "(climbs 0 3)", `(climbs 4 ${big})`, "(spins 0 3)", `(spins 5 ${big})`, "(fields 5 6)", `(fields ${big} ${big})`, "(kept 3 4)", "(mixed 3 5)", "(mixed 4 5)", "(w-hi (host 3 4))", `(w-lo (host ${big} ${big}))`,
     ].map((c) => c.replace(/\((?=[a-z])/g, "(bend.records:"));
     const run = async (lispPath: string): Promise<string> => {
       const forms = calls.map((c) => `(format t "~&~a => ~a~%" ${JSON.stringify(c)} (handler-case ${c} (error (e) (type-of e))))`);

@@ -361,8 +361,11 @@ The rules:
   starts with every parameter taken apart and drops each one whose use fails, until none
   does.
 - A `let*` of a record being made may put it whole into the product its body ends in.
+- A loop made of several defs shares its argument slots among them. A slot is taken
+  apart only when every value the loop sets it to is a record of that slot's type.
 
-`BEND_CL_RECORDS=nopass` switches these rules off.
+`BEND_CL_RECORDS=nopass` switched these rules off when they were measured; it went with
+the other switches.
 
 Checks:
 
