@@ -56,7 +56,8 @@ Options:
   --iface <dir>           One package per Bend module: read the imports' interfaces from <dir>, write this core's there
   --base <outdir>         Write Base's data types and functions as <outdir>/base.lisp and stop (with --base-package, --iface)
   --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;
-                          default: all of eager, pairs, reuse): whether the pass applied, or what stopped it
+                          default: all of eager, pairs, reuse, build, fwd, rebuild, frames, pick): whether
+                          the pass applied, or what stopped it
   --arena                 Run each public function in an arena (SBCL), where its types allow it
   --debug                 Compile for tracing a failure back to Bend: safety 3, debug 2, speed 1, every
                           pass as without it; with --runtime, a runtime for such cores
@@ -71,9 +72,9 @@ Environment variables:
 - `BEND_CL_INLINE_EXP_MAX`: expanded inline budget ceiling (default `3 * BEND_CL_INLINE_MAX`).
 - `BEND_CL_REUSE=off`: make a new record where a function would fill in the `is Type` record it took apart (see `docs/techniques.md`).
 - `BEND_CL_BUILD=off`: build a loop's string with a rope node per character instead of a buffer (see `docs/techniques.md`).
-- `BEND_CL_FWD=off`: emit a function that puts characters or strings in front of a call to itself as that call, a stack frame and a rope node per piece, instead of a loop that writes them into a buffer (see `docs/techniques.md`). `BEND_CL_FWD_REPORT=1` prints each function rewritten so.
-- `BEND_CL_FRAMES=stack`: leave a function that calls itself and then goes on with the answer as a frame of the Lisp control stack per call; `BEND_CL_FRAMES=closure`: keep its waiting calls on the heap as one closure each instead of the values each one needs (see `docs/techniques.md`). `BEND_CL_FRAMES_REPORT=1` prints each function rewritten so, with its sites on the heap, those kept as closures, and whether a pair result goes through as two values.
-- `BEND_CL_REBUILD=off`: make a record where a function makes one from the fields it just read off a record of the same constructor, in order, instead of handing back that record (see `docs/techniques.md`). `BEND_CL_REBUILD_REPORT=1` prints each make replaced, with its function and the record.
+- `BEND_CL_FWD=off`: emit a function that puts characters or strings in front of a call to itself as that call, a stack frame and a rope node per piece, instead of a loop that writes them into a buffer (see `docs/techniques.md`; `--report fwd`).
+- `BEND_CL_FRAMES=stack`: leave a function that calls itself and then goes on with the answer as a frame of the Lisp control stack per call; `BEND_CL_FRAMES=closure`: keep its waiting calls on the heap as one closure each instead of the values each one needs (see `docs/techniques.md`; `--report frames`).
+- `BEND_CL_REBUILD=off`: make a record where a function makes one from the fields it just read off a record of the same constructor, in order, instead of handing back that record (see `docs/techniques.md`; `--report rebuild`).
 - `BEND_CL_PAIRS=heap`: keep every pair in a `tuple` instead of taking pairs apart into multiple values; `BEND_CL_PAIRS=shallow`: take a pair apart one level only, leaving a component that is itself a pair (as in `A & B & C`) a `tuple` (see `docs/techniques.md`).
 
 ### What the optional passes did (`--report`)
@@ -110,8 +111,44 @@ emitted `.lisp` and `.map.json` are the same with and without `--report`.
   no end of the body makes one, another parameter is already filled in, the core has an
   `@unsafe` def, no def of the core returns a record it makes, `BEND_CL_REUSE=off` or
   `--arena`.
+- `build` (string builder loops): each parameter of a loop that a call of itself in tail
+  position sets to a character in front of something. Applied: the characters go into a
+  buffer. Declined: a call passes it on as it is, or something other than a character in
+  front of it, or a character in front of something else (`it is lazy` when that is the
+  parameter forced), a call reads it to compute the character, a round reads it otherwise, a
+  value the loop returns reads it in a lambda or a thunk, the loop is shared by defs that
+  call each other in tail position, another pass already made the loop, or
+  `BEND_CL_BUILD=off`.
+- `fwd` (forward strings): each def with a character or a string in front of a call of
+  itself, or of a name bound to one. Applied: the pieces are written forward into a buffer, in
+  a loop. Declined: a value it returns uses the call other than as the string after the
+  pieces (a value the source does not name is `a value it computes on the way`), the call's
+  result is read elsewhere (a test), a path does not end in the name bound to the call, a
+  second call while that name holds one, no value it returns ends the string, its Lisp
+  already holds a name the pass gives its own variables (a def named `fb`), or
+  `BEND_CL_FWD=off`.
+- `rebuild` (a record rebuilt from its own fields): each make of a record all of whose
+  fields are names bound to fields read off records. Applied: the record made is the one read
+  (`the P made from a, b is o itself`). Declined: the fields are not in the order read, are
+  read from more than one record, or `BEND_CL_REBUILD=off`. A make from the fields of another
+  constructor's record gets no line: the pass could never hand that record back.
+- `frames` (heap frames): each def that calls itself where the call is not a loop's round.
+  Applied: how many calls of itself went to the heap, how many of those as closures, how many
+  stay on the stack, and whether a pair result goes through as two values. Declined: no value
+  it returns holds the call (its result is bound to a name or tested first), the call is under
+  a form the pass does not know to evaluate it (a lambda, a thunk, a test, `and`), or
+  `BEND_CL_FRAMES=stack`.
+- `pick` (`Bool.pick` as an `if`): each def that calls `Bool.pick`, one line for the calls
+  that became an `if` (`applied, its 2 calls of Bool.pick are ifs`) and one for each reason
+  some stayed calls: `BEND_CL_PICK=call`.
 
-`test/fixtures/report.bend` has a def for each of these; `test/report.test.ts` holds its lines.
+A pass that reads a def's Lisp back (pairs, reuse, build, fwd, rebuild) declines a def whose
+Lisp has a `|` or `\` inside a symbol: `a symbol in its Lisp holds | or \, which the pass
+cannot read back`.
+
+`test/fixtures/report.bend` has a def for each of eager, pairs and reuse, and
+`test/fixtures/report_passes.bend` for build, fwd, rebuild, frames and pick;
+`test/report.test.ts` holds their lines.
 
 ### Debug builds (`--debug`) and backtraces
 

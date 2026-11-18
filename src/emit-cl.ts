@@ -299,7 +299,7 @@ function markThunked(k: Name | null, i: number, why: () => string): void {
 // name another defun as reportRef(name), which becomes that defun's Bend def when the
 // report is written (reportLines), once every name has its origin. Recording changes
 // nothing emitted.
-export const REPORT_PASSES = ["eager", "pairs", "reuse"] as const;
+export const REPORT_PASSES = ["eager", "pairs", "reuse", "build", "fwd", "rebuild", "frames", "pick"] as const;
 type ReportRec = { pass: string; fn: string; text: string };
 let REPORT: ReportRec[] = [];
 // True while emitCl runs with --report: a pass that is switched off, or that stops before
@@ -313,6 +313,29 @@ function report(pass: string, fn: string, text: string): void {
   REPORT.push({ pass, fn, text });
 }
 // The defs of this unit by the Lisp names of their defuns.
+// For the report: each call of Bool.pick that cl_call met in the round at hand, by the def
+// that holds it, keyed by its test's term (a def can be emitted more than once in a round,
+// as an arm of each loop it shares), with why it stayed a call, or null where it became an if.
+let PICK_SEEN = new Map<Name, Map<unknown, string | null>>();
+function pickSeen(def: Name, key: unknown, why: string | null): void {
+  if (!REPORTING || def === "") return;
+  const m = PICK_SEEN.get(def) ?? new Map<unknown, string | null>();
+  m.set(key, why);
+  PICK_SEEN.set(def, m);
+}
+function reportPicks(defs: Name[]): void {
+  for (const k of defs) {
+    const m = PICK_SEEN.get(k);
+    if (!m) continue;
+    const fn = name_id("$", k);
+    const by = new Map<string | null, number>();
+    for (const why of m.values()) by.set(why, (by.get(why) ?? 0) + 1);
+    const n = by.get(null);
+    if (n !== undefined) report("pick", fn, n === 1 ? "applied, its call of Bool.pick is an if" : `applied, its ${n} calls of Bool.pick are ifs`);
+    for (const [why, c] of by) if (why !== null) report("pick", fn, `declined: ${c === 1 ? "its call of Bool.pick" : `its ${c} calls of Bool.pick`}: ${why}`);
+  }
+}
+
 function reportDefSyms(): Map<string, Name> {
   const out = new Map<string, Name>();
   for (const [key, id] of FL.ids) if (key.startsWith("$") && tld_of(key.slice(1))?.$ === "Def") out.set(id, key.slice(1));
@@ -370,6 +393,8 @@ function file_new(book: Bend.Book) {
       ].map((s) => s.toLowerCase()),
     ),
     locals: new Map<string, Name>(),
+    // the locals emit_hold made for a value the Bend source did not name (the report says so)
+    held: new Set<string>(),
     names: new Map<number, string>(),
     opens: new Map<Of<"Lam"> | Of<"Let">, Open>(),
     uses: new Map<HTerm, Set<number>>(),
@@ -1450,7 +1475,8 @@ function ty_data(A: HTerm | "data" | null): boolean {
   }
 }
 
-function emit_hold(sc: Scope, exprs: string[], k: string, terms?: HTerm[]): string[] {
+// named: k is the name the Bend source gave the value; else the local is the emitter's own.
+function emit_hold(sc: Scope, exprs: string[], k: string, terms?: HTerm[], named = false): string[] {
   return exprs.map((ex, i) => {
     // Bend is pure and every local name is unique in its function, so a form
     // already bound in this scope is the same value: bind it once.
@@ -1461,6 +1487,7 @@ function emit_hold(sc: Scope, exprs: string[], k: string, terms?: HTerm[]): stri
     const prior = sc.binds.find(([, e]) => e === ex);
     if (prior && (/^[^()\s]+$/.test(ex) || /^\(bforce [^()\s]+\)$/.test(ex) || (terms?.[i] !== undefined && ty_data(term_ty(terms[i]))))) return prior[0];
     const al = name_local(sc, k);
+    if (!named) FL.held.add(al);
     sc.binds.push([al, ex]);
     return al;
   });
@@ -1522,7 +1549,7 @@ function cl_open(sc: Scope, x: Of<"Let">): HTerm {
   let_live(x).forEach((on, j) =>
     FL.names.set(
       o.ps[j].i,
-      !on ? "nil" : emit_hold(sc, [cl_expr(sc, x.v[j])], x.k[j], [x.v[j]])[0],
+      !on ? "nil" : emit_hold(sc, [cl_expr(sc, x.v[j])], x.k[j], [x.v[j]], true)[0],
     ),
   );
   return o.b;
@@ -1559,6 +1586,22 @@ function cl_call(sc: Scope, k: Name, args: HTerm[], all?: HTerm[], live?: boolea
     const b = withScope(sc, (inner) => cl_expr(inner, args[1]));
     return `(${op_name(k) === "bool_and" ? "and" : "or"} ${a} ${b})`;
   }
+  if (k === "Bool.pick" && REPORTING)
+    pickSeen(
+      sc.def,
+      args[0] ?? args,
+      args.length !== 3
+        ? `it has ${args.length} arguments, not a test and two values`
+        : process.env.BEND_CL_PICK === "call"
+          ? "BEND_CL_PICK=call switches the pass off"
+          : tld?.$ !== "Def"
+            ? "Bool.pick is not a def here"
+            : def_foreign(tld)
+              ? "Bool.pick is another package's (--iface), so the call goes there"
+              : !fun_runs(tld)
+                ? "Bool.pick has no body here to run"
+                : null,
+    );
   if (k === "Bool.pick" && args.length === 3 && process.env.BEND_CL_PICK !== "call" && tld?.$ === "Def" && !def_foreign(tld) && fun_runs(tld)) {
     // Base's Bool.pick forces exactly one of its last two arguments, the one
     // the test selects: an if does the same without a thunk for each. Each
@@ -3548,42 +3591,90 @@ function sx_strict(f: Sx, p: string): boolean {
 // the parameter, now keeps the value it came in with. The buffer starts as "". The jump still names the parameter, set to itself, so the
 // character is computed where it was. Off with BEND_CL_BUILD=off.
 
-export let BUILD_REPORT: string[] = [];
+// For the report. A candidate: a parameter of a loop's defun that some jump sets to a
+// character in front of something, (bstr-con c x), found in each defun of a def's text.
+function buildCands(def: string): { fn: string; params: string[]; ks: string[] }[] {
+  if (!REPORTING || !def.includes("(cl:go :loop)") || !def.includes("(bstr-con ")) return [];
+  const out: { fn: string; params: string[]; ks: string[] }[] = [];
+  for (const f of sx_parse(def)) {
+    if (typeof f === "string" || f[0] !== "defun" || typeof f[1] !== "string" || typeof f[2] === "string") continue;
+    const params = f[2].filter((q): q is string => typeof q === "string");
+    const ks = new Set<string>();
+    const find = (x: Sx): void => {
+      if (typeof x === "string") return;
+      if (x[0] === "cl:psetq" || x[0] === "cl:psetf")
+        for (let i = 1; i + 1 < x.length; i += 2) {
+          const e = x[i + 1];
+          if (typeof x[i] === "string" && params.includes(x[i] as string) && typeof e !== "string" && e[0] === "bstr-con") ks.add(x[i] as string);
+        }
+      x.forEach(find);
+    };
+    find(f);
+    if (ks.size > 0) out.push({ fn: f[1], params, ks: params.filter((k) => ks.has(k)) });
+  }
+  return out;
+}
 
 function buildCl(defTexts: string[]): string[] {
-  BUILD_REPORT = [];
-  if (process.env.BEND_CL_BUILD === "off") return defTexts;
+  const off = process.env.BEND_CL_BUILD === "off";
+  if (off && !REPORTING) return defTexts;
+  const syms = REPORTING ? reportDefSyms() : new Map<string, Name>();
+  const bendParam = (fn: string, params: string[], k: string): string => reportParam(syms, fn, params.indexOf(k), k);
+  // every candidate of the def declined, for a reason that holds for the whole defun
+  const skip = (def: string, why: string): string => {
+    for (const c of buildCands(def)) for (const k of c.ks) report("build", c.fn, `declined: parameter ${bendParam(c.fn, c.params, k)}: ${why}`);
+    return def;
+  };
   const count = (x: Sx, a: string): number => (typeof x === "string" ? (x === a ? 1 : 0) : x.reduce((n: number, y) => n + count(y, a), 0));
   const subst = (x: Sx, a: string, by: Sx): Sx => (typeof x === "string" ? (x === a ? by : x) : x.map((y) => subst(y, a, by)));
   const deferred = (x: Sx, a: string): boolean =>
     typeof x !== "string" && (["make-bthunk", "lambda", "cl:lambda", "function", "quote"].includes(x[0] as string) ? count(x, a) > 0 : x.some((y) => deferred(y, a)));
   return defTexts.map((def) => {
-    if (!def.includes("(cl:go :loop)") || !def.includes("(bstr-con ") || def.includes("($pc ")) return def;
+    if (!def.includes("(cl:go :loop)") || !def.includes("(bstr-con ")) return def;
+    if (off) return skip(def, "BEND_CL_BUILD=off switches the pass off");
+    if (def.includes("($pc ")) return skip(def, "its loop runs several defs that call each other in tail position, and they share its parameters");
     const d = def.search(/^\(defun /m);
-    if (d < 0 || def.indexOf("\n(defun ", d + 1) >= 0 || sx_unreadable(def)) return def;
+    if (d < 0) return def;
+    if (def.indexOf("\n(defun ", d + 1) >= 0) return skip(def, readBackWhy.several(def));
+    if (sx_unreadable(def)) return skip(def, readBackWhy.unreadable);
     const forms = sx_parse(def.slice(d));
-    if (forms.length !== 1) return def;
+    if (forms.length !== 1) return skip(def, readBackWhy.body);
     const form = forms[0] as Sx[];
     const [, name, params] = form;
-    if (typeof name !== "string" || typeof params === "string" || !params.every((q) => typeof q === "string" && !q.startsWith("&"))) return def;
+    if (typeof name !== "string" || typeof params === "string") return skip(def, readBackWhy.name);
+    if (!params.every((q) => typeof q === "string" && !q.startsWith("&"))) return skip(def, readBackWhy.lambdaList);
     let rest = form.slice(3);
     const decls: Sx[] = [];
     while (rest.length > 1 && typeof rest[0] !== "string" && rest[0][0] === "declare") {
       decls.push(rest[0]);
       rest = rest.slice(1);
     }
-    if (rest.length !== 1) return def;
+    if (rest.length !== 1) return skip(def, readBackWhy.body);
     const loop = rest[0];
-    if (typeof loop === "string" || loop.length !== 4 || loop[0] !== "cl:prog" || typeof loop[1] === "string" || loop[1].length !== 0 || loop[2] !== ":loop") return def;
+    if (typeof loop === "string" || loop.length !== 4 || loop[0] !== "cl:prog" || typeof loop[1] === "string" || loop[1].length !== 0 || loop[2] !== ":loop")
+      return skip(def, "its loop has variables of its own or more than one form: another pass (Heap Frames, Forward String) made it");
     let body = loop[3];
-    if (typeof body === "string" || body[0] !== "let*" || typeof body[1] === "string") return def;
-    if (count(body, "cl:prog") !== 0) return def;
+    if (typeof body === "string" || body[0] !== "let*" || typeof body[1] === "string") return skip(def, "a round of its loop does not start by naming its parameters");
+    if (count(body, "cl:prog") !== 0) return skip(def, "a round of its loop holds another loop");
     const outer: Sx[] = [];
     const typed: Sx[] = [];
+    // the candidates, by parameter, each reported once: applied or why not
+    const cands = new Set(buildCands(def).flatMap((c) => (c.fn === name ? c.ks : [])));
+    // a parameter by the name a round gives it, else by the def's own (a twin's defun has no def of its own)
+    const named = new Map((body[1] as Sx[]).flatMap((b): [string, string][] => (Array.isArray(b) && typeof b[0] === "string" && typeof b[1] === "string" && FL.locals.has(b[0]) ? [[b[1], b[0]]] : [])));
+    const pname = (k: string): string => (named.has(k) ? reportLocal(named.get(k)!) : bendParam(name, params as string[], k));
+    const no = (k: string, why: string): void => {
+      if (!cands.delete(k)) return;
+      report("build", name, `declined: parameter ${pname(k)}: ${why}`);
+    };
     for (const b of body[1] as Sx[]) {
       if (typeof b === "string" || b.length !== 2 || typeof b[0] !== "string" || typeof b[1] !== "string") continue;
       const [v, k] = b as [string, string];
-      if (!(params as string[]).includes(k) || count(body, v) < 2) continue;
+      if (!(params as string[]).includes(k)) continue;
+      if (count(body, v) < 2) {
+        no(k, "the loop never reads it");
+        continue;
+      }
       // every jump sets k to (bstr-con c (bstr-store v)) or (bstr-con c v)
       const sets: Sx[][] = [];
       const findSets = (x: Sx): void => {
@@ -3594,17 +3685,31 @@ function buildCl(defTexts: string[]): string[] {
       findSets(body);
       let slots = 0;
       let ok = sets.length > 0;
+      let why = "";
       for (const st of sets) {
         const at = st.findIndex((y, i) => i % 2 === 1 && y === k);
-        if (at < 0) { ok = false; break; }
+        if (at < 0) { ok = false; why = "a call of itself in tail position passes it on as it is"; break; }
         const e = st[at + 1];
-        if (typeof e === "string" || e[0] !== "bstr-con" || e.length !== 3) { ok = false; break; }
+        if (e === v || e === k) { ok = false; why = "a call of itself in tail position passes it on as it is"; break; }
+        if (typeof e === "string" || e[0] !== "bstr-con" || e.length !== 3) { ok = false; why = "a call of itself in tail position passes something other than a character in front of it"; break; }
         const acc = e[2];
         const accOk = acc === v || (typeof acc !== "string" && acc.length === 2 && acc[0] === "bstr-store" && acc[1] === v);
-        if (!accOk || count(e[1], v) !== 0) { ok = false; break; }
+        if (!accOk) {
+          ok = false;
+          const inner = typeof acc !== "string" && acc.length === 2 && acc[0] === "bstr-store" ? acc[1] : acc;
+          why =
+            typeof inner !== "string" && inner.length === 2 && inner[0] === "bforce" && inner[1] === v
+              ? "it is lazy: a call of itself in tail position forces it to put a character in front of it"
+              : "a call of itself in tail position puts a character in front of something other than it";
+          break;
+        }
+        if (count(e[1], v) !== 0) { ok = false; why = "a call of itself in tail position reads it to compute the character it puts in front"; break; }
         slots++;
       }
-      if (!ok) continue;
+      if (!ok) {
+        no(k, why);
+        continue;
+      }
       // the rest of the reads of v are in returns, evaluated there
       let rets = 0;
       let retOk = true;
@@ -3620,7 +3725,18 @@ function buildCl(defTexts: string[]): string[] {
       };
       findRets(body);
       // v: its binding, one per slot, the returns; k: its binding, one place per slot
-      if (!retOk || count(body, v) !== 1 + slots + rets || count(body, k) !== 1 + slots) continue;
+      if (!retOk) {
+        no(k, "a value the loop returns reads it inside a lambda or a thunk");
+        continue;
+      }
+      if (count(body, v) !== 1 + slots + rets) {
+        no(k, "a round reads it other than to put a character in front of it");
+        continue;
+      }
+      if (count(body, k) !== 1 + slots) {
+        no(k, "a round reads the loop's register for it other than through its name");
+        continue;
+      }
       const bb = `${k}$sb`;
       const bp = `${k}$sp`;
       const rewrite = (x: Sx): Sx => {
@@ -3636,8 +3752,9 @@ function buildCl(defTexts: string[]): string[] {
       body = [body[0], (body[1] as Sx[]).filter((y) => y !== b), ...(body as Sx[]).slice(2).map(rewrite)];
       outer.push([bb, '""'], [bp, "0"]);
       typed.push(["type", "bend-str", bb], ["type", "fixnum", bp]);
-      BUILD_REPORT.push(`${name} ${k}`);
+      if (cands.delete(k)) report("build", name, `applied, parameter ${pname(k)}: the characters go into a buffer`);
     }
+    for (const k of [...cands]) no(k, "a round of its loop does not name it once at its start");
     if (outer.length === 0) return def;
     const out: Sx = ["let", outer, ["declare", ...typed], ["cl:prog", [], ":loop", body]];
     return def.slice(0, d) + `(defun ${name} (${(params as string[]).join(" ")})\n` + decls.map((x) => `  ${sx_flat(x)}\n`).join("") + `  ${sx_show(out, 2)})\n`;
@@ -3662,7 +3779,8 @@ function buildCl(defTexts: string[]): string[] {
 // unread on some path, stays as it is. Off with BEND_CL_FWD=off; the runtime
 // carries the bfwd functions only when a def uses them.
 
-export let FWD_REPORT: string[] = [];
+// True once a def of this file uses the bfwd functions, which the runtime then carries.
+let FWD_USED = false;
 
 const FWD_RUNTIME_SYMBOLS = ["bfwd-grow", "bfwd-con", "bfwd-append", "bfwd-done"];
 
@@ -3708,30 +3826,83 @@ const CL_FWD_RUNTIME = `
 const fwdOn = (): boolean => process.env.BEND_CL_FWD !== "off";
 const FWD_PROG = `(cl:prog ((\$fb "") (\$fp 0))\n`;
 
-function fwdCl(defTexts: string[]): string[] {
-  FWD_REPORT = [];
-  if (!fwdOn()) return defTexts;
-  return defTexts.map((def) => fwdDef(def) ?? def);
+// For the report. A candidate: a defun with a character or a string in front of a call of
+// itself, (bstr-con c (f ..)) or (bstr-append s (f ..)), or of a name a let bound to a form
+// that calls it.
+function fwdCands(def: string): string[] {
+  if (!REPORTING || (!def.includes("(bstr-con ") && !def.includes("(bstr-append "))) return [];
+  const unthe = (e: Sx): Sx => (typeof e !== "string" && e[0] === "the" && e.length === 3 ? unthe(e[2]) : e);
+  const out: string[] = [];
+  for (const f of sx_parse(def)) {
+    if (typeof f === "string" || f[0] !== "defun" || typeof f[1] !== "string" || !f[1].startsWith("$")) continue;
+    const name = f[1];
+    const callVars = new Set<string>();
+    const binds = (x: Sx): void => {
+      if (typeof x === "string") return;
+      if ((x[0] === "let" || x[0] === "let*") && Array.isArray(x[1]))
+        for (const b of x[1]) if (Array.isArray(b) && b.length === 2 && typeof b[0] === "string" && sx_count_calls(b[1], name) > 0) callVars.add(b[0]);
+      x.forEach(binds);
+    };
+    binds(f);
+    const rest = (e0: Sx): boolean => {
+      let e = unthe(e0);
+      if (typeof e !== "string" && e[0] === "bstr-store" && e.length === 2) e = unthe(e[1]);
+      if (typeof e === "string") return callVars.has(e);
+      return e[0] === name || ((e[0] === "bstr-con" || e[0] === "bstr-append") && e.length === 3 && rest(e[2]));
+    };
+    const find = (x: Sx): boolean => typeof x !== "string" && (((x[0] === "bstr-con" || x[0] === "bstr-append") && x.length === 3 && rest(x[2])) || x.some(find));
+    if (find(f)) out.push(name);
+  }
+  return out;
 }
 
-function fwdDef(def: string): string | null {
+function fwdCl(defTexts: string[]): string[] {
+  FWD_USED = false;
+  const on = fwdOn();
+  if (!on && !REPORTING) return defTexts;
+  return defTexts.map((def) => {
+    if (!on) {
+      for (const fn of fwdCands(def)) report("fwd", fn, "declined: BEND_CL_FWD=off switches the pass off");
+      return def;
+    }
+    let why: string | null = null;
+    const out = fwdDef(def, (w) => {
+      why ??= w;
+    });
+    if (out !== null) {
+      FWD_USED = true;
+      const fn = out.match(/^\(defun (\S+)/m)![1];
+      report("fwd", fn, "applied, the pieces in front of its call of itself are written forward into a buffer, in a loop");
+      return out;
+    }
+    if (why !== null) for (const fn of fwdCands(def)) report("fwd", fn, `declined: ${why}`);
+    return def;
+  });
+}
+
+// def as a loop that writes forward; null when it is not one, with the check that stopped it
+// handed to no (for the report).
+function fwdDef(def: string, no: (why: string) => void = () => {}): string | null {
   if (!def.includes("(bstr-con ") && !def.includes("(bstr-append ")) return null;
   const at = def.search(/^\(defun /m);
-  if (at < 0 || def.indexOf("\n(defun ", at + 1) >= 0 || sx_unreadable(def) || /fwd\$|\$fb|\$fp/.test(def)) return null;
+  if (at < 0) return null;
+  if (def.indexOf("\n(defun ", at + 1) >= 0) return no(readBackWhy.several(def)), null;
+  if (sx_unreadable(def)) return no(readBackWhy.unreadable), null;
+  if (/fwd\$|\$fb|\$fp/.test(def)) return no("its Lisp already holds a name the pass gives its own variables ($fb, $fp, fwd$...)"), null;
   const forms = sx_parse(def.slice(at));
-  if (forms.length !== 1) return null;
+  if (forms.length !== 1) return no(readBackWhy.body), null;
   const form = forms[0] as Sx[];
   const [, name, params] = form;
-  if (typeof name !== "string" || !name.startsWith("$") || typeof params === "string") return null;
-  if (!params.every((p) => typeof p === "string" && !p.startsWith("&"))) return null;
-  if (sx_count_calls(form, name) === 0) return null;
+  if (typeof name !== "string" || !name.startsWith("$") || typeof params === "string") return no(readBackWhy.name), null;
+  if (!params.every((p) => typeof p === "string" && !p.startsWith("&"))) return no(readBackWhy.lambdaList), null;
+  if (sx_count_calls(form, name) === 0) return no("it does not call itself"), null;
   let rest = form.slice(3);
   const decls: Sx[] = [];
   while (rest.length > 1 && typeof rest[0] !== "string" && rest[0][0] === "declare") {
     decls.push(rest[0]);
     rest = rest.slice(1);
   }
-  if (rest.length !== 1) return null;
+  if (rest.length !== 1) return no(readBackWhy.body), null;
   const body = rest[0];
   const control = new Set(["cl:prog", "cl:return", "cl:go", "cl:block", "cl:return-from", "cl:loop", "cl:dolist", "cl:dotimes", "cl:tagbody", "$pc"]);
   let args: string[];
@@ -3740,12 +3911,14 @@ function fwdDef(def: string): string | null {
   if (typeof body !== "string" && body[0] === "cl:prog" && body.length === 4 && body[2] === ":loop" && Array.isArray(body[1]) && body[1].length === 0) {
     // a loop already: its jumps stay, its returns are looked at
     inner = body[3];
-    if (sx_has(inner, (a) => control.has(a) && a !== "cl:return" && a !== "cl:go")) return null;
+    if (sx_has(inner, (a) => control.has(a) && a !== "cl:return" && a !== "cl:go"))
+      return no("its loop holds a form the pass does not follow: another loop, a block, or a jump other than to its start"), null;
     args = params as string[];
   } else {
     // not a loop yet: the parameters become $0.., read through a binding made anew each round,
     // so a closure made in one round keeps that round's values
-    if (sx_has(body, (a) => control.has(a) || /^\$\d+$/.test(a))) return null;
+    if (sx_has(body, (a) => control.has(a) || /^\$\d+$/.test(a)))
+      return no("its body holds a loop, a jump, or a name ($0, $1, ...) the pass gives the loop's parameters"), null;
     args = (params as string[]).map((_, i) => `$${i}`);
     const renamed = new Map((params as string[]).map((p, i) => [p, `$${i}`]));
     const rename = (x: Sx): Sx => (typeof x === "string" ? (renamed.get(x) ?? x) : x.map(rename));
@@ -3785,10 +3958,15 @@ function fwdDef(def: string): string | null {
   type Piece = { char: boolean; e: Sx };
   type Hole = { pieces: Piece[]; args: Sx[] };
   type Env = { pending: string | null; hole: Hole | null };
+  // a name for the report: the source's, or what the emitter bound itself
+  const fwdName = (v: string): string => (FL.held.has(v) ? "a value it computes on the way" : reportLocal(v));
   const BAIL = new Error("fwd");
-  const bail = (): never => {
+  let bailWhy = "";
+  const bail = (why: string): never => {
+    bailWhy = why;
     throw BAIL;
   };
+  const unread = (v: string): string => `on some path a value it returns does not end in ${fwdName(v)}, the call of itself bound to it`;
   const holeVars = new Set<string>();
   const mentions = (x: Sx): boolean => sx_count_calls(x, name) > 0 || sx_has(x, (a) => holeVars.has(a));
   const unthe = (e: Sx): Sx => (typeof e !== "string" && e[0] === "the" && e.length === 3 ? unthe(e[2]) : e);
@@ -3810,12 +3988,13 @@ function fwdDef(def: string): string | null {
   let bases = 0;
   const ret = (e: Sx, env: Env): Sx => {
     if (!mentions(e)) {
-      if (env.pending !== null) bail();
+      if (env.pending !== null) bail(unread(env.pending));
       bases++;
       return ["cl:return", ["bfwd-done", "$fb", "$fp", e]];
     }
     const s = step(e, env);
-    if (s === null || (s.args !== null && env.pending !== null)) return bail();
+    if (s === null) return bail("a value it returns uses its call of itself other than as the string after characters and strings in front of it");
+    if (s.args !== null && env.pending !== null) return bail(`a value it returns calls itself again while ${fwdName(env.pending)} holds a call of itself`);
     steps++;
     const pieces = [...s.pieces, ...(s.args === null ? env.hole!.pieces : [])];
     const to = s.args ?? env.hole!.args;
@@ -3827,9 +4006,14 @@ function fwdDef(def: string): string | null {
     ];
   };
   // a form whose value is not the function's: no call, no hole, no return in it
-  const plain = (x: Sx): Sx => (mentions(x) || sx_has(x, (a) => a === "cl:return") ? bail() : x);
+  const plain = (x: Sx): Sx =>
+    mentions(x)
+      ? bail("the result of its call of itself is read other than at the end of a value it returns")
+      : sx_has(x, (a) => a === "cl:return")
+        ? bail("a value it returns sits inside a form the pass does not follow")
+        : x;
   const walk = (x: Sx, env: Env): Sx => {
-    if (typeof x === "string") return env.pending !== null ? bail() : plain(x);
+    if (typeof x === "string") return env.pending !== null ? bail(unread(env.pending)) : plain(x);
     const h = x[0];
     if (h === "cl:return" && x.length === 2) return ret(x[1], env);
     if ((h === "let*" || h === "let") && x.length >= 3 && Array.isArray(x[1])) {
@@ -3841,9 +4025,16 @@ function fwdDef(def: string): string | null {
           continue;
         }
         const [v, init] = b as [string, Sx];
-        if (h === "let" || (binders.get(v) ?? 0) !== 1) bail();
+        if (h === "let") bail(`${fwdName(v)} is bound to a call of itself in a let whose bindings are made in parallel`);
+        if ((binders.get(v) ?? 0) !== 1) bail(`${fwdName(v)}, bound to a call of itself, is bound or set more than once`);
         const s = step(init, e);
-        if (s === null || (s.args !== null && e.pending !== null)) bail();
+        if (s === null)
+          bail(
+            FL.held.has(v)
+              ? "a value it computes on the way uses its call of itself other than as the string after characters and strings in front of it"
+              : `${fwdName(v)} is bound to its call of itself with something other than characters and strings in front of it`,
+          );
+        if (s!.args !== null && e.pending !== null) bail(`${fwdName(v)} is bound to a call of itself while ${fwdName(e.pending)} holds another`);
         // what the binding evaluated, evaluated there still: into temporaries, unless a name or constant
         const out: Sx[][] = [];
         const fix = (y: Sx): Sx => {
@@ -3866,23 +4057,23 @@ function fwdDef(def: string): string | null {
       return [
         h,
         ...x.slice(1).map((c) => {
-          if (typeof c === "string" || c.length < 2) return env.pending !== null ? bail() : plain(c);
+          if (typeof c === "string" || c.length < 2) return env.pending !== null ? bail(unread(env.pending)) : plain(c);
           return [plain(c[0]), ...c.slice(1, -1).map(plain), walk(c.at(-1)!, env)];
         }),
       ];
     }
     if ((h === "progn" || h === "cl:progn") && x.length >= 2) return [h, ...x.slice(1, -1).map(plain), walk(x.at(-1)!, env)];
-    return env.pending !== null ? bail() : plain(x);
+    return env.pending !== null ? bail(unread(env.pending)) : plain(x);
   };
   let out: Sx;
   try {
     out = walk(inner, { pending: null, hole: null });
   } catch (err) {
-    if (err === BAIL) return null;
+    if (err === BAIL) return no(bailWhy), null;
     throw err;
   }
-  if (steps === 0 || bases === 0) return null;
-  FWD_REPORT.push(name);
+  if (steps === 0) return no("no value it returns ends in its call of itself"), null;
+  if (bases === 0) return no("every value it returns holds a call of itself: none ends the string"), null;
   // the shape of an emitted loop, with the buffer in the prog's variables, so
   // peelCl can still carry a string parameter as an index
   return (
@@ -4013,7 +4204,7 @@ export let REBUILD_REPORT: string[] = [];
 // The constructors whose rebuilds the pass may replace: each one's make-X and
 // its slot readers, in slot order. Not a native type (List, String, ...), a
 // word, a runtime struct (tuple, Cmp, Word), nor a constructor without fields.
-export type RebuildCtor = { make: string; acc: string[] };
+export type RebuildCtor = { make: string; acc: string[]; bend?: string };
 function rebuildCtors(): RebuildCtor[] {
   const out: RebuildCtor[] = [];
   for (const k of Object.keys(FL.book.ctrs)) {
@@ -4023,7 +4214,7 @@ function rebuildCtors(): RebuildCtor[] {
     if (flds.length === 0) continue;
     try {
       // the names cl_expr makes it with and cl_match reads it with
-      out.push({ make: ctorName(k, (s) => `make-${s}`), acc: flds.map(([, f]) => ctorName(k, (s) => `${s}-${clSlotSym(f)}`)) });
+      out.push({ make: ctorName(k, (s) => `make-${s}`), acc: flds.map(([, f]) => ctorName(k, (s) => `${s}-${clSlotSym(f)}`)), bend: k });
     } catch {
       // a constructor of another package that does not emit it: never made here
     }
@@ -4035,7 +4226,8 @@ const SX_SETTERS = new Set(["setq", "psetq", "setf", "psetf", "multiple-value-se
 
 export function rebuildCl(defTexts: string[], ctors: RebuildCtor[]): string[] {
   REBUILD_REPORT = [];
-  if (process.env.BEND_CL_REBUILD === "off") return defTexts;
+  const off = process.env.BEND_CL_REBUILD === "off";
+  if (off && !REPORTING) return defTexts;
   // A make or a reader two constructors would share is neither's (symtab keeps them apart).
   const makes = new Map<string, RebuildCtor | null>();
   const reader = new Map<string, { make: string; i: number } | null>();
@@ -4046,21 +4238,69 @@ export function rebuildCl(defTexts: string[], ctors: RebuildCtor[]): string[] {
   for (const [m, c] of makes) if (c && c.acc.some((a) => reader.get(a)?.make !== m)) makes.set(m, null);
   if (![...makes.values()].some(Boolean)) return defTexts;
   const isVar = (s: Sx): s is string => typeof s === "string" && /^[A-Za-z_$]/.test(s) && s !== "nil" && s !== "t";
+  // For the report. A candidate: a make of a constructor the pass knows, each of whose
+  // arguments is a name some binding of the def set to a field read by one of their
+  // readers, (X-fi v), wherever that binding is.
+  const bendCtor = (make: string): string => {
+    const k = makes.get(make)?.bend ?? make;
+    return k.slice(Math.max(k.lastIndexOf("/"), k.lastIndexOf(":")) + 1);
+  };
+  type Read = { make: string; i: number; v: string };
+  const readsOf = (x: Sx, out: Map<string, Read>): Map<string, Read> => {
+    if (typeof x === "string") return out;
+    const h = typeof x[0] === "string" ? x[0].replace(/^cl:/, "") : "";
+    if ((h === "let" || h === "let*" || h === "prog") && x.length >= 2 && typeof x[1] !== "string")
+      for (const b of x[1]) {
+        if (typeof b === "string" || b.length !== 2 || !isVar(b[0]) || typeof b[1] === "string" || b[1].length !== 2) continue;
+        const [r, v] = b[1];
+        const rd = typeof r === "string" ? reader.get(r) : undefined;
+        if (rd && isVar(v)) out.set(b[0], { make: rd.make, i: rd.i, v });
+      }
+    x.forEach((y) => readsOf(y, out));
+    return out;
+  };
+  const candOf = (x: Sx[], reads: Map<string, Read>): Read[] | null => {
+    const c = typeof x[0] === "string" ? makes.get(x[0]) : undefined;
+    if (!c) return null;
+    const args = x.slice(1);
+    const rs = args.map((a) => (typeof a === "string" ? reads.get(a) : undefined));
+    return args.length === c.acc.length && rs.every((r) => r !== undefined) ? (rs as Read[]) : null;
+  };
+  const site = (x: Sx[]): string => `the ${bendCtor(x[0] as string)} made from ${x.slice(1).map((a) => reportLocal(a as string)).join(", ")}`;
+  // every candidate of a def the pass does not read, declined for one reason
+  const skip = (def: string, why: string): string => {
+    if (!REPORTING || !def.includes("make-")) return def;
+    for (const f of sx_parse(def)) {
+      if (typeof f === "string" || f[0] !== "defun" || typeof f[1] !== "string") continue;
+      const reads = readsOf(f, new Map());
+      const find = (x: Sx): void => {
+        if (typeof x === "string") return;
+        if (candOf(x, reads)) report("rebuild", f[1] as string, `declined: ${site(x)}: ${why}`);
+        x.forEach(find);
+      };
+      find(f);
+    }
+    return def;
+  };
   return defTexts.map((def) => {
     const at = def.search(/^\(defun /m);
-    if (at < 0 || def.indexOf("\n(defun ", at + 1) >= 0 || sx_unreadable(def) || !def.includes("make-")) return def;
+    if (at < 0 || !def.includes("make-")) return def;
+    if (off) return skip(def, "BEND_CL_REBUILD=off switches the pass off");
+    if (def.indexOf("\n(defun ", at + 1) >= 0) return skip(def, readBackWhy.several(def));
+    if (sx_unreadable(def)) return skip(def, readBackWhy.unreadable);
     const forms = sx_parse(def.slice(at));
-    if (forms.length !== 1) return def;
+    if (forms.length !== 1) return skip(def, readBackWhy.body);
     const form = forms[0] as Sx[];
     const [, name, params] = form;
-    if (typeof name !== "string" || typeof params === "string") return def;
+    if (typeof name !== "string" || typeof params === "string") return skip(def, readBackWhy.name);
     let rest = form.slice(3);
     const decls: Sx[] = [];
     while (rest.length > 1 && typeof rest[0] !== "string" && rest[0][0] === "declare") {
       decls.push(rest[0]);
       rest = rest.slice(1);
     }
-    if (rest.length !== 1) return def;
+    if (rest.length !== 1) return skip(def, readBackWhy.body);
+    const allReads = REPORTING ? readsOf(rest[0], new Map()) : new Map<string, Read>();
     // the names some form of the def sets, and those named in a place it writes into
     const set = new Set<string>();
     const written = new Set<string>();
@@ -4141,7 +4381,26 @@ export function rebuildCl(defTexts: string[], ctors: RebuildCtor[]): string[] {
           n++;
           args.forEach((a) => used.add(a as string));
           REBUILD_REPORT.push(`${name} ${h0} ${v}`);
+          if (REPORTING) report("rebuild", name, `applied, ${site(x)} is ${reportLocal(v!)} itself`);
           return v!;
+        }
+        const rs = REPORTING ? candOf(x, allReads) : null;
+        // a make from fields of another constructor's record is no near miss: the pass could never hand that record back
+        if (rs !== null && rs.every((r) => r.make === h0)) {
+          const vs = [...new Set(rs.map((r) => r.v))];
+          const mine = args.find((a) => set.has(a as string));
+          const why = rs.some((r, i) => r.i !== i)
+              ? "its fields are not in the order they were read in"
+              : vs.length > 1
+                ? `its fields are read from more than one record: ${vs.map(reportLocal).join(", ")}`
+                : mine !== undefined
+                  ? `${reportLocal(mine as string)} is set again in the def's Lisp`
+                  : set.has(vs[0])
+                    ? `${reportLocal(vs[0])} is set again in the def's Lisp`
+                    : written.has(vs[0])
+                      ? `the def's Lisp writes into a field of ${reportLocal(vs[0])}`
+                      : `between the reads and the make, ${reportLocal(vs[0])} or a field's name is bound again, or the make is inside a form the pass does not follow`;
+          report("rebuild", name, `declined: ${site(x)}: ${why}`);
         }
       }
       if ((h === "let" || h === "let*" || h === "prog") && x.length >= 2 && typeof x[1] !== "string") {
@@ -4484,10 +4743,23 @@ function sx_r_apart(e: Sx): Sx | null {
   return out;
 }
 
+// For the report. A candidate: a defun of a def's text that calls itself where the call is
+// not a jump (a loop's rounds are jumps already).
+function framesCands(def: string): string[] {
+  if (!REPORTING) return [];
+  return sx_parse(def).flatMap((f) =>
+    typeof f !== "string" && f[0] === "defun" && typeof f[1] === "string" && f[1].startsWith("$") && sx_count_calls(f, f[1]) > 0 ? [f[1]] : [],
+  );
+}
+
 export function unwindCl(defTexts: string[]): string[] {
   FRAMES_REPORT = [];
   const mode = process.env.BEND_CL_FRAMES;
-  if (mode === "stack") return defTexts;
+  const skip = (def: string, why: string): string => {
+    for (const fn of framesCands(def)) report("frames", fn, `declined: ${why}`);
+    return def;
+  };
+  if (mode === "stack") return REPORTING ? defTexts.map((def) => skip(def, "BEND_CL_FRAMES=stack switches the pass off")) : defTexts;
   const closures = mode === "closure";
   const control = new Set(["cl:prog", "cl:return", "cl:go", "cl:block", "cl:return-from", "cl:loop", "cl:dolist", "cl:dotimes", "cl:tagbody"]);
   // the inlined functions, read when a hole calls one
@@ -4519,14 +4791,15 @@ export function unwindCl(defTexts: string[]): string[] {
   };
   return defTexts.map((def) => {
     const at = def.search(/^\(defun /m);
-    if (at < 0 || def.indexOf("\n(defun ", at + 1) >= 0) return def;
+    if (at < 0) return def;
+    if (def.indexOf("\n(defun ", at + 1) >= 0) return skip(def, readBackWhy.several(def));
     const forms = sx_parse(def.slice(at));
-    if (forms.length !== 1) return def;
+    if (forms.length !== 1) return skip(def, readBackWhy.body);
     const form = forms[0] as Sx[];
     const name = form[1];
     const params = form[2];
-    if (typeof name !== "string" || !name.startsWith("$") || typeof params === "string") return def;
-    if (!params.every((p) => typeof p === "string" && !p.startsWith("&"))) return def;
+    if (typeof name !== "string" || !name.startsWith("$") || typeof params === "string") return skip(def, readBackWhy.name);
+    if (!params.every((p) => typeof p === "string" && !p.startsWith("&"))) return skip(def, readBackWhy.lambdaList);
     if (sx_count_calls(form, name) === 0) return def;
     let rest = form.slice(3);
     let decls: Sx[] = [];
@@ -4534,16 +4807,18 @@ export function unwindCl(defTexts: string[]): string[] {
       decls.push(rest[0]);
       rest = rest.slice(1);
     }
-    if (rest.length !== 1) return def;
+    if (rest.length !== 1) return skip(def, readBackWhy.body);
     const body = rest[0];
     let inner: Sx;
     let args = params as string[];
     if (typeof body !== "string" && body[0] === "cl:prog" && body.length === 4 && body[2] === ":loop" && (body[1] as Sx[]).length === 0) {
       inner = body[3];
-      if (sx_has(inner, (a) => control.has(a) && a !== "cl:return" && a !== "cl:go")) return def;
+      if (sx_has(inner, (a) => control.has(a) && a !== "cl:return" && a !== "cl:go"))
+        return skip(def, "its loop holds a form the pass does not follow: another loop, a block, or a jump other than to its start");
     } else {
       // not a loop yet: the parameters become $0.., read through a binding made anew each time round
-      if (sx_has(body, (a) => control.has(a) || /^\$\d+$/.test(a))) return def;
+      if (sx_has(body, (a) => control.has(a) || /^\$\d+$/.test(a)))
+        return skip(def, "its body holds a loop, a jump, or a name ($0, $1, ...) the pass gives the loop's parameters");
       args = args.map((_, i) => `$${i}`);
       const renamed = new Map((params as string[]).map((p, i) => [p, `$${i}`]));
       const rename = (x: Sx): Sx => (typeof x === "string" ? (renamed.get(x) ?? x) : x.map(rename));
@@ -4562,6 +4837,8 @@ export function unwindCl(defTexts: string[]): string[] {
     // the self-calls made a jump: those with a frame and those in tail position
     let heap = 0;
     let bad = false;
+    // for the report: why a value the function returns, holding a call of itself, kept it a call
+    let stays = new Set<string>();
     // more than one site: each frame has its site's number on top
     let many = false;
     // the function ends in e
@@ -4574,9 +4851,20 @@ export function unwindCl(defTexts: string[]): string[] {
       // (the t (f ..)) of f's own call declares what f's ftype already says
       const e = typeof x[1] !== "string" && x[1][0] === "the" && x[1].length === 3 && sx_self_path(x[1][2], name)?.length === 0 ? x[1][2] : x[1];
       const path = sx_self_path(e, name);
-      if (path === null || own(e)) return end(e);
+      if (path === null || own(e)) {
+        if (REPORTING && sx_count_calls(e, name) > 0)
+          stays.add(
+            path === null
+              ? "a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic"
+              : "a value it returns around its call of itself reads a name the pass gives its own variables ($0, $r, $k, ...)",
+          );
+        return end(e);
+      }
       const [hole, call] = sx_swap(e, path, "$r");
-      if ((call as Sx[]).length - 1 !== args.length) return end(e);
+      if ((call as Sx[]).length - 1 !== args.length) {
+        if (REPORTING) stays.add("a call of itself in a value it returns has another number of arguments than it has parameters");
+        return end(e);
+      }
       heap++;
       const set: Sx[] = ["cl:psetq", ...args.flatMap((a, i) => [a, (call as Sx[])[i + 1]])];
       const jump: Sx[] = [set, ["cl:go", ":loop"]];
@@ -4622,9 +4910,14 @@ export function unwindCl(defTexts: string[]): string[] {
       frames = [];
       heap = 0;
       many = true;
+      stays = new Set();
       out = walk(inner, new Set(args));
     }
-    if (bad || heap === 0) return def;
+    if (bad) return skip(def, "a value it returns is not one form");
+    if (heap === 0) {
+      const why = stays.size > 0 ? [...stays].join("; ") : "no value it returns holds a call of itself: each call's result is bound to a name or tested first";
+      return skip(def, why);
+    }
     const kept = frames.filter((f) => f.closure).length;
     let loop: Sx;
     let pair = false;
@@ -4680,6 +4973,11 @@ export function unwindCl(defTexts: string[]): string[] {
     }
     const text = `(defun ${name} (${args.join(" ")})\n` + decls.map((d) => `  ${sx_flat(d)}\n`).join("") + `  ${sx_show(loop, 2)})\n`;
     FRAMES_REPORT.push([name, heap, sx_count_calls(out, name), kept, pair]);
+    report(
+      "frames",
+      name,
+      `applied, calls of itself: ${heap} on the heap (${kept} as closures), ${sx_count_calls(out, name)} on the stack${pair ? ", the pair result carried as two values" : ""}`,
+    );
     return def.slice(0, at) + text;
   });
 }
@@ -6716,6 +7014,7 @@ export async function emitCl(
     ANALYSIS = new Map();
     THUNKED = new Map();
     THUNK_WHY = new Map();
+    PICK_SEEN = new Map();
     const lastCheap = CHEAP_DEFS;
     CHEAP_DEFS = new Map();
     let changed = false;
@@ -6755,6 +7054,7 @@ export async function emitCl(
     if (!changed) break;
     if (round > maxRounds) die(`lazy parameters did not settle in ${maxRounds} rounds`);
   }
+  reportPicks(reachableDefs.map(([k]) => k));
   // Eager arguments: each lazy parameter, thunk-free or not, and why not.
   for (const [k] of reachableDefs) {
     const lz = LAZY.get(k) ?? [];
@@ -6986,7 +7286,7 @@ export async function emitCl(
     ``,
     `(in-package #:${pkgName})`,
     ``,
-    ...(RUNTIME_PKG ? debugRuntimeCheck(pkgName) : [`; ---- Runtime ----`, clRuntime(), ...(FWD_REPORT.length > 0 ? [``, CL_FWD_RUNTIME] : []), ``]),
+    ...(RUNTIME_PKG ? debugRuntimeCheck(pkgName) : [`; ---- Runtime ----`, clRuntime(), ...(FWD_USED ? [``, CL_FWD_RUNTIME] : []), ``]),
     `; ---- Data Structures ----`,
     ...structLines,
     ...deftypeLines,
@@ -7174,7 +7474,8 @@ function cliHelp(): string {
     "  --iface <dir>           One package per Bend module: read the imports' interfaces from <dir>, write this core's there",
     "  --base <outdir>         Write Base's data types and functions as <outdir>/base.lisp and stop (with --base-package, --iface)",
     "  --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;",
-    "                          default: all of eager, pairs, reuse): whether the pass applied, or what stopped it",
+    "                          default: all of eager, pairs, reuse, build, fwd, rebuild, frames, pick): whether",
+    "                          the pass applied, or what stopped it",
     "  --arena                 Run each public function in an arena (SBCL), where its types allow it",
     "  --debug                 Compile for tracing a failure back to Bend: safety 3, debug 2, speed 1, every",
     "                          pass as without it; with --runtime, a runtime for such cores",
@@ -7303,15 +7604,5 @@ if (import.meta.main) {
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
-  }
-  if (process.env.BEND_CL_FRAMES_REPORT) {
-    for (const [k, heap, stack, closures, pair] of FRAMES_REPORT)
-      console.log(`frames ${k}: ${heap} on the heap (${closures} as closures), ${stack} on the stack${pair ? ", pair in two values" : ""}`);
-  }
-  if (process.env.BEND_CL_FWD_REPORT) {
-    for (const k of FWD_REPORT) console.log(`fwd ${k}`);
-  }
-  if (process.env.BEND_CL_REBUILD_REPORT) {
-    for (const k of REBUILD_REPORT) console.log(`rebuild ${k}`);
   }
 }

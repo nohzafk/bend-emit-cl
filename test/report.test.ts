@@ -3,12 +3,13 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { emitCl } from "../src/emit-cl.ts";
+import { emitCl, REPORT_PASSES } from "../src/emit-cl.ts";
 
 // --report: one line per candidate of each pass it covers, whether the pass applied or
-// which check stopped it. test/fixtures/report.bend has, for each pass, a def where it
-// applies and one for each condition reachable from Bend source; report_unsafe.bend and
-// report_nomaker.bend each hold a condition that stops a pass for a whole core.
+// which check stopped it. test/fixtures/report.bend has, for eager, pairs and reuse, a def
+// where the pass applies and one for each condition reachable from Bend source, and
+// report_passes.bend the same for build, fwd, rebuild, frames and pick; report_unsafe.bend
+// and report_nomaker.bend each hold a condition that stops a pass for a whole core.
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURES = path.join(ROOT, "test/fixtures");
@@ -129,6 +130,57 @@ test("report: every line for report.bend, all passes", async () => {
     "reuse w.two [$w_two]: applied, fills in o",
     "reuse w.two [$w_two]: declined: parameter q: the def already fills in o",
     "reuse w.toloop [$w_toloop]: declined: parameter o: no end of the body makes a W or calls a def that returns one it makes",
+    "rebuild w.arm [$w_arm]: declined: the W made from w, n: its fields are not in the order they were read in",
+    "rebuild w.toloop [$w_toloop]: declined: the W made from w, n: its fields are not in the order they were read in",
+    "frames deep [$deep]: declined: no value it returns holds a call of itself: each call's result is bound to a name or tested first",
+  ]);
+});
+
+test("report: every line of build, fwd, rebuild, frames and pick for report_passes.bend", async () => {
+  const r = await cli([path.join(FIXTURES, "report_passes.bend"), path.join(tmp, "passes"), "--report", "build,fwd,rebuild,frames,pick"]);
+  expect(r.code, r.err).toBe(0);
+  expect(reportOf(r.out)).toEqual([
+    "build bd.fill.go [$bd_fill_go]: applied, parameter acc: the characters go into a buffer",
+    "build bd.keep.go [$bd_keep_go]: declined: parameter acc: a call of itself in tail position passes it on as it is",
+    "build bd.str.go [$bd_str_go]: declined: parameter acc: a call of itself in tail position passes something other than a character in front of it",
+    "build bd.pad.go [$bd_pad_go]: declined: parameter acc: a call of itself in tail position puts a character in front of something other than it",
+    "build bd.wrap.go [$bd_wrap_go]: declined: parameter acc: it is lazy: a call of itself in tail position forces it to put a character in front of it",
+    "build bd.mark.go [$bd_mark_go]: declined: parameter acc: a call of itself in tail position reads it to compute the character it puts in front",
+    "build bd.hold.go [$bd_hold_go]: declined: parameter acc: a value the loop returns reads it inside a lambda or a thunk",
+    "build bd.dup.go [$bd_dup_go]: declined: parameter a: a round reads it other than to put a character in front of it",
+    "build bd.ev.go [$bd_ev_go]: declined: parameter acc: its loop runs several defs that call each other in tail position, and they share its parameters",
+    "build bd.od.go [$bd_od_go]: declined: parameter acc: its loop runs several defs that call each other in tail position, and they share its parameters",
+    "build bd.fwd.go [$bd_fwd_go]: declined: parameter acc: its loop has variables of its own or more than one form: another pass (Heap Frames, Forward String) made it",
+    "fwd bd.fwd.go [$bd_fwd_go]: applied, the pieces in front of its call of itself are written forward into a buffer, in a loop",
+    "fwd fw.clean [$fw_clean]: applied, the pieces in front of its call of itself are written forward into a buffer, in a loop",
+    "fwd fw.twice [$fw_twice]: declined: a value it returns uses its call of itself other than as the string after characters and strings in front of it",
+    "fwd fw.test [$fw_test]: declined: the result of its call of itself is read other than at the end of a value it returns",
+    "fwd fw.unread [$fw_unread]: declined: on some path a value it returns does not end in r, the call of itself bound to it",
+    "fwd fw.again [$fw_again]: declined: a value it returns calls itself again while r holds a call of itself",
+    "fwd fw.tree [$fw_tree]: declined: a value it computes on the way uses its call of itself other than as the string after characters and strings in front of it",
+    "fwd fw.named [$fw_named]: declined: its Lisp already holds a name the pass gives its own variables ($fb, $fp, fwd$...)",
+    "fwd fw.inf [$fw_inf]: declined: every value it returns holds a call of itself: none ends the string",
+    "rebuild rb.keep [$rb_keep]: applied, the RP made from a, b is o itself",
+    "rebuild rb.swap [$rb_swap]: declined: the RP made from b, a: its fields are not in the order they were read in",
+    "rebuild rb.mix [$rb_mix]: declined: the RP made from a, d: its fields are read from more than one record: x, y",
+    "rebuild rb.flip [$rb_flip]: applied, the RSB made from x, y is s itself",
+    "frames fw.twice [$fw_twice]: declined: no value it returns holds a call of itself: each call's result is bound to a name or tested first",
+    "frames fw.test [$fw_test]: declined: a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic",
+    "frames fw.unread [$fw_unread]: declined: no value it returns holds a call of itself: each call's result is bound to a name or tested first",
+    "frames fw.again [$fw_again]: declined: a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic",
+    "frames fw.tree [$fw_tree]: declined: no value it returns holds a call of itself: each call's result is bound to a name or tested first",
+    "frames fw.named [$fw_named]: declined: a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic",
+    "frames fw.inf [$fw_inf]: declined: a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic",
+    "frames fr.inc [$fr_inc]: applied, calls of itself: 1 on the heap (0 as closures), 0 on the stack",
+    "frames fr.deep [$fr_deep]: declined: no value it returns holds a call of itself: each call's result is bound to a name or tested first",
+    "frames fr.all [$fr_all]: declined: a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic",
+    "pick bd.fwd.go [$bd_fwd_go]: applied, its call of Bool.pick is an if",
+    "pick fw.test [$fw_test]: applied, its call of Bool.pick is an if",
+    "pick fw.unread [$fw_unread]: applied, its call of Bool.pick is an if",
+    "pick fw.again [$fw_again]: applied, its call of Bool.pick is an if",
+    "pick rb.keep [$rb_keep]: applied, its call of Bool.pick is an if",
+    "pick pk.label [$pk_label]: applied, its call of Bool.pick is an if",
+    "pick pk.sign [$pk_sign]: applied, its 2 calls of Bool.pick are ifs",
   ]);
 });
 
@@ -147,7 +199,10 @@ test("report: conditions that stop a pass for the whole core", async () => {
   expect(reportOf(unsafe.out)).toEqual(["reuse v.bump [$v_bump]: declined: parameter o: the core has an @unsafe def, v.twice, which may use a record twice"]);
   const none = await cli([path.join(FIXTURES, "report_nomaker.bend"), path.join(tmp, "none"), "--report"]);
   expect(none.code, none.err).toBe(0);
-  expect(reportOf(none.out)).toEqual(["reuse v.toloop [$v_toloop]: declined: parameter o: no def of this core that is not a loop returns a V it makes"]);
+  expect(reportOf(none.out)).toEqual([
+    "reuse v.toloop [$v_toloop]: declined: parameter o: no def of this core that is not a loop returns a V it makes",
+    "rebuild v.toloop [$v_toloop]: declined: the V made from w, n: its fields are not in the order they were read in",
+  ]);
 });
 
 test("report: a pass switched off, --arena and --iface say so", async () => {
@@ -177,6 +232,38 @@ test("report: a pass switched off, --arena and --iface say so", async () => {
   );
 }, 60_000);
 
+test("report: build, fwd, rebuild, frames and pick switched off say so", async () => {
+  const core = path.join(FIXTURES, "report_passes.bend");
+  const run = async (pass: string, env: Record<string, string>) => {
+    const r = await cli([core, path.join(tmp, "sw2"), "--report", pass], env);
+    expect(r.code, r.err).toBe(0);
+    return reportOf(r.out);
+  };
+  const build = await run("build", { BEND_CL_BUILD: "off" });
+  expect(build).toContain("build bd.fill.go [$bd_fill_go]: declined: parameter acc: BEND_CL_BUILD=off switches the pass off");
+  expect(build.every((l) => l.endsWith(": BEND_CL_BUILD=off switches the pass off"))).toBe(true);
+  const fwd = await run("fwd", { BEND_CL_FWD: "off" });
+  expect(fwd).toContain("fwd fw.clean [$fw_clean]: declined: BEND_CL_FWD=off switches the pass off");
+  expect(fwd.every((l) => l.endsWith(": declined: BEND_CL_FWD=off switches the pass off"))).toBe(true);
+  expect(await run("rebuild", { BEND_CL_REBUILD: "off" })).toEqual([
+    "rebuild rb.keep [$rb_keep]: declined: the RP made from a, b: BEND_CL_REBUILD=off switches the pass off",
+    "rebuild rb.swap [$rb_swap]: declined: the RP made from b, a: BEND_CL_REBUILD=off switches the pass off",
+    "rebuild rb.mix [$rb_mix]: declined: the RP made from a, d: BEND_CL_REBUILD=off switches the pass off",
+    "rebuild rb.flip [$rb_flip]: declined: the RSB made from x, y: BEND_CL_REBUILD=off switches the pass off",
+    "rebuild rb.flip [$rb_flip]: declined: the RSB made from x, y: BEND_CL_REBUILD=off switches the pass off",
+  ]);
+  const stack = await run("frames", { BEND_CL_FRAMES: "stack" });
+  expect(stack).toContain("frames fr.inc [$fr_inc]: declined: BEND_CL_FRAMES=stack switches the pass off");
+  expect(stack.every((l) => l.endsWith(": declined: BEND_CL_FRAMES=stack switches the pass off"))).toBe(true);
+  expect(await run("frames", { BEND_CL_FRAMES: "closure" })).toContain(
+    "frames fr.inc [$fr_inc]: applied, calls of itself: 1 on the heap (1 as closures), 0 on the stack",
+  );
+  const pick = await run("pick", { BEND_CL_PICK: "call" });
+  expect(pick).toContain("pick pk.label [$pk_label]: declined: its call of Bool.pick: BEND_CL_PICK=call switches the pass off");
+  expect(pick).toContain("pick pk.sign [$pk_sign]: declined: its 2 calls of Bool.pick: BEND_CL_PICK=call switches the pass off");
+  expect(pick.every((l) => l.endsWith(": BEND_CL_PICK=call switches the pass off"))).toBe(true);
+}, 60_000);
+
 test("report: a pass name the report does not know is a usage error", async () => {
   const core = path.join(FIXTURES, "report.bend");
   for (const args of [["--report", "eager,bogus"], ["--report=bogus"], ["--report", "bogus"]]) {
@@ -192,9 +279,9 @@ test("report: nothing is left over from one emit to the next in a process", asyn
   const reuse = path.join(FIXTURES, "reuse.bend");
   const fresh = reportOf((await cli([reuse, path.join(tmp, "fresh"), "--report"])).out);
   expect(fresh.length).toBeGreaterThan(0);
-  const a = await emitCl(nested, path.join(tmp, "p1"), undefined, { report: ["eager", "pairs", "reuse"] });
+  const a = await emitCl(nested, path.join(tmp, "p1"), undefined, { report: [...REPORT_PASSES] });
   expect(a.report.length).toBeGreaterThan(0);
-  const b = await emitCl(reuse, path.join(tmp, "p2"), undefined, { report: ["eager", "pairs", "reuse"] });
+  const b = await emitCl(reuse, path.join(tmp, "p2"), undefined, { report: [...REPORT_PASSES] });
   expect(b.report).toEqual(fresh);
   const c = await emitCl(nested, path.join(tmp, "p3"));
   expect(c.report).toEqual([]);

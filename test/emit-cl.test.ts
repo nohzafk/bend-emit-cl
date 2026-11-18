@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe as testSuite, expect, test } from "bun:te
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { BUILD_REPORT, describe as describeBend, emitCl, FRAMES_REPORT, FWD_REPORT, PAIRS_REPORT, REBUILD_REPORT, REUSE_REPORT, rebuildCl, unwindCl } from "../src/emit-cl.ts";
+import { describe as describeBend, emitCl, FRAMES_REPORT, PAIRS_REPORT, REBUILD_REPORT, REUSE_REPORT, rebuildCl, unwindCl } from "../src/emit-cl.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURES = path.join(ROOT, "test/fixtures");
@@ -110,13 +110,13 @@ function defText(src: string, name: string): string {
 }
 
 // frames.bend emitted into tmpDir/dir with BEND_CL_FRAMES set to mode.
-async function emitWithFrames(mode: string, dir: string): Promise<{ lispPath: string }> {
+async function emitWithFrames(mode: string, dir: string, report: string[] = []): Promise<{ lispPath: string; report: string[] }> {
   const was = process.env.BEND_CL_FRAMES;
   process.env.BEND_CL_FRAMES = mode;
   try {
     const out = path.join(tmpDir, dir);
     fs.mkdirSync(out, { recursive: true });
-    return await emitCl(path.join(FIXTURES, "frames.bend"), out);
+    return await emitCl(path.join(FIXTURES, "frames.bend"), out, undefined, { report });
   } finally {
     if (was === undefined) delete process.env.BEND_CL_FRAMES;
     else process.env.BEND_CL_FRAMES = was;
@@ -871,7 +871,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     try {
       const dir = path.join(tmpDir, "frames-closure");
       fs.mkdirSync(dir, { recursive: true });
-      const res = await emitCl(path.join(FIXTURES, "frames.bend"), dir);
+      const res = await emitCl(path.join(FIXTURES, "frames.bend"), dir, undefined, { report: ["frames"] });
       const src = fs.readFileSync(res.lispPath, "utf8");
       for (const f of ["$inc", "$two", "$sub", "$total", "$cons_c"]) {
         expect(defOf(src, f), f).toContain("(cl:push (cl:lambda ($r)");
@@ -894,10 +894,9 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
         ].join("\n"),
       );
       // every heap frame of this mode holds a closure, and the report says so
-      const report = new Map(FRAMES_REPORT.map(([f, heap, , closures]) => [f, [heap, closures]]));
-      expect(report.get("$inc")).toEqual([1, 1]);
-      expect(report.get("$two")).toEqual([2, 2]);
-      expect(report.get("$cons_c")).toEqual([1, 1]);
+      expect(res.report).toContain("frames inc [$inc]: applied, calls of itself: 1 on the heap (1 as closures), 0 on the stack");
+      expect(res.report).toContain("frames two [$two]: applied, calls of itself: 2 on the heap (2 as closures), 0 on the stack");
+      expect(res.report).toContain("frames cons_c [$cons_c]: applied, calls of itself: 1 on the heap (1 as closures), 0 on the stack");
     } finally {
       if (was === undefined) delete process.env.BEND_CL_FRAMES;
       else process.env.BEND_CL_FRAMES = was;
@@ -945,7 +944,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
   }, 60_000);
 
   test("frames: BEND_CL_FRAMES=stack leaves a self call on the control stack", async () => {
-    const res = await emitWithFrames("stack", "frames-stack");
+    const res = await emitWithFrames("stack", "frames-stack", ["frames"]);
     const src = fs.readFileSync(res.lispPath, "utf8");
     for (const f of ["$inc", "$two", "$sub", "$cons_c"]) {
       const d = defText(src, f);
@@ -954,7 +953,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       expect(d, f).not.toContain("bunwind");
       expect(d.split(`(${f} `).length, `${f} still calls itself`).toBeGreaterThan(1);
     }
-    expect(FRAMES_REPORT).toEqual([]);
+    expect(res.report.filter((l) => !l.endsWith(": declined: BEND_CL_FRAMES=stack switches the pass off"))).toEqual([]);
   });
 
   test("frames: BEND_CL_FRAMES=closure emits, for the whole file, what the emitter made before the pass had modes", async () => {
@@ -1104,20 +1103,20 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
   test("rebuild: BEND_CL_REBUILD=off makes every record; the pass's report names each one replaced", async () => {
     const dir = path.join(tmpDir, "rebuild-on");
     fs.mkdirSync(dir, { recursive: true });
-    await emitCl(path.join(FIXTURES, "rebuild.bend"), dir);
-    expect([...REBUILD_REPORT].sort()).toEqual([
-      "$p_keep make-p _o_0",
-      "$rebuild_type_bt make-b _t_0",
-      "$rebuild_type_r_step make-r _o_0",
-      "$s_flip make-sb _s_0",
+    const on = await emitCl(path.join(FIXTURES, "rebuild.bend"), dir, undefined, { report: ["rebuild"] });
+    expect(on.report.filter((l) => l.includes(": applied, ")).sort()).toEqual([
+      "rebuild bt [$rebuild_type_bt]: applied, the B made from l, ys is t itself",
+      "rebuild p.keep [$p_keep]: applied, the P made from a, b is o itself",
+      "rebuild r.step [$rebuild_type_r_step]: applied, the R made from n, w is o itself",
+      "rebuild s.flip [$s_flip]: applied, the SB made from x, y is s itself",
     ]);
     const was = process.env.BEND_CL_REBUILD;
     process.env.BEND_CL_REBUILD = "off";
     try {
       const off = path.join(tmpDir, "rebuild-off");
       fs.mkdirSync(off, { recursive: true });
-      const res = await emitCl(path.join(FIXTURES, "rebuild.bend"), off);
-      expect(REBUILD_REPORT).toEqual([]);
+      const res = await emitCl(path.join(FIXTURES, "rebuild.bend"), off, undefined, { report: ["rebuild"] });
+      expect(res.report.filter((l) => !l.endsWith(": BEND_CL_REBUILD=off switches the pass off"))).toEqual([]);
       const src = fs.readFileSync(res.lispPath, "utf8");
       expect(defText(src, "$p_keep")).toContain("(make-p _a_0 _b_0)");
       expect(defText(src, "$rebuild_type_bt").match(/\(cl:push /g)?.length).toBe(2);
@@ -1175,10 +1174,12 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     // pipe.bend: each def holds "|" in a string literal, and each pass rewrites one of them
     const dir = path.join(tmpDir, "pipe-reports");
     fs.mkdirSync(dir, { recursive: true });
-    const res = await emitCl(path.join(FIXTURES, "pipe.bend"), dir);
-    expect(FWD_REPORT).toEqual(["$bars"]);
-    expect(BUILD_REPORT).toEqual(["$fence_go $1"]);
-    expect(REBUILD_REPORT).toEqual(["$q_keep make-q _o_0"]);
+    const res = await emitCl(path.join(FIXTURES, "pipe.bend"), dir, undefined, { report: ["build", "fwd", "rebuild"] });
+    expect(res.report.filter((l) => l.includes(": applied"))).toEqual([
+      "build fence.go [$fence_go]: applied, parameter acc: the characters go into a buffer",
+      "fwd bars [$bars]: applied, the pieces in front of its call of itself are written forward into a buffer, in a loop",
+      "rebuild q.keep [$q_keep]: applied, the Q made from a, b is o itself",
+    ]);
     expect([...PAIRS_REPORT].sort()).toEqual(["$cut_go$mv", "$cut_of$s0"]);
     expect(REUSE_REPORT).toEqual(["$r_bump _o_0"]);
     const src = fs.readFileSync(res.lispPath, "utf8");

@@ -30,7 +30,7 @@ one=$(mktemp)
 trap 'rm -f "$all" "$one"' EXIT
 # --modes all: each core, emitted again with its optional passes off, one at a time and
 # all at once, must answer as the Lisp with every pass on
-for f in basic strings symbols module_user nested_pairs frames rebuild pairs pick loops lazy higher_order pair_slots f32 build fwd eager arena pipe reuse rebuild_type report report_unsafe report_nomaker; do
+for f in basic strings symbols module_user nested_pairs frames rebuild pairs pick loops lazy higher_order pair_slots f32 build fwd eager arena pipe reuse rebuild_type report report_unsafe report_nomaker report_passes; do
   rc=0
   bun test/conformance.ts "test/fixtures/$f.bend" --cases 15 --seed 1 --modes all > "$one" || rc=$?
   cat "$one"
