@@ -77,6 +77,51 @@ def acc.out(r: U32 & W) -> U32:
 def acc(n: Nat, +a: U32) -> U32:
   acc.out(acc.go(n, 0, W{a, 1}))
 
+# A record passed on whole: only the last def reads its fields, and no def on the
+# way makes a struct.
+def via.last(a: W, b: W) -> U32:
+  w.fold(w.xor(a, b))
+
+def via.mid(a: W, b: W) -> U32:
+  via.last(b, a)
+
+def via(+a: U32, +b: U32) -> U32:
+  via.mid(W{a, b}, w.swap(W{b, 3}))
+
+# A def that hands a record to itself whole, not as a loop: taken apart because it is.
+def climb(n: Nat, +a: W) -> U32:
+  match n:
+    case 0n:
+      w.fold(a)
+    case 1n+p:
+      (w.fold(a) + climb(p, a) : U32)
+
+def climbs(n: Nat, +a: U32) -> U32:
+  climb(n, W{a, 9})
+
+# A loop that sets one record parameter to the other keeps both whole.
+def spin(n: Nat, a: W, +b: W) -> U32:
+  match n:
+    case 0n:
+      w.fold(w.xor(a, w.swap(b)))
+    case 1n+p:
+      spin(p, b, w.add(a, b))
+
+def spins(n: Nat, +a: U32) -> U32:
+  spin(n, W{a, 5}, W{7, a})
+
+# A record whole as a field of a record made: where the def ends, and as an
+# argument that is taken apart.
+def q.set(s: Q, +w: W) -> Q:
+  Q{v0, v1, v2, v3} = s
+  Q{w, v1, w.xor(v2, v0), v3}
+
+def q.of(+a: W, +b: W) -> U32:
+  q.sum(q.set(Q{a, b, b, a}, w.swap(b)))
+
+def fields(+a: U32, +b: U32) -> U32:
+  q.of(W{a, b}, w.add(W{b, a}, W{1, 1}))
+
 # A record with one field.
 type One is Data:
   One{x: U32}
@@ -102,6 +147,16 @@ def whole.sum(xs: List<&2, W>, +acc: U32) -> U32:
 
 def whole(+a: U32, +b: U32) -> U32:
   whole.sum(Con{w.swap(W{a, b}), Con{w.add(W{a, b}, W{b, a}), Nil{}}}, 0)
+
+# A record passed on to a def that keeps it whole is a struct in both.
+def kept.last(a: W, xs: List<&2, W>) -> List<&2, W>:
+  Con{a, xs}
+
+def kept.mid(a: W) -> List<&2, W>:
+  kept.last(a, Nil{})
+
+def kept(+a: U32, +b: U32) -> U32:
+  whole.sum(kept.mid(w.swap(W{a, b})), 1)
 
 def host(+a: U32, +b: U32) -> W:
   w.add(W{a, b}, W{b, 1})

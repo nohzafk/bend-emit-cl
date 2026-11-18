@@ -5869,6 +5869,17 @@ function cursorCl(raw: string[], pass2: string[], readers: Map<string, number>):
 // stays whole, for the Cell Reuse Pass to fill in place. Each product's kind
 // (ProdKind) comes from the Bend type of the parameter or the result
 // (PAIR_PARTS); a parameter with none is taken for a pair.
+//
+// Code takes a pair apart where it gets it and hands a record on, so a record
+// parameter may also stand whole where its twin makes no record the caller did
+// not make (wholeOk): as an argument that a def of this file takes apart, where
+// the call hands on the leaves, and as a field of a product made where that
+// product is taken apart, which is such an argument or an end of the body. A
+// parameter passed on is then taken apart when the parameter it is passed to
+// is: every parameter starts as taken apart, and one whose use fails leaves,
+// until none does. A value twin returns a record field of its result as that
+// field's leaves, and a let* of a record being made may put it whole into the
+// product its body ends in (readsApartEnd). A pair used whole stays a tuple.
 
 export let PAIRS_REPORT: string[] = [];
 // The most twins one function gets.
@@ -6059,10 +6070,15 @@ function sx_bound(list: Sx): string[] {
 // made, or p is not split: arms of a mutual loop share p's slot, and another
 // arm's function may hold something else there.
 type PairEnv = { aliases: Set<string>; pairVars: Set<string> };
+type PairPassOn = { ends: boolean; whole: (x: Sx[], j: number, here: boolean) => boolean; apart: (x: Sx[], j: number, here: boolean) => boolean };
 //
 // deep, when given, must hold too of every value the psetq gives p that is not p
 // unchanged. A marker of a name taken apart above (PAIR_TAKEN) stands where that
-// name's whole use was allowed, so it is allowed here.
+// name's whole use was allowed, so it is allowed here. passOn, when given, says
+// where p may stand whole (see wholeOk in pairCl): whole, as argument j of the
+// form x; apart, that argument j of x is a product made there and taken apart
+// there. here: x itself is such an argument, or, with ends, a value the
+// function returns.
 function pairParamUse(
   body: Sx,
   decls: Sx[],
@@ -6072,6 +6088,7 @@ function pairParamUse(
   strictPair: (e: Sx) => boolean,
   deep?: (v: Sx) => boolean,
   why?: { why?: string },
+  passOn?: PairPassOn,
 ): "strict" | "lazy" | null {
   let lazy = false;
   // for the report: the heads of the forms around the one walked, and the first check
@@ -6097,8 +6114,9 @@ function pairParamUse(
     }
     return out;
   };
-  // tail: x is a value the function returns; ret: a cl:return here returns from the function
-  const walk = (x: Sx, tail: boolean, ret: boolean, env: PairEnv): boolean => {
+  // tail: x is a value the function returns; ret: a cl:return here returns from the
+  // function; at: x is an argument taken apart where it is made (passOn.apart)
+  const walk = (x: Sx, tail: boolean, ret: boolean, env: PairEnv, at = false): boolean => {
     const isAlias = (y: Sx): boolean => typeof y === "string" && env.aliases.has(y);
     if (typeof x === "string") return !env.aliases.has(x) || (tail && pairRet) || whole();
     if (x.length === 0) return true;
@@ -6111,7 +6129,7 @@ function pairParamUse(
     }
     const all = (ys: Sx[], r: boolean, e: PairEnv = env): boolean => ys.every((y) => walk(y, false, r, e));
     const body = (ys: Sx[], e: PairEnv): boolean =>
-      ys.slice(0, -1).every((y) => walk(y, false, ret, e)) && (ys.length === 0 || walk(ys.at(-1)!, tail, ret, e));
+      ys.slice(0, -1).every((y) => walk(y, false, ret, e)) && (ys.length === 0 || walk(ys.at(-1)!, tail, ret, e, at));
     if (typeof h !== "string") return all(x, ret);
     if (h === "quote" || h === "function") return true;
     if (h === "declare") return declOk(x, env);
@@ -6152,13 +6170,13 @@ function pairParamUse(
       return body(x.slice(2), inner);
     }
     if (h === "progn" || h === "cl:progn") return body(x.slice(1), env);
-    if (h === "if" && x.length >= 3) return walk(x[1], false, ret, env) && x.slice(2).every((y) => walk(y, tail, ret, env));
+    if (h === "if" && x.length >= 3) return walk(x[1], false, ret, env) && x.slice(2).every((y) => walk(y, tail, ret, env, at));
     if (h === "cond")
       return x
         .slice(1)
         .every((c) => typeof c === "string" || (c.length === 1 ? walk(c[0], false, ret, env) : walk(c[0], false, ret, env) && body(c.slice(1), env)));
     if (h === "multiple-value-bind" && x.length >= 3) return walk(x[2], false, ret, env) && body(x.slice(3), hide(env, sx_bound(x[1])));
-    if (h === "the" && x.length === 3) return walk(x[2], tail, ret, env);
+    if (h === "the" && x.length === 3) return walk(x[2], tail, ret, env, at);
     if (h === "cl:psetq") {
       for (let i = 1; i < x.length; i += 2) {
         const v = x[i + 1] ?? "nil";
@@ -6173,7 +6191,15 @@ function pairParamUse(
       return true;
     }
     where.push(h);
-    const ok = all(x.slice(1), ret);
+    const here = at || (tail && passOn?.ends === true);
+    const ok = x.slice(1).every((y, j) => {
+      const u = sx_unwrap(y);
+      if (passOn && isAlias(u) && passOn.whole(x, j, here)) {
+        if (u !== y && (y as Sx[])[0] === "bforce") lazy = true;
+        return true;
+      }
+      return walk(y, false, ret, env, passOn?.apart(x, j, here) ?? false);
+    });
     where.pop();
     return ok;
   };
@@ -6352,14 +6378,41 @@ function pairCl(defTexts: string[]): string[] {
   const strictPair = (e: Sx): boolean => ends(e).every((t) => isMake(t) || isRuntime(t) || Boolean(localCall(t)?.pairRet));
   // for the report: why each parameter not split is not
   const useWhy = new Map<string, (string | undefined)[]>();
-  for (const f of fns.values()) {
-    f.params.forEach((p, i) => {
-      const why: { why?: string } = {};
-      const use = pairParamUse(f.body, f.decls, p, f.kinds[i], f.pairRet && f.retK === f.kinds[i], strictPair, undefined, why);
-      if (!use) useWhy.set(f.name, Object.assign(useWhy.get(f.name) ?? [], { [i]: why.why }));
-      if (use) f.split.add(i);
-      if (use === "lazy" && f.loop) f.lazy.add(i);
-    });
+  // Where a record parameter may stand whole and its twin still makes no more
+  // records than the caller did: as an argument a def of this file takes apart
+  // (the call hands on the leaves), and as a field of a product made where it is
+  // taken apart: as such an argument, or, with ends, at an end of the body (made
+  // there once, where the caller made its own). A pair is taken apart where it
+  // is used, so a pair used whole stays a pair.
+  const passKind = (k: ProdKind): boolean => k !== TUPLE;
+  // argument j of x takes a product of kind k apart, or is a field of a product taken apart (here)
+  const takes = (x: Sx[], j: number, here: boolean, k: ProdKind | null): boolean => {
+    const g = localCall(x);
+    return g ? k !== null && g.split.has(j) && g.kinds[j] === k : here && isMake(x);
+  };
+  const wholeOk = (k: ProdKind, ends: boolean): PairPassOn | undefined =>
+    passKind(k)
+      ? { ends, whole: (x, j, here) => takes(x, j, here, k), apart: (x, j, here) => isMake(x[j + 1]) && takes(x, j, here, makeK(x[j + 1])) }
+      : undefined;
+  // A parameter passed on is taken apart when the parameter it is passed to is:
+  // every parameter starts as taken apart, and one whose use fails leaves, until
+  // none does.
+  for (const f of fns.values()) f.params.forEach((_, i) => f.split.add(i));
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const f of fns.values()) {
+      for (const i of [...f.split]) {
+        const k = f.kinds[i];
+        const why: { why?: string } = {};
+        const use = pairParamUse(f.body, f.decls, f.params[i], k, f.pairRet && f.retK === k, strictPair, undefined, why, wholeOk(k, true));
+        if (use === "lazy" && f.loop) f.lazy.add(i);
+        if (use) continue;
+        f.split.delete(i);
+        f.lazy.delete(i);
+        useWhy.set(f.name, Object.assign(useWhy.get(f.name) ?? [], { [i]: why.why }));
+        changed = true;
+      }
+    }
   }
 
   // A body with the names in vars taken apart one level: (tuple-fst v) -> v$f, a
@@ -6488,23 +6541,31 @@ function pairCl(defTexts: string[]): string[] {
   // producer); a component of a make-tuple that is a producer itself is made
   // apart too.
   const retSh = new Map<string, PairSh>([...good].map((k) => [k, sh_flat(fns.get(k)!.retK)]));
-  const tailSh = (t: Sx): PairSh | undefined => {
+  const tailSh = (t: Sx, c?: Ctx): PairSh | undefined => {
     const k = makeK(t);
-    if (k) return { k, s: (t as Sx[]).slice(1).map(compSh) };
+    if (k) return { k, s: (t as Sx[]).slice(1).map((e) => compSh(e, c)) };
+    // a record at hand in leaves, in the scope c
+    const tk = c ? taken(t, c) : null;
+    if (tk?.[1] && passKind(tk[1].k)) return tk[1];
     if (isRuntime(t)) return PAIR_FLAT;
     if (isGoodCall(t)) return retSh.get(localCall(t)!.name)!;
     return undefined;
   };
-  const compSh = (e: Sx): PairSh => prodSh(e) ?? null;
-  const prodSh = (e: Sx): PairSh | undefined => {
+  const compSh = (e: Sx, c?: Ctx): PairSh => prodSh(e, c) ?? null;
+  const prodSh = (e: Sx, c?: Ctx): PairSh | undefined => {
     let out: PairSh | undefined;
     for (const t of ends(e)) {
-      const s = tailSh(t);
+      const s = tailSh(t, c);
       if (s === undefined) return undefined;
       out = out === undefined ? s : sh_meet(out, s);
     }
     return out;
   };
+  // The records in a product type, each taken apart to its fields: a twin returns
+  // a record field of its result as that field's leaves, which it has at hand or
+  // reads there, and a read makes nothing.
+  const recSh = (ps: PairParts, self: boolean): PairSh =>
+    ps === null || (self && !passKind(ps.k)) ? null : { k: ps.k, s: ps.parts.map((x) => recSh(x.sub, true)) };
   for (let changed = true, round = 0; changed && round < 100; round++) {
     changed = false;
     for (const [k, ts] of tails) {
@@ -6514,6 +6575,7 @@ function pairCl(defTexts: string[]): string[] {
         const x = tailSh(t);
         if (x) s = sh_join(s, x);
       }
+      s = sh_join(s, recSh(PAIR_PARTS.get(k)?.ret ?? null, false));
       s = sh_bound(s, PAIR_PARTS.get(k)?.ret ?? null);
       if (!sh_eq(s, retSh.get(k)!)) {
         retSh.set(k, s);
@@ -6559,8 +6621,8 @@ function pairCl(defTexts: string[]): string[] {
           const cn = `${name}$${k.leaf[j]}`;
           const cp = [...path, j];
           if (!sx_has(b1, (a) => a === cn)) return;
-          if (pairParamUse(f.body, f.decls, p, k0, f.pairRet && f.retK === k0, strictPair, (v) => pairAt(v, cp)) === null) return;
-          if (pairParamUse(b1, d1, cn, sub.k, f.pairRet && f.retK === sub.k, strictPair) !== "strict") return;
+          if (pairParamUse(f.body, f.decls, p, k0, f.pairRet && f.retK === k0, strictPair, (v) => pairAt(v, cp), undefined, wholeOk(k0, true)) === null) return;
+          if (pairParamUse(b1, d1, cn, sub.k, f.pairRet && f.retK === sub.k, strictPair, undefined, undefined, wholeOk(sub.k, true)) !== "strict") return;
           out[j] = rec(b1, d1, cn, cp, sub.k, sub);
         });
         return { k, s: out };
@@ -6580,7 +6642,7 @@ function pairCl(defTexts: string[]): string[] {
         if (!sub) return;
         const cn = `${name}$${ps.k.leaf[j]}`;
         if (!sx_has(form, (a) => a === cn)) return;
-        if (pairParamUse(form, [], cn, sub.k, false, strictPair) !== "strict") return;
+        if (pairParamUse(form, [], cn, sub.k, false, strictPair, undefined, undefined, wholeOk(sub.k, false)) !== "strict") return;
         out[j] = rec(takeApart(form, new Map([[cn, sh_flat(sub.k)]])), cn, sub);
       });
       return { k: ps.k, s: out };
@@ -6716,7 +6778,7 @@ function pairCl(defTexts: string[]): string[] {
     const args = x.slice(1);
     let S = new Map<number, PairSh>();
     for (const i of [...f.split].sort((a, b) => a - b)) {
-      const ps = prodSh(args[i]);
+      const ps = prodSh(args[i], c);
       const m = ps === undefined ? null : sh_meet(f.shapes[i], ps);
       if (m) S.set(i, m);
     }
@@ -6732,12 +6794,22 @@ function pairCl(defTexts: string[]): string[] {
   };
 
   // Every occurrence of v, a product of kind k, in x is read apart: through k's readers, or
-  // handed whole to a loop parameter that is or will be taken apart. Any other
+  // handed whole to a loop parameter that is or will be taken apart, or, a record,
+  // to a parameter of a def of this file that is taken apart, alone or as a field
+  // of a record made there. Any other
   // occurrence, a binding of v among them, answers no: so v is never bound again
   // inside x, and x reads only the v it is asked about.
   const readsApart = (x: Sx, v: string, k: ProdKind, c: Ctx): boolean => {
     if (typeof x === "string") return x !== v;
     if (sx_read_of(x, v, k) >= 0) return true;
+    const g = passKind(k) ? localCall(x) : null;
+    if (g) {
+      // v as a field of a record made as an argument that is taken apart
+      const inMake = (y: Sx): boolean => (y as Sx[]).slice(1).every((z) => sx_unwrap(z) === v || (isMake(z) ? inMake(z) : readsApart(z, v, k, c)));
+      return x.slice(1).every((y, j) =>
+        sx_unwrap(y) === v ? g.split.has(j) && g.kinds[j] === k : isMake(y) && g.split.has(j) && g.kinds[j] === makeK(y) ? inMake(y) : readsApart(y, v, k, c),
+      );
+    }
     if (x[0] === "cl:psetq" && c.f) {
       for (let i = 1; i < x.length; i += 2) {
         const val = x[i + 1] ?? "nil";
@@ -6750,12 +6822,27 @@ function pairCl(defTexts: string[]): string[] {
     return x.every((y) => readsApart(y, v, k, c));
   };
 
+  // The same of x, an end of a let's body that is wanted as the leaves of sh: v, a
+  // record, may also stand as a field of a product x makes, where sh takes that
+  // field apart: its leaves are then values of the result.
+  const readsApartEnd = (x: Sx, v: string, k: ProdKind, c: Ctx, sh: PairSh): boolean => {
+    if (sh === null || !passKind(k) || typeof x === "string" || typeof x[0] !== "string") return readsApart(x, v, k, c);
+    const h = x[0];
+    if (makeK(x) === sh.k) return x.slice(1).every((z, i) => (sx_unwrap(z) === v ? sh.s[i]?.k === k : readsApartEnd(z, v, k, c, sh.s[i])));
+    if ((h === "let" || h === "let*" || h === "progn" || h === "cl:progn") && x.length >= 3)
+      return x.slice(1, -1).every((y) => readsApart(y, v, k, c)) && readsApartEnd(x.at(-1)!, v, k, c, sh);
+    if (h === "if" && x.length === 4) return readsApart(x[1], v, k, c) && readsApartEnd(x[2], v, k, c, sh) && readsApartEnd(x[3], v, k, c, sh);
+    if (h === "the" && x.length === 3) return readsApartEnd(x[2], v, k, c, sh);
+    return readsApart(x, v, k, c);
+  };
+
   const bind = (b: Sx, c: Ctx): Sx => (typeof b === "string" ? b : [b[0], ...b.slice(1).map((y) => R(y, c))]);
 
   // A let or let*: a binding to a pair being made that the rest only reads apart
   // becomes multiple-value-bind, of the leaves of the shape letShape finds. tail
-  // rewrites the last body form, in the scope it is given.
-  const letForm = (x: Sx[], c: Ctx, tail: (e: Sx, c: Ctx) => Sx): Sx => {
+  // rewrites the last body form, in the scope it is given; want: the shape tail
+  // wants that form's leaves in, where it wants values.
+  const letForm = (x: Sx[], c: Ctx, tail: (e: Sx, c: Ctx) => Sx, want: PairSh = null): Sx => {
     const h = x[0] as string;
     const binds = x[1] as Sx[];
     const body = x.slice(2);
@@ -6788,11 +6875,16 @@ function pairCl(defTexts: string[]): string[] {
       if (typeof b === "string" || b.length !== 2 || typeof b[0] !== "string" || !producer(b[1])) return false;
       const v = b[0];
       const k = prodSh(b[1])?.k;
-      return k !== undefined && binds.slice(j + 1).every((y) => readsApart(y, v, k, c)) && body.every((y) => readsApart(y, v, k, c));
+      return (
+        k !== undefined &&
+        binds.slice(j + 1).every((y) => readsApart(y, v, k, c)) &&
+        body.slice(0, -1).every((y) => readsApart(y, v, k, c)) &&
+        readsApartEnd(body.at(-1)!, v, k, c, want)
+      );
     });
     if (i < 0) return plain();
     const [v, e] = binds[i] as [string, Sx];
-    const made = prodSh(e)!;
+    const made = prodSh(e, at(i))!;
     const k = made!.k;
     const take = (y: Sx): Sx => {
       const r = sx_read_of(y, v, k);
@@ -6817,7 +6909,7 @@ function pairCl(defTexts: string[]): string[] {
     const m = M(e, at(i), sh);
     const cv: Ctx = { ...after[i + 1], vars: new Map(after[i + 1].vars).set(v, sh) };
     const rest: Sx[] = restBinds.length
-      ? [letForm([h, restBinds, ...restBody], cv, tail)]
+      ? [letForm([h, restBinds, ...restBody], cv, tail, want)]
       : [...restBody.slice(0, -1).map((y) => R(y, cv)), tail(restBody.at(-1)!, cv)];
     const lv = sh_leaves(sh, v);
     const mvb: Sx = ["multiple-value-bind", lv, m, ["declare", ["ignorable", ...lv]], ...rest];
@@ -6922,7 +7014,7 @@ function pairCl(defTexts: string[]): string[] {
     const h = x[0];
     if (sh !== null && makeK(x) === sh.k) return spread("values", x.slice(1).flatMap((y, i) => plan(y, sh.s[i], c, true, false)), c);
     if (isRuntime(x)) return adaptMv(PAIR_RUNTIME[h](x.slice(1).map((a) => R(a, c))), PAIR_FLAT, sh, c);
-    if ((h === "let" || h === "let*") && x.length >= 3 && typeof x[1] !== "string") return letForm(x, c, (y, ci) => M(y, ci, sh));
+    if ((h === "let" || h === "let*") && x.length >= 3 && typeof x[1] !== "string") return letForm(x, c, (y, ci) => M(y, ci, sh), sh);
     if ((h === "progn" || h === "cl:progn") && x.length >= 2) return [h, ...x.slice(1, -1).map((y) => R(y, c)), M(x.at(-1)!, c, sh)];
     if (h === "multiple-value-bind" && x.length >= 4) {
       const ci = hideIn(c, sx_bound(x[1]));

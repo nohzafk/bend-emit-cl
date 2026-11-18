@@ -335,7 +335,7 @@ on whole" is rare. Code passes a record on: `sip.block` hands `m` to `sip.post`,
 hands it to `W64.xor`, and only `W64.xor` reads the fields. Each def on the way keeps the
 struct, so the def before it must make one.
 
-A rule that would remove this, not built:
+A rule that removes this, built next (section 8):
 
 - **Pass-through.** A parameter, or a name bound to a record being made, may be passed
   whole to a def whose parameter there is taken apart. The call then uses that def's split
@@ -344,7 +344,76 @@ A rule that would remove this, not built:
 - A whole use that stays is correct today: the twin makes the record again at that place.
   So the rule changes how much is allocated, and never the result.
 
-## 8) References
+## 8) Result of pass-through
+
+Built on the same branch, in `pairCl`, for records only. A pair used whole stays a `tuple`.
+
+The rules:
+
+- A record parameter may stand whole as an argument that a def of the same file takes
+  apart. The call uses that def's split twin and hands on the leaves.
+- It may stand whole as a field of a product made where that product is taken apart: as
+  such an argument, or at an end of the body. A value twin then returns the field's
+  leaves among its values.
+- A parameter passed on is taken apart when the parameter it is passed to is. The pass
+  starts with every parameter taken apart and drops each one whose use fails, until none
+  does.
+- A `let*` of a record being made may put it whole into the product its body ends in.
+
+`BEND_CL_RECORDS=nopass` switches these rules off.
+
+Checks:
+
+- With `BEND_CL_RECORDS=nopass` the output is that of section 7, byte for byte, on the
+  fixtures, the hash core and the regex core. With `heap` it is still that of the emitter
+  before records.
+- `test.sh` passes, with a new conformance mode `records-nopass` and new defs in
+  `records.bend` for each rule and for each case below that stays a struct.
+- The hash benchmark prints the same hash in every lane for every op.
+
+The hash benchmark, emitted Lisp, fastest of 7 calls, one run each:
+
+| op | no records | section 7 | passed on | native Bend | MB per call, section 7 | passed on |
+|---|---:|---:|---:|---:|---:|---:|
+| fnv1a64 | 232.05 ms | 72.05 ms | 65.30 ms | 40.84 ms | 134.2 | 0.0 |
+| xxh64 | 69.48 ms | 30.61 ms | 16.51 ms | 6.72 ms | 234.9 | 0.0 |
+| siphash13 | 164.00 ms | 86.66 ms | 15.88 ms | 4.85 ms | 906.0 | 0.0 |
+| xxh32 | 17.07 ms | 14.96 ms | 4.74 ms | 2.08 ms | 201.3 | 0.0 |
+
+`--report pairs` on the hash core: 173 twins applied (131), 8 lines declined (62). None of
+the 8 is a record used whole: six are a result that no caller takes apart or no end
+makes, one is a parameter no call passes a record made at the call, one is a pair.
+
+The regex core, its 40 timings, best of three runs each:
+
+| | sum of the 40 |
+|---|---:|
+| `BEND_CL_RECORDS=heap` | 452.9 ms |
+| `BEND_CL_RECORDS=nopass` (section 7) | 437.4 ms |
+| passed on | 400.5 ms |
+
+- The same results in all three, 46 more defs than `nopass`.
+- Four `hit` rows are 1.2 to 1.8 times faster (39.9 -> 22.3 ms, 58.8 -> 43.8, 16.5 -> 13.0,
+  4.1 -> 3.3).
+- Three `scanb` rows are 7 to 9 percent slower, the same in each of the three runs
+  (12.2 -> 13.3 ms, 12.7 -> 13.8, 13.7 -> 14.6), and one `scan` row 5 percent (19.0 -> 19.9).
+  So the requirement of step 4 in section 6, that `tools/regex-go` is not slower, holds
+  for the sum and not for these rows.
+- A likely cause, not measured: the byte loop `dfab` carries `am`, a record of four
+  fields that the loop never changes, and its twin now has 25 parameters where it had 22.
+  Taking such a record apart saves no allocation, since it is made once, and gives the
+  loop three more values to keep.
+
+What stays a struct:
+
+- A record put into a list, kept in a pair that stays whole, or handed to the host.
+- A record passed to a def that keeps it whole, in that def and in each def on the way.
+- A record parameter that a loop sets to another of its parameters.
+
+Not decided: whether a record that a loop hands back unchanged is left whole (the `am`
+case above).
+
+## 9) References
 
 - [compiler-improvements.md](compiler-improvements.md), sections S1 and S4.
 - [techniques.md](techniques.md): "Pairs Kept in Values", "A Record Rebuilt From Its Own

@@ -1539,7 +1539,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(lispSrc).toContain("($first_b$s1 _n_0 2 3)");
   });
 
-  test("records: an `is Data` record with one constructor goes in values, as a pair does", async () => {
+  test("records: an `is Data` record with one constructor goes in values, as a pair does, and is passed on in values", async () => {
     const twins = (s: string): string[] => [...s.matchAll(/^\(defun (\$[a-z0-9_]+\$\S+)/gm)].map((m) => m[1]).sort();
     const src = fs.readFileSync(emitted.records.lispPath, "utf8");
     // made by one def and read by the next: no struct; the leaves have the slots' names and types
@@ -1552,14 +1552,29 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     // a record in a list, and one handed to the host: a struct, made by the twin that takes its arguments apart
     expect(defText(src, "$whole")).toContain("(cons ($w_swap$s0 _a_0 _b_0) ");
     expect(defText(src, "$host")).toContain("($w_add$s0_1 _a_0 _b_0 _b_0 1)");
-    // a record passed on whole, or put whole into a pair, stays a struct there
-    expect(twins(src).filter((n) => n.startsWith("$q_") || n.startsWith("$rounds") || n.startsWith("$acc_go$s"))).toEqual([]);
-    expect(defText(src, "$acc_go$mv")).toContain("(cl:return (values _i_0 _h_0))");
+    // a record passed on whole: each def on the way hands on the leaves, and none makes a struct
+    expect(defText(src, "$via_mid$s0_1")).toContain("($via_last$s0_1 _b_0$hi _b_0$lo _a_0$hi _a_0$lo)");
+    const noStruct = [
+      "$via", "$via_mid$s0_1", "$via_last$s0_1", "$climbs", "$climb$s1", "$fields", "$q_of$s0_1", "$q_set$s0r0xr1xr2xr3_1$mvr0xr1xr2xr3",
+      "$q_round$s0r0xr1xr2xr3$mvr0xr1xr2xr3", "$acc", "$acc_go$s2$mvs",
+    ];
+    for (const f of noStruct) expect(defText(src, f), f).not.toMatch(/\(make-[wq] /);
+    // passed to itself, not as a loop
+    expect(defText(src, "$climb$s1")).toContain("($climb$s1 _p_0 _a_0$hi _a_0$lo)");
+    // whole as a field of the record a def returns: its leaves are values of the result
+    expect(defText(src, "$q_set$s0r0xr1xr2xr3_1$mvr0xr1xr2xr3")).toContain("(values _w_0$hi _w_0$lo _v1_0$hi _v1_0$lo $t1 $t2 _v3_0$hi _v3_0$lo)");
+    // carried by a loop, and in the pair a loop returns
+    expect(defText(src, "$rounds")).toContain("($rounds_go$s1r0xr1xr2xr3 _n_0 _a_0 _b_0 _b_0 _a_0 1 _a_0 _b_0 2)");
+    expect(defText(src, "$acc_go$s2$mvs")).toContain("(cl:return (values _i_0 _h_0$hi _h_0$lo))");
+    // passed on to a def that keeps it whole, and set by a loop to its other record parameter: a struct
+    expect(twins(src).filter((n) => /^\$(kept|spin)/.test(n))).toEqual([]);
+    expect(defText(src, "$kept_mid")).toContain("($kept_last _a_0 nil)");
 
     const big = 4000000000;
     const calls = [
       "(chain 1 2 3)", `(chain ${big} ${big} 9)`, "(pick t 5 6)", `(pick nil ${big} ${big})`, "(rounds 0 1 2)", `(rounds 5 7 ${big})`,
-      "(acc 0 9)", `(acc 6 ${big})`, "(one 41)", "(whole 3 4)", "(w-hi (host 3 4))", `(w-lo (host ${big} ${big}))`,
+      "(acc 0 9)", `(acc 6 ${big})`, "(one 41)", "(whole 3 4)",
+      "(via 1 2)", `(via ${big} 7)`, "(climbs 0 3)", `(climbs 4 ${big})`, "(spins 0 3)", `(spins 5 ${big})`, "(fields 5 6)", `(fields ${big} ${big})`, "(kept 3 4)", "(w-hi (host 3 4))", `(w-lo (host ${big} ${big}))`,
     ].map((c) => c.replace(/\((?=[a-z])/g, "(bend.records:"));
     const run = async (lispPath: string): Promise<string> => {
       const forms = calls.map((c) => `(format t "~&~a => ~a~%" ${JSON.stringify(c)} (handler-case ${c} (error (e) (type-of e))))`);
