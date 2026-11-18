@@ -2,11 +2,7 @@
 // conform: the emitted Lisp of a core against bend's own run of the same core,
 // on the same generated inputs.
 //
-//   bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--modules <dir>] [--modes all|every-pair|<mode>,...] [--no-record] [--variant <json>] [--debug]
-//
-// With --modes, the core is emitted again once per mode, each with some optional passes
-// off (OFF below), and the same calls run on it must answer as the Lisp with every pass
-// on, including the cases bend could not run.
+//   bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--modules <dir>] [--no-record] [--variant <json>] [--debug]
 //
 // With --modules, the core is not emitted here: <dir> holds the source tree the core is in,
 // emitted with --runtime-package bend.runtime --base-package bend.base --iface <dir>/.iface,
@@ -34,10 +30,10 @@
 // as that term. A function whose parameters or result hold an F32 is run by bend's
 // native build (`bend -o`) in its own driver; a native build that fails fails the run.
 //
-// A failing function leaves a record: for each kind of failure (bend against the Lisp, a
-// mode against every pass on, a case the Lisp lane cannot run), its first failing case,
-// shrunk to a local minimum, is written to test/repros/<name>/ with a copy of the core.
-// With --no-record, a failure is named (NOT RECORDED <kind> [<mode>] <function>) and not
+// A failing function leaves a record: for each kind of failure (bend against the Lisp or
+// a case the Lisp lane cannot run), its first failing case, shrunk to a local minimum,
+// is written to test/repros/<name>/ with a copy of the core.
+// With --no-record, a failure is named (NOT RECORDED <kind> <function>) and not
 // shrunk or written. With --variant <json>, a record holds that JSON as its "variant": the
 // template, settings and seed of a generated core (test/variants.ts).
 //
@@ -75,45 +71,6 @@ const SBCL = (() => {
 })();
 let PKG = "conform.core";
 
-// ---- the optional passes, each with the switch that turns it off ----
-// A mode emits the core again with some passes off and runs the same calls on it; its
-// answers must equal those of the Lisp with every pass on. `all` turns off every pass
-// at once: the Lisp that is left still delays what Bend delays.
-const OFF: Record<string, Record<string, string>> = {
-  pick: { BEND_CL_PICK: "call" },
-  eager: { BEND_CL_EAGER: "off" },
-  build: { BEND_CL_BUILD: "off" },
-  fwd: { BEND_CL_FWD: "off" },
-  rebuild: { BEND_CL_REBUILD: "off" },
-  reuse: { BEND_CL_REUSE: "off" },
-  pairs: { BEND_CL_PAIRS: "heap" },
-  "pairs-shallow": { BEND_CL_PAIRS: "shallow" },
-  frames: { BEND_CL_FRAMES: "stack" },
-  "frames-closure": { BEND_CL_FRAMES: "closure" },
-  inline: { BEND_CL_INLINE_MAX: "0" },
-  // two passes off together, where one pass's output is the other's input: laziness with
-  // pair splitting, the if a pick becomes with eager arguments, heap frames with pair
-  // results, eager arguments with calls inlined
-  "eager+pairs": { BEND_CL_EAGER: "off", BEND_CL_PAIRS: "heap" },
-  "pick+eager": { BEND_CL_PICK: "call", BEND_CL_EAGER: "off" },
-  "pairs+frames": { BEND_CL_PAIRS: "heap", BEND_CL_FRAMES: "stack" },
-  "eager+inline": { BEND_CL_EAGER: "off", BEND_CL_INLINE_MAX: "0" },
-  all: {
-    BEND_CL_PICK: "call", BEND_CL_EAGER: "off", BEND_CL_BUILD: "off", BEND_CL_FWD: "off", BEND_CL_REBUILD: "off",
-    BEND_CL_REUSE: "off", BEND_CL_PAIRS: "heap", BEND_CL_FRAMES: "stack", BEND_CL_INLINE_MAX: "0",
-  },
-};
-const ALL_MODES = Object.keys(OFF); // --modes all
-// --modes every-pair: each two of the single switches off together (36 modes), on demand
-const SINGLE = ["pick", "eager", "build", "fwd", "rebuild", "reuse", "pairs", "frames", "inline"];
-const EVERY_PAIR: string[] = [];
-for (let i = 0; i < SINGLE.length; i++)
-  for (let j = i + 1; j < SINGLE.length; j++) {
-    const n = `${SINGLE[i]}+${SINGLE[j]}`;
-    OFF[n] ??= { ...OFF[SINGLE[i]], ...OFF[SINGLE[j]] };
-    EVERY_PAIR.push(n);
-  }
-
 // ---- arguments ----
 const argv = process.argv.slice(2);
 let corePath = "";
@@ -124,7 +81,6 @@ let KEEP = false;
 let TIMEOUT = 120_000;
 let CASE_SECS = 2; // one Lisp call; a call over it prints <lisp: timeout>
 let MODULES = ""; // a directory of emitted packages, one per core
-let MODES: string[] = []; // optional passes to turn off, each mode compared with the Lisp of every pass on
 let REPRO = ""; // a record directory to run again
 let NO_RECORD = false; // name each failure, record none
 let VARIANT: unknown = null; // the generated core's template, settings and seed, kept in its records
@@ -137,7 +93,6 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === "--keep") KEEP = true;
   else if (a === "--timeout") TIMEOUT = Number(argv[++i]) * 1000;
   else if (a === "--modules") MODULES = path.resolve(argv[++i]);
-  else if (a === "--modes") MODES = argv[++i] === "all" ? ALL_MODES : argv[i] === "every-pair" ? EVERY_PAIR : argv[i].split(",");
   else if (a === "--repro") REPRO = path.resolve(argv[++i]);
   else if (a === "--no-record") NO_RECORD = true;
   else if (a === "--variant") VARIANT = JSON.parse(argv[++i]);
@@ -145,14 +100,13 @@ for (let i = 0; i < argv.length; i++) {
   else corePath = a;
 }
 // --repro: the record says the core, the function, its lanes and its case
-type Kind = "diff" | "mode-diff" | "lisp-fail";
+type Kind = "diff" | "lisp-fail";
 type ReproRecord = {
   core: string; // relative to the record when selfContained, else the original path
   selfContained: boolean;
   modules: string | null;
   function: string;
   kind: Kind;
-  mode: string | null;
   seed: number;
   cases: number;
   input: { original: CaseRec; shrunk: CaseRec };
@@ -165,21 +119,11 @@ if (REPRO) {
   record = JSON.parse(fs.readFileSync(path.join(REPRO, "record.json"), "utf8")) as ReproRecord;
   corePath = record.selfContained ? path.join(REPRO, record.core) : record.core;
   MODULES = record.modules ?? "";
-  MODES = record.mode ? [record.mode] : [];
   SEED = record.seed;
   N = record.cases;
 }
 if (!corePath) {
-  console.error("usage: bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--modules <dir>] [--modes all|every-pair|<mode>,...] [--no-record] [--variant <json>] [--debug] | --repro <record dir>");
-  process.exit(2);
-}
-for (const m of MODES)
-  if (!(m in OFF)) {
-    console.error(`unknown mode ${m}: one of ${Object.keys(OFF).join(", ")}, or all`);
-    process.exit(2);
-  }
-if (MODES.length && MODULES && !record) {
-  console.error("--modes emits the core itself; it does not go with --modules");
+  console.error("usage: bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--modules <dir>] [--no-record] [--variant <json>] [--debug] | --repro <record dir>");
   process.exit(2);
 }
 corePath = path.resolve(corePath);
@@ -779,7 +723,7 @@ const traceLines = (text: string, maps: OriginMap[]): string =>
     .filter((l) => l.trim() !== "")
     .map((l) => `    ${l.trim()}`)
     .join("\n");
-const lispSrc = (sel: Sel, compile: boolean, src = lispPath, fasl = FASL) => `(setf *compile-verbose* nil *compile-print* nil)
+const lispSrc = (sel: Sel, compile: boolean) => `(setf *compile-verbose* nil *compile-print* nil)
 (handler-bind ((warning #'muffle-warning))
   ${
     MODULES
@@ -790,8 +734,8 @@ const lispSrc = (sel: Sel, compile: boolean, src = lispPath, fasl = FASL) => `(s
           })
           .join("\n  ")
       : compile
-        ? `(load (compile-file ${JSON.stringify(src)} :output-file ${JSON.stringify(fasl)}))`
-        : `(load ${JSON.stringify(fasl)})`
+        ? `(load (compile-file ${JSON.stringify(lispPath)} :output-file ${JSON.stringify(FASL)}))`
+        : `(load ${JSON.stringify(FASL)})`
   })
 (defpackage #:conform (:use #:cl))
 (in-package #:conform)
@@ -961,24 +905,21 @@ async function nativeRun(sel: Sel): Promise<Lane> {
   if (!ok && r.code === 143) r.err += `timed out`;
   return { ...r, ms: c.ms + r.ms, vals: ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null };
 }
-// A Lisp lane over one emitted file: its driver, and its fasl once compiled.
-function lispRunner(src: string, fasl: string, driver: string): (sel: Sel) => Promise<Lane> {
-  let compiled = false;
-  return async (sel) => {
-    fs.writeFileSync(driver, lispSrc(sel, !compiled, src, fasl));
-    // bend keeps its own deep stack; a non-tail recursion as deep as a
-    // generated Nat (merges, 65535 levels) exhausts SBCL's 2 MB default, fatally.
-    const r = await run([SBCL, "--control-stack-size", process.env.CONFORM_STACK ?? "512MB", "--script", driver], tmp);
-    // The fasl is reused only once a run got past loading it.
-    if (r.out.startsWith("Out{")) compiled = true;
-    const ok = r.code === 0 && r.out.startsWith("Out{");
-    const vals = ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null;
-    if (!DEBUG) return { ...r, vals };
-    const { rest, traces } = splitTraces(r.err);
-    return { ...r, err: rest, vals, traces };
-  };
+// The Lisp lane and its compiled file.
+let compiled = false;
+async function lispRun(sel: Sel): Promise<Lane> {
+  fs.writeFileSync(lispFile, lispSrc(sel, !compiled));
+  // bend keeps its own deep stack; a non-tail recursion as deep as a
+  // generated Nat (merges, 65535 levels) exhausts SBCL's 2 MB default, fatally.
+  const r = await run([SBCL, "--control-stack-size", process.env.CONFORM_STACK ?? "512MB", "--script", lispFile], tmp);
+  // The fasl is reused only once a run got past loading it.
+  if (r.out.startsWith("Out{")) compiled = true;
+  const ok = r.code === 0 && r.out.startsWith("Out{");
+  const vals = ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null;
+  if (!DEBUG) return { ...r, vals };
+  const { rest, traces } = splitTraces(r.err);
+  return { ...r, err: rest, vals, traces };
 }
-const lispRun = lispRunner(lispPath, FASL, lispFile);
 function firstLine(r: Lane): string {
   const lines = (r.out + r.err).split("\n").map((l) => l.trim()).filter(Boolean);
   // a driver bend does not accept: its expected and observed types say why
@@ -1050,40 +991,20 @@ function caseTrace(traces: Map<string, string>, key: string, j: number, answer: 
   return t === undefined ? "\n  lisp backtrace: none traced" : `\n  lisp backtrace, frames of emitted code:\n${traceLines(t, maps)}`;
 }
 
-// ---- a mode: the core emitted again with some passes off ----
-// Each mode is emitted by its own process, since the switches are read from the
-// environment, some when the emitter is loaded.
-const modeRuns = new Map<string, (s: Sel) => Promise<Lane>>();
-async function modeRunner(m: string): Promise<{ run: (s: Sel) => Promise<Lane>; maps: OriginMap[] } | { error: string }> {
-  const dir = path.join(tmp, `mode-${m}`);
-  fs.mkdirSync(dir);
-  const emitter = path.join(ROOT, "src", "emit-cl.ts");
-  const script = `const { emitCl } = await import(${JSON.stringify(emitter)}); const r = await emitCl(${JSON.stringify(corePath)}, ${JSON.stringify(dir)}, ${JSON.stringify(PKG)}${DEBUG ? ", { debug: true }" : ""}); console.log(JSON.stringify({ lispPath: r.lispPath, pub: r.pub }));`;
-  const p = Bun.spawn(["bun", "-e", script], { cwd: ROOT, stdout: "pipe", stderr: "pipe", env: { ...process.env, ...OFF[m] } });
-  const [o, e] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-  if ((await p.exited) !== 0) return { error: `EMIT FAILED: ${(o + e).trim().split("\n").slice(-3).join(" / ").slice(0, 300)}` };
-  const em = JSON.parse(o.trim().split("\n").at(-1)!) as { lispPath: string; pub: Record<string, string> };
-  if (JSON.stringify(em.pub) !== JSON.stringify(pub)) return { error: "the public names differ from those with every pass on" };
-  const run = lispRunner(em.lispPath, path.join(dir, "core.fasl"), path.join(dir, "conform.lisp"));
-  modeRuns.set(m, run);
-  return { run, maps: DEBUG ? [readMap(em.lispPath.replace(/\.lisp$/, ".map.json"))] : [] };
-}
-
 // ---- failures, shrunk and recorded ----
-// A failure is between two lanes: bend (or its native build) and the Lisp with every
-// pass on, or the Lisp with every pass on and a mode. a and b: their answers on case j.
+// A failure is between two lanes: bend (or its native build) and the Lisp.
+// a and b: their answers on case j.
 // A Lisp lane failure is known per function; its case is found when it is recorded.
-type Fl = { f: FnD; kind: Kind; mode: string | null; j: number; a?: string | null; b?: string | null };
+type Fl = { f: FnD; kind: Kind; j: number; a?: string | null; b?: string | null };
 const failures: Fl[] = [];
 const refName = (f: FnD) => (nativeFn(f) ? "bend native build" : "bend");
 function lanesOf(fl: Fl): [string, (s: Sel) => Promise<Lane>][] {
-  if (fl.mode) return [["on", lispRun], ["off", modeRuns.get(fl.mode)!]];
   return [["reference", nativeFn(fl.f) ? nativeRun : bendRun], ["lisp", lispRun]];
 }
 // Fails as the record's failure did: the same kind, on the same two lanes. A case bend
 // cannot run fails no comparison with bend.
 function failsSame(fl: Fl, a: string | null, b: string | null): boolean {
-  if (fl.kind === "lisp-fail") return b === null && (fl.mode !== null || a !== null);
+  if (fl.kind === "lisp-fail") return b === null && a !== null;
   return a !== null && b !== null && a !== b;
 }
 // One lane's answers to some cases of f, all in one driver, and each alone when that fails.
@@ -1117,7 +1038,7 @@ async function evalCands(fl: Fl, vss: V[][]): Promise<{ a: string | null; b: str
 const SHRINK_ROUNDS = 100;
 const SHRINK_SECS = 120;
 const REPROS = path.join(ROOT, "test", "repros");
-const label = (fl: { kind: Kind; mode: string | null }, fn: string) => `${fl.kind}${fl.mode ? ` ${fl.mode}` : ""} ${fn}`;
+const label = (fl: { kind: Kind }, fn: string) => `${fl.kind} ${fn}`;
 // The core and every local module it imports, under the least directory that holds them all.
 function localFiles(file: string, acc = new Set<string>()): Set<string> {
   if (acc.has(file)) return acc;
@@ -1175,7 +1096,7 @@ async function recordFailure(fl: Fl): Promise<void> {
   const secs = Math.round((performance.now() - t0) / 100) / 10;
   const shrunk = mkCase(f, cur);
 
-  const name = [path.basename(coreFile, ".bend"), f.key, fl.kind, fl.mode].filter(Boolean).join(".").replace(/[^A-Za-z0-9_.-]+/g, "_");
+  const name = [path.basename(coreFile, ".bend"), f.key, fl.kind].filter(Boolean).join(".").replace(/[^A-Za-z0-9_.-]+/g, "_");
   fs.mkdirSync(REPROS, { recursive: true });
   // a name taken, by an earlier record or a run beside this one, gets the next number
   let dir = path.join(REPROS, name);
@@ -1210,8 +1131,6 @@ async function recordFailure(fl: Fl): Promise<void> {
     modules: MODULES || null,
     function: f.key,
     kind: fl.kind,
-    mode: fl.mode,
-    env: fl.mode ? OFF[fl.mode] : {},
     reference: refName(f),
     lanes: [an, bn],
     seed: SEED,
@@ -1232,7 +1151,7 @@ async function recordFailure(fl: Fl): Promise<void> {
 // ---- --repro: a record's shrunk case, on its two lanes ----
 if (record) {
   const f = tested[0];
-  const fl: Fl = { f, kind: record.kind, mode: record.mode, j: 0 };
+  const fl: Fl = { f, kind: record.kind, j: 0 };
   const done = (code: number) => {
     if (!KEEP) {
       fs.rmSync(bendFile, { force: true });
@@ -1240,14 +1159,7 @@ if (record) {
     }
     process.exit(code);
   };
-  console.log(`repro ${REPRO}: ${label(fl, f.key)}${fl.mode ? ` (${Object.entries(OFF[fl.mode]).map(([k, v]) => `${k}=${v}`).join(" ")})` : ""}`);
-  if (fl.mode) {
-    const mr = await modeRunner(fl.mode);
-    if ("error" in mr) {
-      console.log(`MODE ${fl.mode}: ${mr.error}`);
-      done(1);
-    }
-  }
+  console.log(`repro ${REPRO}: ${label(fl, f.key)}`);
   const [[an], [bn]] = lanesOf(fl);
   const c = cases.get(f.key)![0];
   const [r] = await evalCands(fl, [c.vs]);
@@ -1257,10 +1169,6 @@ if (record) {
     done(1);
   }
   if (r.a === null) {
-    if (fl.mode) {
-      console.log("STILL FAILS: the Lisp with every pass on cannot run the case");
-      done(1);
-    }
     console.log(`NOT RUN by ${refName(f)}: nothing to compare`);
     done(2);
   }
@@ -1307,7 +1215,7 @@ for (const [k, e] of [...(BI?.errs ?? []), ...(BN?.errs ?? [])]) {
 for (const [k, e] of Lr.errs) {
   say(`LISP LANE FAILED: ${k}: ${e.n}/${cases.get(k)!.length} cases (${e.why})${laneTrace(Lr, k, MAPS)}`);
   fail = true;
-  failures.push({ f: tested.find((f) => f.key === k)!, kind: "lisp-fail", mode: null, j: -1 });
+  failures.push({ f: tested.find((f) => f.key === k)!, kind: "lisp-fail", j: -1 });
 }
 
 // --native: the functions bend run answers, built natively too, must answer the same
@@ -1323,44 +1231,6 @@ if (NATIVE && BI?.full.vals) {
     if (nat.out !== BI.full.out) fail = true;
   }
 }
-
-// ---- the modes: the same calls with optional passes off, against every pass on ----
-// Every case the Lisp with every pass on answered is compared, bend's or not.
-let modeSame = 0;
-let modeDiff = 0;
-for (const m of MODES) {
-  const mr = await modeRunner(m);
-  if ("error" in mr) {
-    say(`MODE ${m}: ${mr.error}`);
-    fail = true;
-    continue;
-  }
-  const M = await lane(mr.run, false);
-  if (!M.full.vals) say(`MODE ${m}: LISP LANE FAILED on the whole file: ${firstLine(M.full)}${laneTrace(M, null, mr.maps)}`);
-  for (const [k, e] of M.errs) {
-    say(`MODE ${m}: LISP LANE FAILED: ${k}: ${e.n}/${cases.get(k)!.length} cases (${e.why})${laneTrace(M, k, mr.maps)}`);
-    fail = true;
-    failures.push({ f: tested.find((f) => f.key === k)!, kind: "lisp-fail", mode: m, j: -1 });
-  }
-  let bad = 0;
-  tested.forEach((f, i) => {
-    const cs = cases.get(f.key)!;
-    const on = Lr.got[i];
-    const off = M.got[i];
-    const both = cs.map((_, j) => j).filter((j) => on[j] !== null && off[j] !== null);
-    const d = both.filter((j) => on[j] !== off[j]);
-    modeSame += both.length - d.length;
-    modeDiff += d.length;
-    bad += d.length;
-    if (d.length) {
-      const j = d[0];
-      say(`MODE DIFF ${m} ${f.key}: ${d.length}/${cs.length} cases\n  input: ${cs[j].input}\n  on:    ${on[j]}\n  off:   ${off[j]}${caseTrace(Lr.traces, f.key, j, on[j], MAPS)}${caseTrace(M.traces, f.key, j, off[j], mr.maps)}`);
-      failures.push({ f, kind: "mode-diff", mode: m, j, a: on[j], b: off[j] });
-    }
-  });
-  if (bad) fail = true;
-}
-if (MODES.length) say(`modes ${MODES.join(",")}: ${modeSame} cases equal with every pass on, ${modeDiff} differ`);
 
 let same = 0;
 let diff = 0;
@@ -1378,7 +1248,7 @@ let unrun = 0;
     if (bad.length) {
       const j = bad[0];
       say(`DIFF ${f.key}: ${bad.length}/${cs.length} cases\n  input: ${cs[j].input}\n  bend:  ${be[j]}\n  lisp:  ${le[j]}${caseTrace(Lr.traces, f.key, j, le[j], MAPS)}`);
-      failures.push({ f, kind: "diff", mode: null, j, a: be[j], b: le[j] });
+      failures.push({ f, kind: "diff", j, a: be[j], b: le[j] });
     }
   });
   // the reference's whole output, its lanes' answers in the order of the Lisp's
@@ -1405,8 +1275,7 @@ for (const s of skipped) say(`  skip ${s.fn}: ${s.why}`);
   const skips = [...why].map(([w, n]) => `${n} ${w}`).join(", ");
   say(
     `summary ${path.relative(ROOT, corePath)}: ${fns.length} functions, ${tested.length} compared, ${skipped.length} skipped${skips ? ` (${skips})` : ""}; ` +
-      `${same + diff + unrun} cases, ${same} equal, ${diff} differ, ${unrun} not run` +
-      (MODES.length ? `; ${MODES.length} modes, ${modeSame} mode cases equal, ${modeDiff} mode cases differ` : ""),
+      `${same + diff + unrun} cases, ${same} equal, ${diff} differ, ${unrun} not run`,
   );
 }
 console.log(report.join("\n"));

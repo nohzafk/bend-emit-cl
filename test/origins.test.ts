@@ -15,7 +15,7 @@ const FIXTURES = path.join(ROOT, "test/fixtures");
 const NAMES = fs.readdirSync(FIXTURES).filter((f) => f.endsWith(".bend") && !f.startsWith("_conform")).map((f) => f.slice(0, -5)).sort();
 const ARENA = new Set(["arena"]);
 
-type Emitted = { lisp: string; off: string; map: { package: string; functions: Record<string, Origin> } };
+type Emitted = { lisp: string; map: { package: string; functions: Record<string, Origin> } };
 const got: Record<string, Emitted> = {};
 let tmp = "";
 
@@ -24,15 +24,11 @@ beforeAll(async () => {
   for (const name of NAMES) {
     const core = path.join(FIXTURES, `${name}.bend`);
     const on = path.join(tmp, "on");
-    const off = path.join(tmp, "off");
     const a = await emitCl(core, on, undefined, { arena: ARENA.has(name) });
-    const b = await emitCl(core, off, undefined, { arena: ARENA.has(name), origins: false });
     got[name] = {
       lisp: fs.readFileSync(a.lispPath, "utf8"),
-      off: fs.readFileSync(b.lispPath, "utf8"),
       map: JSON.parse(fs.readFileSync(a.lispPath.replace(/\.lisp$/, ".map.json"), "utf8")),
     };
-    expect(fs.existsSync(b.lispPath.replace(/\.lisp$/, ".map.json")), `${name}: a map with origins off`).toBe(false);
   }
 }, 600_000);
 
@@ -41,14 +37,6 @@ afterAll(() => {
 });
 
 const ORIGIN_LINE = /^;; bend: (\S+) (\S+):(\d+)(?:, (.+))?$/;
-
-test("origins: without its origin lines, each fixture's Lisp is the Lisp emitted with origins off", () => {
-  for (const name of NAMES) {
-    const { lisp, off } = got[name];
-    expect(lisp.replace(/^;; bend: [^\n]*\n/gm, ""), name).toBe(off);
-    expect(lisp, name).not.toBe(off);
-  }
-});
 
 test("origins: every defun past the runtime has an origin line and a map entry, and nothing else has either", () => {
   for (const name of NAMES) {

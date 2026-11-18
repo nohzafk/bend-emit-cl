@@ -42,8 +42,6 @@ fi
 # list; each one's output is held in its own file and printed whole, in this order, as soon
 # as it and those before it are done. The conformance runs share test/fixtures: each writes
 # its bend driver there under a name of its own.
-# --modes all: each core, emitted again with its optional passes off, one at a time and
-# all at once, must answer as the Lisp with every pass on
 FIXTURES="basic strings cursor cursor_cap cursor_suffix cursor_refused cursor_capture cursor_literal cursor_pass2_literal symbols module_user nested_pairs frames rebuild pairs pick loops lazy higher_order pair_slots f32 build fwd eager arena pipe reuse rebuild_type report report_unsafe report_nomaker report_passes"
 all=$(mktemp)
 one=$(mktemp)
@@ -59,7 +57,7 @@ part='d=$1; p=$2
 if [ "$p" = unit ]; then
   bun test ./test
 else
-  bun test/conformance.ts "test/fixtures/$p.bend" --cases 15 --seed 1 --modes all
+  bun test/conformance.ts "test/fixtures/$p.bend" --cases 15 --seed 1
 fi > "$d/$p.out" 2> "$d/$p.err"
 echo $? > "$d/$p.rc.tmp"
 mv "$d/$p.rc.tmp" "$d/$p.rc"'
@@ -112,6 +110,6 @@ echo "==> conformance summary"
 grep '^summary ' "$all"
 # each "<n> <word>" of the summary lines, added up by word
 awk '/^summary /{for(i=2;i<NF;i++) if($i ~ /^[0-9]+$/){k=$(i+1); gsub(/[^a-z]/,"",k); c[k]+=$i}}
-  END{printf "total: %d functions, %d compared, %d skipped; %d cases, %d equal, %d not run; %d mode cases equal\n", c["functions"], c["compared"], c["skipped"], c["cases"], c["equal"], c["not"], c["mode"]}' "$all"
+  END{printf "total: %d functions, %d compared, %d skipped; %d cases, %d equal, %d not run\n", c["functions"], c["compared"], c["skipped"], c["cases"], c["equal"], c["not"]}' "$all"
 
 echo "==> all checks passed"

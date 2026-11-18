@@ -109,20 +109,6 @@ function defText(src: string, name: string): string {
   return src.slice(i, j < 0 ? undefined : j);
 }
 
-// frames.bend emitted into tmpDir/dir with BEND_CL_FRAMES set to mode.
-async function emitWithFrames(mode: string, dir: string, report: string[] = []): Promise<{ lispPath: string; report: string[] }> {
-  const was = process.env.BEND_CL_FRAMES;
-  process.env.BEND_CL_FRAMES = mode;
-  try {
-    const out = path.join(tmpDir, dir);
-    fs.mkdirSync(out, { recursive: true });
-    return await emitCl(path.join(FIXTURES, "frames.bend"), out, undefined, { report });
-  } finally {
-    if (was === undefined) delete process.env.BEND_CL_FRAMES;
-    else process.env.BEND_CL_FRAMES = was;
-  }
-}
-
 testSuite("bend-emit-cl compilation and runtime semantics", () => {
   test("every fixture compiles cleanly under SBCL with zero warnings and zero style-warnings", async () => {
     for (const name of FIXTURE_NAMES) {
@@ -1143,42 +1129,6 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     // a closure in $chain's hole reads the pair later than the frame: the pair goes through whole
     expect(defOf(lispSrc, "$chain")).not.toContain("$ra");
     expect(defOf(lispSrc, "$chain")).toContain("(cl:return $r)");
-    // BEND_CL_FRAMES=closure: a closure a frame, applied by bunwind, as before
-    const was = process.env.BEND_CL_FRAMES;
-    process.env.BEND_CL_FRAMES = "closure";
-    try {
-      const dir = path.join(tmpDir, "frames-closure");
-      fs.mkdirSync(dir, { recursive: true });
-      const res = await emitCl(path.join(FIXTURES, "frames.bend"), dir, undefined, { report: ["frames"] });
-      const src = fs.readFileSync(res.lispPath, "utf8");
-      for (const f of ["$inc", "$two", "$sub", "$total", "$cons_c"]) {
-        expect(defOf(src, f), f).toContain("(cl:push (cl:lambda ($r)");
-        expect(defOf(src, f), f).toContain("(bunwind $k ");
-      }
-      // what the pass made before it had any other mode, byte for byte
-      expect(defOf(src, "$cons_c").split("\n\n")[0] + "\n").toBe(
-        [
-          "(defun $cons_c ($0)",
-          "  (declare (type list $0))",
-          "  (cl:prog (($k nil))",
-          "    :loop",
-          "    (let* ((_xs_0 $0))",
-          "      (cond",
-          "        ((null _xs_0) (cl:return (bunwind $k nil)))",
-          "        (t",
-          "          (let* ((_x_0 (car _xs_0)) (_t_0 (cdr _xs_0)))",
-          "            (cl:progn (cl:push (cl:lambda ($r) ($c _x_0 $r)) $k) (cl:psetq $0 _t_0) (cl:go :loop))))))))",
-          "",
-        ].join("\n"),
-      );
-      // every heap frame of this mode holds a closure, and the report says so
-      expect(res.report).toContain("frames inc [$inc]: applied, calls of itself: 1 on the heap (1 as closures), 0 on the stack");
-      expect(res.report).toContain("frames two [$two]: applied, calls of itself: 2 on the heap (2 as closures), 0 on the stack");
-      expect(res.report).toContain("frames cons_c [$cons_c]: applied, calls of itself: 1 on the heap (1 as closures), 0 on the stack");
-    } finally {
-      if (was === undefined) delete process.env.BEND_CL_FRAMES;
-      else process.env.BEND_CL_FRAMES = was;
-    }
   });
 
   test("frames: results are right, frames are applied newest first, 1,000,000 of them run in SBCL's default control stack", async () => {
@@ -1221,27 +1171,6 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.out).toContain("FRAMES_OK");
   }, 60_000);
 
-  test("frames: BEND_CL_FRAMES=stack leaves a self call on the control stack", async () => {
-    const res = await emitWithFrames("stack", "frames-stack", ["frames"]);
-    const src = fs.readFileSync(res.lispPath, "utf8");
-    for (const f of ["$inc", "$two", "$sub", "$cons_c"]) {
-      const d = defText(src, f);
-      expect(d, f).not.toContain(":unwind");
-      expect(d, f).not.toContain("$k");
-      expect(d, f).not.toContain("bunwind");
-      expect(d.split(`(${f} `).length, `${f} still calls itself`).toBeGreaterThan(1);
-    }
-    expect(res.report.filter((l) => !l.endsWith(": declined: BEND_CL_FRAMES=stack switches the pass off"))).toEqual([]);
-  });
-
-  test("frames: BEND_CL_FRAMES=closure emits, for the whole file, what the emitter made before the pass had modes", async () => {
-    // test/fixtures/frames.closure.lisp: frames.bend emitted by bend-emit-cl f361950, whose pass made only closures;
-    // its runtime section is today's, so a runtime change rewrites that section of the file
-    const res = await emitWithFrames("closure", "frames-closure-golden");
-    const src = fs.readFileSync(res.lispPath, "utf8");
-    expect(src).toBe(fs.readFileSync(path.join(FIXTURES, "frames.closure.lisp"), "utf8"));
-  });
-
   test("frames: a hole that reads a local the pass did not see bound keeps a closure, beside a frame of values", async () => {
     // A loop's body as the tail-call pass leaves it, with a site under a binder
     // the pass does not follow: the hole of the first site reads _a_0 and _b_0,
@@ -1266,14 +1195,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "    (cl:return (cons (+ _x_0 _n_0) ($mix _t_0 (+ _n_0 1))))))))))",
       "",
     ].join("\n");
-    const was = process.env.BEND_CL_FRAMES;
-    delete process.env.BEND_CL_FRAMES;
-    let out: string;
-    try {
-      [out] = unwindCl([input]);
-    } finally {
-      if (was !== undefined) process.env.BEND_CL_FRAMES = was;
-    }
+    const [out] = unwindCl([input]);
     expect(FRAMES_REPORT).toEqual([["$mix", 2, 0, 1, false]]);
     const d = defText(out, "$mix");
     expect(d).toContain(":unwind");
@@ -1378,33 +1300,6 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.out).toContain("REBUILD_OK");
   }, 60_000);
 
-  test("rebuild: BEND_CL_REBUILD=off makes every record; the pass's report names each one replaced", async () => {
-    const dir = path.join(tmpDir, "rebuild-on");
-    fs.mkdirSync(dir, { recursive: true });
-    const on = await emitCl(path.join(FIXTURES, "rebuild.bend"), dir, undefined, { report: ["rebuild"] });
-    expect(on.report.filter((l) => l.includes(": applied, ")).sort()).toEqual([
-      "rebuild bt [$rebuild_type_bt]: applied, the B made from l, ys is t itself",
-      "rebuild p.keep [$p_keep]: applied, the P made from a, b is o itself",
-      "rebuild r.step [$rebuild_type_r_step]: applied, the R made from n, w is o itself",
-      "rebuild s.flip [$s_flip]: applied, the SB made from x, y is s itself",
-    ]);
-    const was = process.env.BEND_CL_REBUILD;
-    process.env.BEND_CL_REBUILD = "off";
-    try {
-      const off = path.join(tmpDir, "rebuild-off");
-      fs.mkdirSync(off, { recursive: true });
-      const res = await emitCl(path.join(FIXTURES, "rebuild.bend"), off, undefined, { report: ["rebuild"] });
-      expect(res.report.filter((l) => !l.endsWith(": BEND_CL_REBUILD=off switches the pass off"))).toEqual([]);
-      const src = fs.readFileSync(res.lispPath, "utf8");
-      expect(defText(src, "$p_keep")).toContain("(make-p _a_0 _b_0)");
-      expect(defText(src, "$rebuild_type_bt").match(/\(cl:push /g)?.length).toBe(2);
-      expect(defText(src, "$rebuild_type_bt")).toContain("(make-b _l_0 _ys_0)");
-    } finally {
-      if (was === undefined) delete process.env.BEND_CL_REBUILD;
-      else process.env.BEND_CL_REBUILD = was;
-    }
-  });
-
   test("rebuild: a make is the record only while its fields' variables and the record's slots are as they were read", () => {
     const ctors = [
       { make: "make-x", acc: ["x-a", "x-b"] },
@@ -1438,14 +1333,6 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     // a reader two constructors would share is neither's
     const d = def(`(let* ${reads} (make-x a b))`);
     expect(rebuildCl([d], [...ctors, { make: "make-z", acc: ["x-a", "z-b"] }])).toEqual([d]);
-    const was = process.env.BEND_CL_REBUILD;
-    process.env.BEND_CL_REBUILD = "off";
-    try {
-      expect(rebuildCl([d], ctors)).toEqual([d]);
-    } finally {
-      if (was === undefined) delete process.env.BEND_CL_REBUILD;
-      else process.env.BEND_CL_REBUILD = was;
-    }
   });
 
   test("pipe: a | in a string or a character leaves a def to every pass; a | or \\ in a symbol or a #| comment keeps it as it is", async () => {
@@ -1644,40 +1531,12 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.out).toContain("HUGE_OK");
   }, 60_000);
 
-  test("pairs: a mutual loop's slots and names, split as with the pass off", async () => {
+  test("pairs: a mutual loop's slots and names", async () => {
     const lispSrc = fs.readFileSync(emitted.pair_slots.lispPath, "utf8");
     // slot 1 holds a Nat in second.a's arm: first.a is never split there
     expect(lispSrc).not.toContain("$first_a$s1");
     // slot 1 holds a pair in both arms of first.b, and stays split
     expect(lispSrc).toContain("($first_b$s1 _n_0 2 3)");
-
-    // the same file with the pass off, in a directory of its own
-    const heapDir = path.join(tmpDir, "heap");
-    fs.mkdirSync(heapDir, { recursive: true });
-    const before = process.env.BEND_CL_PAIRS;
-    process.env.BEND_CL_PAIRS = "heap";
-    let heap: { lispPath: string };
-    try {
-      heap = await emitCl(path.join(FIXTURES, "pair_slots.bend"), heapDir);
-    } finally {
-      if (before === undefined) delete process.env.BEND_CL_PAIRS;
-      else process.env.BEND_CL_PAIRS = before;
-    }
-    expect(fs.readFileSync(heap.lispPath, "utf8")).not.toContain("$s1");
-
-    const calls = ["slot-scalar", "slot-shadow"].flatMap((f) => [0, 1, 2, 3, 6].map((n) => `(bend.pair_slots:${f} ${n})`));
-    const run = async (lispPath: string): Promise<string> => {
-      const forms = calls.map((c) => `(format t "~&~a => ~a~%" ${JSON.stringify(c)} (handler-case ${c} (error (e) (type-of e))))`);
-      const r = await sbclEvalForms(["(setf *compile-verbose* nil)", `(load (compile-file ${JSON.stringify(lispPath)} :verbose nil))`, ...forms]);
-      expect(r.code, r.err + "\n" + r.out).toBe(0);
-      return r.out
-        .split("\n")
-        .filter((l) => l.includes(" => "))
-        .join("\n");
-    };
-    const [on, off] = await Promise.all([run(emitted.pair_slots.lispPath), run(heap.lispPath)]);
-    expect(off.split("\n").length).toBe(calls.length);
-    expect(on).toBe(off);
   });
 
   test("symbol hygiene: CL locked names become bend-*, slot p becomes -p-slot, downstream (:use :cl :bend.symbols) works", async () => {

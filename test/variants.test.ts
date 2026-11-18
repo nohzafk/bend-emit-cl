@@ -74,7 +74,7 @@ test("a failing variant is shrunk by its settings to the smallest that still fai
   const from = "once:kind=array,branches=4,rot=3,payload=list,loop=yes:5";
   // kind cannot move (a pair holds no Array), branches stops at 3, every other setting goes to its smallest
   const to = "once:kind=array,branches=3,rot=0,payload=u32,loop=no:5";
-  const r = await variants(["--variant", from, "--modes", "none", "--cases", "5"], { VARIANTS_TEST_MUTATE: "1" });
+  const r = await variants(["--variant", from, "--cases", "5"], { VARIANTS_TEST_MUTATE: "1" });
   expect(r.code, r.out).toBe(1);
   expect(r.out).toContain(`FAILED ${from}: diff psum`);
   expect(r.out).toMatch(new RegExp(`^VARIANT FAILED ${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: diff psum; shrunk to ${to}; records: \\S+`, "m"));
@@ -97,7 +97,7 @@ test("a failing variant is shrunk by its settings to the smallest that still fai
   // its input is shrunk too: psum of 0
   expect(rec.input.shrunk.values).toEqual([{ t: "num", v: 0 }]);
   // without the fault, the shrunk variant passes
-  const ok = await variants(["--variant", to, "--modes", "none", "--cases", "5"]);
+  const ok = await variants(["--variant", to, "--cases", "5"]);
   expect(ok.code, ok.out).toBe(0);
   expect(ok.out).toContain(`ok ${to}`);
 }, 600_000);

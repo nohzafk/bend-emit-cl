@@ -68,12 +68,9 @@ the workload.
 | `output hash` | FNV-1a of every output of the last run |
 
 `--mode arena` emits the cores with `--arena`: each call runs in an arena of
-the emitted runtime. The emitter switches the reuse pass off in arena mode
-(see `BEND_CL_REUSE` in the main README), so an arena call allocates more
+the emitted runtime. The emitter skips record reuse in arena mode so a heap
+record cannot come to point into an arena. An arena call allocates more
 bytes than a heap call; it collects none of them.
-
-The `BEND_CL_*` variables of the main README reach the emitter, on both sides
-of a comparison.
 
 ## Comparing two emitter checkouts
 

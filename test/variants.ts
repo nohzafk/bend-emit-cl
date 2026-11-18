@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // variants: generated programs (test/templates.ts) through the conformance harness.
 //
-//   bun test/variants.ts [--seed S] [--count N] [--template id,...] [--jobs J] [--cases C] [--modes all|every-pair|none|<mode>,...] [--keep]
+//   bun test/variants.ts [--seed S] [--count N] [--template id,...] [--jobs J] [--cases C] [--keep]
 //   bun test/variants.ts --fixed [...]              the fixed set test.sh runs
 //   bun test/variants.ts --variant <name>... [...]  the named variants
 //   bun test/variants.ts --write <name> <dir>       write a variant's files and stop
@@ -11,14 +11,14 @@
 //
 // Each variant is written to a directory of its own under .variants/ (gitignored), checked
 // by bend (`bend <main> --check-only`; a program bend rejects is a GENERATOR FAULT, a
-// failure), and run by test/conformance.ts with --modes (default all), --cases C (default
-// 10) and --seed <the variant's seed>. A variant of more than one file (the module template,
+// failure), and compared against bend by test/conformance.ts with --cases C (default 10)
+// and --seed <the variant's seed>. A variant of more than one file (the module template,
 // rebuild with mod=other) is also emitted one package per module (--iface, as
 // harness/gen/emit-all.ts does) and run with --modules.
 //
 // A variant that fails is shrunk by its settings: each setting in turn is moved one step
 // toward its smallest value, and the change is kept when the variant still fails the same
-// way (the same first failure: kind, mode and function, from the same run), until no single
+// way (the same first failure: kind and function, from the same run), until no single
 // step still fails. The last variant is run again with records on: the harness shrinks its
 // input and writes test/repros/<record>/record.json, whose "variant" holds the template,
 // the settings, the seed, and the variant the shrinking started from.
@@ -83,7 +83,6 @@ let COUNT = 25;
 let ONLY: string[] = [];
 let JOBS = Math.max(1, Math.min(6, Math.floor(os.cpus().length / 2)));
 let CASES = 10;
-let MODES = "all";
 let KEEP = false;
 let FIXED_SET = false;
 const NAMED: string[] = [];
@@ -94,7 +93,6 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === "--template") ONLY = argv[++i].split(",");
   else if (a === "--jobs") JOBS = Number(argv[++i]);
   else if (a === "--cases") CASES = Number(argv[++i]);
-  else if (a === "--modes") MODES = argv[++i];
   else if (a === "--keep") KEEP = true;
   else if (a === "--fixed") FIXED_SET = true;
   else if (a === "--variant") NAMED.push(argv[++i]);
@@ -108,7 +106,7 @@ for (let i = 0; i < argv.length; i++) {
     console.log(path.join(dir, g.main));
     process.exit(0);
   } else {
-    console.error(`unknown argument ${a}\nusage: bun test/variants.ts [--seed S] [--count N] [--template id,...] [--jobs J] [--cases C] [--modes all|every-pair|none|<mode>,...] [--keep] [--fixed] [--variant <name>]... | --write <name> <dir>`);
+    console.error(`unknown argument ${a}\nusage: bun test/variants.ts [--seed S] [--count N] [--template id,...] [--jobs J] [--cases C] [--keep] [--fixed] [--variant <name>]... | --write <name> <dir>`);
     process.exit(2);
   }
 }
@@ -196,7 +194,7 @@ async function emitModules(dir: string, main: string): Promise<{ modules: string
   return { modules: out };
 }
 
-// The failures a conformance run names: "<kind> [<mode>] <function>" as its records are
+// The failures a conformance run names: "<kind> <function>" as its records are
 // labelled, and its other failures as a word; each prefixed with the run ("modules ").
 function labelsOf(out: string, code: number, run: string): string[] {
   const ls: string[] = [];
@@ -204,7 +202,6 @@ function labelsOf(out: string, code: number, run: string): string[] {
     let m: RegExpExecArray | null;
     if ((m = /^RECORD (.+): \S+$/.exec(line)) || (m = /^NOT RECORDED (.+)$/.exec(line)) || (m = /^NO RECORD for (.+): /.exec(line))) ls.push(m[1]);
     else if ((m = /^HARNESS FAULT: bend rejected the driver for (\S+):/.exec(line))) ls.push(`harness-fault ${m[1]}`);
-    else if ((m = /^MODE (\S+): (EMIT FAILED|the public names differ)/.exec(line))) ls.push(`emit-fail ${m[1]}`);
     else if (/^NATIVE BUILD FAILED/.test(line)) ls.push("native-build");
     else if (/^NOTHING COMPARED/.test(line)) ls.push("nothing-compared");
   }
@@ -233,8 +230,7 @@ async function runVariant(v: Variant, record: unknown = null): Promise<Result> {
   }
   const how = record ? ["--variant", JSON.stringify(record)] : ["--no-record"];
   const common = [path.join(ROOT, "test", "conformance.ts"), main, "--cases", String(CASES), "--seed", String(v.seed), ...how];
-  const modes = MODES === "none" ? [] : ["--modes", MODES];
-  const r = await exec(["bun", ...common, ...modes], ROOT);
+  const r = await exec(["bun", ...common], ROOT);
   res.runs.push({ what: "", out: r.out, code: r.code, labels: labelsOf(r.out, r.code, "") });
   if (Object.keys(g.files).length > 1) {
     const em = await emitModules(dir, g.main);
@@ -253,7 +249,7 @@ const report = (r: Result, pad = "") =>
   r.fault
     ? `${pad}GENERATOR FAULT ${nameOf(r.v)}: bend rejects the program (${r.dir})\n${r.fault.split("\n").slice(0, 30).map((l) => pad + "  " + l).join("\n")}`
     : r.runs
-        .map((x) => [`${pad}-- ${x.what ? "with --modules" : `--modes ${MODES}`}`, ...x.out.trimEnd().split("\n").filter((l) => !l.startsWith("  skip ")).map((l) => pad + l)].join("\n"))
+        .map((x) => [`${pad}-- ${x.what ? "with --modules" : "standalone"}`, ...x.out.trimEnd().split("\n").filter((l) => !l.startsWith("  skip ")).map((l) => pad + l)].join("\n"))
         .join("\n");
 const clean = (r: Result) => KEEP || fs.rmSync(r.dir, { recursive: true, force: true });
 
@@ -358,6 +354,6 @@ for (const o of bad)
       : `VARIANT FAILED ${o.name}: ${o.primary}; shrunk to ${o.shrunk}${o.records.length ? `; records: ${o.records.join(", ")}` : ""}`,
   );
 console.log(
-  `variants: ${outcomes.length} run, ${outcomes.length - bad.length} passed, ${bad.length - faults} failed, ${faults} generator faults; ${SEED !== null ? `seed ${SEED}; ` : ""}${JOBS} jobs, ${CASES} cases, modes ${MODES}; ${secs} s`,
+  `variants: ${outcomes.length} run, ${outcomes.length - bad.length} passed, ${bad.length - faults} failed, ${faults} generator faults; ${SEED !== null ? `seed ${SEED}; ` : ""}${JOBS} jobs, ${CASES} cases; ${secs} s`,
 );
 process.exit(bad.length ? 1 : 0);

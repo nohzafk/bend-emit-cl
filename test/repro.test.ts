@@ -3,12 +3,8 @@
 //
 // Each run is on a copy of the harness in a temporary directory, so its records go to
 // that copy's test/repros: the copy's src/emit-cl.ts and vendor/bend/bend2/bend.ts
-// re-export this checkout's. For the mode and Lisp-lane failures, the copy's emitCl
-// also changes the Lisp it writes, as REPRO_TEST_MUTATE says (the emitter itself has no
-// such failure to find):
-//   mode  with BEND_CL_PICK=call (mode pick), total answers one more on a list that
-//         holds a number of 7 or more
-//   exit  total ends the Lisp process on such a list
+// re-export this checkout's. With REPRO_TEST_MUTATE=exit, the copy's emitCl changes
+// the Lisp it writes: total ends the Lisp process on a list holding a number of 7 or more.
 import "./setup-env.ts";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
@@ -37,15 +33,12 @@ import { emitCl as real } from ${real};
 export * from ${real};
 export async function emitCl(...args: Parameters<typeof real>): ReturnType<typeof real> {
   const r = await real(...args);
-  const how = process.env.REPRO_TEST_MUTATE;
-  const on = how === "exit" || (how === "mode" && process.env.BEND_CL_PICK === "call");
-  if (on && r.pub.total) {
+  if (process.env.REPRO_TEST_MUTATE === "exit" && r.pub.total) {
     const pkg = args[2] ?? "conform.core";
-    const act = how === "exit" ? "(sb-ext:exit :code 7 :abort t)" : "(+ 1 (funcall orig xs))";
     fs.appendFileSync(r.lispPath, \`
 (in-package #:\${pkg})
 (let ((orig (fdefinition '\${r.pub.total})))
-  (setf (fdefinition '\${r.pub.total}) (lambda (xs) (if (some (lambda (x) (>= x 7)) xs) \${act} (funcall orig xs)))))
+  (setf (fdefinition '\${r.pub.total}) (lambda (xs) (if (some (lambda (x) (>= x 7)) xs) (sb-ext:exit :code 7 :abort t) (funcall orig xs)))))
 \`);
   }
   return r;
@@ -64,7 +57,7 @@ async function conform(args: string[], env: Record<string, string> = {}) {
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   return { out: out + err, code: await p.exited };
 }
-// The records a run reports: kind (and mode) and function -> directory.
+// The records a run reports: kind and function -> directory.
 const records = (out: string) => new Map([...out.matchAll(/^RECORD (.+): (\S+)$/gm)].map((m) => [m[1], m[2]]));
 const readRecord = (dir: string) => JSON.parse(fs.readFileSync(path.join(dir, "record.json"), "utf8"));
 const shrunkList = (rec: any) => (rec.input.shrunk.values[0].xs as { v: number }[]).map((x) => x.v);
@@ -91,25 +84,6 @@ test("a Char that is not a Unicode scalar: a diff record, shrunk to one code, th
   const again = await conform(["--repro", dir]);
   expect(again.code, again.out).toBe(1);
   expect(again.out).toContain("STILL FAILS");
-}, 300_000);
-
-test("a mode that answers otherwise: a mode-diff record, shrunk to [7]", async () => {
-  const r = await conform(["fx-mutant/mutant.bend", "--cases", "15", "--seed", "1", "--modes", "pick"], { REPRO_TEST_MUTATE: "mode" });
-  expect(r.code, r.out).toBe(1);
-  expect(r.out).toMatch(/^MODE DIFF pick total: /m);
-  const dir = records(r.out).get("mode-diff pick total")!;
-  expect(dir, r.out).toBeDefined();
-  const rec = readRecord(dir);
-  expect(rec.mode).toBe("pick");
-  expect(rec.env).toEqual({ BEND_CL_PICK: "call" });
-  expect(shrunkList(rec)).toEqual([7]);
-  expect(rec.output.shrunk).toEqual({ on: "7n", off: "8n" });
-  const again = await conform(["--repro", dir], { REPRO_TEST_MUTATE: "mode" });
-  expect(again.code, again.out).toBe(1);
-  // without the change, the mode answers as every pass on
-  const fixed = await conform(["--repro", dir]);
-  expect(fixed.code, fixed.out).toBe(0);
-  expect(fixed.out).toContain("NOW AGREES");
 }, 300_000);
 
 test("a Lisp that ends on a case: a lisp-fail record, shrunk to [7]", async () => {

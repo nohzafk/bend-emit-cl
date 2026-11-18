@@ -12,7 +12,7 @@ Compile pure [Bend 2](https://github.com/HigherOrderCO/Bend) packages into stand
 - **Fast immutable strings** — `(simple-array character (*))` backed by O(1) slice cursors (`bstr-slice`), copy-out on storage (`bstr-store`), binary rope concatenation (`bstr-cat`) at `>= 64` characters with iterative stack flattening, and loop register peeling (`peelCl`) that turns byte/char walkers into fixnum index loops without slice allocation, and carries a loop's string as a cursor (base, index, end) through the calls that only read it, walk it or return a suffix of it.
 - **Tarjan SCC tail-loop compilation** — self-recursive and mutually tail-recursive functions compile to `cl:prog` / `cl:psetq` / `cl:go` state machines with O(1) stack depth.
 - **Each function names its Bend def** — the line before every defun emitted from a Bend def is `;; bend: <def> <file>:<line>`, with `, <variant>` for a generated version of it (pairs split, pair result in two values, record filled in, string slice read in place, public entry); `<stem>.map.json` beside the `.lisp` holds the same for each function under its symbol's name. The file is relative to the core's directory when under it, else absolute (Base, hub and vendored modules). The runtime's functions have neither.
-- **Clean Common Lisp package hygiene** — automatically avoids ANSI `CL` package symbol collisions (`bend-*` prefixes), disambiguates slot names like `p` (`*-p-slot`) and same-named sum types (`*-type`), emits `(declare (ignorable ...))` for unused match variables, and budgets inlining (`BEND_CL_INLINE_MAX` / `BEND_CL_INLINE_EXP_MAX`) so large modules compile under SBCL without heap exhaustion.
+- **Clean Common Lisp package hygiene** — automatically avoids ANSI `CL` package symbol collisions (`bend-*` prefixes), disambiguates slot names like `p` (`*-p-slot`) and same-named sum types (`*-type`), emits `(declare (ignorable ...))` for unused match variables, and uses fixed inlining budgets (400 emitted body characters, 1200 after expansion) so large modules compile under SBCL without heap exhaustion.
 
 ## Many cores in one image
 
@@ -68,16 +68,8 @@ Options:
 Environment variables:
 
 - `BEND_LIB`: BendHub package cache directory (defaults to `~/.bend/lib`).
-- `BEND_CL_INLINE_MAX`: maximum emitted body length eligible for `(declaim (inline ...))` (default `400`).
-- `BEND_CL_INLINE_EXP_MAX`: expanded inline budget ceiling (default `3 * BEND_CL_INLINE_MAX`).
-- `BEND_CL_REUSE=off`: make a new record where a function would fill in the `is Type` record it took apart (see `docs/techniques.md`).
-- `BEND_CL_BUILD=off`: build a loop's string with a rope node per character instead of a buffer (see `docs/techniques.md`).
-- `BEND_CL_FWD=off`: emit a function that puts characters or strings in front of a call to itself as that call, a stack frame and a rope node per piece, instead of a loop that writes them into a buffer (see `docs/techniques.md`; `--report fwd`).
-- `BEND_CL_FRAMES=stack`: leave a function that calls itself and then goes on with the answer as a frame of the Lisp control stack per call; `BEND_CL_FRAMES=closure`: keep its waiting calls on the heap as one closure each instead of the values each one needs (see `docs/techniques.md`; `--report frames`).
-- `BEND_CL_REBUILD=off`: make a record where a function makes one from the fields it just read off a record of the same constructor, in order, instead of handing back that record (see `docs/techniques.md`; `--report rebuild`).
-- `BEND_CL_PAIRS=heap`: keep every pair in a `tuple` instead of taking pairs apart into multiple values; `BEND_CL_PAIRS=shallow`: take a pair apart one level only, leaving a component that is itself a pair (as in `A & B & C`) a `tuple` (see `docs/techniques.md`).
 
-### What the optional passes did (`--report`)
+### What the optimization passes did (`--report`)
 
 `--report` prints, after the `wrote …` line, one line for each candidate of each pass it
 names: a def that had the shape the pass looks for, and whether the pass applied there or
@@ -99,17 +91,16 @@ emitted `.lisp` and `.map.json` are the same with and without `--report`.
 - `eager` (eager arguments): each parameter the strictness pass makes lazy. Applied: no call
   passes it a thunk, so it is read as a value. Declined: the first call that passes one, and
   why its argument is no cheap one (`argument for x at the call in g is not cheap: it calls
-  deep`), or `BEND_CL_EAGER=off`, or `--iface`.
+  deep`), or `--iface`.
 - `pairs` (pairs taken apart): each pair parameter and pair result. Applied: a twin made, and
   what it takes apart or returns as values. Declined: the parameter is used whole (and where),
   the loop sets it to a value that is no pair made there, no call passes it a pair made at the
-  call or takes the result apart, the body makes no pair, the cap of 8 twins per def, or
-  `BEND_CL_PAIRS=heap`.
+  call or takes the result apart, the body makes no pair, or the cap of 8 twins per def.
 - `reuse` (record reuse): each parameter of an `is Type` record type of a def that reads one of
   its fields and returns a record of that type it builds. Applied: the cell it fills in, and
   the maker's twin it hands it to. Declined: the body does not start by reading its fields,
   no end of the body makes one, another parameter is already filled in, the core has an
-  `@unsafe` def, no def of the core returns a record it makes, `BEND_CL_REUSE=off` or
+  `@unsafe` def, no def of the core returns a record it makes, or
   `--arena`.
 - `build` (string builder loops): each parameter of a loop that a call of itself in tail
   position sets to a character in front of something. Applied: the characters go into a
@@ -117,30 +108,29 @@ emitted `.lisp` and `.map.json` are the same with and without `--report`.
   front of it, or a character in front of something else (`it is lazy` when that is the
   parameter forced), a call reads it to compute the character, a round reads it otherwise, a
   value the loop returns reads it in a lambda or a thunk, the loop is shared by defs that
-  call each other in tail position, another pass already made the loop, or
-  `BEND_CL_BUILD=off`.
+  call each other in tail position, or another pass already made the loop.
 - `fwd` (forward strings): each def with a character or a string in front of a call of
   itself, or of a name bound to one. Applied: the pieces are written forward into a buffer, in
   a loop. Declined: a value it returns uses the call other than as the string after the
   pieces (a value the source does not name is `a value it computes on the way`), the call's
   result is read elsewhere (a test), a path does not end in the name bound to the call, a
-  second call while that name holds one, no value it returns ends the string, its Lisp
-  already holds a name the pass gives its own variables (a def named `fb`), or
-  `BEND_CL_FWD=off`.
+  second call while that name holds one, no value it returns ends the string, or its Lisp
+  already holds a name the pass gives its own variables (a def named `fb`).
 - `rebuild` (a record rebuilt from its own fields): each make of a record all of whose
   fields are names bound to fields read off records. Applied: the record made is the one read
-  (`the P made from a, b is o itself`). Declined: the fields are not in the order read, are
-  read from more than one record, or `BEND_CL_REBUILD=off`. A make from the fields of another
+  (`the P made from a, b is o itself`). Declined: the fields are not in the order read or are
+  read from more than one record. A make from the fields of another
   constructor's record gets no line: the pass could never hand that record back.
 - `frames` (heap frames): each def that calls itself where the call is not a loop's round.
   Applied: how many calls of itself went to the heap, how many of those as closures, how many
   stay on the stack, and whether a pair result goes through as two values. Declined: no value
   it returns holds the call (its result is bound to a name or tested first), the call is under
   a form the pass does not know to evaluate it (a lambda, a thunk, a test, `and`), or
-  `BEND_CL_FRAMES=stack`.
+  its surrounding expression uses one of the pass’s own variable names.
 - `pick` (`Bool.pick` as an `if`): each def that calls `Bool.pick`, one line for the calls
   that became an `if` (`applied, its 2 calls of Bool.pick are ifs`) and one for each reason
-  some stayed calls: `BEND_CL_PICK=call`.
+  some stayed calls: a call does not have three arguments, or the definition is
+  unavailable locally or has no body to run.
 - `peel` (strings read in place): each loop over a string. Applied: `its string read in
   place` (an index loop, no slice per character), or `string s carried as a cursor through
   g, h` with the callees that take the cursor, and `; a slice made where it is …` for each
@@ -260,9 +250,9 @@ Run the full verification gate (TypeScript check, SBCL zero-warning compilation,
 bun test
 ```
 
-`./test.sh` runs each fixture with `--modes all`: the core is emitted again with each optional pass off (`BEND_CL_PICK=call`, `EAGER=off`, `BUILD=off`, `FWD=off`, `REBUILD=off`, `REUSE=off`, `PAIRS=heap|shallow`, `FRAMES=stack|closure`, `INLINE_MAX=0`), one at a time, four pairs together (`eager+pairs`, `pick+eager`, `pairs+frames`, `eager+inline`: one pass's output is the other's input) and all at once, and its answers must equal those of the Lisp with every pass on. `--modes every-pair` runs each two of the nine single switches together (36 modes, about three times as long), on demand.
+`./test.sh` emits each fixture to Lisp and compares its answers with bend on the same seeded inputs. It runs the fixed set of generated variants through the same comparison.
 
-`conformance.ts --debug` emits the core, and each mode, with `--debug`. Its Lisp driver then writes each case's error with the backtrace where it was signalled, and the report shows it under the case it belongs to: a `DIFF` or `MODE DIFF` whose Lisp answer is an error, and a `LISP LANE FAILED` line (for a failure no case caught, SBCL's own backtrace). The backtrace is translated by `src/backtrace.ts` and cut to the frames of emitted code. Without `--debug` the driver and the report are as before. `test/debug.test.ts` checks it on a core whose Lisp signals in Base's `Array.fork`.
+`conformance.ts --debug` emits the core with `--debug`. Its Lisp driver then writes each case's error with the backtrace where it was signalled, and the report shows it under the case it belongs to: a `DIFF` whose Lisp answer is an error, and a `LISP LANE FAILED` line (for a failure no case caught, SBCL's own backtrace). The backtrace is translated by `src/backtrace.ts` and cut to the frames of emitted code. `test/debug.test.ts` checks it on a core whose Lisp signals in Base's `Array.fork`.
 
 Each comparison ends with a `summary` line: the core's functions, how many were compared and why the others were skipped, and its cases, equal, differing, and not run by bend. `./test.sh` prints those lines and their total. A core with no function compared fails.
 
@@ -277,13 +267,13 @@ A fixture leaves functions out with `# conformance: skip <def> [<def> ...] -- <w
 
 ### Failure records
 
-A failing comparison leaves a record. For each failing function and each kind of failure (`diff`: bend against the Lisp; `mode-diff`: a mode against every pass on, once per mode; `lisp-fail`: a case the Lisp lane cannot run, with every pass on or in a mode), the first failing case is shrunk and written to `test/repros/<core>.<function>.<kind>[.<mode>]/` under the checkout's root (a name already taken gets `.2`, `.3`, ...). The report prints a `RECORD <kind> [<mode>] <function>: <dir>` line for each, with the shrunk input and both lanes' answers on it. A case bend cannot run, and a harness fault, make no record. `test/repros/` is gitignored; records stay until a person removes them.
+A failing comparison leaves a record. For each failing function and each kind of failure (`diff`: bend against the Lisp; `lisp-fail`: a case the Lisp lane cannot run), the first failing case is shrunk and written to `test/repros/<core>.<function>.<kind>/` under the checkout's root (a name already taken gets `.2`, `.3`, ...). The report prints a `RECORD <kind> <function>: <dir>` line for each, with the shrunk input and both lanes' answers on it. A case bend cannot run, and a harness fault, make no record. `test/repros/` is gitignored; records stay until a person removes them.
 
-A record is `record.json` and `core/`: a copy of the core and of every local module it imports (`import ./...`), so it reruns after the fixture changes. Under `--modules`, the core comes from an emitted package set: the record names the original paths instead, with `selfContained: false` and a note saying so. `record.json` holds the function, the kind and mode, the mode's `BEND_CL_*` settings (`env`), the reference (bend, or its native build for an F32 function), the seed and `--cases`, the original and the shrunk input (each as the harness's values in JSON, a constructor written as its key and an F32 as its bits, as the bend arguments, and as the call each driver wrote), both lanes' answers on each, how the shrinking went, the emitter's commit with a dirty flag, and the bend version.
+A record is `record.json` and `core/`: a copy of the core and of every local module it imports (`import ./...`), so it reruns after the fixture changes. Under `--modules`, the core comes from an emitted package set: the record names the original paths instead, with `selfContained: false` and a note saying so. `record.json` holds the function, the kind, the reference (bend, or its native build for an F32 function), the seed and `--cases`, the original and the shrunk input (each as the harness's values in JSON, a constructor written as its key and an F32 as its bits, as the bend arguments, and as the call each driver wrote), both lanes' answers on each, how the shrinking went, the emitter's commit with a dirty flag, and the bend version.
 
 Shrinking is greedy: from the failing input, every input one step smaller is tried, and the first that still fails the same way is kept, until none does (a local minimum). A step keeps the type and the generator's domain (a fixture's `nat-max` too): a number moves toward 0 (to 0, then by halves of the distance, then by 1), a Char toward the generator's first character, a Bool toward False, a Cmp toward LT, a list or string loses all, half, or one of its elements, or has one made smaller, a pair or constructor has a part made smaller, and a constructor may become a part of its own type or the least value of a constructor with fewer fields. Fails the same way means the same kind on the same two lanes, that function alone; a candidate bend cannot run (or that times out) fails no comparison with bend. Each round runs every candidate in one driver per lane, and each alone when that driver fails. The budget per record is 100 rounds or 120 seconds, whichever comes first; past it, the smallest failing input found so far is recorded and the report says the budget ran out. A run with no failure shrinks nothing.
 
-`bun test/conformance.ts --repro <record dir>` reruns a record's shrunk case from its own copy of the core, on the lanes of its kind (the reference and the Lisp, or every pass on and its mode), prints both answers, and exits 1 while it still fails, 0 once they agree, and 2 when bend cannot run the case. `test/repro.test.ts` checks records, shrinking and `--repro` on the fixtures in `test/repro-fixtures/`, which `./test.sh`'s conformance loop does not run.
+`bun test/conformance.ts --repro <record dir>` reruns a record's shrunk case from its own copy of the core, on both lanes (the reference and the Lisp), prints both answers, and exits 1 while it still fails, 0 once they agree, and 2 when bend cannot run the case. `test/repro.test.ts` checks records, shrinking and `--repro` on the fixtures in `test/repro-fixtures/`, which `./test.sh`'s conformance loop does not run.
 
 ### Generated variants
 
@@ -300,14 +290,14 @@ Besides the fixtures, the harness runs programs written by templates (`test/temp
 | `rebuild` | A record taken apart and made again from its own fields, as it was or (picked by a parameter) with fields changed (Rebuild Pass). | `kind`: data, type; `fields`: 2, 3; `change`: none, one (one field), swap (the first two swapped), all; `where`: plain, loop (each round), frames (in front of the call on the rest of a list); `mod` (the type and its functions in `lib.bend`): same, other |
 | `frames` | A self call whose pair result a hole takes apart into a cons or a constructor (Heap Frames Pass). | `depth`: 1 (`L & U32`), 2 (`L & U32 & U32`); `into` (L): list, ctor (a user type); `capture` (what the hole reads besides the pair): none, one (x), two (x and a value computed before the call, in an order that matters), closure (the hole returns a closure that reads the pair when run) |
 
-Every program must pass bend's checker (`bend <main> --check-only`); one bend rejects is reported as `GENERATOR FAULT <variant>` and fails the run. Each variant is written under `.variants/` (gitignored), run with `--modes all` and `--seed <its seed>`, and a variant of more than one file (`module`, `rebuild` with `mod=other`) is also emitted one package per module (`--iface`, runtime and Base shared, as `harness/gen/emit-all.ts` does) and run with `--modules`.
+Every program must pass bend's checker (`bend <main> --check-only`); one bend rejects is reported as `GENERATOR FAULT <variant>` and fails the run. Each variant is written under `.variants/` (gitignored), compared against bend using `--seed <its seed>`, and a variant of more than one file (`module`, `rebuild` with `mod=other`) is also emitted one package per module (`--iface`, runtime and Base shared, as `harness/gen/emit-all.ts` does) and run with `--modules`.
 
-A variant that fails is shrunk by its settings first: each setting in turn moves one step toward its smallest value, and the change is kept while the variant fails the same way (its first failure: the same kind, mode and function, in the same run), until no single step still fails. The last variant is run again with records on: the harness shrinks its input as above, and `record.json` holds `variant`, with the template, settings, seed, the variant the shrinking started from, and the failure. `conformance.ts --no-record` names each failure (`NOT RECORDED <kind> [<mode>] <function>`) without shrinking or writing it; `--variant <json>` puts that JSON in the records.
+A variant that fails is shrunk by its settings first: each setting in turn moves one step toward its smallest value, and the change is kept while the variant fails the same way (its first failure: the same kind and function, in the same run), until no single step still fails. The last variant is run again with records on: the harness shrinks its input as above, and `record.json` holds `variant`, with the template, settings, seed, the variant the shrinking started from, and the failure. `conformance.ts --no-record` names each failure (`NOT RECORDED <kind> <function>`) without shrinking or writing it; `--variant <json>` puts that JSON in the records.
 
 `./test.sh` runs a fixed set (`test/variants.ts --fixed`: two to four variants of each template), and counts its summary lines in the total as it does the fixtures'. `./variants.sh` runs many:
 
 ```sh
-./variants.sh [--seed S] [--count N] [--template untaken,pairs,once,module,build,reuse,rebuild,frames] [--jobs J] [--cases C] [--modes all|every-pair|none|<mode>,...] [--keep]
+./variants.sh [--seed S] [--count N] [--template untaken,pairs,once,module,build,reuse,rebuild,frames] [--jobs J] [--cases C] [--keep]
 ```
 
 `--count` variants of each template (25), drawn from `--seed` (a random one when not given; the first line names it), six at a time by default (`--jobs`), 10 cases each, each one's lines printed whole in the variants' order. A passing variant prints `ok <name>` and its summary lines; a failing one its reports, its shrinking and its records, and a `VARIANT FAILED` line at the end. Exit 1 if any variant failed. `test/variants.test.ts` checks the settings shrinking on a planted fault.

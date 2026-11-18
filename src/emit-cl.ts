@@ -278,7 +278,7 @@ let THUNKED = new Map<Name, boolean[]>();
 let THUNK_WHY = new Map<Name, string[]>();
 let THUNK_WHY_FIRST = new Map<Name, (string | undefined)[]>();
 function thunkFree(k: Name, i: number): boolean {
-  return !IFACE_DIR && process.env.BEND_CL_EAGER !== "off" && (LAZY.get(k)?.[i] ?? false) && (THUNKFREE.get(k)?.[i] ?? true);
+  return !IFACE_DIR && (LAZY.get(k)?.[i] ?? false) && (THUNKFREE.get(k)?.[i] ?? true);
 }
 function markThunked(k: Name | null, i: number, why: () => string): void {
   if (k === null) return;
@@ -587,7 +587,8 @@ function runtimeFile(pkg: string): string {
     "",
     clRuntime(),
     ...(DEBUG ? [`(defparameter ${DEBUG_MARK} t)`] : []),
-    ...(fwdOn() ? ["", CL_FWD_RUNTIME] : []),
+    "",
+    CL_FWD_RUNTIME,
     "",
     "(eval-when (:load-toplevel :execute)",
     "  (do-symbols (s *package*)",
@@ -620,11 +621,11 @@ function externOf(k: Name, kind: Kind): string | null {
 //   - a symbol of the COMMON-LISP package or CL_RUNTIME gets bend- in front,
 //     never shadowed, since the runtime in the same package calls the CL function.
 // Largest emitted body, in characters, that is declared inline.
-const INLINE_MAX = Number(process.env.BEND_CL_INLINE_MAX ?? 400);
+const INLINE_MAX = 400;
 
 // Constructors of Base runtime ADTs defined by CL_RUNTIME itself.
 // Largest transitive expanded body size (in characters) to declare inline.
-const INLINE_EXP_MAX = INLINE_MAX <= 0 ? 0 : Number(process.env.BEND_CL_INLINE_EXP_MAX ?? INLINE_MAX * 3);
+const INLINE_EXP_MAX = 1200;
 const HUGE_BODY_LEN = 8000;
 const INLINE_CALLER_MAX = 30000;
 let INLINE_COST = new Map<string, number>();
@@ -679,7 +680,7 @@ function symtab() {
   if (SYMTAB && SYMTAB.fl === FL) return SYMTAB;
   const ctor = new Map<Name, string>();
   const type = new Map<Name, string>();
-  const used = new Set<string>([...CL_RUNTIME_SYMBOLS, ...(fwdOn() ? FWD_RUNTIME_SYMBOLS : [])]);
+  const used = new Set<string>([...CL_RUNTIME_SYMBOLS, ...FWD_RUNTIME_SYMBOLS]);
   const free = (s: string) => !used.has(s) && !CL_LOCKED_SYMBOLS.has(s);
   const pickWith = (base: string, stem: string | null, ok: (s: string) => boolean) => {
     let s = base;
@@ -1592,17 +1593,15 @@ function cl_call(sc: Scope, k: Name, args: HTerm[], all?: HTerm[], live?: boolea
       args[0] ?? args,
       args.length !== 3
         ? `it has ${args.length} arguments, not a test and two values`
-        : process.env.BEND_CL_PICK === "call"
-          ? "BEND_CL_PICK=call switches the pass off"
-          : tld?.$ !== "Def"
-            ? "Bool.pick is not a def here"
-            : def_foreign(tld)
-              ? "Bool.pick is another package's (--iface), so the call goes there"
-              : !fun_runs(tld)
-                ? "Bool.pick has no body here to run"
-                : null,
+        : tld?.$ !== "Def"
+          ? "Bool.pick is not a def here"
+          : def_foreign(tld)
+            ? "Bool.pick is another package's (--iface), so the call goes there"
+            : !fun_runs(tld)
+              ? "Bool.pick has no body here to run"
+              : null,
     );
-  if (k === "Bool.pick" && args.length === 3 && process.env.BEND_CL_PICK !== "call" && tld?.$ === "Def" && !def_foreign(tld) && fun_runs(tld)) {
+  if (k === "Bool.pick" && args.length === 3 && tld?.$ === "Def" && !def_foreign(tld) && fun_runs(tld)) {
     // Base's Bool.pick forces exactly one of its last two arguments, the one
     // the test selects: an if does the same without a thunk for each. Each
     // arm has its own scope, so nothing it binds is computed before the test.
@@ -1705,9 +1704,9 @@ function lazy_arg(sc: Scope, x: HTerm, acc: string | null = null, callee: Name |
   if (term_const(s)) return cl_expr(sc, x);
   const body = withScope(sc, (inner) => cl_expr(inner, x));
   const budget: CheapBudget = { n: CHEAP_MAX };
-  if (process.env.BEND_CL_EAGER !== "off" && cheapSx(sx_parse(body)[0] ?? "nil", budget)) return `(beager ${body})`;
+  if (cheapSx(sx_parse(body)[0] ?? "nil", budget)) return `(beager ${body})`;
   markThunked(callee, at, () =>
-    process.env.BEND_CL_EAGER === "off" ? `${site()} is a thunk: BEND_CL_EAGER=off switches the pass off` : `${site()} is not cheap: ${budget.why ?? "it is not cheap and total"}`,
+    `${site()} is not cheap: ${budget.why ?? "it is not cheap and total"}`,
   );
   return `(make-bthunk (lambda () ${body}))`;
 }
@@ -2382,7 +2381,7 @@ function cl_def(k: Name): string {
     // Never inline functions with forward/self callers (prevents style warnings
     // and non-tail mutual inline cycles), single-call lookup-table nodes in huge
     // units, or functions whose expanded body grows past INLINE_EXP_MAX.
-    const ruled = INLINE_EXP_MAX > 0 && !NO_INLINE.has(k);
+    const ruled = !NO_INLINE.has(k);
     const doInline = ruled && !SINGLE_CALL.has(k) && body.length <= INLINE_MAX && expCost <= INLINE_EXP_MAX;
     if (doInline) INLINE_COST.set(fname, expCost);
     if (ruled && SINGLE_CALL.has(k)) TWIN_INLINE.add(fname);
@@ -3604,7 +3603,7 @@ function sx_strict(f: Sx, p: string): boolean {
 // the call instead, filled from the back (bsb-con), and the returns read
 // (let ((acc (bsb-done buffer start acc0))) ...), once per return, where acc0,
 // the parameter, now keeps the value it came in with. The buffer starts as "". The jump still names the parameter, set to itself, so the
-// character is computed where it was. Off with BEND_CL_BUILD=off.
+// character is computed where it was.
 
 // For the report. A candidate: a parameter of a loop's defun that some jump sets to a
 // character in front of something, (bstr-con c x), found in each defun of a def's text.
@@ -3631,8 +3630,6 @@ function buildCands(def: string): { fn: string; params: string[]; ks: string[] }
 }
 
 function buildCl(defTexts: string[]): string[] {
-  const off = process.env.BEND_CL_BUILD === "off";
-  if (off && !REPORTING) return defTexts;
   const syms = REPORTING ? reportDefSyms() : new Map<string, Name>();
   const bendParam = (fn: string, params: string[], k: string): string => reportParam(syms, fn, params.indexOf(k), k);
   // every candidate of the def declined, for a reason that holds for the whole defun
@@ -3646,7 +3643,6 @@ function buildCl(defTexts: string[]): string[] {
     typeof x !== "string" && (["make-bthunk", "lambda", "cl:lambda", "function", "quote"].includes(x[0] as string) ? count(x, a) > 0 : x.some((y) => deferred(y, a)));
   return defTexts.map((def) => {
     if (!def.includes("(cl:go :loop)") || !def.includes("(bstr-con ")) return def;
-    if (off) return skip(def, "BEND_CL_BUILD=off switches the pass off");
     if (def.includes("($pc ")) return skip(def, "its loop runs several defs that call each other in tail position, and they share its parameters");
     const d = def.search(/^\(defun /m);
     if (d < 0) return def;
@@ -3791,8 +3787,7 @@ function buildCl(defTexts: string[]): string[] {
 // several arms), the binding becoming nothing, or temporaries for the parts it
 // evaluated there, so each is evaluated where and as often as it was. A
 // function whose call is read anywhere else, or that leaves a bound call
-// unread on some path, stays as it is. Off with BEND_CL_FWD=off; the runtime
-// carries the bfwd functions only when a def uses them.
+// unread on some path, stays as it is.
 
 // True once a def of this file uses the bfwd functions, which the runtime then carries.
 let FWD_USED = false;
@@ -3838,7 +3833,6 @@ const CL_FWD_RUNTIME = `
   (if (= fp 0) s (bstr-append (subseq fb 0 fp) (bstr-store s))))
 `.trim();
 
-const fwdOn = (): boolean => process.env.BEND_CL_FWD !== "off";
 const FWD_PROG = `(cl:prog ((\$fb "") (\$fp 0))\n`;
 
 // For the report. A candidate: a defun with a character or a string in front of a call of
@@ -3873,13 +3867,7 @@ function fwdCands(def: string): string[] {
 
 function fwdCl(defTexts: string[]): string[] {
   FWD_USED = false;
-  const on = fwdOn();
-  if (!on && !REPORTING) return defTexts;
   return defTexts.map((def) => {
-    if (!on) {
-      for (const fn of fwdCands(def)) report("fwd", fn, "declined: BEND_CL_FWD=off switches the pass off");
-      return def;
-    }
     let why: string | null = null;
     const out = fwdDef(def, (w) => {
       why ??= w;
@@ -4212,7 +4200,7 @@ function splitSexpArgs(s: string): string[] {
 // The value is the same either way: a Data record is never written into, and
 // a Type record has no other holder. A reader whose variable only the makes
 // read goes with its binding, so a frame of the Heap Frames Pass, which runs
-// next, holds v instead of its fields. BEND_CL_REBUILD=off switches the pass off.
+// next, holds v instead of its fields.
 
 export let REBUILD_REPORT: string[] = [];
 
@@ -4241,8 +4229,6 @@ const SX_SETTERS = new Set(["setq", "psetq", "setf", "psetf", "multiple-value-se
 
 export function rebuildCl(defTexts: string[], ctors: RebuildCtor[]): string[] {
   REBUILD_REPORT = [];
-  const off = process.env.BEND_CL_REBUILD === "off";
-  if (off && !REPORTING) return defTexts;
   // A make or a reader two constructors would share is neither's (symtab keeps them apart).
   const makes = new Map<string, RebuildCtor | null>();
   const reader = new Map<string, { make: string; i: number } | null>();
@@ -4300,7 +4286,6 @@ export function rebuildCl(defTexts: string[], ctors: RebuildCtor[]): string[] {
   return defTexts.map((def) => {
     const at = def.search(/^\(defun /m);
     if (at < 0 || !def.includes("make-")) return def;
-    if (off) return skip(def, "BEND_CL_REBUILD=off switches the pass off");
     if (def.indexOf("\n(defun ", at + 1) >= 0) return skip(def, readBackWhy.several(def));
     if (sx_unreadable(def)) return skip(def, readBackWhy.unreadable);
     const forms = sx_parse(def.slice(at));
@@ -4504,8 +4489,7 @@ export function rebuildCl(defTexts: string[], ctors: RebuildCtor[]): string[] {
 // It is sound because the code is pure: the other arguments of E are now
 // evaluated after the inner call and not before it, which nothing can observe.
 // A self-call that is not always evaluated (under a thunk, a lambda, cond, if,
-// and, or) stays a call. BEND_CL_FRAMES=stack switches the pass off;
-// BEND_CL_FRAMES=closure makes every frame a closure, applied by bunwind.
+// and, or) stays a call.
 
 function sx_flat(x: Sx): string {
   return typeof x === "string" ? x : `(${x.map(sx_flat).join(" ")})`;
@@ -4769,13 +4753,10 @@ function framesCands(def: string): string[] {
 
 export function unwindCl(defTexts: string[]): string[] {
   FRAMES_REPORT = [];
-  const mode = process.env.BEND_CL_FRAMES;
   const skip = (def: string, why: string): string => {
     for (const fn of framesCands(def)) report("frames", fn, `declined: ${why}`);
     return def;
   };
-  if (mode === "stack") return REPORTING ? defTexts.map((def) => skip(def, "BEND_CL_FRAMES=stack switches the pass off")) : defTexts;
-  const closures = mode === "closure";
   const control = new Set(["cl:prog", "cl:return", "cl:go", "cl:block", "cl:return-from", "cl:loop", "cl:dolist", "cl:dotimes", "cl:tagbody"]);
   // the inlined functions, read when a hole calls one
   const inlText = new Map<string, string>();
@@ -4843,9 +4824,7 @@ export function unwindCl(defTexts: string[]): string[] {
     // the pass's own names: an expression that reads one is left as it is. Its
     // variables are $-names and the emitter's are _-names; a $-name it emits
     // otherwise is a function's, which only a head can hold (sx_has_var).
-    const own = closures
-      ? (e: Sx): boolean => sx_has(e, (a) => /^\$\d+$/.test(a) || a === "$r" || a === "$k")
-      : (e: Sx): boolean => sx_has_var(e, (a) => /^\$\d+$/.test(a) || ["$r", "$k", "$ra", "$rb", "$rp", "$c"].includes(a));
+    const own = (e: Sx): boolean => sx_has_var(e, (a) => /^\$\d+$/.test(a) || ["$r", "$k", "$ra", "$rb", "$rp", "$c"].includes(a));
     // a frame: what is pushed (the hole's variables, or a closure) and the hole
     type Frame = { vals: Sx[]; hole: Sx; closure: boolean };
     let frames: Frame[] = [];
@@ -4857,7 +4836,7 @@ export function unwindCl(defTexts: string[]): string[] {
     // more than one site: each frame has its site's number on top
     let many = false;
     // the function ends in e
-    const end = (e: Sx): Sx => (closures ? ["cl:return", ["bunwind", "$k", e]] : ["cl:progn", ["cl:setq", "$r", e], ["cl:go", ":unwind"]]);
+    const end = (e: Sx): Sx => ["cl:progn", ["cl:setq", "$r", e], ["cl:go", ":unwind"]];
     const site = (x: Sx[], scope: Set<string>): Sx => {
       if (x.length !== 2) {
         bad = true;
@@ -4884,10 +4863,6 @@ export function unwindCl(defTexts: string[]): string[] {
       const set: Sx[] = ["cl:psetq", ...args.flatMap((a, i) => [a, (call as Sx[])[i + 1]])];
       const jump: Sx[] = [set, ["cl:go", ":loop"]];
       if (path.length === 0) return ["cl:progn", ...jump];
-      if (closures) {
-        frames.push({ vals: [], hole, closure: true });
-        return ["cl:progn", ["cl:push", ["cl:lambda", ["$r"], hole], "$k"], ...jump];
-      }
       const free: string[] = [];
       sx_free(hole, new Set(["$r"]), free);
       // a name that looks like a local the walk did not see bound: the closure finds it
@@ -4921,7 +4896,7 @@ export function unwindCl(defTexts: string[]): string[] {
       return x.map((y) => walk(y, scope));
     };
     let out = walk(inner, new Set(args));
-    if (!closures && frames.length > 1) {
+    if (frames.length > 1) {
       frames = [];
       heap = 0;
       many = true;
@@ -4936,7 +4911,7 @@ export function unwindCl(defTexts: string[]): string[] {
     const kept = frames.filter((f) => f.closure).length;
     let loop: Sx;
     let pair = false;
-    if (closures || frames.length === 0) {
+    if (frames.length === 0) {
       // no frame: $k stays nil, and bunwind hands back the value as it is
       const ends = (x: Sx): Sx => {
         if (typeof x === "string") return x;
@@ -4945,7 +4920,7 @@ export function unwindCl(defTexts: string[]): string[] {
           return ["cl:return", ["bunwind", "$k", s[2]]];
         return x.map(ends);
       };
-      loop = ["cl:prog", [["$k", "nil"]], ":loop", closures ? out : ends(out)];
+      loop = ["cl:prog", [["$k", "nil"]], ":loop", ends(out)];
     } else {
       // a pair result, when every hole reads $r apart and ends in a pair being made
       const ftype = def.slice(0, at).match(/^\(declaim \(ftype \(function \(.*\) (\S+|\(values (\S+) &optional\))\) (\S+)\)\)$/m);
@@ -5833,8 +5808,6 @@ function cursorCl(raw: string[], pass2: string[], readers: Map<string, number>):
 // Nothing is evaluated sooner than it was: an argument taken apart is a call or
 // make-tuple that ran at that point anyway, and a component read apart is a
 // field of a pair made before it, never a thunk.
-// BEND_CL_PAIRS=heap switches the pass off; BEND_CL_PAIRS=shallow takes pairs
-// apart one level only.
 
 export let PAIRS_REPORT: string[] = [];
 // The most twins one function gets.
@@ -6207,13 +6180,6 @@ function pairCl(defTexts: string[]): string[] {
     recs.sort((a, b) => a.at - b.at);
     for (const r of recs) report("pairs", r.fn, r.text);
   };
-  if (process.env.BEND_CL_PAIRS === "heap") {
-    defTexts.forEach((def, at) => skip(def, at, "BEND_CL_PAIRS=heap switches the pass off"));
-    flush();
-    return defTexts;
-  }
-  const PAIRS_DEEP = process.env.BEND_CL_PAIRS !== "shallow";
-
   // The functions this file defines, read back.
   const fns = new Map<string, PairFn>();
   const prefix: string[] = defTexts.map(() => "");
@@ -6427,7 +6393,7 @@ function pairCl(defTexts: string[]): string[] {
   // the components its Bend return type says are pairs. prodSh: the shape every
   // end of a producer makes, met (undefined for an expression that is no
   // producer); a component of a make-tuple that is a producer itself is made
-  // apart too. With BEND_CL_PAIRS=shallow every shape is one level.
+  // apart too.
   const retSh = new Map<string, PairSh>([...good].map((k) => [k, PAIR_FLAT]));
   const tailSh = (t: Sx): PairSh | undefined => {
     if (isMake(t)) return [compSh((t as Sx[])[1]), compSh((t as Sx[])[2])];
@@ -6435,7 +6401,7 @@ function pairCl(defTexts: string[]): string[] {
     if (isGoodCall(t)) return retSh.get(localCall(t)!.name)!;
     return undefined;
   };
-  const compSh = (e: Sx): PairSh => (PAIRS_DEEP ? (prodSh(e) ?? null) : null);
+  const compSh = (e: Sx): PairSh => prodSh(e) ?? null;
   const prodSh = (e: Sx): PairSh | undefined => {
     let out: PairSh | undefined;
     for (const t of ends(e)) {
@@ -6445,7 +6411,7 @@ function pairCl(defTexts: string[]): string[] {
     }
     return out;
   };
-  for (let changed = PAIRS_DEEP, round = 0; changed && round < 100; round++) {
+  for (let changed = true, round = 0; changed && round < 100; round++) {
     changed = false;
     for (const [k, ts] of tails) {
       if (!good.has(k)) continue;
@@ -6486,10 +6452,6 @@ function pairCl(defTexts: string[]): string[] {
   // same rules pairParamUse applies to the parameter itself.
   for (const f of fns.values()) {
     for (const i of f.split) {
-      if (!PAIRS_DEEP) {
-        f.shapes[i] = PAIR_FLAT;
-        continue;
-      }
       const p = f.params[i];
       const rec = (body: Sx, decls: Sx[], name: string, path: string, ps: PairParts): PairSh => {
         const one = new Map<string, PairSh>([[name, PAIR_FLAT]]);
@@ -6516,7 +6478,7 @@ function pairCl(defTexts: string[]): string[] {
   // readsApart found, and each component deeper where the rest reads it only
   // apart (pairParamUse's rule, with no whole use allowed).
   const letShape = (x: Sx, v: string, ps: PairSh): PairSh => {
-    if (!PAIRS_DEEP || ps === null) return PAIR_FLAT;
+    if (ps === null) return PAIR_FLAT;
     const rec = (form: Sx, name: string, ps: [PairSh, PairSh]): PairSh => {
       const out: [PairSh, PairSh] = [null, null];
       for (const k of [0, 1] as const) {
@@ -6987,8 +6949,7 @@ function pairCl(defTexts: string[]): string[] {
 // first argument and fills it in wherever f would make a record.
 // A record handed in by the host is filled in too, as an Array passed to
 // Array.set is: the host must not use a value after passing it in.
-// BEND_CL_REUSE=off, and --arena (a heap cell must not come to point into an
-// arena), switch the pass off.
+// --arena switches the pass off: a heap cell must not come to point into an arena.
 
 export let REUSE_REPORT: string[] = [];
 let REUSED = new Set<string>();
@@ -7001,14 +6962,12 @@ function reuseTypes(defs: Name[]): { types: Map<string, ReuseType>; off: string 
   const out = new Map<string, ReuseType>();
   const unsafe = defs.find((k) => { const t = tld_of(k); return t?.$ === "Def" && t.u === true; });
   const off =
-    process.env.BEND_CL_REUSE === "off"
-      ? "BEND_CL_REUSE=off switches the pass off"
-      : ARENA
-        ? "with --arena the pass is off: a cell on the heap must not come to point into an arena"
-        : unsafe !== undefined
-          ? // an @unsafe def may use a Type value twice
-            `the core has an @unsafe def, ${REPORTING ? reportRef(name_id("$", unsafe)) : unsafe}, which may use a record twice`
-          : null;
+    ARENA
+      ? "with --arena the pass is off: a cell on the heap must not come to point into an arena"
+      : unsafe !== undefined
+        ? // an @unsafe def may use a Type value twice
+          `the core has an @unsafe def, ${REPORTING ? reportRef(name_id("$", unsafe)) : unsafe}, which may use a record twice`
+        : null;
   if (off && !REPORTING) return { types: out, off };
   for (const [k, t] of Object.entries(FL.book.tlds)) {
     if (t.$ !== "ADT" || t.n !== 0 || t.c.length !== 1) continue;
@@ -7519,7 +7478,7 @@ export async function emitCl(
   corePath: string,
   outDir: string,
   pkgOverride?: string,
-  opts?: { arena?: boolean; origins?: boolean; report?: readonly string[]; debug?: boolean },
+  opts?: { arena?: boolean; report?: readonly string[]; debug?: boolean },
 ): Promise<{ lispPath: string; exports: string[]; pub: Record<Name, string>; report: string[] }> {
   ARENA = Boolean(opts?.arena);
   DEBUG = Boolean(opts?.debug);
@@ -7664,7 +7623,7 @@ export async function emitCl(
       if (now.some((v, j) => v !== old[j])) changed = true;
       LAZY.set(d, now);
       const fname = name_id("$", d);
-      if (process.env.BEND_CL_EAGER !== "off" && loop_of(d).length === 0 && tree.length === 1) {
+      if (loop_of(d).length === 0 && tree.length === 1) {
         const budget = { n: CHEAP_MAX };
         if (cheapSx(tree[0], budget)) CHEAP_DEFS.set(fname, CHEAP_MAX - budget.n);
       }
@@ -7740,11 +7699,9 @@ export async function emitCl(
       const fn = name_id("$", k);
       if (thunkFree(k, i)) return report("eager", fn, `applied, parameter ${p} never holds a thunk`);
       const why =
-        process.env.BEND_CL_EAGER === "off"
-          ? `parameter ${p} may hold a thunk: BEND_CL_EAGER=off switches the pass off`
-          : IFACE_DIR
-            ? `parameter ${p} may hold a thunk: with --iface a core of another module may call ${reportRef(fn)} and pass one`
-            : (THUNK_WHY.get(k)?.[i] ?? THUNK_WHY_FIRST.get(k)?.[i] ?? `parameter ${p} may hold a thunk: a call passed one`);
+        IFACE_DIR
+          ? `parameter ${p} may hold a thunk: with --iface a core of another module may call ${reportRef(fn)} and pass one`
+          : (THUNK_WHY.get(k)?.[i] ?? THUNK_WHY_FIRST.get(k)?.[i] ?? `parameter ${p} may hold a thunk: a call passed one`);
       report("eager", fn, `declined: ${why}`);
     });
   }
@@ -7769,7 +7726,7 @@ export async function emitCl(
 
   // Symbols in the function namespace (runtime, constructors, predicates,
   // accessors, public defuns): a public function must not take one of these.
-  const funSyms = new Set<string>([...CL_RUNTIME_SYMBOLS, ...(fwdOn() ? FWD_RUNTIME_SYMBOLS : [])]);
+  const funSyms = new Set<string>([...CL_RUNTIME_SYMBOLS, ...FWD_RUNTIME_SYMBOLS]);
   const registerFun = (s: string) => {
     funSyms.add(s);
     registerSym(s);
@@ -7946,8 +7903,6 @@ export async function emitCl(
 
   const exportsList = [...exportSyms].sort().map((s) => `   #:${s}`).join("\n");
 
-  // opts.origins === false leaves out the origin lines and the map (for a test to compare against)
-  const withOrigins = opts?.origins !== false;
   const origin = originResolver(seen, pubDef);
   const origins = new Map<string, Origin>();
 
@@ -7969,15 +7924,15 @@ export async function emitCl(
     ...deftypeLines,
     ``,
     `; ---- Compiled Definitions ----`,
-    ...(withOrigins ? originLines(defTexts, origin, origins) : defTexts),
+    ...originLines(defTexts, origin, origins),
     `; ---- Public Exports ----`,
-    ...(withOrigins ? originLines(pubLines, origin, origins) : pubLines),
+    ...originLines(pubLines, origin, origins),
   ].join("\n");
 
   fs.mkdirSync(outDir, { recursive: true });
   const lispPath = path.join(path.resolve(outDir), `${stem}.lisp`);
   fs.writeFileSync(lispPath, lisp);
-  if (withOrigins) writeOriginMap(lispPath, pkgName, origins);
+  writeOriginMap(lispPath, pkgName, origins);
   if (IFACE_DIR) {
     const st = symtab();
     const iface: Iface = { package: pkgName, source: BASE_SELF ? "Base" : fullPath, fns: {}, ctors: {}, types: {}, pubs: pubName };
@@ -8161,8 +8116,6 @@ function cliHelp(): string {
     "",
     "Environment:",
     "  BEND_LIB                BendHub package cache directory (default ~/.bend/lib)",
-    "  BEND_CL_INLINE_MAX      Max body chars for (declaim (inline ...)) (default 400)",
-    "  BEND_CL_INLINE_EXP_MAX  Max expanded inline chars (default 3 * BEND_CL_INLINE_MAX)",
   ].join("\n");
 }
 

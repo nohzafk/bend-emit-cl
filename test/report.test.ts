@@ -24,12 +24,12 @@ afterAll(() => {
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-async function cli(args: string[], env: Record<string, string> = {}): Promise<{ out: string; err: string; code: number }> {
+async function cli(args: string[]): Promise<{ out: string; err: string; code: number }> {
   const proc = Bun.spawn(["bun", CLI, ...args], {
     cwd: ROOT,
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env, BEND_NO_TELEMETRY: "1", ...env },
+    env: { ...process.env, BEND_NO_TELEMETRY: "1" },
   });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { out, err, code };
@@ -236,65 +236,6 @@ test("report: conditions that stop a pass for the whole core", async () => {
   ]);
 });
 
-test("report: a pass switched off, --arena and --iface say so", async () => {
-  const core = path.join(FIXTURES, "report.bend");
-  const run = async (args: string[], env: Record<string, string> = {}) => {
-    const r = await cli([core, path.join(tmp, "sw"), ...args], env);
-    expect(r.code, r.err).toBe(0);
-    return reportOf(r.out);
-  };
-  expect(await run(["--report", "eager"], { BEND_CL_EAGER: "off" })).toContain(
-    "eager keep.ok [$keep_ok]: declined: parameter x may hold a thunk: BEND_CL_EAGER=off switches the pass off",
-  );
-  expect(await run(["--report", "eager", "--iface", path.join(tmp, "iface")])).toContain(
-    "eager keep.ok [$keep_ok]: declined: parameter x may hold a thunk: with --iface a core of another module may call keep.ok and pass one",
-  );
-  expect(await run(["--report", "pairs"], { BEND_CL_PAIRS: "heap" })).toContain("pairs p.sum [$p_sum]: declined: BEND_CL_PAIRS=heap switches the pass off");
-  expect(await run(["--report", "reuse"], { BEND_CL_REUSE: "off" })).toEqual([
-    "reuse w.bump [$w_bump]: declined: parameter o: BEND_CL_REUSE=off switches the pass off",
-    "reuse w.via [$w_via]: declined: parameter o: BEND_CL_REUSE=off switches the pass off",
-    "reuse w.arm [$w_arm]: declined: parameter o: BEND_CL_REUSE=off switches the pass off",
-    "reuse w.two [$w_two]: declined: parameter o: BEND_CL_REUSE=off switches the pass off",
-    "reuse w.two [$w_two]: declined: parameter q: BEND_CL_REUSE=off switches the pass off",
-    "reuse w.toloop [$w_toloop]: declined: parameter o: BEND_CL_REUSE=off switches the pass off",
-  ]);
-  expect(await run(["--report", "reuse", "--arena"])).toContain(
-    "reuse w.bump [$w_bump]: declined: parameter o: with --arena the pass is off: a cell on the heap must not come to point into an arena",
-  );
-}, 60_000);
-
-test("report: build, fwd, rebuild, frames and pick switched off say so", async () => {
-  const core = path.join(FIXTURES, "report_passes.bend");
-  const run = async (pass: string, env: Record<string, string>) => {
-    const r = await cli([core, path.join(tmp, "sw2"), "--report", pass], env);
-    expect(r.code, r.err).toBe(0);
-    return reportOf(r.out);
-  };
-  const build = await run("build", { BEND_CL_BUILD: "off" });
-  expect(build).toContain("build bd.fill.go [$bd_fill_go]: declined: parameter acc: BEND_CL_BUILD=off switches the pass off");
-  expect(build.every((l) => l.endsWith(": BEND_CL_BUILD=off switches the pass off"))).toBe(true);
-  const fwd = await run("fwd", { BEND_CL_FWD: "off" });
-  expect(fwd).toContain("fwd fw.clean [$fw_clean]: declined: BEND_CL_FWD=off switches the pass off");
-  expect(fwd.every((l) => l.endsWith(": declined: BEND_CL_FWD=off switches the pass off"))).toBe(true);
-  expect(await run("rebuild", { BEND_CL_REBUILD: "off" })).toEqual([
-    "rebuild rb.keep [$rb_keep]: declined: the RP made from a, b: BEND_CL_REBUILD=off switches the pass off",
-    "rebuild rb.swap [$rb_swap]: declined: the RP made from b, a: BEND_CL_REBUILD=off switches the pass off",
-    "rebuild rb.mix [$rb_mix]: declined: the RP made from a, d: BEND_CL_REBUILD=off switches the pass off",
-    "rebuild rb.flip [$rb_flip]: declined: the RSB made from x, y: BEND_CL_REBUILD=off switches the pass off",
-    "rebuild rb.flip [$rb_flip]: declined: the RSB made from x, y: BEND_CL_REBUILD=off switches the pass off",
-  ]);
-  const stack = await run("frames", { BEND_CL_FRAMES: "stack" });
-  expect(stack).toContain("frames fr.inc [$fr_inc]: declined: BEND_CL_FRAMES=stack switches the pass off");
-  expect(stack.every((l) => l.endsWith(": declined: BEND_CL_FRAMES=stack switches the pass off"))).toBe(true);
-  expect(await run("frames", { BEND_CL_FRAMES: "closure" })).toContain(
-    "frames fr.inc [$fr_inc]: applied, calls of itself: 1 on the heap (1 as closures), 0 on the stack",
-  );
-  const pick = await run("pick", { BEND_CL_PICK: "call" });
-  expect(pick).toContain("pick pk.label [$pk_label]: declined: its call of Bool.pick: BEND_CL_PICK=call switches the pass off");
-  expect(pick).toContain("pick pk.sign [$pk_sign]: declined: its 2 calls of Bool.pick: BEND_CL_PICK=call switches the pass off");
-  expect(pick.every((l) => l.endsWith(": BEND_CL_PICK=call switches the pass off"))).toBe(true);
-}, 60_000);
-
 test("report: a pass name the report does not know is a usage error", async () => {
   const core = path.join(FIXTURES, "report.bend");
   for (const args of [["--report", "eager,bogus"], ["--report=bogus"], ["--report", "bogus"]]) {
@@ -318,34 +259,17 @@ test("report: nothing is left over from one emit to the next in a process", asyn
   expect(c.report).toEqual([]);
 }, 60_000);
 
-// Every BEND_CL_* switch of a pass, one at a time (test/conformance.ts's single modes).
-const SWITCHES: Record<string, string>[] = [
-  {},
-  { BEND_CL_PICK: "call" },
-  { BEND_CL_EAGER: "off" },
-  { BEND_CL_BUILD: "off" },
-  { BEND_CL_FWD: "off" },
-  { BEND_CL_REBUILD: "off" },
-  { BEND_CL_REUSE: "off" },
-  { BEND_CL_PAIRS: "heap" },
-  { BEND_CL_PAIRS: "shallow" },
-  { BEND_CL_FRAMES: "stack" },
-  { BEND_CL_FRAMES: "closure" },
-  { BEND_CL_INLINE_MAX: "0" },
-];
-
-test("report: the Lisp and the map are the same with and without --report, for every fixture and switch", async () => {
+test("report: the Lisp and the map are the same with and without --report, for every fixture", async () => {
   // a conformance run's bend driver (_conform_*.bend) is no fixture: test.sh runs those beside these tests
   const names = fs.readdirSync(FIXTURES).filter((f) => f.endsWith(".bend") && !f.startsWith("_conform")).map((f) => f.slice(0, -5)).sort();
   const jobs: (() => Promise<void>)[] = [];
   names.forEach((name) =>
-    SWITCHES.forEach((env, i) =>
-      jobs.push(async () => {
+    jobs.push(async () => {
         const core = path.join(FIXTURES, `${name}.bend`);
         const arena = name === "arena" ? ["--arena"] : [];
-        const dirs = [path.join(tmp, "d6", name, `${i}-off`), path.join(tmp, "d6", name, `${i}-on`)];
-        const [off, on] = await Promise.all([cli([core, dirs[0], ...arena], env), cli([core, dirs[1], ...arena, "--report"], env)]);
-        const what = `${name} ${JSON.stringify(env)}`;
+        const dirs = [path.join(tmp, "d6", name, "off"), path.join(tmp, "d6", name, "on")];
+        const [off, on] = await Promise.all([cli([core, dirs[0], ...arena]), cli([core, dirs[1], ...arena, "--report"])]);
+        const what = name;
         expect(off.code, `${what}: ${off.err}`).toBe(0);
         expect(on.code, `${what}: ${on.err}`).toBe(0);
         for (const ext of [".lisp", ".map.json"]) {
@@ -353,8 +277,7 @@ test("report: the Lisp and the map are the same with and without --report, for e
           const b = fs.readFileSync(path.join(dirs[1], name + ext), "utf8");
           expect(b === a, `${what}: ${ext} differs with --report`).toBe(true);
         }
-      }),
-    ),
+    }),
   );
   let next = 0;
   const worker = async () => {
