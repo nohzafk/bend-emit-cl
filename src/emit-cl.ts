@@ -3595,6 +3595,8 @@ export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Re
   return { fns, adts };
 }
 
+// ---- Command Line ----
+
 function cliHelp(): string {
   return [
     "usage: bend-emit-cl <core.bend> <outdir> [options]",
