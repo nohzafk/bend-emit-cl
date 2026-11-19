@@ -53,7 +53,7 @@ SBCL compile-file -> .fasl
 
 ### 2.2 镜像里实际有什么
 
-**已测。** 测法：对 host-app 的 `harness/gen/` 里的 `.lisp` 用 `grep` 计数。生成它的是 emitter `8fdb94f`、host-app `465807df`、bend 2.0.40。
+**已测。** 测法：对 host-app 的 `harness/gen/` 里的 `.lisp` 用 `grep` 计数。生成它的是 emitter `8fdb94f`、host-app `465807df`、bend 2.0.40。基线记分牌的 `static.tsv`（第 4.1 节）给出同样的数；只有字节不同，它不计 `;; bend:` 出处行，合计 9,473,681。
 
 | 项 | 数值 |
 |---|---:|
@@ -74,8 +74,8 @@ SBCL compile-file -> .fasl
 | 编号 | 问题 | 位置 | 状态 |
 |---|---|---|---|
 | B1 | `bstr-flatten` 和 `bforce` 写完缓存后，不加保护地把 `left`/`right`、`fn` 置为 `nil`。两个线程同时读同一个值时，后到的线程会读到 `nil`。 | `emit-cl.ts:2977-2995`、`3240-3291` | 代码**已核对**。rope 能在记录字段里到达宿主：**已核对**（host-app `harness/toml.lisp:42,46,66`）。thunk 能否到达被共享的值：**未核对**。没有崩溃记录。 |
-| B2 | `--iface` 下 `thunkFree()` 恒为假，去 thunk 全部关闭。 | `emit-cl.ts:283` | **已核对**。host-app 的 `build.sh:82` 用 `--iface`。能收回多少 `bforce`：**未测**。 |
-| B3 | 5 处类型没有传到 SBCL：`List` 的 `car`、`bforce` 的结果、`defstruct` 槽位、`bstr-store` 的移位、`nat-chk`。 | `emit-cl.ts:194`、`2049`、`2095`、`2125-2145`、`2958-2968`、`3375-3380`、`8169-8180` | **未核对**。上一版写“已实测”，没有留下数据。 |
+| B2 | `--iface` 下 `thunkFree()` 恒为假，去 thunk 全部关闭。 | `emit-cl.ts:283` | **已核对**。host-app 的 `build.sh:82` 用 `--iface`。**已测**：eager 在整个镜像里应用 0 次，11,464 个参数全部因 `--iface` 被拒（其中 7,193 个在 `tables`）；这是候选的上界，pass 没有做分析就停了。regex 整程序发射（无 `--iface`）比镜像里的 regex 快 1.9–2.8 倍，分配是 26–45%，`bforce` 是 116 处对 1,208 处；这个差距里混了三件事（去 thunk、Base 同文件、只发射用到的定义），没有分开。能单独收回多少：**未测**。 |
+| B3 | 5 处类型没有传到 SBCL：`List` 的 `car`、`bforce` 的结果、`defstruct` 槽位、`bstr-store` 的移位、`nat-chk`。 | `emit-cl.ts:194`、`2049`、`2095`、`2125-2145`、`2958-2968`、`3375-3380`、`8169-8180` | **已测**（基线的 `notes-speed3.raw.tsv`，全局 `speed 3` 下 10,108 条 note）。`bforce` 的结果：最多，例如 `(< (bforce c) 325)` 一处出 3 条 note，`tables` 有 978 个这样的函数，共 2,934 条；这些参数正是 B2 里没能去掉的 thunk，所以这一条和 B2 同根。移位：`ASH-LEFT-C` 的 note 1,550 条，在 699 个函数里，`runtime` 的 `bstr-store` 是其中之一；其余各处是否都来自它，没有逐条查。`nat-chk`：`>-INTEGER-FIXNUM` 的 note 85 条，在 70 个函数里。`List` 的 `car`：复现，例如 `regex` 的 `$pts_ascii` 里 `(< (car xs) 128)` 出 3 条。`defstruct` 槽位：**未单独核对**。 |
 | B4 | 互尾递归的每个成员各复制一份 `$pc` 状态机，并丢掉 `ftype`。 | `emit-cl.ts:2600-2641` | 代码**已核对**。镜像里只有 `base.lisp` 的 12 处（**已测**），对各 core 没有影响。 |
 | B5 | `pairCl` 把循环里不变的记录也拆开；`regex` 的 3 行 `scanb` 慢了 7–9%。 | `emit-cl.ts:6415`，`ir-records-rfc.md` §8 | 变慢**已测**。原因是 `am` 被拆开：**推断**（RFC 原文是“likely cause, not measured”）。 |
 | B6 | 分支体不是常量的整数/字符匹配发成线性 `cond`。 | `emit-cl.ts:2148-2175` | 代码**未核对**，影响**未测**。 |
@@ -83,7 +83,7 @@ SBCL compile-file -> .fasl
 | B8 | `sx_strict` 把 `let` 的别名绑定当成严格使用。 | `emit-cl.ts:3768` | **已核对**。与 `turn/cover` 的差异有没有关系：**未核对**。 |
 | B9 | 跨模块调用不能内联、不能传拆开的值、不能传游标。 | `emit-cl.ts:483-530`、`8290-8330` | 对 `bend.base` 的小函数不成立（见 2.2）。剩下非 base 的调用点约 173 处（**已测**），影响小。 |
 | B10 | 单文件、全局可变状态、文本往返，使 pass 之间不能共享事实；每个新 pass 都要重写一遍作用域追踪。 | 全文 | **已核对**。这是本计划的主线。 |
-| B11 | 带 `--runtime-package` 的 core 不发优化策略行。SBCL 的 `compile-file` 和 `load` 都重新绑定策略，`runtime.lisp` 的 declaim 出了文件就失效，所以这些 core 按默认策略（`speed 1`）编译。 | `emit-cl.ts:636-649`、`8302` | **已测**：83 个模块里 81 个如此；生产的 fasl 合计 33,172,902 字节，与默认策略下编出的相等，全局 `speed 3` 下是 27,924,865。note 是 84 条对 10,108 条。**运行速度测了一类负载**：regex 上全局 `speed 3` 比现状快 8–9%，单个模式最多 25%，分配量相同（T0.4，host-app 的 `tools/image-bench`）；其他负载未测。独立发射的基准（`tools/regex-go`）有策略行，所以基准和生产不是同一种代码。 |
+| B11 | 带 `--runtime-package` 的 core 不发优化策略行。SBCL 的 `compile-file` 和 `load` 都重新绑定策略，`runtime.lisp` 的 declaim 出了文件就失效，所以这些 core 按默认策略（`speed 1`）编译。 | `emit-cl.ts:636-649`、`8302` | **已测**：83 个模块里 81 个如此；生产的 fasl 合计 33,172,902 字节，与默认策略下编出的相等，全局 `speed 3` 下是 27,924,865。note 是 84 条对 10,108 条。**运行速度测了一类负载**：regex 上全局 `speed 3` 比现状快 8–9%，单个模式最多 25%，分配量相同（T0.4，host-app 的 `tools/image-bench`）；hash 快 27–29%；toml 和 wire 的差别在噪声之内。独立发射的基准（`tools/regex-go`）有策略行，所以基准和生产不是同一种代码。 |
 
 ---
 
@@ -107,15 +107,37 @@ SBCL compile-file -> .fasl
 
 ## 4. 阶段 0：记分牌
 
-记分牌对一个 emitter 提交给出一组数字。之后每个任务用它报差值。
+**已完成。** 记分牌对一个 emitter 检出给出一组表。之后每个任务用它报差值。
 
-- **T0.1 静态计数。** 输入一个生成目录（`ORDER` 和 `.lisp`）。每个模块一行：字节、`defun` 数、`bforce` 处数、`make-bthunk` 处数、`ecase $pc` 处数、跨包调用处数（总数、其中到 base 的）。
-- **T0.2 SBCL 计数。** 按 `ORDER` 编译并载入每个文件。每个模块一行：编译秒数、fasl 字节、`compiler-note` 条数。另出一份原始表：每条 note 一行（模块、note 的第一行）。fasl 写到临时目录，不写进输入目录。
-- **T0.3 pass 计数。** 用 `--report` 发射，统计每个 pass 的 applied 和 declined 条数，declined 按原因分组。需要 host-app 的 `emit-all.ts` 能指定 emitter 检出并把 `--report` 传下去。
-- **T0.4 动态基准。** 每个基准按生产的方式构建（多模块，分文件编译），并且在两种策略下各量一次：文件自己声明的策略，和构建前全局 `proclaim` 的 `speed 3`。后者不改 emitter，用来量 B11。汇总三个已有基准的时间和分配：`bench/run.sh`（json、md、csv）、host-app 的 `tools/regex-go`、`tools/hash-bench`。
-- **T0.5 基线和差值。** 给 `0e3ba61` 记一份基线，写明 emitter、host-app、bend、SBCL 的版本和机器。提供一个比较两份结果的命令。
+- **T0.1 静态计数**：`bench/score-static.ts <生成目录>`。每个模块一行：字节（不计 `;; bend:` 出处行）、`defun` 数、`bforce` 处数、`make-bthunk` 处数、`ecase $pc` 处数、跨包调用处数（总数、其中到 base 的）。
+- **T0.2 SBCL 计数**：`bench/score-notes.sh <生成目录> [--policy speed3] [--raw <文件>]`。按 `ORDER` 编译并载入每个文件。每个模块一行：编译秒数、fasl 字节、`compiler-note` 条数。原始表每条 note 一行（模块、所在函数、note 文本）。
+- **T0.3 pass 计数**：`bench/score-passes.ts <报告目录> [--by-module | --reasons]`。报告目录由 host-app 的 `emit-all.ts --emitter <检出> --report <目录>` 写出。
+- **T0.4 动态基准**：host-app 的 `tools/image-bench/bench.sh`。按生产的方式构建（按 `ORDER` 逐文件编译），在载入的模块上跑 regex、toml、hash、wire 四类负载，走宿主调用的入口。三条 lane：`file`（文件自己声明的策略，即生产现状）、`speed3`（构建前全局 `proclaim`）、`whole`（regex 整程序发射，只跑 regex 负载）。
+- **T0.5 基线和差值**：host-app 的 `tools/score/run.sh <输出目录> [--emitter <检出>]` 用指定的 emitter 把镜像发射到临时目录，写出上面四类表和 `meta.txt`（各版本和机器）。`bench/score-diff.ts <a> <b>` 比较两份记分牌，只列出变了的值。基线在 host-app 的 `tools/score/baseline`，emitter 是 `3df719e`（`src` 与 `0e3ba61` 相同）。
 
-完成的判据：对同一个生成目录，T0.1 的合计与 `grep` 直接数出来的相等；T0.2 的原始表能复现或否定 B3 的 5 条。B3 要在 `speed 3` 下看：默认策略下 SBCL 几乎不报 note（B11）。
+用法：一个任务改完 emitter 后，在它的检出上跑 `run.sh`，再用 `score-diff.ts` 和基线比。`meta.txt` 里只有 emitter 一行不同时，比较才成立。
+
+### 4.1 基线（emitter `3df719e`，host-app `465807df`，bend 2.0.40，SBCL 2.6.10，Apple M3 Max）
+
+| 表 | 合计 |
+|---|---|
+| 静态 | 83 个模块，9,473,681 字节，37,617 个 `defun`，6,565 处 `bforce`，872 处 `make-bthunk` |
+| note，文件自己的策略 | 84 条；编译 18.1 秒；fasl 33,176,886 字节 |
+| note，`speed 3` | 10,108 条；编译 21.6 秒；fasl 27,928,849 字节 |
+| pass | 应用 1,617，拒绝 13,660；其中 eager 应用 0，拒绝 11,464 |
+
+| 负载 | `file` ms | `speed3` ms | `whole` ms | `file` MB | `whole` MB |
+|---|---:|---:|---:|---:|---:|
+| regex，20,000 条短用例 | 922.38 | 850.10 | 486.58 | 4,326 | 1,957 |
+| regex，5,000 条中等用例 | 628.70 | 574.17 | 223.71 | 3,930 | 1,032 |
+| toml，300 个模型，99,367 字符 | 13.77 | 12.97 | - | 143.7 | - |
+| hash，4,194,301 字节 | 43.96 | 31.09 | - | 25.2 | - |
+| hash，20,000 次 256 字节 | 59.66 | 43.59 | - | 48.0 | - |
+| wire，9,212 个事件 | 0.67 | 0.65 | - | 1.8 | - |
+
+- **重复性**：同一个 emitter 从两个检出各跑一次，静态、note、pass 三类表逐项相同；基准的单行时间最多差 12%（hash 的一行），其余各行在 5% 以内。小于这个幅度的时间差不算数。
+- **toml 每读一个字符分配 1,446 字节**，每秒读 7 MB。这是镜像里按输入量算最贵的一条路径，上一版计划没有提到它。
+- **wire 每个事件 73 纳秒**。host-app 自己的 core 不是时间所在；时间在库模块（regex、eztoml、hash）里。
 
 ---
 
