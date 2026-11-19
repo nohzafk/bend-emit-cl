@@ -1,0 +1,47 @@
+// ---- IR: Types ----
+// The type of a value as the passes need it: what a List holds, what a pair is made of, which
+// data type a record is. Lowering computes it once from the checked Bend type; the printer
+// computes the Common Lisp type from it. docs/ir-rfc.md, section 3.2.
+
+export type TypeId = string; // a data type's key in the Bend book
+
+export type Ty =
+  | { k: "nat" | "u32" | "f32" | "char" | "bool" | "string" }
+  | { k: "list"; e: Ty }
+  | { k: "array"; e: Ty }
+  | { k: "pair"; a: Ty; b: Ty; lin: boolean } // lin: A & B, which is Type; else Sigma, which is Data
+  | { k: "adt"; id: TypeId; args: Ty[] }
+  | { k: "fn"; params: Ty[]; ret: Ty }
+  | { k: "any" } // erased, polymorphic, or not computed
+  | { k: "values"; of: Ty[] }; // several values at once; the machine phase only
+
+export const ANY: Ty = { k: "any" };
+export const NAT: Ty = { k: "nat" };
+export const U32: Ty = { k: "u32" };
+export const F32: Ty = { k: "f32" };
+export const CHAR: Ty = { k: "char" };
+export const BOOL: Ty = { k: "bool" };
+export const STRING: Ty = { k: "string" };
+
+/** The type as the dump prints it: u32, (list u32), (pair nat string), (adt W64), (-> (u32) bool). */
+export function tyShow(t: Ty): string {
+  switch (t.k) {
+    case "list":
+    case "array":
+      return `(${t.k} ${tyShow(t.e)})`;
+    case "pair":
+      return `(${t.lin ? "lpair" : "pair"} ${tyShow(t.a)} ${tyShow(t.b)})`;
+    case "adt":
+      return `(adt ${[t.id, ...t.args.map(tyShow)].join(" ")})`;
+    case "fn":
+      return `(-> (${t.params.map(tyShow).join(" ")}) ${tyShow(t.ret)})`;
+    case "values":
+      return `(values${t.of.map((x) => " " + tyShow(x)).join("")})`;
+    default:
+      return t.k;
+  }
+}
+
+export function tyEq(a: Ty, b: Ty): boolean {
+  return tyShow(a) === tyShow(b);
+}
