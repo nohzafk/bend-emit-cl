@@ -95,8 +95,8 @@ function func(tm: HTerm, ty0: HTerm | null, args: Var[], env: Env): Node {
   if (args.length > 0) return func(term_eta(x, ty!, 1), ty, args, env);
   const ck = term_spine(x);
   const at = LOOP.indexOf(ck.k ?? "");
-  if (at >= 0 && IN_LAM > 0) return unsupported("a round of the loop inside a function value");
-  if (at >= 0) return { $: "Jump", to: at, args: ck.xs.map((a) => mark(expr(a, null, env), a)), ty: ANY };
+  // inside a function value the def has ended: a call of a def of the loop there is a call
+  if (at >= 0 && IN_LAM === 0) return { $: "Jump", to: at, args: ck.xs.map((a) => mark(expr(a, null, env), a)), ty: ANY };
   return ck.k === null ? expr(x, ty, env) : call(ck.k, ck.xs, ck.all, undefined, env);
 }
 
