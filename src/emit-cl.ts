@@ -10,9 +10,13 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as Bend from "../vendor/bend/bend2/bend.ts";
+import { C } from "./context.ts";
+
+export { C };
+export type { file_new };
 
 type HTerm = Bend.HTerm;
-type Name = Bend.Name;
+export type Name = Bend.Name;
 type Of<K> = Extract<HTerm, { $: K }>;
 type Dom = [Bend.Quant, Name, HTerm];
 type Row = [HTerm, number, number, number];
@@ -249,66 +253,28 @@ const OWNED = ["IO", ...RUNTIME_ADTS, "Nat", ...Object.keys(CL_OPTIMIZED)];
 
 // ---- Compiler State per File ----
 
-let FL: ReturnType<typeof file_new>;
 
-// Laziness. bend computes an argument only when the callee needs it; the
-// emitted Lisp evaluates arguments before the call. A parameter that is not
-// forced on every path through its function's body (by the strictness pass
-// over the emitted body) is lazy: a caller passes a thunk for a non-trivial
-// argument there, and the body reads it through bforce. LAZY holds, per def,
-// one flag per live parameter; LAZYSYM the Lisp parameters of the def being
-// emitted that may hold a thunk; ANALYSIS each def's parameters and body as
-// emitted, for the next round of the strictness pass.
-let LAZY = new Map<Name, boolean[]>();
-let LAZYSYM = new Set<string>();
-// FORCE_TYPES: of an emitted defun, the type of what each lazy parameter holds once forced,
-// by the parameter's Lisp name; a name two arms of a loop give different types is left out.
-let FORCE_TYPES = new Map<string, Map<string, string | null>>();
 function forceType(fname: string, p: string, A: HTerm | null): void {
   const ty = clTypeOf(A, false);
-  const of = FORCE_TYPES.get(fname)!;
+  const of = C.FORCE_TYPES.get(fname)!;
   of.set(p, of.has(p) && of.get(p) !== ty ? null : ty);
 }
 // The Lisp parameters of each def, as named in its own body.
 const DEFPARAMS = new Map<Name, string[]>();
-let ANALYSIS = new Map<Name, { params: string[]; body: string }>();
-// Thunk-free lazy parameters. A lazy parameter whose every caller passes a
-// value, never a thunk, is read without bforce and typed like a strict one:
-// an argument that is cheap and total is computed before the call (see
-// lazy_arg), so whether the callee needs it no longer matters. THUNKFREE holds
-// one flag per live parameter, true until some call site passes a thunk there
-// (THUNKED, filled in one round of emission); it only turns false, so the
-// rounds settle. Only where every call site is in this unit: with an
-// interface, a core of another module may call any def.
-let THUNKFREE = new Map<Name, boolean[]>();
-let THUNKED = new Map<Name, boolean[]>();
-// Why a parameter got a thunk, for the report: the first call site that passed one in the
-// round at hand (THUNK_WHY, filled anew each round as THUNKED is), and in the round where
-// the parameter stopped being thunk-free (THUNK_WHY_FIRST, kept over the rounds).
-let THUNK_WHY = new Map<Name, string[]>();
-let THUNK_WHY_FIRST = new Map<Name, (string | undefined)[]>();
-// --exports <file>: the export table, { <interface source>: [<def>, ...] }: the defs of each module
-// that another module refers to (an interface lists its module's own references under `uses`).
-// With it a module keeps its other defs to itself: the interface marks them closed, a module that
-// refers to one is refused, and only a listed def has parameters another module may pass a thunk
-// in. EXPORTED is the list of the module being emitted; null without --exports, when every def
-// is open to other modules.
-let EXPORTS: Record<string, string[]> | null = null;
-let EXPORTED: Set<Name> | null = null;
 function openAbi(k: Name): boolean {
-  return Boolean(IFACE_DIR) && (EXPORTED === null || EXPORTED.has(k));
+  return Boolean(C.IFACE_DIR) && (C.EXPORTED === null || C.EXPORTED.has(k));
 }
 function thunkFree(k: Name, i: number): boolean {
-  return !openAbi(k) && (LAZY.get(k)?.[i] ?? false) && (THUNKFREE.get(k)?.[i] ?? true);
+  return !openAbi(k) && (C.LAZY.get(k)?.[i] ?? false) && (C.THUNKFREE.get(k)?.[i] ?? true);
 }
 function markThunked(k: Name | null, i: number, why: () => string): void {
   if (k === null) return;
-  const v = THUNKED.get(k) ?? [];
+  const v = C.THUNKED.get(k) ?? [];
   v[i] = true;
-  THUNKED.set(k, v);
-  const w = THUNK_WHY.get(k) ?? [];
+  C.THUNKED.set(k, v);
+  const w = C.THUNK_WHY.get(k) ?? [];
   w[i] ??= why();
-  THUNK_WHY.set(k, w);
+  C.THUNK_WHY.set(k, w);
 }
 
 // ---- Report: what an optional pass did with each candidate ----
@@ -321,32 +287,23 @@ function markThunked(k: Name | null, i: number, why: () => string): void {
 // report is written (reportLines), once every name has its origin. Recording changes
 // nothing emitted.
 export const REPORT_PASSES = ["eager", "pairs", "reuse", "build", "fwd", "rebuild", "frames", "pick", "peel"] as const;
-type ReportRec = { pass: string; fn: string; text: string };
-let REPORT: ReportRec[] = [];
-// True while emitCl runs with --report: a pass that is switched off, or that stops before
-// it looks at each def, then still finds its candidates, to say why it stopped.
-let REPORTING = false;
+export type ReportRec = { pass: string; fn: string; text: string };
 const REPORT_REF = "\u0000";
 function reportRef(lisp: string): string {
   return `${REPORT_REF}${lisp}${REPORT_REF}`;
 }
 function report(pass: string, fn: string, text: string): void {
-  REPORT.push({ pass, fn, text });
+  C.REPORT.push({ pass, fn, text });
 }
-// The defs of this unit by the Lisp names of their defuns.
-// For the report: each call of Bool.pick that cl_call met in the round at hand, by the def
-// that holds it, keyed by its test's term (a def can be emitted more than once in a round,
-// as an arm of each loop it shares), with why it stayed a call, or null where it became an if.
-let PICK_SEEN = new Map<Name, Map<unknown, string | null>>();
 function pickSeen(def: Name, key: unknown, why: string | null): void {
-  if (!REPORTING || def === "") return;
-  const m = PICK_SEEN.get(def) ?? new Map<unknown, string | null>();
+  if (!C.REPORTING || def === "") return;
+  const m = C.PICK_SEEN.get(def) ?? new Map<unknown, string | null>();
   m.set(key, why);
-  PICK_SEEN.set(def, m);
+  C.PICK_SEEN.set(def, m);
 }
 function reportPicks(defs: Name[]): void {
   for (const k of defs) {
-    const m = PICK_SEEN.get(k);
+    const m = C.PICK_SEEN.get(k);
     if (!m) continue;
     const fn = name_id("$", k);
     const by = new Map<string | null, number>();
@@ -359,7 +316,7 @@ function reportPicks(defs: Name[]): void {
 
 function reportDefSyms(): Map<string, Name> {
   const out = new Map<string, Name>();
-  for (const [key, id] of FL.ids) if (key.startsWith("$") && tld_of(key.slice(1))?.$ === "Def") out.set(id, key.slice(1));
+  for (const [key, id] of C.FL.ids) if (key.startsWith("$") && tld_of(key.slice(1))?.$ === "Def") out.set(id, key.slice(1));
   return out;
 }
 // The Bend name of parameter i of the defun fn, whose Lisp name for it is v: the def's
@@ -372,19 +329,15 @@ function reportParam(syms: Map<string, Name>, fn: string, i: number, v: string):
 // The Bend name of a Lisp local: a parameter as its def names it; a pair's component
 // (v$f, v$s) as that part of v.
 function reportLocal(v: string): string {
-  const k = FL.locals.get(v);
+  const k = C.FL.locals.get(v);
   if (k !== undefined) return k;
   const cut = v.indexOf("$");
-  if (cut > 0 && FL.locals.has(v.slice(0, cut))) {
+  if (cut > 0 && C.FL.locals.has(v.slice(0, cut))) {
     const parts = v.slice(cut + 1).split("$").map((s) => (s === "f" ? "first" : "second"));
-    return `the ${parts.reverse().map((p) => `${p} component`).join(" of the ")} of ${FL.locals.get(v.slice(0, cut))}`;
+    return `the ${parts.reverse().map((p) => `${p} component`).join(" of the ")} of ${C.FL.locals.get(v.slice(0, cut))}`;
   }
   return v;
 }
-// Heap Frames Pass: [function, self-calls whose frame went to the heap, self-calls
-// left on the stack, heap frames that hold a closure, whether a pair result goes
-// through the frames as two values]
-export let FRAMES_REPORT: [string, number, number, number, boolean][] = [];
 
 function file_new(book: Bend.Book) {
   PROBES.length = 1;
@@ -440,18 +393,18 @@ function name_local(sc: Scope, k: Name): string {
   const n = sc.fresh.get(base) ?? 0;
   sc.fresh.set(base, n + 1);
   const name = `_${base}_${n}`;
-  FL.locals.set(name, k);
+  C.FL.locals.set(name, k);
   return name;
 }
 
 function name_id(pre: string, k: string): string {
-  return memo(FL.ids, pre + k, () => {
+  return memo(C.FL.ids, pre + k, () => {
     const base = (pre + name_clean(k)).toLowerCase();
     let id = base;
-    for (let n = 1; FL.taken.has(id); n++) {
+    for (let n = 1; C.FL.taken.has(id); n++) {
       id = base + "_" + n;
     }
-    FL.taken.add(id);
+    C.FL.taken.add(id);
     return id;
   });
 }
@@ -502,9 +455,7 @@ type IfaceFingerprint = {
   source: string;
   imports: { source: string; hash: string }[];
 };
-let IFACE_DIR: string | null = null;
 const IFACES = new Map<string, { iface: Iface; hash: string }>();
-let IFACE_EMIT: { emitter: string; imports: Map<string, string>; uses: Map<string, Set<string>> } | null = null;
 
 function contentHash(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
@@ -512,17 +463,21 @@ function contentHash(bytes: Buffer): string {
 
 const BEND_VERSION_FILE = new URL("../BEND_VERSION", import.meta.url);
 
+// Hash every TypeScript source under src/ in path order, then the Bend checker and version file.
 function emitterHash(): string {
-  // The emitter (including its runtime text) and checker are each self-contained.
-  const files = [new URL(import.meta.url), new URL("../vendor/bend/bend2/bend.ts", import.meta.url), BEND_VERSION_FILE];
+  const src = fs.readdirSync(new URL("./", import.meta.url), { recursive: true, withFileTypes: true })
+    .filter((p) => p.isFile() && p.name.endsWith(".ts"))
+    .map((p) => path.join(p.parentPath, p.name))
+    .sort();
+  const files = [...src, new URL("../vendor/bend/bend2/bend.ts", import.meta.url), BEND_VERSION_FILE];
   return contentHash(Buffer.from(files.map((p) => contentHash(fs.readFileSync(p))).join("\n")));
 }
 
 function ifaceOptions(base: boolean): IfaceOptions {
-  const options: IfaceOptions = { runtimePackage: RUNTIME_PKG, basePackage: BASE_PKG };
+  const options: IfaceOptions = { runtimePackage: C.RUNTIME_PKG, basePackage: C.BASE_PKG };
   // Reusing a caller's heap cell can store a pointer into its arena. Base has no
   // non-parameterized linear record eligible for reuse, so it serves either mode.
-  if (!base) options.arena = ARENA;
+  if (!base) options.arena = C.ARENA;
   return options;
 }
 
@@ -535,7 +490,7 @@ function sourceHash(source: string): string | undefined {
   }
 }
 
-function checkIface(it: Iface, emit: NonNullable<typeof IFACE_EMIT>): void {
+function checkIface(it: Iface, emit: NonNullable<typeof C.IFACE_EMIT>): void {
   const show = (v: unknown) => JSON.stringify(v) ?? "missing";
   const same = (field: string, recorded: unknown, current: unknown) => {
     if (recorded !== current) {
@@ -558,22 +513,18 @@ function checkIface(it: Iface, emit: NonNullable<typeof IFACE_EMIT>): void {
     same(`imports[${dep.source}]`, dep.hash, IFACES.get(dep.source)?.hash);
   }
 }
-// The directory of the core being emitted: module keys are relative to it.
-let ROOT_DIR = "";
-// True while Base itself is emitted (--base).
-let BASE_SELF = false;
 
 function ifaceDir(dir: string): void {
-  IFACE_DIR = path.resolve(dir);
-  fs.mkdirSync(IFACE_DIR, { recursive: true });
+  C.IFACE_DIR = path.resolve(dir);
+  fs.mkdirSync(C.IFACE_DIR, { recursive: true });
 }
 
 function ifaceLoad(): void {
   IFACES.clear();
-  if (!IFACE_DIR) return;
-  for (const name of fs.readdirSync(IFACE_DIR)) {
+  if (!C.IFACE_DIR) return;
+  for (const name of fs.readdirSync(C.IFACE_DIR)) {
     if (!name.endsWith(".iface.json")) continue;
-    const bytes = fs.readFileSync(path.join(IFACE_DIR, name));
+    const bytes = fs.readFileSync(path.join(C.IFACE_DIR, name));
     const iface = JSON.parse(bytes.toString("utf8")) as Iface;
     IFACES.set(iface.source, { iface, hash: contentHash(bytes) });
   }
@@ -584,7 +535,7 @@ const BEND_LIB = path.resolve(process.env.BEND_LIB ?? path.join(os.homedir(), ".
 // The file of a module key: a hub module ("0x<hash>/<path>") is in BEND_LIB, a local one
 // is relative to the root file's directory.
 function moduleFile(mod: string): string {
-  return /^0x[0-9a-f]+\//.test(mod) ? path.join(BEND_LIB, mod + ".bend") : path.resolve(ROOT_DIR, mod + ".bend");
+  return /^0x[0-9a-f]+\//.test(mod) ? path.join(BEND_LIB, mod + ".bend") : path.resolve(C.ROOT_DIR, mod + ".bend");
 }
 
 // The interface of the module a key names ("<module>:<name>"), or of Base for
@@ -593,15 +544,15 @@ function moduleFile(mod: string): string {
 // and definitions, so a core's own type can have the name of one of Base's constructors.
 type Kind = "ctor" | "type" | "def";
 function ifaceOf(k: Name, kind: Kind): Iface | null {
-  if (!IFACE_DIR) return null;
+  if (!C.IFACE_DIR) return null;
   const i = k.indexOf(":");
   const source = i >= 0 ? moduleFile(k.slice(0, i)) : baseShared(k, kind) ? "Base" : null;
   if (source === null) return null;
   const it = IFACES.get(source);
-  if (!it) die(`${source} is imported and has no interface in ${IFACE_DIR}: emit it first`);
-  if (IFACE_EMIT && !IFACE_EMIT.imports.has(source)) {
-    checkIface(it.iface, IFACE_EMIT);
-    IFACE_EMIT.imports.set(source, it.hash);
+  if (!it) die(`${source} is imported and has no interface in ${C.IFACE_DIR}: emit it first`);
+  if (C.IFACE_EMIT && !C.IFACE_EMIT.imports.has(source)) {
+    checkIface(it.iface, C.IFACE_EMIT);
+    C.IFACE_EMIT.imports.set(source, it.hash);
   }
   return it.iface;
 }
@@ -614,9 +565,9 @@ function externFn(k: Name): { sym: string; lazy: boolean[] } | null {
   const fn = it.fns[name];
   if (!fn) die(`${it.package} (${it.source}) does not emit ${name}, which this core calls`);
   if (fn.closed) die(`${it.package} (${it.source}) keeps ${name} to itself, and this core calls it: ${name} is not in the export table (--exports) ${it.source} was emitted with; make the table again and emit ${it.source} again`);
-  if (IFACE_EMIT) {
-    const used = IFACE_EMIT.uses.get(it.source) ?? new Set<string>();
-    IFACE_EMIT.uses.set(it.source, used.add(name));
+  if (C.IFACE_EMIT) {
+    const used = C.IFACE_EMIT.uses.get(it.source) ?? new Set<string>();
+    C.IFACE_EMIT.uses.set(it.source, used.add(name));
   }
   return { sym: `${it.package}::${fn.sym}`, lazy: fn.lazy };
 }
@@ -624,10 +575,10 @@ function externFn(k: Name): { sym: string; lazy: boolean[] } | null {
 // True for what --base-package shares of Base, when this file is not Base itself: a data type,
 // a constructor of one, and, with --iface, a function that runs (the runtime has the others).
 function baseShared(k: Name, kind: Kind): boolean {
-  if (!BASE_PKG || BASE_SELF) return false;
+  if (!C.BASE_PKG || C.BASE_SELF) return false;
   if (kind === "def") {
-    if (!IFACE_DIR || k.includes(":")) return false;
-    const t = FL.book.tlds[k];
+    if (!C.IFACE_DIR || k.includes(":")) return false;
+    const t = C.FL.book.tlds[k];
     // A template (x > 0) is no function; an instance of one ("List.map~3", made at the
     // arguments of one call) is the caller's, and Bend does not mark it as Base's.
     return fun_runs(t) && t.x === 0 && Boolean(t.b) && !intr_of(k);
@@ -637,45 +588,28 @@ function baseShared(k: Name, kind: Kind): boolean {
 
 // True for a data type of Base, or a constructor of one, that lives in the --base-package.
 function baseData(k: Name, kind: "ctor" | "type"): boolean {
-  if (!BASE_PKG) return false;
-  const adt = kind === "ctor" ? FL.book.ctrs[k]?.f : k;
+  if (!C.BASE_PKG) return false;
+  const adt = kind === "ctor" ? C.FL.book.ctrs[k]?.f : k;
   if (adt === undefined) return false;
-  const t = FL.book.tlds[adt];
+  const t = C.FL.book.tlds[adt];
   return Boolean(
     t?.$ === "ADT" && t.b && !CL_OPTIMIZED[adt] && !WORDS[adt] && !["Sigma", "String", "Word.Nil", "Word.Con", "IO.OP", "Cmp"].includes(adt),
   );
 }
-// With --base-package, Base's data types (Maybe, ...) live in that one package,
-// so a value built by one core is the same value to every other core; with
-// --iface as well, Base's functions live there too and no core carries a copy.
-let BASE_PKG: string | null = null;
-// With --runtime-package, the runtime (CL_RUNTIME) lives in that one package,
-// written once by --runtime; a core uses the package and carries no copy.
-let RUNTIME_PKG: string | null = null;
 
-// --arena: an eligible public function runs in an arena (see the Arena section).
-let ARENA = false;
 
-// --debug: the emitted Lisp is compiled for a run that can be traced back to Bend. The
-// file's policy keeps every frame and checks every declaration (POLICY_DEBUG), and a huge
-// body's local policy lowers only speed. The Bend passes run as without it, so a failure
-// happens in the same code.
-let DEBUG = false;
 const POLICY = "(declaim (optimize (speed 3) (safety 1) (debug 0)))";
 const POLICY_DEBUG = "(declaim (optimize (speed 1) (safety 3) (debug 2)))";
 // a variable only a runtime written with --debug defines, which a debug core asks for
 const DEBUG_MARK = "*debug-runtime*";
-const policy = (): string => (DEBUG ? POLICY_DEBUG : POLICY);
+const policy = (): string => (C.DEBUG ? POLICY_DEBUG : POLICY);
 // the declare of a body too big for the file's policy
 const hugeDecl = (): string =>
-  DEBUG
+  C.DEBUG
     ? "(declare (optimize (speed 1) (safety 3) (debug 2) (compilation-speed 2)))\n  "
     : "(declare (optimize (speed 1) (safety 1) (debug 0) (compilation-speed 2)))\n  ";
 // CL_RUNTIME with the policy of this run
 const clRuntime = (): string => CL_RUNTIME.replace(POLICY, policy());
-// Each public function of the last emitCl run with the arena on, and why it
-// stays on the heap, or null when it runs in an arena.
-export let ARENA_REPORT: [Name, string | null][] = [];
 
 // The runtime as a file of its own. It exports every name it defines (a
 // function, a macro, a variable, a type), found by asking the image and not
@@ -692,7 +626,7 @@ function runtimeFile(pkg: string): string {
     `(in-package #:${pkg})`,
     "",
     clRuntime(),
-    ...(DEBUG ? [`(defparameter ${DEBUG_MARK} t)`] : []),
+    ...(C.DEBUG ? [`(defparameter ${DEBUG_MARK} t)`] : []),
     "",
     CL_FWD_RUNTIME,
     "",
@@ -712,7 +646,7 @@ function runtimeFile(pkg: string): string {
 // Ownership follows from the name. Looking at an imported declaration while
 // deciding what to emit does not need that module's interface.
 function isExtern(k: Name, kind: Kind): boolean {
-  return k.includes(":") ? IFACE_DIR !== null : baseShared(k, kind);
+  return k.includes(":") ? C.IFACE_DIR !== null : baseShared(k, kind);
 }
 
 // The symbol fmt makes of constructor or type k's name, in k's package.
@@ -733,22 +667,14 @@ const INLINE_MAX = 400;
 const INLINE_EXP_MAX = 1200;
 const HUGE_BODY_LEN = 8000;
 const INLINE_CALLER_MAX = 30000;
-let INLINE_COST = new Map<string, number>();
-let NO_INLINE = new Set<Name>();
 // A unit with more reachable definitions than this inlines no function referenced
 // fewer than twice (its single-call lookup-table nodes); SINGLE_CALL holds those.
 const HUGE_UNIT_DEFS = 3000;
-let SINGLE_CALL = new Set<Name>();
-// Per emitted function: its expanded cost, as cl_def measured it for the budgets.
-let EXP_COST = new Map<string, number>();
-// Functions refused inline by SINGLE_CALL alone: the Pair Values Pass may declare
-// their twins inline when a twin passes the other checks on its own body.
-let TWIN_INLINE = new Set<string>();
 // A product kind: a pair, or a record the Pair Values Pass takes apart. type: its
 // Lisp type; make: its maker; acc: its readers, in the order the maker takes the
 // components; leaf: per component, the piece a leaf's name gets (v$f, v$hi);
 // code: per component, the piece a twin's name gets (f, s; r0, r1, ...).
-type ProdKind = { type: string; make: string; acc: string[]; leaf: string[]; code: string[] };
+export type ProdKind = { type: string; make: string; acc: string[]; leaf: string[]; code: string[] };
 const TUPLE: ProdKind = { type: "tuple", make: "make-tuple", acc: ["tuple-fst", "tuple-snd"], leaf: ["f", "s"], code: ["f", "s"] };
 // For the report: what a product of kind k is called.
 const prodNoun = (k: ProdKind): string => (k === TUPLE ? "pair" : "record");
@@ -757,14 +683,7 @@ const prodNoun = (k: ProdKind): string => (k === TUPLE ? "pair" : "record");
 // twins of the Pair Values Pass, which take or return those components apart. A
 // component that is itself a product has its own components in sub.
 type PairPart = { t: string; sub: PairParts };
-type PairParts = { k: ProdKind; parts: PairPart[] } | null;
-let PAIR_PARTS = new Map<string, { params: PairParts[]; ret: PairParts }>();
-// The unit's record types by Bend name, each with its kind, or null for one that
-// is emitted as no struct with fields.
-let RECORD_KINDS = new Map<Name, ProdKind | null>();
-// Per twin of the Pair Values Pass, by its name up to and including its $s or $mv
-// piece: whether that piece takes a record apart, and whether a pair.
-let PAIR_TWIN_KINDS = new Map<string, { rec: boolean; pair: boolean }>();
+export type PairParts = { k: ProdKind; parts: PairPart[] } | null;
 const BUILTIN_CTRS = new Set(["Tuple", "LT", "EQ", "GT", "WNil", "WCon"]);
 const CL_RUNTIME_SYMBOLS = new Set([
   "bend-nat", "bend-u32", "bend-cmp", "bend-word", "bend-str", "bend-string-val",
@@ -791,12 +710,11 @@ const CL_RUNTIME_SYMBOLS = new Set([
   "arena-idle-p", "arena-obj-p", "arena-out-string", "arena-out", "arena-call", "arena-reclaim",
 ]);
 function isBuiltinCtr(k: Name): boolean {
-  const ctr = FL.book.ctrs[k];
+  const ctr = C.FL.book.ctrs[k];
   return !!ctr && RUNTIME_BUILTINS.has(ctr.f) && BUILTIN_CTRS.has(js_tag(k));
 }
-let SYMTAB: { fl: unknown; ctor: Map<Name, string>; type: Map<Name, string> } | null = null;
 function symtab() {
-  if (SYMTAB && SYMTAB.fl === FL) return SYMTAB;
+  if (C.SYMTAB && C.SYMTAB.fl === C.FL) return C.SYMTAB;
   const ctor = new Map<Name, string>();
   const type = new Map<Name, string>();
   const used = new Set<string>([...CL_RUNTIME_SYMBOLS, ...FWD_RUNTIME_SYMBOLS]);
@@ -820,10 +738,10 @@ function symtab() {
     const last = parts.at(-1) === "core" ? parts.at(-2) : parts.at(-1);
     return clCtorSym(last ?? "mod");
   };
-  const keys = Object.keys(FL.book.ctrs).filter((k) => !isExtern(k, "ctor") && !isBuiltinCtr(k));
+  const keys = Object.keys(C.FL.book.ctrs).filter((k) => !isExtern(k, "ctor") && !isBuiltinCtr(k));
   keys.sort((a, b) => Number(a.includes(":")) - Number(b.includes(":")));
   for (const k of keys) {
-    const ctr = FL.book.ctrs[k];
+    const ctr = C.FL.book.ctrs[k];
     const slots = ctr_live(ctr).map(([, f]) => clSlotSym(f));
     const nullary = slots.length === 0;
     const okCtr = (s: string) =>
@@ -840,7 +758,7 @@ function symtab() {
     for (const sl of slots) used.add(`${sym}-${sl}`);
     ctor.set(k, sym);
   }
-  const adts = [...new Set(keys.map((k) => FL.book.ctrs[k].f as Name))];
+  const adts = [...new Set(keys.map((k) => C.FL.book.ctrs[k].f as Name))];
   adts.sort((a, b) => Number(a.includes(":")) - Number(b.includes(":")));
   for (const a of adts) {
     const tld = tld_of(a);
@@ -850,8 +768,8 @@ function symtab() {
     if (same && own.length === 1) type.set(a, base);
     else type.set(a, pick(used.has(base) ? `${base}-type` : base, stemOf(a)));
   }
-  SYMTAB = { fl: FL, ctor, type };
-  return SYMTAB;
+  C.SYMTAB = { fl: C.FL, ctor, type };
+  return C.SYMTAB;
 }
 
 function typeName(k: Name): string {
@@ -862,7 +780,7 @@ function typeName(k: Name): string {
     return `${it.package}::${s}`;
   }
   const s = symtab().type.get(k) ?? clCtorSym(js_tag(k));
-  const pkg = baseShared(k, "type") ? BASE_PKG : null;
+  const pkg = baseShared(k, "type") ? C.BASE_PKG : null;
   return pkg ? `${pkg}::${s}` : s;
 }
 
@@ -874,7 +792,7 @@ function ctorName(k: Name, fmt: (s: string) => string = (s) => s): string {
     return `${it.package}::${fmt(s)}`;
   }
   const s = fmt(symtab().ctor.get(k) ?? clCtorSym(js_tag(k)));
-  const pkg = baseShared(k, "ctor") ? BASE_PKG : null;
+  const pkg = baseShared(k, "ctor") ? C.BASE_PKG : null;
   return pkg ? `${pkg}::${s}` : s;
 }
 
@@ -895,7 +813,7 @@ function clExactSym(name: string): string {
 // ---- Term & Type Helpers (from comp.ts) ----
 
 function tld_of(k: Name): Bend.TLD {
-  return FL.book.tlds[k];
+  return C.FL.book.tlds[k];
 }
 
 function dom_live([q]: Dom): boolean {
@@ -903,7 +821,7 @@ function dom_live([q]: Dom): boolean {
 }
 
 function op_name(k: Name): string {
-  return memo(FL.ops, k, () => k.toLowerCase().replace(/[./]/g, "_"));
+  return memo(C.FL.ops, k, () => k.toLowerCase().replace(/[./]/g, "_"));
 }
 
 function intr_of(k: Name): string | undefined {
@@ -926,7 +844,7 @@ function term_force(t: HTerm): HTerm {
   const s = Bend.term_force(t);
   return s.$ !== "Lit"
     ? s
-    : memo(FL.steps, s.k + s.v, () => lit_call(s) ?? Bend.lit_step(s));
+    : memo(C.FL.steps, s.k + s.v, () => lit_call(s) ?? Bend.lit_step(s));
 }
 
 function term_strip(t: HTerm): HTerm {
@@ -934,7 +852,7 @@ function term_strip(t: HTerm): HTerm {
 }
 
 function term_open(t: Of<"Lam"> | Of<"Let">): Open {
-  return memo(FL.opens, t, () => {
+  return memo(C.FL.opens, t, () => {
     const ps = (t.$ === "Lam" ? [t.k] : t.k).map(probe);
     return { ps, b: t.$ === "Lam" ? t.f(ps[0]) : t.f(ps) };
   });
@@ -946,11 +864,11 @@ function let_live(t: Of<"Let">): boolean[] {
 }
 
 function tele_unbind(T: HTerm) {
-  return memo(FL.teles, T, () => Bend.tele_unbind(FL.book, T));
+  return memo(C.FL.teles, T, () => Bend.tele_unbind(C.FL.book, T));
 }
 
 function tele_fill(T: HTerm, xs: HTerm[]): HTerm {
-  return Bend.tele_fill(FL.book, T, xs, Bend.ctx_nil());
+  return Bend.tele_fill(C.FL.book, T, xs, Bend.ctx_nil());
 }
 
 function ty_ann(t: HTerm): HTerm | null {
@@ -959,12 +877,12 @@ function ty_ann(t: HTerm): HTerm | null {
 }
 
 function ty_wnf(ty: HTerm | null): HTerm | null {
-  const t = ty && Bend.term_wnf(FL.book, ty);
+  const t = ty && Bend.term_wnf(C.FL.book, ty);
   return t?.$ === "Rwt" ? ty_wnf(t.f) : t;
 }
 
 function ty_all(ty: HTerm | null): Of<"All"> {
-  return Bend.tele_open(FL.book, ty!)!;
+  return Bend.tele_open(C.FL.book, ty!)!;
 }
 
 function ty_peel(tm: HTerm, ty: HTerm | null): [HTerm, HTerm | null] {
@@ -998,7 +916,7 @@ function adt_of(A: HTerm | null): Of<"ADT"> {
 function ctr_tail(ctr: Bend.Ctr, xs?: HTerm[]): Dom[] {
   const doms = (
     xs
-      ? Bend.tele_unbind(FL.book, tele_fill(ctr.T, xs))
+      ? Bend.tele_unbind(C.FL.book, tele_fill(ctr.T, xs))
       : tele_unbind(ctr.T)
   ).doms;
   return doms.slice(doms.length - ctr.n);
@@ -1013,12 +931,12 @@ function ctr_doms(ctr: Bend.Ctr, xs?: HTerm[]): HTerm[] {
 }
 
 function ctr_flds(x: Of<"Ctr">): HTerm[] {
-  const ds = ctr_tail(FL.book.ctrs[x.k]);
+  const ds = ctr_tail(C.FL.book.ctrs[x.k]);
   return x.x.filter((_, j) => !ds[j] || dom_live(ds[j]));
 }
 
 function ctr_adt(x: Of<"Ctr">, ty: HTerm | null): [Of<"ADT">, number | null] {
-  const f = FL.book.ctrs[x.k].f;
+  const f = C.FL.book.ctrs[x.k].f;
   if (!ty && tld_of(f).n) die("a constructor outside a datatype");
   const adt = adt_of(ty ?? Bend.ADT(f, []));
   return [
@@ -1044,7 +962,7 @@ function term_const(t: HTerm): boolean {
   const s = Bend.term_strip(t);
   return s.$ === "Lit"
     ? lit_call(s) === null
-    : s.$ === "Ctr" && memo(FL.ground, s, () => s.x.every(term_const));
+    : s.$ === "Ctr" && memo(C.FL.ground, s, () => s.x.every(term_const));
 }
 
 function term_kids(t: HTerm): HTerm[] {
@@ -1092,7 +1010,7 @@ function term_any(
 }
 
 function term_uses(tm: HTerm): Set<number> {
-  return memo(FL.uses, tm, () => {
+  return memo(C.FL.uses, tm, () => {
     const t = term_force(tm);
     const u = new Set<number>();
     if (t.$ === "Var") u.add(t.i);
@@ -1136,7 +1054,7 @@ function isIOType(ty: HTerm | null): boolean {
     const s = Bend.term_strip(cur);
     const [h] = Bend.term_unapply(s);
     if (h.$ === "Ref" && h.k === "IO") return true;
-    const w = Bend.term_wnf(FL.book, s);
+    const w = Bend.term_wnf(C.FL.book, s);
     const [wh] = Bend.term_unapply(w);
     if (wh.$ === "Ref" && wh.k === "IO") return true;
     if (wh.$ === "ADT" && wh.k === "IO.OP") return true;
@@ -1157,7 +1075,7 @@ function def_raise(t: HTerm, left: number): number {
   }
   if (s.$ === "Mat") {
     return Math.min(
-      def_raise(s.h, left - 1 + FL.book.ctrs[s.k].n),
+      def_raise(s.h, left - 1 + C.FL.book.ctrs[s.k].n),
       def_raise(s.m, left),
     );
   }
@@ -1165,7 +1083,7 @@ function def_raise(t: HTerm, left: number): number {
 }
 
 function fun_of(k: Name): Fun {
-  return memo(FL.funs, k, () => {
+  return memo(C.FL.funs, k, () => {
     const tld = tld_of(k);
     if (tld?.$ !== "Def") {
       return { n: 0, h: null, live: [], ret: DUMMY };
@@ -1182,7 +1100,7 @@ function fun_of(k: Name): Fun {
 }
 
 function term_spine(tm: HTerm): Spine {
-  return memo(FL.spines, tm, () => {
+  return memo(C.FL.spines, tm, () => {
     const apps: Of<"App">[] = [];
     let h = tm;
     let c = term_force(tm);
@@ -1322,7 +1240,7 @@ function arm_self(
               s.q,
             )
       ) as Of<"Lam"> | Of<"Let">;
-      FL.opens.set(l, { ps: o.ps, b });
+      C.FL.opens.set(l, { ps: o.ps, b });
       return l;
     }
     const re = (ys: HTerm[], mk: (xs: HTerm[]) => HTerm) => {
@@ -1443,7 +1361,7 @@ function mat_rows(x: HTerm, ty: HTerm | null, self: HTerm) {
 
 function mat_ctrs(x: HTerm, adt: Of<"ADT">): [Name, HTerm][] {
   const { arms, end } = mat_arms(x);
-  return arms.length < Bend.book_adt(FL.book, adt, Bend.Emp()).c.length
+  return arms.length < Bend.book_adt(C.FL.book, adt, Bend.Emp()).c.length
     ? [...arms, ["", end]]
     : arms;
 }
@@ -1486,8 +1404,6 @@ function lits_spare(rows: Row[], same: (i: number) => boolean): Set<number> {
 // file, named by its contents: defglobal sets a name once in an image, so a core
 // emitted again and loaded over itself must not give other contents the same name.
 const LITS_TABLE_MIN = 8;
-// the globals of the round of emission under way: name -> its forms
-let LITS_TABLES = new Map<string, string>();
 const lits_const = (a: string): boolean => /^\d+$/.test(a) && Number(a) < 2 ** 32;
 function lits_table(vals: string[]): string {
   const max = vals.reduce((m, v) => Math.max(m, Number(v)), 0);
@@ -1496,7 +1412,7 @@ function lits_table(vals: string[]): string {
   const name = `**lits-${hash}**`;
   const lines: string[] = [];
   for (let i = 0; i < vals.length; i += 8) lines.push(vals.slice(i, i + 8).join(" "));
-  LITS_TABLES.set(
+  C.LITS_TABLES.set(
     name,
     `(sb-ext:defglobal ${name}\n  (make-array ${vals.length} :element-type '(unsigned-byte ${width}) :initial-contents\n    '(${lines.join("\n      ")})))\n` +
       `(declaim (type (simple-array (unsigned-byte ${width}) (${vals.length})) ${name}))\n`,
@@ -1520,7 +1436,7 @@ function loop_of(k: Name): Name[] {
           self ||= cal === d;
           low = Math.min(
             low,
-            at >= 0 ? at : FL.loops.has(cal) ? low : visit(cal),
+            at >= 0 ? at : C.FL.loops.has(cal) ? low : visit(cal),
           );
         }
         return false;
@@ -1529,12 +1445,12 @@ function loop_of(k: Name): Name[] {
     if (low === id) {
       const all = stack.splice(id);
       all.forEach((fn) =>
-        FL.loops.set(fn, all.length > 1 || self ? all : []),
+        C.FL.loops.set(fn, all.length > 1 || self ? all : []),
       );
     }
     return low;
   };
-  return memo(FL.loops, k, () => (visit(k), FL.loops.get(k)!));
+  return memo(C.FL.loops, k, () => (visit(k), C.FL.loops.get(k)!));
 }
 
 function file_book(roots: Name[]): void {
@@ -1545,31 +1461,31 @@ function file_book(roots: Name[]): void {
       );
     }
   }
-  roots.forEach((r) => FL.srcs.add(r));
-  for (const d of FL.srcs) {
+  roots.forEach((r) => C.FL.srcs.add(r));
+  for (const d of C.FL.srcs) {
     const tld = tld_of(d);
     if (!fun_runs(tld)) continue;
     term_any(fun_of(d).h!, (s) => {
       if (s.$ === "Ref") {
         if (op_name(s.k) === "f32_read") {
-          FL.usedCtrs.add("None");
-          FL.usedCtrs.add("Some");
+          C.FL.usedCtrs.add("None");
+          C.FL.usedCtrs.add("Some");
         }
         // a def of an imported module that has its own package is called there, not emitted here
         if (!intr_of(s.k) && !isExtern(s.k, "def")) {
-          FL.srcs.add(s.k);
+          C.FL.srcs.add(s.k);
         }
       }
       if (s.$ === "Ctr") {
-        const ctr = FL.book.ctrs[s.k];
+        const ctr = C.FL.book.ctrs[s.k];
         if (ctr && !CL_OPTIMIZED[ctr.f] && !WORDS[ctr.f]) {
-          FL.usedCtrs.add(s.k);
+          C.FL.usedCtrs.add(s.k);
         }
       }
       if (s.$ === "Mat" && s.k) {
-        const ctr = FL.book.ctrs[s.k];
+        const ctr = C.FL.book.ctrs[s.k];
         if (ctr && !CL_OPTIMIZED[ctr.f] && !WORDS[ctr.f]) {
-          FL.usedCtrs.add(s.k);
+          C.FL.usedCtrs.add(s.k);
         }
       }
       return false;
@@ -1614,7 +1530,7 @@ function term_ty(tm: HTerm): HTerm | "data" | null {
   if (x.$ === "Ann") return x.T;
   if (x.$ === "Lit") return "data";
   if (x.$ === "Ctr") {
-    const f = FL.book.ctrs[x.k]?.f;
+    const f = C.FL.book.ctrs[x.k]?.f;
     const t = f ? tld_of(f) : undefined;
     return t?.$ === "ADT" && t.n === 0 ? { $: "ADT", k: f!, x: [], r: [] } : null;
   }
@@ -1657,14 +1573,14 @@ function emit_hold(sc: Scope, exprs: string[], k: string, terms?: HTerm[], named
     const prior = sc.binds.find(([, e]) => e === ex);
     if (prior && (/^[^()\s]+$/.test(ex) || /^\(bforce [^()\s]+\)$/.test(ex) || (terms?.[i] !== undefined && ty_data(term_ty(terms[i]))))) return prior[0];
     const al = name_local(sc, k);
-    if (!named) FL.held.add(al);
+    if (!named) C.FL.held.add(al);
     sc.binds.push([al, ex]);
     return al;
   });
 }
 
 function emit_alias(sc: Scope, e: string, k: string): string {
-  return FL.locals.has(e) ? e : emit_hold(sc, [e], k)[0];
+  return C.FL.locals.has(e) ? e : emit_hold(sc, [e], k)[0];
 }
 
 function op_bare(t: HTerm): boolean {
@@ -1717,7 +1633,7 @@ function cl_word(k: Name, u: number): string {
 function cl_open(sc: Scope, x: Of<"Let">): HTerm {
   const o = term_open(x);
   let_live(x).forEach((on, j) =>
-    FL.names.set(
+    C.FL.names.set(
       o.ps[j].i,
       !on ? "nil" : emit_hold(sc, [cl_expr(sc, x.v[j])], x.k[j], [x.v[j]], true)[0],
     ),
@@ -1756,7 +1672,7 @@ function cl_call(sc: Scope, k: Name, args: HTerm[], all?: HTerm[], live?: boolea
     const b = withScope(sc, (inner) => cl_expr(inner, args[1]));
     return `(${op_name(k) === "bool_and" ? "and" : "or"} ${a} ${b})`;
   }
-  if (k === "Bool.pick" && REPORTING)
+  if (k === "Bool.pick" && C.REPORTING)
     pickSeen(
       sc.def,
       args[0] ?? args,
@@ -1782,7 +1698,7 @@ function cl_call(sc: Scope, k: Name, args: HTerm[], all?: HTerm[], live?: boolea
     return ty ? `(the ${ty} ${form})` : form;
   }
   const ext = intr0 || k === CLO_APPLY ? null : externFn(k);
-  const lz = intr0 || k === CLO_APPLY ? [] : (ext?.lazy ?? LAZY.get(k) ?? []);
+  const lz = intr0 || k === CLO_APPLY ? [] : (ext?.lazy ?? C.LAZY.get(k) ?? []);
   const local = ext || intr0 || k === CLO_APPLY ? null : k;
   const exprs = args.map((x, i) => (lz[i] ? lazy_arg(sc, x, null, local, i) : cl_expr(sc, x)));
   if (k === CLO_APPLY) {
@@ -1793,8 +1709,8 @@ function cl_call(sc: Scope, k: Name, args: HTerm[], all?: HTerm[], live?: boolea
   if (intr) {
     const held = exprs.map((e, i) => (op_bare(args[i]) ? e : emit_hold(sc, [e], "x", [args[i]])[0]));
     if (op_name(k) === "f32_read") {
-      FL.usedCtrs.add("None");
-      FL.usedCtrs.add("Some");
+      C.FL.usedCtrs.add("None");
+      C.FL.usedCtrs.add("Some");
       const v = name_local(sc, "v");
       const ok = name_local(sc, "ok");
       const someMake = ctorName("Some", (s) => `make-${s}`);
@@ -1864,7 +1780,7 @@ function lazy_arg(sc: Scope, x: HTerm, acc: string | null = null, callee: Name |
   const site = (): string => `argument for ${fun_of(callee!).live[at]?.[1] ?? `parameter ${at + 1}`} at the call in ${reportRef(name_id("$", sc.def))}`;
   const s = term_strip(x);
   if (s.$ === "Var") {
-    const nm = FL.names.get(s.i) ?? name_clean(s.k);
+    const nm = C.FL.names.get(s.i) ?? name_clean(s.k);
     if (nm === "nil") return nm;
     const m = nm.match(/^\(bforce (\S+)\)$/);
     if (m) markThunked(callee, at, () => `${site()} is ${reportLocal(m[1])}, which may hold a thunk`);
@@ -1899,27 +1815,19 @@ const CHEAP_OPS = new Set([
   // Every array has 2^d >= 1 slots and the index is masked, so a read ends without an error.
   "array-get", "array-get-as",
 ]);
-// Defs whose whole body is cheap, by Lisp name, with the size of the body: a
-// call of one is cheap too and costs its body. Not a loop, and its body calls
-// only defs already here, so a recursive def never joins. Filled anew in each
-// round of emission from each emitted body (updateLazy), callees first; a def
-// whose lazy parameter stops being thunk-free reads it through bforce and
-// drops out. A change from the last round runs another.
-let CHEAP_DEFS = new Map<string, number>();
 const NOT_CHEAP_MAKERS = new Set(["make-string", "make-array", "make-list", "make-sequence", "make-hash-table"]);
-let ACCESSORS: { book: unknown; set: Set<string> } | null = null;
 function accessorSyms(): Set<string> {
-  const memo = ACCESSORS;
-  if (memo && memo.book === FL.book) return memo.set;
+  const memo = C.ACCESSORS;
+  if (memo && memo.book === C.FL.book) return memo.set;
   const set = new Set<string>();
-  for (const ck of Object.keys(FL.book.ctrs)) {
+  for (const ck of Object.keys(C.FL.book.ctrs)) {
     if (isBuiltinCtr(ck)) continue;
     let sym: string;
     try { sym = ctorName(ck); } catch { continue; }
     set.add(`${sym}-p`);
-    for (const [, f] of ctr_live(FL.book.ctrs[ck])) set.add(`${sym}-${clSlotSym(f)}`);
+    for (const [, f] of ctr_live(C.FL.book.ctrs[ck])) set.add(`${sym}-${clSlotSym(f)}`);
   }
-  ACCESSORS = { book: FL.book, set };
+  C.ACCESSORS = { book: C.FL.book, set };
   return set;
 }
 // why: for the report, the first check that failed, in words.
@@ -1953,7 +1861,7 @@ function cheapSx(e: Sx, budget: CheapBudget): boolean {
   }
   // a read of a literal match's table: the if around it tests the index against its length
   if (h === "aref" && typeof xs[0] === "string" && xs[0].startsWith("**lits-")) return cheapSx(xs[1] ?? "nil", budget);
-  const callCost = CHEAP_DEFS.get(h0);
+  const callCost = C.CHEAP_DEFS.get(h0);
   if (callCost !== undefined) {
     budget.n -= callCost;
     if (budget.n < 0) return cheapNo(budget, `it takes more than ${CHEAP_MAX} operations, counting the bodies of the defs it calls`);
@@ -1981,7 +1889,7 @@ function cl_expr(sc: Scope, tm: HTerm, ty0: HTerm | null = null): string {
   const [x, ty] = ty_peel(tm, ty0);
   switch (x.$) {
     case "Var": {
-      return FL.names.get(x.i) ?? name_clean(x.k);
+      return C.FL.names.get(x.i) ?? name_clean(x.k);
     }
     case "Ref":
     case "App": {
@@ -2013,7 +1921,7 @@ function cl_expr(sc: Scope, tm: HTerm, ty0: HTerm | null = null): string {
           : `(nat-chk (+ ${cl_expr(sc, b, adt)} ${n}))`;
       }
       const flds = ctr_flds(x);
-      const doms = ctr_doms(FL.book.ctrs[x.k], adt.x);
+      const doms = ctr_doms(C.FL.book.ctrs[x.k], adt.x);
       const exprs = flds.map((f, j) => {
         const e = cl_expr(sc, f, doms[j] ?? null);
         // A slice stored into a List<String> or a field is copied out (bstr-store)
@@ -2023,7 +1931,7 @@ function cl_expr(sc: Scope, tm: HTerm, ty0: HTerm | null = null): string {
       if (native) {
         return tpl(native[x.k].intr, exprs);
       }
-      FL.usedCtrs.add(x.k);
+      C.FL.usedCtrs.add(x.k);
       return exprs.length === 0
         ? ctorName(x.k, (s) => `+${s}+`)
         : `(${ctorName(x.k, (s) => `make-${s}`)} ${exprs.join(" ")})`;
@@ -2036,7 +1944,7 @@ function cl_expr(sc: Scope, tm: HTerm, ty0: HTerm | null = null): string {
     case "Efq": {
       if (x.$ === "Lam" && !fun_live(x, ty)) {
         const o = term_open(x);
-        FL.names.set(o.ps[0].i, "nil");
+        C.FL.names.set(o.ps[0].i, "nil");
         return cl_expr(sc, o.b, ty_all(ty).B(DUMMY));
       }
       const arg = name_local(sc, "x");
@@ -2071,8 +1979,8 @@ function cl_func(
       ps: [v],
       b,
     } = term_open(x);
-    const k = e === "nil" || FL.locals.has(e) ? e : name_local(sc, x.k);
-    FL.names.set(v.i, LAZYSYM.has(k) ? `(bforce ${k})` : k);
+    const k = e === "nil" || C.FL.locals.has(e) ? e : name_local(sc, x.k);
+    C.FL.names.set(v.i, C.LAZYSYM.has(k) ? `(bforce ${k})` : k);
     if (k !== e && rest_use([b], v) > 0) {
       sc.binds.push([k, e]);
     }
@@ -2094,7 +2002,7 @@ function cl_func(
   const loop = loop_of(sc.def);
   const at = loop.indexOf(ck.k ?? "");
   if (at >= 0) {
-    const lz = LAZY.get(ck.k!) ?? [];
+    const lz = C.LAZY.get(ck.k!) ?? [];
     const own = ck.k === sc.def ? (DEFPARAMS.get(sc.def) ?? []) : [];
     const nexts = ck.xs.map((a, i) => `$${i} ${lz[i] ? lazy_arg(sc, a, own[i] ?? null, ck.k!, i) : cl_expr(sc, a)}`);
     if (loop.length > 1) {
@@ -2117,10 +2025,10 @@ function cl_match(
   if (x.$ === "Efq") {
     return `(error "bend: runtime fail-stop")`;
   }
-  const s = LAZYSYM.has(args[0])
+  const s = C.LAZYSYM.has(args[0])
     ? emit_hold(sc, [`(bforce ${args[0]})`], "t")[0]
     : emit_alias(sc, args[0], "t");
-  const { adt, rows, self } = memo(FL.rows, x, () => {
+  const { adt, rows, self } = memo(C.FL.rows, x, () => {
     const selfVar = probe("~self");
     const r = mat_rows(x, ty, selfVar);
     return { adt: r.adt, rows: r.rows, self: selfVar };
@@ -2133,11 +2041,11 @@ function cl_match(
   };
   const native = CL_OPTIMIZED[adt.k];
   const is = (c: Name) => {
-    FL.usedCtrs.add(c);
+    C.FL.usedCtrs.add(c);
     return `(${ctorName(c, (n) => `${n}-p`)} ${s})`;
   };
-  const prevSelf = FL.names.get(self.i);
-  FL.names.set(self.i, s);
+  const prevSelf = C.FL.names.get(self.i);
+  C.FL.names.set(self.i, s);
   try {
     const lv: [string, HTerm, string[]][] =
       rows !== null
@@ -2155,11 +2063,11 @@ function cl_match(
               return ["t", h, [s]];
             }
             if (!native) {
-              FL.usedCtrs.add(k);
+              C.FL.usedCtrs.add(k);
               return [
                 is(k),
                 h,
-                ctr_live(FL.book.ctrs[k]).map(
+                ctr_live(C.FL.book.ctrs[k]).map(
                   ([, f]) => `(${ctorName(k, (n) => `${n}-${clSlotSym(f)}`)} ${s})`,
                 ),
               ];
@@ -2206,8 +2114,8 @@ function cl_match(
     );
     return clauses.length === 1 ? arms[last] : `(cond\n${clauses.join("\n")})`;
   } finally {
-    if (prevSelf === undefined) FL.names.delete(self.i);
-    else FL.names.set(self.i, prevSelf);
+    if (prevSelf === undefined) C.FL.names.delete(self.i);
+    else C.FL.names.set(self.i, prevSelf);
   }
 }
 
@@ -2244,7 +2152,7 @@ function clTypeOf(A: HTerm | null, publicBoundary: boolean): string {
       default: {
         const tld = tld_of(adt.k);
         if (!CL_OPTIMIZED[adt.k] && !WORDS[adt.k] && !RUNTIME_BUILTINS.has(adt.k) && tld?.$ === "ADT" && tld.c.length > 0) {
-          if (!isExtern(adt.k, "type")) FL.usedAdts.add(adt.k);
+          if (!isExtern(adt.k, "type")) C.FL.usedAdts.add(adt.k);
           return typeName(adt.k);
         }
         return "t";
@@ -2279,7 +2187,7 @@ function arenaBar(A: HTerm | null, param: boolean, seen = new Set<string>(), dep
   const adt = ty_adt(A);
   if (!adt) return ty_erased_wnf(A)?.$ === "All" ? "a function" : "a type the emitter cannot see through";
   if (ARENA_SCALARS.has(adt.k) || ["String", "Word", "Word.Nil", "Word.Con"].includes(adt.k)) return null;
-  const xs = adt.x.filter((x) => Bend.term_wnf(FL.book, x).$ !== "Qua");
+  const xs = adt.x.filter((x) => Bend.term_wnf(C.FL.book, x).$ !== "Qua");
   if (adt.k === "List") return arenaBar(xs.at(-1) ?? null, param, seen, depth + 1);
   if (adt.k === "Array") {
     const e = xs.at(-1) ?? null;
@@ -2307,13 +2215,13 @@ function arenaBar(A: HTerm | null, param: boolean, seen = new Set<string>(), dep
 // record. An `is Type` record stays whole: the Cell Reuse Pass fills it in place.
 function recordKind(A: HTerm | null, k: Name): ProdKind | null {
   if (!ty_data(A)) return null;
-  const hit = RECORD_KINDS.get(k);
+  const hit = C.RECORD_KINDS.get(k);
   if (hit !== undefined) return hit;
   let out: ProdKind | null = null;
   const tld = tld_of(k);
   if (tld?.$ === "ADT" && tld.c.length === 1 && !CL_OPTIMIZED[k] && !WORDS[k] && !RUNTIME_BUILTINS.has(k)) {
     const ck = tld.c[0].k;
-    const ctr = FL.book.ctrs[ck];
+    const ctr = C.FL.book.ctrs[ck];
     const flds = ctr && !isBuiltinCtr(ck) ? ctr_live(ctr) : [];
     if (flds.length > 0) {
       try {
@@ -2330,7 +2238,7 @@ function recordKind(A: HTerm | null, k: Name): ProdKind | null {
       }
     }
   }
-  RECORD_KINDS.set(k, out);
+  C.RECORD_KINDS.set(k, out);
   return out;
 }
 
@@ -2345,7 +2253,7 @@ const PAIR_PART_DEPTH = 8;
 function pairParts(A: HTerm | null, depth = 1): PairParts {
   const adt = ty_adt(A);
   const tld = adt ? tld_of(adt.k) : undefined;
-  const ctr = tld?.$ === "ADT" && tld.c.length === 1 ? FL.book.ctrs[tld.c[0].k] : undefined;
+  const ctr = tld?.$ === "ADT" && tld.c.length === 1 ? C.FL.book.ctrs[tld.c[0].k] : undefined;
   if (!adt || !ctr) return null;
   const k = adt.k === "Sigma" ? TUPLE : recordKind(A, adt.k);
   if (!k) return null;
@@ -2363,7 +2271,7 @@ function inlineCallsIn(body: string): { cost: number; callees: string[] } {
   const seen = new Set<string>();
   const callees: string[] = [];
   for (const m of body.matchAll(/\((\$[a-z0-9_]+)(?=[\s)])/g)) {
-    const c = INLINE_COST.get(m[1]);
+    const c = C.INLINE_COST.get(m[1]);
     if (c !== undefined) {
       cost += c;
       if (!seen.has(m[1])) {
@@ -2410,7 +2318,6 @@ function clSlotDefault(ty: string): string {
 // datatype, scalars included) or Bend's kinding checks it at Kind(&2) (a type
 // parameter declared Data, a meet, ...); any other type is not.
 
-let DUP_STUBS = new Map<Name, string>();
 
 type DupUses = Map<number, number>;
 type DupPos = { id: number; used: boolean };
@@ -2438,7 +2345,7 @@ function dup_data(A: HTerm | null, ctx: Bend.Ctx, d: number, def: Name): boolean
   if (A === null) return false;
   if (ty_data(A)) return true;
   try {
-    Bend.term_check(FL.book, { t: Bend.Ref(def), n: 0, def, qs: [] }, A, Bend.None(), Bend.Typ(Bend.Qua(Bend.Many())), ctx, d);
+    Bend.term_check(C.FL.book, { t: Bend.Ref(def), n: 0, def, qs: [] }, A, Bend.None(), Bend.Typ(Bend.Qua(Bend.Many())), ctx, d);
     return true;
   } catch {
     return false;
@@ -2448,7 +2355,7 @@ function dup_data(A: HTerm | null, ctx: Bend.Ctx, d: number, def: Name): boolean
 function dup_tele(ty: HTerm | null): Of<"All"> | null {
   if (ty === null) return null;
   try {
-    return Bend.tele_open(FL.book, ty);
+    return Bend.tele_open(C.FL.book, ty);
   } catch {
     return null;
   }
@@ -2522,7 +2429,7 @@ function dup_check(k: Name): string | null {
           p = fill(pend, s);
           u = one(s);
         }
-        const n = FL.book.ctrs[t.k]?.n ?? 0;
+        const n = C.FL.book.ctrs[t.k]?.n ?? 0;
         if (n === 0) arms.set(t.k + "|", s);
         const hu = walk(t.h, null, c, null, [{ k: t.k, scrut: s, n, fields: [] }, ...p]);
         const mu = walk(t.m, null, c, { id: s, used: true }, p);
@@ -2575,15 +2482,15 @@ function cl_def(k: Name): string {
   const { live, ret, h } = fun_of(k);
   const loop = loop_of(k);
   const fname = name_id("$", k);
-  const lzk = LAZY.get(k) ?? [];
+  const lzk = C.LAZY.get(k) ?? [];
   const paramTypes = live.map(([, , A], i) => (lzk[i] && !thunkFree(k, i) ? "t" : clTypeOf(A, false)));
   const retType = clTypeOf(ret, false);
-  LAZYSYM = new Set();
-  FORCE_TYPES.set(fname, new Map());
+  C.LAZYSYM = new Set();
+  C.FORCE_TYPES.set(fname, new Map());
   const ftypeDecl = `(declaim (ftype (function (${paramTypes.join(" ")}) (values ${retType} &optional)) ${fname}))\n`;
-  PAIR_PARTS.set(fname, { params: live.map(([, , A]) => pairParts(A)), ret: pairParts(ret) });
+  C.PAIR_PARTS.set(fname, { params: live.map(([, , A]) => pairParts(A)), ret: pairParts(ret) });
 
-  const stub = DUP_STUBS.get(k);
+  const stub = C.DUP_STUBS.get(k);
   if (stub !== undefined) {
     const params = live.map(([, x]) => name_local(sc, x));
     DEFPARAMS.set(k, params);
@@ -2593,22 +2500,22 @@ function cl_def(k: Name): string {
 
   if (loop.length === 0) {
     const params = live.map(([, x]) => name_local(sc, x));
-    params.forEach((p, i) => lzk[i] && !thunkFree(k, i) && (LAZYSYM.add(p), forceType(fname, p, live[i][2])));
+    params.forEach((p, i) => lzk[i] && !thunkFree(k, i) && (C.LAZYSYM.add(p), forceType(fname, p, live[i][2])));
     DEFPARAMS.set(k, params);
     const body = withScope(sc, (inner) =>
       cl_func(inner, h!, tld_of(k).T, params, false),
     );
-    ANALYSIS.set(k, { params, body });
+    C.ANALYSIS.set(k, { params, body });
     const { cost: addedCost, callees } = inlineCallsIn(body);
     const expCost = body.length + addedCost;
     // Never inline functions with forward/self callers (prevents style warnings
     // and non-tail mutual inline cycles), single-call lookup-table nodes in huge
     // units, or functions whose expanded body grows past INLINE_EXP_MAX.
-    const ruled = !NO_INLINE.has(k);
-    const doInline = ruled && !SINGLE_CALL.has(k) && body.length <= INLINE_MAX && expCost <= INLINE_EXP_MAX;
-    if (doInline) INLINE_COST.set(fname, expCost);
-    if (ruled && SINGLE_CALL.has(k)) TWIN_INLINE.add(fname);
-    EXP_COST.set(fname, expCost);
+    const ruled = !C.NO_INLINE.has(k);
+    const doInline = ruled && !C.SINGLE_CALL.has(k) && body.length <= INLINE_MAX && expCost <= INLINE_EXP_MAX;
+    if (doInline) C.INLINE_COST.set(fname, expCost);
+    if (ruled && C.SINGLE_CALL.has(k)) C.TWIN_INLINE.add(fname);
+    C.EXP_COST.set(fname, expCost);
     const inlineDecl = doInline ? `(declaim (inline ${fname}))\n` : "";
     const suppressInline = expCost > INLINE_CALLER_MAX && callees.length > 0;
     const huge = body.length > HUGE_BODY_LEN || expCost > INLINE_CALLER_MAX;
@@ -2630,12 +2537,12 @@ function cl_def(k: Name): string {
   const pc = loop.length > 1;
 
   const arms = loop.map((d, i) => {
-    LAZYSYM = new Set();
+    C.LAZYSYM = new Set();
     const fx: Scope = { def: d, fresh: new Map(), binds: [] };
     const ps = fun_of(d).live.map(([, x]) => name_local(fx, x));
     ps.forEach((p, j) => fx.binds.push([p, `$${j}`]));
-    const lzd = LAZY.get(d) ?? [];
-    ps.forEach((p, j) => lzd[j] && !thunkFree(d, j) && (LAZYSYM.add(p), forceType(fname, p, fun_of(d).live[j][2])));
+    const lzd = C.LAZY.get(d) ?? [];
+    ps.forEach((p, j) => lzd[j] && !thunkFree(d, j) && (C.LAZYSYM.add(p), forceType(fname, p, fun_of(d).live[j][2])));
     DEFPARAMS.set(d, ps);
     const innerBody = cl_func(fx, fun_of(d).h!, tld_of(d).T, ps, true);
     const bindings = fx.binds.map(([v, e]) => `(${v} ${e})`).join("\n          ");
@@ -2644,7 +2551,7 @@ function cl_def(k: Name): string {
       fx.binds.length === 0
         ? innerBody
         : `(let* (${bindings})\n${ig}        ${innerBody})`;
-    ANALYSIS.set(d, { params: ps, body: letForm });
+    C.ANALYSIS.set(d, { params: ps, body: letForm });
     return pc ? `      (${i}\n       ${letForm})` : `    ${letForm}`;
   });
 
@@ -2655,7 +2562,7 @@ function cl_def(k: Name): string {
 
   const { cost: addedCost, callees } = inlineCallsIn(loopBody);
   const loopExpCost = loopBody.length + addedCost;
-  EXP_COST.set(fname, loopExpCost);
+  C.EXP_COST.set(fname, loopExpCost);
   const suppressInline = loopExpCost > INLINE_CALLER_MAX && callees.length > 0;
   // A loop is where the time goes, and SBCL with compilation-speed above speed skips copy
   // propagation, local inlining and full constraint propagation, so a loop keeps the file's
@@ -2856,23 +2763,6 @@ function host_out(A: HTerm | null, x: string): string {
   return k === "String" ? `(bstr->string ${x})` : x;
 }
 
-// ---- F32 Traps ----
-// Bend computes F32 as IEEE 754 does with its traps off: 0/0 and inf-inf are
-// NaN, 1/0 and an overflow are inf, a comparison with a NaN is false. SBCL
-// starts with the :overflow, :invalid and :divide-by-zero traps on, and its
-// float operations signal there. A public function that can reach F32 work
-// runs its body under ieee-floats, which masks those three traps for the call:
-// one switch of the float modes per call, none per operation. A thunk never
-// leaves the call that made it (a constructor's argument forces a lazy
-// parameter), a function-typed result is the public function's further
-// parameters, the arena runs the call on the same thread, and another
-// package's function (--iface, Base with --base) runs inside an importer's
-// public entry, which counts its F32 work from the interface. A closure inside
-// a result (a List of functions) is the one way out: the host calls it after
-// ieee-floats has ended, so its F32 work runs under SBCL's traps, and the F32
-// comparisons keep their own NaN tests (f32-eq).
-// F32_WORK holds the defs of this file that can reach F32 work.
-let F32_WORK = new Set<Name>();
 
 // An F32 operation: one of the primitives on F32 (CL_OPERATIONS f32_*).
 function f32Prim(k: Name): boolean {
@@ -2921,7 +2811,7 @@ function f32Work(ks: Name[]): Set<Name> {
 // largest F32 overflows).
 function f32Entry(k: Name, body: string): string {
   const takes = fun_of(k).live.some(([, , A]) => ty_adt(A)?.k === "F32");
-  return F32_WORK.has(k) || takes ? `(ieee-floats\n    ${body})` : body;
+  return C.F32_WORK.has(k) || takes ? `(ieee-floats\n    ${body})` : body;
 }
 
 // ---- Runtime Preamble in Common Lisp ----
@@ -3849,7 +3739,7 @@ function sx_strict(f: Sx, p: string): boolean {
 // For the report. A candidate: a parameter of a loop's defun that some jump sets to a
 // character in front of something, (bstr-con c x), found in each defun of a def's text.
 function buildCands(def: string): { fn: string; params: string[]; ks: string[] }[] {
-  if (!REPORTING || !def.includes("(cl:go :loop)") || !def.includes("(bstr-con ")) return [];
+  if (!C.REPORTING || !def.includes("(cl:go :loop)") || !def.includes("(bstr-con ")) return [];
   const out: { fn: string; params: string[]; ks: string[] }[] = [];
   for (const f of sx_parse(def)) {
     if (typeof f === "string" || f[0] !== "defun" || typeof f[1] !== "string" || typeof f[2] === "string") continue;
@@ -3871,7 +3761,7 @@ function buildCands(def: string): { fn: string; params: string[]; ks: string[] }
 }
 
 function buildCl(defTexts: string[]): string[] {
-  const syms = REPORTING ? reportDefSyms() : new Map<string, Name>();
+  const syms = C.REPORTING ? reportDefSyms() : new Map<string, Name>();
   const bendParam = (fn: string, params: string[], k: string): string => reportParam(syms, fn, params.indexOf(k), k);
   // every candidate of the def declined, for a reason that holds for the whole defun
   const skip = (def: string, why: string): string => {
@@ -3913,7 +3803,7 @@ function buildCl(defTexts: string[]): string[] {
     // the candidates, by parameter, each reported once: applied or why not
     const cands = new Set(buildCands(def).flatMap((c) => (c.fn === name ? c.ks : [])));
     // a parameter by the name a round gives it, else by the def's own (a twin's defun has no def of its own)
-    const named = new Map((body[1] as Sx[]).flatMap((b): [string, string][] => (Array.isArray(b) && typeof b[0] === "string" && typeof b[1] === "string" && FL.locals.has(b[0]) ? [[b[1], b[0]]] : [])));
+    const named = new Map((body[1] as Sx[]).flatMap((b): [string, string][] => (Array.isArray(b) && typeof b[0] === "string" && typeof b[1] === "string" && C.FL.locals.has(b[0]) ? [[b[1], b[0]]] : [])));
     const pname = (k: string): string => (named.has(k) ? reportLocal(named.get(k)!) : bendParam(name, params as string[], k));
     const no = (k: string, why: string): void => {
       if (!cands.delete(k)) return;
@@ -4030,8 +3920,6 @@ function buildCl(defTexts: string[]): string[] {
 // function whose call is read anywhere else, or that leaves a bound call
 // unread on some path, stays as it is.
 
-// True once a def of this file uses the bfwd functions, which the runtime then carries.
-let FWD_USED = false;
 
 const FWD_RUNTIME_SYMBOLS = ["bfwd-grow", "bfwd-con", "bfwd-append", "bfwd-done"];
 
@@ -4080,7 +3968,7 @@ const FWD_PROG = `(cl:prog ((\$fb "") (\$fp 0))\n`;
 // itself, (bstr-con c (f ..)) or (bstr-append s (f ..)), or of a name a let bound to a form
 // that calls it.
 function fwdCands(def: string): string[] {
-  if (!REPORTING || (!def.includes("(bstr-con ") && !def.includes("(bstr-append "))) return [];
+  if (!C.REPORTING || (!def.includes("(bstr-con ") && !def.includes("(bstr-append "))) return [];
   const unthe = (e: Sx): Sx => (typeof e !== "string" && e[0] === "the" && e.length === 3 ? unthe(e[2]) : e);
   const out: string[] = [];
   for (const f of sx_parse(def)) {
@@ -4107,14 +3995,14 @@ function fwdCands(def: string): string[] {
 }
 
 function fwdCl(defTexts: string[]): string[] {
-  FWD_USED = false;
+  C.FWD_USED = false;
   return defTexts.map((def) => {
     let why: string | null = null;
     const out = fwdDef(def, (w) => {
       why ??= w;
     });
     if (out !== null) {
-      FWD_USED = true;
+      C.FWD_USED = true;
       const fn = out.match(/^\(defun (\S+)/m)![1];
       report("fwd", fn, "applied, the pieces in front of its call of itself are written forward into a buffer, in a loop");
       return out;
@@ -4203,7 +4091,7 @@ function fwdDef(def: string, no: (why: string) => void = () => {}): string | nul
   type Hole = { pieces: Piece[]; args: Sx[] };
   type Env = { pending: string | null; hole: Hole | null };
   // a name for the report: the source's, or what the emitter bound itself
-  const fwdName = (v: string): string => (FL.held.has(v) ? "a value it computes on the way" : reportLocal(v));
+  const fwdName = (v: string): string => (C.FL.held.has(v) ? "a value it computes on the way" : reportLocal(v));
   const BAIL = new Error("fwd");
   let bailWhy = "";
   const bail = (why: string): never => {
@@ -4274,7 +4162,7 @@ function fwdDef(def: string, no: (why: string) => void = () => {}): string | nul
         const s = step(init, e);
         if (s === null)
           bail(
-            FL.held.has(v)
+            C.FL.held.has(v)
               ? "a value it computes on the way uses its call of itself other than as the string after characters and strings in front of it"
               : `${fwdName(v)} is bound to its call of itself with something other than characters and strings in front of it`,
           );
@@ -4340,7 +4228,7 @@ function forceTypesCl(defTexts: string[]): string[] {
         const name = /^\(defun (\S+) /.exec(part)?.[1];
         if (name === undefined) return part;
         const split = name.indexOf("$", 1);
-        const types = FORCE_TYPES.get(name) ?? (split > 0 ? FORCE_TYPES.get(name.slice(0, split)) : undefined);
+        const types = C.FORCE_TYPES.get(name) ?? (split > 0 ? C.FORCE_TYPES.get(name.slice(0, split)) : undefined);
         if (types === undefined) return part;
         return part.replace(/\(bforce ([^()\s]+)\)/g, (whole, p: string) => {
           const ty = types.get(p);
@@ -4466,7 +4354,6 @@ function splitSexpArgs(s: string): string[] {
 // read goes with its binding, so a frame of the Heap Frames Pass, which runs
 // next, holds v instead of its fields.
 
-export let REBUILD_REPORT: string[] = [];
 
 // The constructors whose rebuilds the pass may replace: each one's make-X and
 // its slot readers, in slot order. Not a native type (List, String, ...), a
@@ -4474,8 +4361,8 @@ export let REBUILD_REPORT: string[] = [];
 export type RebuildCtor = { make: string; acc: string[]; bend?: string };
 function rebuildCtors(): RebuildCtor[] {
   const out: RebuildCtor[] = [];
-  for (const k of Object.keys(FL.book.ctrs)) {
-    const ctr = FL.book.ctrs[k];
+  for (const k of Object.keys(C.FL.book.ctrs)) {
+    const ctr = C.FL.book.ctrs[k];
     if (CL_OPTIMIZED[ctr.f] || WORDS[ctr.f] || RUNTIME_BUILTINS.has(ctr.f) || isBuiltinCtr(k)) continue;
     const flds = ctr_live(ctr);
     if (flds.length === 0) continue;
@@ -4492,7 +4379,7 @@ function rebuildCtors(): RebuildCtor[] {
 const SX_SETTERS = new Set(["setq", "psetq", "setf", "psetf", "multiple-value-setq", "incf", "decf", "push", "pop", "pushnew", "rotatef", "shiftf", "remf"]);
 
 export function rebuildCl(defTexts: string[], ctors: RebuildCtor[]): string[] {
-  REBUILD_REPORT = [];
+  C.REBUILD_REPORT = [];
   // A make or a reader two constructors would share is neither's (symtab keeps them apart).
   const makes = new Map<string, RebuildCtor | null>();
   const reader = new Map<string, { make: string; i: number } | null>();
@@ -4534,7 +4421,7 @@ export function rebuildCl(defTexts: string[], ctors: RebuildCtor[]): string[] {
   const site = (x: Sx[]): string => `the ${bendCtor(x[0] as string)} made from ${x.slice(1).map((a) => reportLocal(a as string)).join(", ")}`;
   // every candidate of a def the pass does not read, declined for one reason
   const skip = (def: string, why: string): string => {
-    if (!REPORTING || !def.includes("make-")) return def;
+    if (!C.REPORTING || !def.includes("make-")) return def;
     for (const f of sx_parse(def)) {
       if (typeof f === "string" || f[0] !== "defun" || typeof f[1] !== "string") continue;
       const reads = readsOf(f, new Map());
@@ -4564,7 +4451,7 @@ export function rebuildCl(defTexts: string[], ctors: RebuildCtor[]): string[] {
       rest = rest.slice(1);
     }
     if (rest.length !== 1) return skip(def, readBackWhy.body);
-    const allReads = REPORTING ? readsOf(rest[0], new Map()) : new Map<string, Read>();
+    const allReads = C.REPORTING ? readsOf(rest[0], new Map()) : new Map<string, Read>();
     // the names some form of the def sets, and those named in a place it writes into
     const set = new Set<string>();
     const written = new Set<string>();
@@ -4644,11 +4531,11 @@ export function rebuildCl(defTexts: string[], ctors: RebuildCtor[]): string[] {
         if (args.length === c.acc.length && fs.every((f, i) => f !== undefined && f.make === h0 && f.i === i && f.v === v)) {
           n++;
           args.forEach((a) => used.add(a as string));
-          REBUILD_REPORT.push(`${name} ${h0} ${v}`);
-          if (REPORTING) report("rebuild", name, `applied, ${site(x)} is ${reportLocal(v!)} itself`);
+          C.REBUILD_REPORT.push(`${name} ${h0} ${v}`);
+          if (C.REPORTING) report("rebuild", name, `applied, ${site(x)} is ${reportLocal(v!)} itself`);
           return v!;
         }
-        const rs = REPORTING ? candOf(x, allReads) : null;
+        const rs = C.REPORTING ? candOf(x, allReads) : null;
         // a make from fields of another constructor's record is no near miss: the pass could never hand that record back
         if (rs !== null && rs.every((r) => r.make === h0)) {
           const vs = [...new Set(rs.map((r) => r.v))];
@@ -5009,14 +4896,14 @@ function sx_r_apart(e: Sx): Sx | null {
 // For the report. A candidate: a defun of a def's text that calls itself where the call is
 // not a jump (a loop's rounds are jumps already).
 function framesCands(def: string): string[] {
-  if (!REPORTING) return [];
+  if (!C.REPORTING) return [];
   return sx_parse(def).flatMap((f) =>
     typeof f !== "string" && f[0] === "defun" && typeof f[1] === "string" && f[1].startsWith("$") && sx_count_calls(f, f[1]) > 0 ? [f[1]] : [],
   );
 }
 
 export function unwindCl(defTexts: string[]): string[] {
-  FRAMES_REPORT = [];
+  C.FRAMES_REPORT = [];
   const skip = (def: string, why: string): string => {
     for (const fn of framesCands(def)) report("frames", fn, `declined: ${why}`);
     return def;
@@ -5110,7 +4997,7 @@ export function unwindCl(defTexts: string[]): string[] {
       const e = typeof x[1] !== "string" && x[1][0] === "the" && x[1].length === 3 && sx_self_path(x[1][2], name)?.length === 0 ? x[1][2] : x[1];
       const path = sx_self_path(e, name);
       if (path === null || own(e)) {
-        if (REPORTING && sx_count_calls(e, name) > 0)
+        if (C.REPORTING && sx_count_calls(e, name) > 0)
           stays.add(
             path === null
               ? "a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic"
@@ -5120,7 +5007,7 @@ export function unwindCl(defTexts: string[]): string[] {
       }
       const [hole, call] = sx_swap(e, path, "$r");
       if ((call as Sx[]).length - 1 !== args.length) {
-        if (REPORTING) stays.add("a call of itself in a value it returns has another number of arguments than it has parameters");
+        if (C.REPORTING) stays.add("a call of itself in a value it returns has another number of arguments than it has parameters");
         return end(e);
       }
       heap++;
@@ -5226,7 +5113,7 @@ export function unwindCl(defTexts: string[]): string[] {
       loop = ["cl:prog", vars, ":loop", out, ":unwind", ["cl:when", ["cl:null", "$k"], ["cl:return", result]], unwind, ["cl:go", ":unwind"]];
     }
     const text = `(defun ${name} (${args.join(" ")})\n` + decls.map((d) => `  ${sx_flat(d)}\n`).join("") + `  ${sx_show(loop, 2)})\n`;
-    FRAMES_REPORT.push([name, heap, sx_count_calls(out, name), kept, pair]);
+    C.FRAMES_REPORT.push([name, heap, sx_count_calls(out, name), kept, pair]);
     report(
       "frames",
       name,
@@ -5591,7 +5478,7 @@ function cursorCl(raw: string[], pass2: string[], readers: Map<string, number>):
   };
 
   // a parameter of a def by its Bend name, for the report
-  const syms = REPORTING ? reportDefSyms() : new Map<string, Name>();
+  const syms = C.REPORTING ? reportDefSyms() : new Map<string, Name>();
   const pname = (d: CurDef, k: number): string => reportParam(syms, d.name, k, d.params[k]);
 
   const runDef = (def: CurDef, K: number[], entry: boolean, final: boolean, suffix: string | null): { run: CurRun; body: Sx } => {
@@ -5921,7 +5808,7 @@ function cursorCl(raw: string[], pass2: string[], readers: Map<string, number>):
         else if (run.walks > 0) K.push(k);
       }
       // the string it steps through is read from a record, or is a parameter that may hold a thunk
-      if (K.length === 0 && REPORTING && capped && first) {
+      if (K.length === 0 && C.REPORTING && capped && first) {
         // whether the loop steps through a callee whose suffix the cap took away
         const now = new Map(suf);
         uncapped.forEach((v, k) => suf.set(k, v));
@@ -5996,7 +5883,7 @@ function cursorCl(raw: string[], pass2: string[], readers: Map<string, number>):
       settle();
       continue;
     }
-    if (REPORTING) {
+    if (C.REPORTING) {
       raw.forEach((text, at) => {
         const d = [...defs.values()].find((x) => x.at === at);
         const fn = d?.name ?? text.match(/^\(defun (\S+)/m)?.[1];
@@ -6095,7 +5982,6 @@ function cursorCl(raw: string[], pass2: string[], readers: Map<string, number>):
 // field's leaves, and a let* of a record being made may put it whole into the
 // product its body ends in (readsApartEnd). A pair used whole stays a tuple.
 
-export let PAIRS_REPORT: string[] = [];
 // The most twins one function gets.
 const PAIR_VARIANTS = 8;
 
@@ -6481,19 +6367,19 @@ const readBackWhy = {
 };
 
 function pairCl(defTexts: string[]): string[] {
-  PAIRS_REPORT = [];
-  PAIR_TWIN_KINDS = new Map();
+  C.PAIRS_REPORT = [];
+  C.PAIR_TWIN_KINDS = new Map();
   // For the report. A candidate: a def whose Bend type has a pair parameter or a pair
   // result. Its lines, with the index of its text, are sorted by that index at the end.
   const recs: { at: number; fn: string; text: string }[] = [];
   const pairShape = (name: string): { params: number[]; ret: boolean } | null => {
-    const pp = PAIR_PARTS.get(name);
+    const pp = C.PAIR_PARTS.get(name);
     if (!pp) return null;
     const params = pp.params.flatMap((x, i) => (x ? [i] : []));
     return params.length > 0 || pp.ret ? { params, ret: pp.ret !== null } : null;
   };
   const skip = (def: string, at: number, why: string): void => {
-    if (!REPORTING) return;
+    if (!C.REPORTING) return;
     for (const m of def.matchAll(/^\(defun (\S+)/gm)) if (pairShape(m[1])) recs.push({ at, fn: m[1], text: `declined: ${why}` });
   };
   const flush = (): void => {
@@ -6537,7 +6423,7 @@ function pairCl(defTexts: string[]): string[] {
       }
       if (spec[0] === "inline" && spec.includes(name)) inline = true;
     }
-    const pp = PAIR_PARTS.get(name);
+    const pp = C.PAIR_PARTS.get(name);
     const retK = pp?.ret?.k ?? TUPLE;
     const pairRet = ret !== null && (ret === retK.type || (typeof ret !== "string" && ret[0] === "values" && ret[1] === retK.type));
     const kinds = params.map((_, i) => pp?.params[i]?.k ?? TUPLE);
@@ -6562,7 +6448,7 @@ function pairCl(defTexts: string[]): string[] {
 
   // the kind e makes: a call of a kind's maker
   const makers = new Map<string, ProdKind>([[TUPLE.make, TUPLE]]);
-  for (const k of RECORD_KINDS.values()) if (k) makers.set(k.make, k);
+  for (const k of C.RECORD_KINDS.values()) if (k) makers.set(k.make, k);
   const makeK = (e: Sx): ProdKind | null => {
     const k = typeof e !== "string" && typeof e[0] === "string" ? makers.get(e[0]) : undefined;
     return k && (e as Sx[]).length === k.acc.length + 1 ? k : null;
@@ -6802,8 +6688,8 @@ function pairCl(defTexts: string[]): string[] {
         const x = tailSh(t);
         if (x) s = sh_join(s, x);
       }
-      s = sh_join(s, recSh(PAIR_PARTS.get(k)?.ret ?? null, false));
-      s = sh_bound(s, PAIR_PARTS.get(k)?.ret ?? null);
+      s = sh_join(s, recSh(C.PAIR_PARTS.get(k)?.ret ?? null, false));
+      s = sh_bound(s, C.PAIR_PARTS.get(k)?.ret ?? null);
       if (!sh_eq(s, retSh.get(k)!)) {
         retSh.set(k, s);
         changed = true;
@@ -6821,7 +6707,7 @@ function pairCl(defTexts: string[]): string[] {
       if (isMake(t)) return pairAt((t as Sx[])[path[0] + 1], path.slice(1));
       const g = localCall(t);
       if (!g?.pairRet) return false;
-      let ps = PAIR_PARTS.get(g.name)?.ret ?? null;
+      let ps = C.PAIR_PARTS.get(g.name)?.ret ?? null;
       for (const i of path) {
         if (!ps) return false;
         ps = ps.parts[i]?.sub ?? null;
@@ -6854,7 +6740,7 @@ function pairCl(defTexts: string[]): string[] {
         });
         return { k, s: out };
       };
-      f.shapes[i] = rec(f.body, f.decls, p, [], k0, PAIR_PARTS.get(f.name)?.params[i] ?? null);
+      f.shapes[i] = rec(f.body, f.decls, p, [], k0, C.PAIR_PARTS.get(f.name)?.params[i] ?? null);
     }
   }
 
@@ -7290,8 +7176,8 @@ function pairCl(defTexts: string[]): string[] {
     made.push({ f, S: [...S.keys()], mv: mv !== null, name, leafT });
     const holds = (sh: PairSh, rec: boolean): boolean => sh !== null && ((sh.k !== TUPLE) === rec || sh.s.some((x) => holds(x, rec)));
     const kindsOf = (shs: PairSh[]): { rec: boolean; pair: boolean } => ({ rec: shs.some((x) => holds(x, true)), pair: shs.some((x) => holds(x, false)) });
-    if (S.size) PAIR_TWIN_KINDS.set(mv ? name.slice(0, name.lastIndexOf("$mv")) : name, kindsOf([...S.values()]));
-    if (mv) PAIR_TWIN_KINDS.set(name, kindsOf([mv]));
+    if (S.size) C.PAIR_TWIN_KINDS.set(mv ? name.slice(0, name.lastIndexOf("$mv")) : name, kindsOf([...S.values()]));
+    if (mv) C.PAIR_TWIN_KINDS.set(name, kindsOf([mv]));
     const vars = new Map([...S].map(([i, sh]) => [f.params[i], sh]));
     const body0 = takeApartDeep(f.body, vars);
     const decls = f.decls.map((d) => takeApartDeep(d, vars));
@@ -7304,7 +7190,7 @@ function pairCl(defTexts: string[]): string[] {
     if (f.types && f.ret) {
       // a pair's components are values made before the pair, never thunks: they
       // have the types of A and B in A & B, even where the pair parameter is lazy
-      const parts = PAIR_PARTS.get(f.name);
+      const parts = C.PAIR_PARTS.get(f.name);
       const leafTypes = (ps: PairParts, sh: PairSh, at: string): string[] =>
         sh!.s.flatMap((s, j) => {
           const part = ps?.k === sh!.k ? ps.parts[j] : undefined;
@@ -7318,9 +7204,9 @@ function pairCl(defTexts: string[]): string[] {
       lines.push(`(declaim (ftype (function (${types.map(sx_flat).join(" ")}) ${ret}) ${name}))\n`);
     }
     twins.push({ name, f, head: lines.join(""), def: show(name, params, decls, body), body });
-    PAIRS_REPORT.push(name);
+    C.PAIRS_REPORT.push(name);
   }
-  if (REPORTING) {
+  if (C.REPORTING) {
     const syms = reportDefSyms();
     for (const f of fns.values()) {
       const pname = (i: number): string => reportParam(syms, f.name, i, f.params[i]);
@@ -7381,8 +7267,6 @@ function pairCl(defTexts: string[]): string[] {
 // Array.set is: the host must not use a value after passing it in.
 // --arena switches the pass off: a heap cell must not come to point into an arena.
 
-export let REUSE_REPORT: string[] = [];
-let REUSED = new Set<string>();
 // bend: the type's name in Bend, for the report
 type ReuseType = { sym: string; slots: string[]; bend: string };
 
@@ -7392,20 +7276,20 @@ function reuseTypes(defs: Name[]): { types: Map<string, ReuseType>; off: string 
   const out = new Map<string, ReuseType>();
   const unsafe = defs.find((k) => { const t = tld_of(k); return t?.$ === "Def" && t.u === true; });
   const off =
-    ARENA
+    C.ARENA
       ? "with --arena the pass is off: a cell on the heap must not come to point into an arena"
       : unsafe !== undefined
         ? // an @unsafe def may use a Type value twice
-          `the core has an @unsafe def, ${REPORTING ? reportRef(name_id("$", unsafe)) : unsafe}, which may use a record twice`
+          `the core has an @unsafe def, ${C.REPORTING ? reportRef(name_id("$", unsafe)) : unsafe}, which may use a record twice`
         : null;
-  if (off && !REPORTING) return { types: out, off };
-  for (const [k, t] of Object.entries(FL.book.tlds)) {
+  if (off && !C.REPORTING) return { types: out, off };
+  for (const [k, t] of Object.entries(C.FL.book.tlds)) {
     if (t.$ !== "ADT" || t.n !== 0 || t.c.length !== 1) continue;
     const T = t.T as HTerm;
     if (T.$ !== "Typ" || T.g.$ !== "Qua" || T.g.q.$ !== "Lone") continue;
     if (CL_OPTIMIZED[k] || WORDS[k] || RUNTIME_BUILTINS.has(k)) continue;
     const ck = t.c[0].k;
-    const ctr = FL.book.ctrs[ck];
+    const ctr = C.FL.book.ctrs[ck];
     if (!ctr || isExtern(ck, "ctor") || isBuiltinCtr(ck)) continue;
     const flds = ctr_live(ctr);
     if (flds.length === 0) continue;
@@ -7456,8 +7340,8 @@ function reuseStray(b: Sx[], p: string, S: string, slots: string[]): string {
 type ReuseFn = { name: string; params: string[]; decls: Sx[]; body: Sx; orig: Sx; types: Sx[] | null; ret: Sx | null; inline: boolean; at: number };
 
 function reuseCl(defTexts: string[], rt: { types: Map<string, ReuseType>; off: string | null }): string[] {
-  REUSE_REPORT = [];
-  REUSED = new Set();
+  C.REUSE_REPORT = [];
+  C.REUSED = new Set();
   const types = rt.types;
   if (types.size === 0) return defTexts;
 
@@ -7466,10 +7350,10 @@ function reuseCl(defTexts: string[], rt: { types: Map<string, ReuseType>; off: s
   // that returns one) as its result. A def the pass does not read back is a candidate
   // where its Bend type takes and returns such a record. Lines are sorted by text index.
   const recs: { at: number; fn: string; text: string }[] = [];
-  const syms = REPORTING ? reportDefSyms() : new Map<string, Name>();
+  const syms = C.REPORTING ? reportDefSyms() : new Map<string, Name>();
   const byBend = new Map<string, ReuseType>([...types.values()].map((t) => [t.bend, t]));
   const skip = (def: string, at: number, why: string): void => {
-    if (!REPORTING) return;
+    if (!C.REPORTING) return;
     for (const m of def.matchAll(/^\(defun (\S+)/gm)) {
       const k = syms.get(m[1]);
       if (k === undefined) continue;
@@ -7559,7 +7443,7 @@ function reuseCl(defTexts: string[], rt: { types: Map<string, ReuseType>; off: s
   // it reads a field of, where it returns an S and builds one.
   const candidates = (f: ReuseFn): number[] => {
     const S = retSym(f);
-    if (!REPORTING || !S || !f.types) return [];
+    if (!C.REPORTING || !S || !f.types) return [];
     const builds = sx_has(f.orig, (a) => a === `make-${S}` || (fns.has(a) && retSym(fns.get(a)!) === S));
     if (!builds) return [];
     const reads = (p: string): boolean => {
@@ -7618,7 +7502,7 @@ function reuseCl(defTexts: string[], rt: { types: Map<string, ReuseType>; off: s
         if (typeof a !== "string") binds.push([v, a]);
         sets.push([`${S}-${slots[i]}`, c], v);
       });
-      REUSED.add(S);
+      C.REUSED.add(S);
       const body: Sx[] = sets.length ? [["setf", ...sets], c] : [c];
       return binds.length ? ["let", binds, ...body] : ["cl:progn", ...body];
     }
@@ -7690,7 +7574,7 @@ function reuseCl(defTexts: string[], rt: { types: Map<string, ReuseType>; off: s
         continue;
       }
       if (count(b, p) !== reads + whole) {
-        no(i, `it is used other than by reading its fields at the head of the body or being returned whole: ${REPORTING ? reuseStray(b, p, S, types.get(S)!.slots) : ""}`);
+        no(i, `it is used other than by reading its fields at the head of the body or being returned whole: ${C.REPORTING ? reuseStray(b, p, S, types.get(S)!.slots) : ""}`);
         continue;
       }
       // a variable bound again inside the body may no longer hold the slot's value
@@ -7710,7 +7594,7 @@ function reuseCl(defTexts: string[], rt: { types: Map<string, ReuseType>; off: s
       }
       f.body = nb;
       out[f.at] = prefix[f.at] + show(f.name, f.params, f.decls, nb);
-      REUSE_REPORT.push(`${f.name} ${p}`);
+      C.REUSE_REPORT.push(`${f.name} ${p}`);
       const twins = endsOf(nb).flatMap((x) => (typeof x !== "string" && typeof x[0] === "string" && x[0].endsWith("$r") && x[1] === p ? [x[0]] : []));
       rec(i, `applied, fills in ${pname(f, i)}${twins.length ? `, handing it to ${[...new Set(twins)].join(", ")}` : ""}`);
       filled = i;
@@ -7734,7 +7618,7 @@ function reuseCl(defTexts: string[], rt: { types: Map<string, ReuseType>; off: s
     if (g.types && g.ret) head += `(declaim (ftype (function (${S} ${g.types.map(sx_flat).join(" ")}) ${sx_flat(g.ret)}) ${name}))\n`;
     if (g.inline) head += `(declaim (inline ${name}))\n`;
     extra.set(g.at, head + show(name, ["$cell", ...g.params], g.decls, body));
-    REUSE_REPORT.push(name);
+    C.REUSE_REPORT.push(name);
   }
   return out.flatMap((t, i) => (extra.has(i) ? [t, extra.get(i)!] : [t]));
 }
@@ -7753,7 +7637,7 @@ type PairTwin = { name: string; f: PairFn; head: string; def: string; body: Sx }
 // callers, whose budgets cl_def has spent.
 function pairInline(twins: PairTwin[], fns: Map<string, PairFn>, bodies: Map<string, Sx>): Set<string> {
   const inline = new Set<string>();
-  const cost = new Map<string, number>(INLINE_COST);
+  const cost = new Map<string, number>(C.INLINE_COST);
   const added = new Set<string>(); // twins inline beyond cl_def's accounting
   const known = new Set<string>([...fns.keys(), ...twins.map((t) => t.name)]);
   const calls = (body: Sx): string[] =>
@@ -7765,7 +7649,7 @@ function pairInline(twins: PairTwin[], fns: Map<string, PairFn>, bodies: Map<str
   const callers: { cs: string[]; exp: () => number; limit: () => number }[] = [
     ...[...fns.values()].map((f) => {
       const cs = calls(bodies.get(f.name) ?? f.body);
-      return { cs, exp: () => (EXP_COST.get(f.name) ?? 0) + sum(cs, cost, added), limit: () => (INLINE_COST.has(f.name) ? INLINE_EXP_MAX : INLINE_CALLER_MAX) };
+      return { cs, exp: () => (C.EXP_COST.get(f.name) ?? 0) + sum(cs, cost, added), limit: () => (C.INLINE_COST.has(f.name) ? INLINE_EXP_MAX : INLINE_CALLER_MAX) };
     }),
     ...twins.map((t) => ({ cs: twinCalls.get(t.name)!, exp: () => twinExp(t), limit: () => (t.f.inline ? INLINE_EXP_MAX : INLINE_CALLER_MAX) })),
   ];
@@ -7776,7 +7660,7 @@ function pairInline(twins: PairTwin[], fns: Map<string, PairFn>, bodies: Map<str
       cost.set(t.name, twinExp(t));
       continue;
     }
-    if (!TWIN_INLINE.has(t.f.name)) continue;
+    if (!C.TWIN_INLINE.has(t.f.name)) continue;
     const exp = twinExp(t);
     if (sx_show(t.body, 2).length > INLINE_MAX || exp > INLINE_EXP_MAX) continue;
     cost.set(t.name, exp);
@@ -7810,14 +7694,14 @@ const ORIGIN_SUFFIXES: [RegExp, string | ((twin: string) => string)][] = [
   [
     /^s\d+(?:[fsx]|r\d+)*(?:_\d+(?:[fsx]|r\d+)*)*$/,
     (twin) => {
-      const k = PAIR_TWIN_KINDS.get(twin);
+      const k = C.PAIR_TWIN_KINDS.get(twin);
       return k?.rec ? (k.pair ? "pair and record parameters split" : "record parameters split") : "pair parameters split";
     },
   ],
   [
     /^mv(?:[fsx]|r\d+)*$/,
     (twin) => {
-      const k = PAIR_TWIN_KINDS.get(twin);
+      const k = C.PAIR_TWIN_KINDS.get(twin);
       return k?.rec ? (k.pair ? "pair and record result in values" : "record result in values") : "pair result in two values";
     },
   ],
@@ -7834,10 +7718,10 @@ function originResolver(seen: Map<string, string | null>, pubs: Map<string, Name
   const nsFile = new Map<string, string>();
   for (const [file, ns] of seen) if (file !== Bend.BASE_BEND && ns !== null) nsFile.set(ns, file);
   const symDef = new Map<string, Name>();
-  for (const [key, id] of FL.ids) {
+  for (const [key, id] of C.FL.ids) {
     if (key.startsWith("$") && tld_of(key.slice(1))?.$ === "Def") symDef.set(id, key.slice(1));
   }
-  const rootReal = fs.realpathSync(ROOT_DIR);
+  const rootReal = fs.realpathSync(C.ROOT_DIR);
   const texts = new Map<string, string[]>();
   const fail = (name: string, why: string): never => die(`no Bend origin for the emitted function ${name}: ${why}`);
   const ofDef = (name: string, k: Name, variants: string[]): Origin => {
@@ -7900,21 +7784,21 @@ function writeOriginMap(lispPath: string, pkg: string, fns: Map<string, Origin>)
 // in and the runtime's does not reach the core. With --debug as well, a stop when the runtime
 // was not written with --debug, whose functions would keep no frames and check nothing.
 function debugRuntimeCheck(pkg: string): string[] {
-  if (!DEBUG) return [POLICY, ``];
-  const rt = RUNTIME_PKG!.toUpperCase();
+  if (!C.DEBUG) return [POLICY, ``];
+  const rt = C.RUNTIME_PKG!.toUpperCase();
   return [
     POLICY_DEBUG,
     `(eval-when (:compile-toplevel :load-toplevel :execute)`,
     `  (unless (find-symbol "${DEBUG_MARK.toUpperCase()}" "${rt}")`,
-    `    (error "bend: ${pkg} was emitted with --debug and its runtime ${RUNTIME_PKG} was not: write it with --runtime <outdir> --runtime-package ${RUNTIME_PKG} --debug")))`,
+    `    (error "bend: ${pkg} was emitted with --debug and its runtime ${C.RUNTIME_PKG} was not: write it with --runtime <outdir> --runtime-package ${C.RUNTIME_PKG} --debug")))`,
     ``,
   ];
 }
 
 export function configure(o: { runtimePackage?: string; basePackage?: string; iface?: string }): void {
-  RUNTIME_PKG = o.runtimePackage ?? null;
-  BASE_PKG = o.basePackage ?? null;
-  IFACE_DIR = null;
+  C.RUNTIME_PKG = o.runtimePackage ?? null;
+  C.BASE_PKG = o.basePackage ?? null;
+  C.IFACE_DIR = null;
   if (o.iface) ifaceDir(o.iface);
 }
 
@@ -7924,22 +7808,22 @@ export async function emitCl(
   pkgOverride?: string,
   opts?: { arena?: boolean; report?: readonly string[]; debug?: boolean },
 ): Promise<{ lispPath: string; exports: string[]; pub: Record<Name, string>; report: string[] }> {
-  ARENA = Boolean(opts?.arena);
-  DEBUG = Boolean(opts?.debug);
-  ARENA_REPORT = [];
+  C.ARENA = Boolean(opts?.arena);
+  C.DEBUG = Boolean(opts?.debug);
+  C.ARENA_REPORT = [];
   const wanted = opts?.report ?? [];
   for (const p of wanted) if (!(REPORT_PASSES as readonly string[]).includes(p)) die(`unknown pass for the report: ${p} (known: ${REPORT_PASSES.join(", ")})`);
-  REPORT = [];
-  REPORTING = wanted.length > 0;
-  THUNK_WHY = new Map();
-  THUNK_WHY_FIRST = new Map();
+  C.REPORT = [];
+  C.REPORTING = wanted.length > 0;
+  C.THUNK_WHY = new Map();
+  C.THUNK_WHY_FIRST = new Map();
   const fullPath = path.resolve(corePath);
-  const ifaceSource = BASE_SELF ? "Base" : fullPath;
-  EXPORTED = EXPORTS ? new Set(EXPORTS[ifaceSource] ?? []) : null;
+  const ifaceSource = C.BASE_SELF ? "Base" : fullPath;
+  C.EXPORTED = C.EXPORTS ? new Set(C.EXPORTS[ifaceSource] ?? []) : null;
   ifaceLoad();
-  const source = IFACE_DIR ? sourceHash(ifaceSource) : undefined;
-  IFACE_EMIT = IFACE_DIR ? { emitter: emitterHash(), imports: new Map(), uses: new Map() } : null;
-  ROOT_DIR = path.dirname(fullPath);
+  const source = C.IFACE_DIR ? sourceHash(ifaceSource) : undefined;
+  C.IFACE_EMIT = C.IFACE_DIR ? { emitter: emitterHash(), imports: new Map(), uses: new Map() } : null;
+  C.ROOT_DIR = path.dirname(fullPath);
   const book = Bend.book_nil();
   const seen = new Map<string, string | null>();
   try {
@@ -7955,36 +7839,36 @@ export async function emitCl(
     die(`${book.hols} TODO(s) found in ${corePath}`);
   }
 
-  FL = file_new(book);
+  C.FL = file_new(book);
   DEFPARAMS.clear();
 
   // Collect all public non-IO, non-Base definitions
   // (for Base itself: every function of Base that runs and the runtime does not have)
-  const outs = [...new Set(FL.book.order)].filter((k) => {
+  const outs = [...new Set(C.FL.book.order)].filter((k) => {
     const t = tld_of(k);
     if (isExtern(k, "def")) return false;
-    if (BASE_SELF) return false;
+    if (C.BASE_SELF) return false;
     if (!done_live(t) || t.b || t.x !== 0) return false;
     if (isIOType(t.T)) return false;
     return true;
   });
-  if (BASE_SELF) {
+  if (C.BASE_SELF) {
     // the book holds Base and nothing else: its data types, and with --iface every function
     // that runs and the runtime does not have
-    for (const k of Object.keys(FL.book.tlds)) {
-      const t = FL.book.tlds[k];
-      if (t?.$ === "ADT" && t.c.length > 0 && baseData(k, "type")) FL.usedAdts.add(k);
-      if (IFACE_DIR && fun_runs(t) && t.x === 0 && !intr_of(k) && !isIOType(t.T)) outs.push(k);
+    for (const k of Object.keys(C.FL.book.tlds)) {
+      const t = C.FL.book.tlds[k];
+      if (t?.$ === "ADT" && t.c.length > 0 && baseData(k, "type")) C.FL.usedAdts.add(k);
+      if (C.IFACE_DIR && fun_runs(t) && t.x === 0 && !intr_of(k) && !isIOType(t.T)) outs.push(k);
     }
   }
 
   // Also include all constructors of public ADTs declared in the root module
-  for (const k of FL.book.order) {
+  for (const k of C.FL.book.order) {
     const t = tld_of(k);
     if (t?.$ === "ADT" && !t.b && !k.includes(":")) {
       for (const c of t.c) {
         if (!CL_OPTIMIZED[k] && !WORDS[k]) {
-          FL.usedCtrs.add(c.k);
+          C.FL.usedCtrs.add(c.k);
         }
       }
     }
@@ -7992,7 +7876,7 @@ export async function emitCl(
 
   // Standalone, the file carries only what the entry module's public functions reach. With
   // --iface a module's package is the same for every importer, so it keeps every function.
-  file_book(IFACE_DIR ? outs : outs.filter((k) => !k.includes(":")));
+  file_book(C.IFACE_DIR ? outs : outs.filter((k) => !k.includes(":")));
 
   // Emit all reachable defs in topological post-order (callees before callers)
   // so SBCL can inline `(declaim (inline ...))` leaf helpers into loops.
@@ -8001,7 +7885,7 @@ export async function emitCl(
   const visitedTopo = new Set<Name>();
   const topoOrder: Name[] = [];
   const visitTopo = (k: Name) => {
-    if (visitedTopo.has(k) || !FL.srcs.has(k)) return;
+    if (visitedTopo.has(k) || !C.FL.srcs.has(k)) return;
     const loop = loop_of(k);
     const scc = loop.length > 1 ? loop : [k];
     for (const m of scc) visitedTopo.add(m);
@@ -8015,10 +7899,10 @@ export async function emitCl(
       }
     }
     for (const m of scc) {
-      if (FL.srcs.has(m)) topoOrder.push(m);
+      if (C.FL.srcs.has(m)) topoOrder.push(m);
     }
   };
-  for (const k of FL.srcs) visitTopo(k);
+  for (const k of C.FL.srcs) visitTopo(k);
 
   const reachableDefs = topoOrder
     .map((k) => [k, tld_of(k)] as [Name, Bend.Def])
@@ -8026,21 +7910,21 @@ export async function emitCl(
 
   // An @unsafe def that may use a non-Data value twice is refused; one of Base's
   // is emitted as a function that signals, so Base still builds.
-  DUP_STUBS = new Map();
+  C.DUP_STUBS = new Map();
   for (const [k, d] of reachableDefs) {
     if (d.u !== true || intr_of(k)) continue;
     const why = dup_check(k);
     if (why === null) continue;
-    if (d.b === true) DUP_STUBS.set(k, why);
+    if (d.b === true) C.DUP_STUBS.set(k, why);
     else die(why);
   }
 
-  F32_WORK = f32Work(reachableDefs.map(([k]) => k));
+  C.F32_WORK = f32Work(reachableDefs.map(([k]) => k));
 
   const defPos = new Map<Name, number>(reachableDefs.map(([k], i) => [k, i]));
-  NO_INLINE = new Set<Name>();
-  PAIR_PARTS = new Map();
-  RECORD_KINDS = new Map();
+  C.NO_INLINE = new Set<Name>();
+  C.PAIR_PARTS = new Map();
+  C.RECORD_KINDS = new Map();
   const refCount = new Map<Name, number>();
   const lastCaller = new Map<Name, Name>();
   for (let i = 0; i < reachableDefs.length; i++) {
@@ -8051,60 +7935,60 @@ export async function emitCl(
         if (j !== undefined) {
           refCount.set(s.k, (refCount.get(s.k) ?? 0) + 1);
           lastCaller.set(s.k, caller);
-          if (j >= i) NO_INLINE.add(s.k);
+          if (j >= i) C.NO_INLINE.add(s.k);
         }
       }
       return false;
     });
   }
-  SINGLE_CALL = new Set<Name>();
+  C.SINGLE_CALL = new Set<Name>();
   if (reachableDefs.length > HUGE_UNIT_DEFS) {
     for (const [k] of reachableDefs) {
-      if ((refCount.get(k) ?? 0) < 2) SINGLE_CALL.add(k);
+      if ((refCount.get(k) ?? 0) < 2) C.SINGLE_CALL.add(k);
     }
   }
 
   const updateLazy = (): boolean => {
     let changed = false;
-    for (const [d, { params, body }] of ANALYSIS) {
-      const old = LAZY.get(d) ?? params.map(() => false);
+    for (const [d, { params, body }] of C.ANALYSIS) {
+      const old = C.LAZY.get(d) ?? params.map(() => false);
       const tree = sx_parse(body);
       const now = params.map((q, j) => old[j] || !tree.some((t) => sx_strict(t, q)));
       if (now.some((v, j) => v !== old[j])) changed = true;
-      LAZY.set(d, now);
+      C.LAZY.set(d, now);
       const fname = name_id("$", d);
       if (loop_of(d).length === 0 && tree.length === 1) {
         const budget = { n: CHEAP_MAX };
-        if (cheapSx(tree[0], budget)) CHEAP_DEFS.set(fname, CHEAP_MAX - budget.n);
+        if (cheapSx(tree[0], budget)) C.CHEAP_DEFS.set(fname, CHEAP_MAX - budget.n);
       }
     }
-    ANALYSIS.clear();
+    C.ANALYSIS.clear();
     return changed;
   };
 
   // Emit until the lazy parameters stop changing. A parameter only ever
   // turns lazy, so this ends. Updating after each def lets callees' laziness
   // propagate up topological order in the same round.
-  LAZY = new Map();
-  THUNKFREE = new Map();
-  FORCE_TYPES = new Map();
-  CHEAP_DEFS = new Map();
+  C.LAZY = new Map();
+  C.THUNKFREE = new Map();
+  C.FORCE_TYPES = new Map();
+  C.CHEAP_DEFS = new Map();
   let rawDefTexts: string[] = [];
   // Each round that changes something turns a parameter lazy, turns one not
   // thunk-free, or drops a def from SINGLE_CALL; CHEAP_DEFS follows from those.
   const paramCount = reachableDefs.reduce((n, [k]) => n + fun_of(k).live.length, 0);
   const maxRounds = Math.max(100, (reachableDefs.length + 2 * paramCount) * 2 + 20);
   for (let round = 0; ; round++) {
-    INLINE_COST = new Map();
-    EXP_COST = new Map();
-    TWIN_INLINE = new Set();
-    LITS_TABLES = new Map();
-    ANALYSIS = new Map();
-    THUNKED = new Map();
-    THUNK_WHY = new Map();
-    PICK_SEEN = new Map();
-    const lastCheap = CHEAP_DEFS;
-    CHEAP_DEFS = new Map();
+    C.INLINE_COST = new Map();
+    C.EXP_COST = new Map();
+    C.TWIN_INLINE = new Set();
+    C.LITS_TABLES = new Map();
+    C.ANALYSIS = new Map();
+    C.THUNKED = new Map();
+    C.THUNK_WHY = new Map();
+    C.PICK_SEEN = new Map();
+    const lastCheap = C.CHEAP_DEFS;
+    C.CHEAP_DEFS = new Map();
     let changed = false;
     rawDefTexts = [];
     for (const [k] of reachableDefs) {
@@ -8112,30 +7996,30 @@ export async function emitCl(
       if (def) rawDefTexts.push(def);
       if (updateLazy()) changed = true;
     }
-    if (CHEAP_DEFS.size !== lastCheap.size || [...CHEAP_DEFS].some(([f, n]) => lastCheap.get(f) !== n)) changed = true;
+    if (C.CHEAP_DEFS.size !== lastCheap.size || [...C.CHEAP_DEFS].some(([f, n]) => lastCheap.get(f) !== n)) changed = true;
     // A parameter some call site passed a thunk is no longer thunk-free.
-    for (const [k, v] of THUNKED) {
-      const tf = THUNKFREE.get(k) ?? [];
+    for (const [k, v] of C.THUNKED) {
+      const tf = C.THUNKFREE.get(k) ?? [];
       v.forEach((got, i) => {
         if (got && tf[i] !== false) {
           tf[i] = false;
-          const first = THUNK_WHY_FIRST.get(k) ?? [];
-          first[i] = THUNK_WHY.get(k)?.[i];
-          THUNK_WHY_FIRST.set(k, first);
-          if (LAZY.get(k)?.[i]) changed = true;
+          const first = C.THUNK_WHY_FIRST.get(k) ?? [];
+          first[i] = C.THUNK_WHY.get(k)?.[i];
+          C.THUNK_WHY_FIRST.set(k, first);
+          if (C.LAZY.get(k)?.[i]) changed = true;
         }
       });
-      THUNKFREE.set(k, tf);
+      C.THUNKFREE.set(k, tf);
     }
     // A single-call helper whose caller is inlined and called from several
     // places is expanded wherever the caller is: it has as many call sites, so
     // it is no table node; it may be inlined too (the next round decides). A
     // caller that is itself single-call does not count, so a chain of table
     // nodes under an inlined function stays out of line.
-    for (const k of SINGLE_CALL) {
+    for (const k of C.SINGLE_CALL) {
       const c = lastCaller.get(k);
-      if (c !== undefined && (refCount.get(c) ?? 0) >= 2 && INLINE_COST.has(name_id("$", c))) {
-        SINGLE_CALL.delete(k);
+      if (c !== undefined && (refCount.get(c) ?? 0) >= 2 && C.INLINE_COST.has(name_id("$", c))) {
+        C.SINGLE_CALL.delete(k);
         changed = true;
       }
     }
@@ -8145,7 +8029,7 @@ export async function emitCl(
   reportPicks(reachableDefs.map(([k]) => k));
   // Eager arguments: each lazy parameter, thunk-free or not, and why not.
   for (const [k] of reachableDefs) {
-    const lz = LAZY.get(k) ?? [];
+    const lz = C.LAZY.get(k) ?? [];
     fun_of(k).live.forEach(([, p], i) => {
       if (!lz[i]) return;
       const fn = name_id("$", k);
@@ -8153,7 +8037,7 @@ export async function emitCl(
       const why =
         openAbi(k)
           ? `parameter ${p} may hold a thunk: with --iface a core of another module may call ${reportRef(fn)} and pass one`
-          : (THUNK_WHY.get(k)?.[i] ?? THUNK_WHY_FIRST.get(k)?.[i] ?? `parameter ${p} may hold a thunk: a call passed one`);
+          : (C.THUNK_WHY.get(k)?.[i] ?? C.THUNK_WHY_FIRST.get(k)?.[i] ?? `parameter ${p} may hold a thunk: a call passed one`);
       report("eager", fn, `declined: ${why}`);
     });
   }
@@ -8161,7 +8045,7 @@ export async function emitCl(
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
   // (Base has no public functions: a core calls Base's by their own symbols)
-  const rootOuts = BASE_SELF ? [] : outs.filter((k) => !k.includes(":"));
+  const rootOuts = C.BASE_SELF ? [] : outs.filter((k) => !k.includes(":"));
   for (const k of rootOuts) {
     const { live, ret } = fun_of(k);
     live.forEach(([, , A]) => clTypeOf(A, true));
@@ -8174,7 +8058,7 @@ export async function emitCl(
   const exportSyms = new Set<string>();
   const shadowSyms = new Set<string>();
   const emittedTags = new Set<string>();
-  const usedAdts = new Set<Name>(FL.usedAdts);
+  const usedAdts = new Set<Name>(C.FL.usedAdts);
 
   // Symbols in the function namespace (runtime, constructors, predicates,
   // accessors, public defuns): a public function must not take one of these.
@@ -8193,8 +8077,8 @@ export async function emitCl(
 
   // First pass over used constructors: collect all parent ADTs so all their
   // constructors are emitted before `(deftype <adt> '(or ...))`.
-  for (const ck of FL.usedCtrs) {
-    const ctr = FL.book.ctrs[ck];
+  for (const ck of C.FL.usedCtrs) {
+    const ctr = C.FL.book.ctrs[ck];
     if (ctr && !isExtern(ck, "ctor") && !CL_OPTIMIZED[ctr.f] && !WORDS[ctr.f] && !RUNTIME_BUILTINS.has(ctr.f)) {
       usedAdts.add(ctr.f);
     }
@@ -8202,15 +8086,15 @@ export async function emitCl(
   for (const adtName of usedAdts) {
     const adt = tld_of(adtName);
     if (adt?.$ === "ADT") {
-      for (const c of adt.c) FL.usedCtrs.add(c.k);
+      for (const c of adt.c) C.FL.usedCtrs.add(c.k);
     }
   }
 
-  for (const ck of FL.usedCtrs) {
+  for (const ck of C.FL.usedCtrs) {
     if (isExtern(ck, "ctor") || isBuiltinCtr(ck) || emittedTags.has(ck)) continue;
     emittedTags.add(ck);
 
-    const ctr = FL.book.ctrs[ck];
+    const ctr = C.FL.book.ctrs[ck];
     const flds = ctr_live(ctr);
     const sym = ctorName(ck);
     const slots = flds.map(([, f, A]) => ({
@@ -8248,7 +8132,7 @@ export async function emitCl(
             s.ty === "boolean" ||
             s.ty === "t";
           const typeSpec = hasValidInit ? ` :type ${s.ty}` : "";
-          return `  (${s.name} ${init}${typeSpec}${REUSED.has(sym) ? "" : " :read-only t"})`;
+          return `  (${s.name} ${init}${typeSpec}${C.REUSED.has(sym) ? "" : " :read-only t"})`;
         })
         .join("\n");
       structLines.push(
@@ -8285,7 +8169,7 @@ export async function emitCl(
     const internal = name_id("$", k);
     const call = ins.length === 0 ? `(${internal})` : `(${internal} ${ins.join(" ")})`;
     let body = host_out(ret, call);
-    if (ARENA) {
+    if (C.ARENA) {
       let why: string | null = null;
       for (const [, n, A] of live) {
         const w: string | null = why ? null : arenaBar(A, true);
@@ -8295,7 +8179,7 @@ export async function emitCl(
         const w = arenaBar(ret, false);
         if (w) why = `the result holds ${w}`;
       }
-      ARENA_REPORT.push([k, why]);
+      C.ARENA_REPORT.push([k, why]);
       if (!why) {
         // The arguments are checked and converted before the arena is entered: a
         // call that ends in an error there costs no arena. arena-call hands back
@@ -8359,64 +8243,64 @@ export async function emitCl(
   const origins = new Map<string, Origin>();
 
   const lisp = [
-    BASE_SELF
-      ? `;;;; Generated by bend-emit-cl: Base's data types${IFACE_DIR ? " and functions" : ""}, the same to every emitted core. Do not edit; rebuild.`
+    C.BASE_SELF
+      ? `;;;; Generated by bend-emit-cl: Base's data types${C.IFACE_DIR ? " and functions" : ""}, the same to every emitted core. Do not edit; rebuild.`
       : `;;;; Generated by bend-emit-cl from ${path.basename(corePath)}. Do not edit; rebuild.`,
     `(defpackage #:${pkgName}`,
-    RUNTIME_PKG ? `  (:use #:cl #:${RUNTIME_PKG})` : `  (:use #:cl)`,
+    C.RUNTIME_PKG ? `  (:use #:cl #:${C.RUNTIME_PKG})` : `  (:use #:cl)`,
     shadowClause + `  (:export`,
     exportsList,
     `   ))`,
     ``,
     `(in-package #:${pkgName})`,
     ``,
-    ...(RUNTIME_PKG ? debugRuntimeCheck(pkgName) : [`; ---- Runtime ----`, clRuntime(), ...(FWD_USED ? [``, CL_FWD_RUNTIME] : []), ``]),
+    ...(C.RUNTIME_PKG ? debugRuntimeCheck(pkgName) : [`; ---- Runtime ----`, clRuntime(), ...(C.FWD_USED ? [``, CL_FWD_RUNTIME] : []), ``]),
     `; ---- Data Structures ----`,
     ...structLines,
     ...deftypeLines,
     ``,
-    ...(LITS_TABLES.size > 0 ? [`; ---- Tables ----`, ...LITS_TABLES.values()] : []),
+    ...(C.LITS_TABLES.size > 0 ? [`; ---- Tables ----`, ...C.LITS_TABLES.values()] : []),
     `; ---- Compiled Definitions ----`,
     ...originLines(defTexts, origin, origins),
     `; ---- Public Exports ----`,
     ...originLines(pubLines, origin, origins),
   ].join("\n");
 
-  if (IFACE_DIR && (source === undefined || source !== sourceHash(ifaceSource))) {
+  if (C.IFACE_DIR && (source === undefined || source !== sourceHash(ifaceSource))) {
     die(`${ifaceSource} changed during emit: emit it again`);
   }
   fs.mkdirSync(outDir, { recursive: true });
   const lispPath = path.join(path.resolve(outDir), `${stem}.lisp`);
   fs.writeFileSync(lispPath, lisp);
   writeOriginMap(lispPath, pkgName, origins);
-  if (IFACE_DIR && IFACE_EMIT && source !== undefined) {
+  if (C.IFACE_DIR && C.IFACE_EMIT && source !== undefined) {
     const st = symtab();
     const iface: Iface = { package: pkgName, source: ifaceSource, fns: {}, ctors: {}, types: {}, pubs: pubName, uses: {} };
     for (const [k] of reachableDefs) {
-      const lz = LAZY.get(k) ?? [];
-      iface.fns[k] = { sym: name_id("$", k), lazy: fun_of(k).live.map((_, i) => Boolean(lz[i])), f32: F32_WORK.has(k) };
-      if (EXPORTED && !EXPORTED.has(k)) iface.fns[k].closed = true;
+      const lz = C.LAZY.get(k) ?? [];
+      iface.fns[k] = { sym: name_id("$", k), lazy: fun_of(k).live.map((_, i) => Boolean(lz[i])), f32: C.F32_WORK.has(k) };
+      if (C.EXPORTED && !C.EXPORTED.has(k)) iface.fns[k].closed = true;
     }
-    for (const from of [...IFACE_EMIT.uses.keys()].sort()) iface.uses[from] = [...IFACE_EMIT.uses.get(from)!].sort();
+    for (const from of [...C.IFACE_EMIT.uses.keys()].sort()) iface.uses[from] = [...C.IFACE_EMIT.uses.get(from)!].sort();
     for (const k of emittedTags) iface.ctors[k] = st.ctor.get(k) ?? clCtorSym(js_tag(k));
     for (const k of usedAdts) {
       const adt = tld_of(k);
       if (adt?.$ === "ADT" && adt.c.length > 0) iface.types[k] = st.type.get(k) ?? clCtorSym(js_tag(k));
     }
-    const imports = [...IFACE_EMIT.imports].map(([source, hash]) => ({ source, hash }));
+    const imports = [...C.IFACE_EMIT.imports].map(([source, hash]) => ({ source, hash }));
     imports.sort((a, b) => a.source < b.source ? -1 : a.source > b.source ? 1 : 0);
     iface.fingerprint = {
-      schema: IFACE_SCHEMA, emitter: IFACE_EMIT.emitter, options: ifaceOptions(BASE_SELF), source, imports,
+      schema: IFACE_SCHEMA, emitter: C.IFACE_EMIT.emitter, options: ifaceOptions(C.BASE_SELF), source, imports,
     };
     // Emitters run side by side and each reads every interface in the directory: the file
     // gets its name only when it is whole.
-    const to = path.join(IFACE_DIR, `${pkgName}.iface.json`);
+    const to = path.join(C.IFACE_DIR, `${pkgName}.iface.json`);
     fs.writeFileSync(`${to}.${process.pid}.tmp`, JSON.stringify(iface, null, 1) + "\n");
     fs.renameSync(`${to}.${process.pid}.tmp`, to);
   }
   const reportOut = reportLines(wanted, origin);
-  REPORT = [];
-  REPORTING = false;
+  C.REPORT = [];
+  C.REPORTING = false;
   return { lispPath, exports: [...exportSyms].sort(), pub: pubName, report: reportOut };
 }
 
@@ -8433,7 +8317,7 @@ function reportLines(passes: readonly string[], origin: (name: string) => Origin
   };
   const refs = (t: string): string => t.replace(new RegExp(`${REPORT_REF}([^${REPORT_REF}]*)${REPORT_REF}`, "g"), (_, n: string) => def(n));
   return REPORT_PASSES.filter((p) => passes.includes(p)).flatMap((p) =>
-    REPORT.filter((r) => r.pass === p).map((r) => `${p} ${def(r.fn)} [${r.fn}]: ${refs(r.text)}`),
+    C.REPORT.filter((r) => r.pass === p).map((r) => `${p} ${def(r.fn)} [${r.fn}]: ${refs(r.text)}`),
   );
 }
 
@@ -8473,9 +8357,9 @@ export interface FnD {
 }
 
 export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Record<string, AdtD> }> {
-  IFACE_EMIT = null;
+  C.IFACE_EMIT = null;
   ifaceLoad();
-  ROOT_DIR = path.dirname(path.resolve(corePath));
+  C.ROOT_DIR = path.dirname(path.resolve(corePath));
   const book = Bend.book_nil();
   try {
     await Bend.book_load(book, path.resolve(corePath), "", new Map());
@@ -8486,14 +8370,14 @@ export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Re
     }
     throw e;
   }
-  FL = file_new(book);
+  C.FL = file_new(book);
   DEFPARAMS.clear();
   const adts: Record<string, AdtD> = {};
   const tyOf = (A: HTerm | null, depth = 0): Ty => {
     if (depth > 20) return { k: "no", why: "deep" };
     const adt = ty_adt(A);
-    if (!adt) return { k: "no", why: A ? Bend.term_wnf(FL.book, A).$ : "null" };
-    const xs = adt.x.filter((x) => Bend.term_wnf(FL.book, x).$ !== "Qua");
+    if (!adt) return { k: "no", why: A ? Bend.term_wnf(C.FL.book, A).$ : "null" };
+    const xs = adt.x.filter((x) => Bend.term_wnf(C.FL.book, x).$ !== "Qua");
     switch (adt.k) {
       case "Nat": return { k: "nat" };
       case "U32": return { k: "u32" };
@@ -8504,8 +8388,8 @@ export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Re
       case "List": return { k: "list", e: tyOf(xs.at(-1) ?? null, depth + 1) };
       case "Sigma": {
         const [a, b] = xs;
-        const q = adt.x.map((x) => Bend.term_wnf(FL.book, x)).find((x) => x.$ === "Qua") as { q: { $: string } } | undefined;
-        const p: Ty = { k: "pair", a: tyOf(a, depth + 1), b: tyOf(Bend.term_wnf(FL.book, Bend.App(b, DUMMY)), depth + 1) };
+        const q = adt.x.map((x) => Bend.term_wnf(C.FL.book, x)).find((x) => x.$ === "Qua") as { q: { $: string } } | undefined;
+        const p: Ty = { k: "pair", a: tyOf(a, depth + 1), b: tyOf(Bend.term_wnf(C.FL.book, Bend.App(b, DUMMY)), depth + 1) };
         if (q?.q.$ === "Lone") p.lin = true;
         return p;
       }
@@ -8536,7 +8420,7 @@ export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Re
     return { k: "adt", id };
   };
   const fns: FnD[] = [];
-  for (const k of new Set(FL.book.order)) {
+  for (const k of new Set(C.FL.book.order)) {
     if (k.includes(":")) continue;
     const t = tld_of(k);
     if (!done_live(t) || t.b || t.x !== 0) continue;
@@ -8623,10 +8507,10 @@ if (import.meta.main) {
       pkg = args[++i];
     } else if (a === "--base-package") {
       if (i + 1 >= args.length) die("--base-package requires an argument");
-      BASE_PKG = args[++i];
+      C.BASE_PKG = args[++i];
     } else if (a === "--runtime-package") {
       if (i + 1 >= args.length) die("--runtime-package requires an argument");
-      RUNTIME_PKG = args[++i];
+      C.RUNTIME_PKG = args[++i];
     } else if (a === "--runtime") {
       if (i + 1 >= args.length) die("--runtime requires an output directory");
       runtimeOut = args[++i];
@@ -8637,7 +8521,7 @@ if (import.meta.main) {
       if (i + 1 >= args.length) die("--exports requires a file");
       const file = args[++i]!;
       try {
-        EXPORTS = JSON.parse(fs.readFileSync(file, "utf8"));
+        C.EXPORTS = JSON.parse(fs.readFileSync(file, "utf8"));
       } catch (e) {
         die(`--exports ${file}: ${(e as Error).message}`);
       }
@@ -8667,22 +8551,22 @@ if (import.meta.main) {
     }
   }
   if (runtimeOut !== undefined) {
-    if (!RUNTIME_PKG || pos.length > 0) die("--runtime <outdir> needs --runtime-package <pkg> and no core");
-    DEBUG = debug;
+    if (!C.RUNTIME_PKG || pos.length > 0) die("--runtime <outdir> needs --runtime-package <pkg> and no core");
+    C.DEBUG = debug;
     fs.mkdirSync(runtimeOut, { recursive: true });
     const file = path.join(path.resolve(runtimeOut), "runtime.lisp");
-    fs.writeFileSync(file, runtimeFile(RUNTIME_PKG));
-    writeOriginMap(file, RUNTIME_PKG, new Map());
+    fs.writeFileSync(file, runtimeFile(C.RUNTIME_PKG));
+    writeOriginMap(file, C.RUNTIME_PKG, new Map());
     console.log(`wrote ${file}`);
     process.exit(0);
   }
   if (baseOut !== undefined) {
-    if (!BASE_PKG || !IFACE_DIR || pos.length > 0) die("--base <outdir> needs --base-package <pkg>, --iface <dir> and no core");
+    if (!C.BASE_PKG || !C.IFACE_DIR || pos.length > 0) die("--base <outdir> needs --base-package <pkg>, --iface <dir> and no core");
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bend-base-"));
     fs.writeFileSync(path.join(tmp, "base.bend"), "import Base\n");
-    BASE_SELF = true;
+    C.BASE_SELF = true;
     try {
-      const res = await emitCl(path.join(tmp, "base.bend"), baseOut, BASE_PKG, { debug });
+      const res = await emitCl(path.join(tmp, "base.bend"), baseOut, C.BASE_PKG, { debug });
       console.log(`wrote ${res.lispPath} (${res.exports.length} exported symbols)`);
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
@@ -8701,8 +8585,8 @@ if (import.meta.main) {
     const res = await emitCl(core, out, pkg, { arena, report: reportPasses ?? [], debug });
     console.log(`wrote ${res.lispPath} (${res.exports.length} exported symbols)`);
     if (arena) {
-      console.log(`arena: ${ARENA_REPORT.filter(([, why]) => !why).length} of ${ARENA_REPORT.length} public functions`);
-      for (const [k, why] of ARENA_REPORT) if (why) console.log(`arena: ${k} stays on the heap: ${why}`);
+      console.log(`arena: ${C.ARENA_REPORT.filter(([, why]) => !why).length} of ${C.ARENA_REPORT.length} public functions`);
+      for (const [k, why] of C.ARENA_REPORT) if (why) console.log(`arena: ${k} stays on the heap: ${why}`);
     }
     for (const l of res.report) console.log(l);
   } catch (err) {

@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe as testSuite, expect, test } from "bun:te
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { CUR_VARIANTS, describe as describeBend, emitCl, FRAMES_REPORT, PAIRS_REPORT, REBUILD_REPORT, REUSE_REPORT, peelCl, rebuildCl, unwindCl } from "../src/emit-cl.ts";
+import { CUR_VARIANTS, describe as describeBend, emitCl, peelCl, rebuildCl, unwindCl } from "../src/emit-cl.ts";
+import { C } from "../src/context.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURES = path.join(ROOT, "test/fixtures");
@@ -1196,7 +1197,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "",
     ].join("\n");
     const [out] = unwindCl([input]);
-    expect(FRAMES_REPORT).toEqual([["$mix", 2, 0, 1, false]]);
+    expect(C.FRAMES_REPORT).toEqual([["$mix", 2, 0, 1, false]]);
     const d = defText(out, "$mix");
     expect(d).toContain(":unwind");
     expect(d).toContain("(cl:case");
@@ -1309,7 +1310,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const reads = "((a (x-a v)) (b (x-b v)))";
     // the record itself; a reader read nowhere else goes
     expect(rebuildCl([def(`(let* ${reads} (make-x a b))`)], ctors)).toEqual([def("v")]);
-    expect(REBUILD_REPORT).toEqual(["$f make-x v"]);
+    expect(C.REBUILD_REPORT).toEqual(["$f make-x v"]);
     expect(rebuildCl([def(`(let ${reads} (cons a (make-x a b)))`)], ctors)).toEqual([def("(let ((a (x-a v))) (cons a v))")]);
     // inside a closure, which reads the variables as they were
     expect(rebuildCl([def(`(let* ${reads} (lambda (z) (cons z (make-x a b))))`)], ctors)).toEqual([def("(lambda (z) (cons z v))")]);
@@ -1345,8 +1346,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "fwd bars [$bars]: applied, the pieces in front of its call of itself are written forward into a buffer, in a loop",
       "rebuild q.keep [$q_keep]: applied, the Q made from a, b is o itself",
     ]);
-    expect([...PAIRS_REPORT].sort()).toEqual(["$cut_go$mv", "$cut_of$s0", "$q_keep$s0$mv", "$q_out$s0"]);
-    expect(REUSE_REPORT).toEqual(["$r_bump _o_0"]);
+    expect([...C.PAIRS_REPORT].sort()).toEqual(["$cut_go$mv", "$cut_of$s0", "$q_keep$s0$mv", "$q_out$s0"]);
+    expect(C.REUSE_REPORT).toEqual(["$r_bump _o_0"]);
     const src = fs.readFileSync(res.lispPath, "utf8");
     for (const f of ["$bars", "$fence_go", "$q_keep", "$cut_go$mv", "$cut_of$s0", "$r_bump"]) expect(defText(src, f), f).toContain('"|"');
     expect(defText(src, "$bars")).toContain("(bfwd-done ");
