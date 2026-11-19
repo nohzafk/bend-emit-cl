@@ -256,6 +256,13 @@ export function configure(o: { runtimePackage?: string; basePackage?: string; if
   C.BASE_PKG = o.basePackage ?? null;
   C.IFACE_DIR = null;
   if (o.iface) ifaceDir(o.iface);
+  basePackageCheck();
+}
+
+// A core names Base's constructors as Base's interface has them: base.lisp renames those whose
+// names Lisp has taken (make-bend-some), and without the interface the core would call the others.
+function basePackageCheck(): void {
+  if (C.BASE_PKG && !C.IFACE_DIR) die("--base-package needs --iface <dir>: a core reads the names of Base's constructors from Base's interface");
 }
 
 export async function emitCl(
@@ -788,7 +795,7 @@ function cliHelp(): string {
     "",
     "Options:",
     "  --package <pkg>         Lisp package name (default: bend.<stem> or parent dir for core.bend)",
-    "  --base-package <pkg>    Share Base data types under this Lisp package; with --iface, Base's functions too",
+    "  --base-package <pkg>    Base's data types and functions are this Lisp package's (with --iface)",
     "  --runtime-package <pkg> Use the runtime of this Lisp package; the core carries no copy",
     "  --runtime <outdir>      Write that package as <outdir>/runtime.lisp and stop (with --runtime-package)",
     "  --iface <dir>           One package per Bend module: read the imports' interfaces from <dir>, write this core's there",
@@ -889,6 +896,7 @@ if (import.meta.main) {
       pos.push(a);
     }
   }
+  basePackageCheck();
   if (runtimeOut !== undefined) {
     if (!C.RUNTIME_PKG || pos.length > 0) die("--runtime <outdir> needs --runtime-package <pkg> and no core");
     C.DEBUG = debug;

@@ -48,7 +48,7 @@ Type propagation, unboxing, register allocation, native x86-64/ARM64 machine cod
 By default an emitted file stands alone: it carries the runtime, Base's data types, and every module it imports, in one package. For many cores loaded together in a single SBCL image, three options share what they have in common:
 
 - `--runtime-package <pkg>`: the core uses the runtime of that package and carries no copy; `--runtime <outdir>` writes it once as `runtime.lisp`. The runtime's package is locked after loading.
-- `--base-package <pkg>`: Base's data types are that package's, and with `--iface` Base's functions too; `--base <outdir>` writes it once as `base.lisp`.
+- `--base-package <pkg>`: Base's data types and functions are that package's; `--base <outdir>` writes it once as `base.lisp`. It needs `--iface`: a core reads the names of Base's constructors from Base's interface.
 - `--iface <dir>`: an imported module is not emitted again but referred to in its own package. Each emitted package leaves its interface in `<dir>` (the symbol and lazy parameters of every function, the symbol of every constructor and type), and an importer reads it, so a module is emitted after the modules it imports.
 
 `test/conformance.ts --modules <dir>` tests a core as it is in such a directory.
@@ -79,7 +79,7 @@ usage: bend-emit-cl <core.bend> <outdir> [options]
 
 Options:
   --package <pkg>         Lisp package name (default: bend.<stem> or parent dir for core.bend)
-  --base-package <pkg>    Share Base data types under this Lisp package; with --iface, Base's functions too
+  --base-package <pkg>    Base's data types and functions are this Lisp package's (with --iface)
   --runtime-package <pkg> Use the runtime of this Lisp package; the core carries no copy
   --runtime <outdir>      Write that package as <outdir>/runtime.lisp and stop (with --runtime-package)
   --iface <dir>           One package per Bend module: read the imports' interfaces from <dir>, write this core's there

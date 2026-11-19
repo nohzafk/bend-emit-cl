@@ -1,8 +1,12 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 
-const root = path.resolve(import.meta.dir, "..");
+// The real path, as the directory and as PWD: tsc prints a file's path relative to where it runs, and
+// under a symlinked directory (/tmp) a PWD that names the link gives ../../private/tmp/... for every file.
+const root = fs.realpathSync(path.resolve(import.meta.dir, ".."));
 const proc = Bun.spawn(["bun", "x", "tsc", "-p", root, "--noEmit", "--pretty", "false"], {
   cwd: root,
+  env: { ...process.env, PWD: root },
   stdout: "pipe",
   stderr: "pipe",
 });

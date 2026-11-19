@@ -2,6 +2,7 @@
 set -e
 cd "$(dirname "$0")"
 [ -f vendor/bend/bend2/bend.ts ] || { echo "vendor/bend is not checked out: git submodule update --init"; exit 1; }
+[ -d node_modules ] || { echo "node_modules is absent: bun install"; exit 1; }
 
 SBCL=$(./tools/check-sbcl.sh)
 export SBCL
