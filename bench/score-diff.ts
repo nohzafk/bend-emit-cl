@@ -1,8 +1,8 @@
 // bun bench/score-diff.ts <a> <b> [--time <fraction>]
 // What changed between two scoreboards. <a> and <b> are two directories (their tables of the
 // same name are compared, and their meta.txt), or two tables. A table is a .tsv file with a
-// header; a file named *.raw.tsv is not one. The columns module, pass, workload and reason
-// name a row; every other column holds a value.
+// header; a file named *.raw.tsv is not one. The columns module, pass, workload, reason, def
+// and defun name a row; every other column holds a value.
 // Prints one line, tab-separated, for each value that differs:
 //   table  row  column  a  b  b-a  b/a
 // "-" stands for what is not there: the value of a row or a column one side lacks, and the
@@ -17,7 +17,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-const KEYS = new Set(["module", "pass", "workload", "reason"]);
+const KEYS = new Set(["module", "pass", "workload", "reason", "def", "defun"]);
 const NUMBER = /^-?\d+(\.\d+)?$/;
 
 export interface Table {
