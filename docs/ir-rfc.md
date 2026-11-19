@@ -179,7 +179,10 @@ Field ctor i x   Fill x ctor args Values vs    BindValues xs v body
 |---|---|---|
 | 每个 `Var` 只绑定一次，引用都在作用域里 | ✓ | ✓ |
 | `Call` 的实参个数等于 def 的参数个数 | ✓ | ✓ |
-| 没有 `Thunk`、`Force`、`Loop`、`Jump`、`Fill`、`Values` | ✓ | |
+| 没有 `Thunk`、`Pass`、`Force`、`Loop`、`Field`、`Fill`、`Values`、`BindValues` | ✓ | |
+| `Jump` 在 def 的尾位置、不在函数值里，def 在循环组里，个数与目标 def 的参数相符 | ✓ | |
+| 分支绑定的字段是构造器的字段，各一次（`Pat.at`）；数字行绑定它的组成部分 | ✓ | |
+| 分支不绑定字段 | | ✓ |
 | `Force x`：`x` 是 `mode: lazy` 的参数 | | ✓ |
 | `Thunk`、`Pass` 只在实参位置，对应参数是 `lazy` | | ✓ |
 | `Jump` 在 `Loop` 的尾位置，个数相符 | | ✓ |
@@ -301,8 +304,12 @@ Field ctor i x   Fill x ctor args Values vs    BindValues xs v body
    `BEND_EMIT_IR_CHECK` 于是校验每个函数体，并逐体比较形式树与文本。校验表多一条：`value`
    参数接受不含 thunk 的变量的 `Pass`，不接受 `Thunk`。乙阶段的四个模块级变量收进作用域。
    在甲上分析、只降一次，留到第 7 步，那时“便宜”按节点重新定义，判据换成记分牌。
-5. **切点后移：** 按 Q2 定的顺序，一个 pass 一步，迁完删掉它的文本版。`loopTypesCl` 和
-   `forceTypesCl` 最后并进打印器。
+5. **pass 上 IR：** 按 `pass-pipeline-rfc.md`，它取代了这里原来的“按 Q2 定的顺序，一个 pass
+   一步”。它的第 0 步的前一半已做：每个 def 的甲函数体只降一次，存在 `Def.values`（乙的
+   函数体仍在 `Def.body`，每轮重降），校验器把它当甲来查，并且不再要开关，每次发射都查。
+   `to-values.ts` 的边表没有了：`data`、`Let.role`、`Match.num`、`Pat.at`、`Prim.elem` 是节点
+   的字段，多态调用的结果类型写在节点的 `ty` 上，“是变量或常量”由节点的形状算出（全镜像
+   和测试语料上与原来的判断逐处相同）。
 6. **字段类型（B3 第 1 条）：** 打印器给 `Field` 的结果声明类型。这一步改输出；判据是
    记分牌的 note 数和基准。
 7. **整镜像：** `Unit` 取整个镜像，按 `emit-shape-rfc.md`。

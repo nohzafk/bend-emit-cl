@@ -76,9 +76,8 @@ function kindAt(k: Name, xs: HTerm[]): TypeD["kind"] {
 }
 
 
-/** With BEND_EMIT_IR_CHECK set: the unit must be well formed, or the emit stops. */
+/** The unit must be well formed, or the emit stops. */
 export function unitCheck(): void {
-  if (!process.env.BEND_EMIT_IR_CHECK) return;
   const errs = validate(C.UNIT);
   if (errs.length > 0) die(`the unit is not well formed:\n${errs.slice(0, 20).join("\n")}`);
   if (process.env.BEND_EMIT_IR_CHECK === "stats") console.error(`IRSTAT types=${C.UNIT.types.size} ctors=${C.UNIT.ctors.size} defs=${C.UNIT.defs.size} insts=${C.UNIT.insts.size} mixed=${INST_MIXED.size}`);

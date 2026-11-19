@@ -23,31 +23,47 @@ export interface Param {
   mode: Mode;
 }
 
-export type Pat = { k: "ctor"; ctor: CtorId; fields: Var[] } | { k: "lit"; value: number; bits?: number; fields?: Var[] } | { k: "default" };
+// ctor: fields are the constructor's fields the arm binds, in order. at: where each is among the constructor's
+// fields, when they are not its first ones (a field that is the matched value itself has no variable).
+export type Pat = { k: "ctor"; ctor: CtorId; fields: Var[]; at?: number[] } | { k: "lit"; value: number; bits?: number; fields?: Var[] } | { k: "default" };
 export interface Arm {
   pat: Pat;
   body: Node;
 }
 
-export type Node =
+// What the lowering from Bend says of a node of the value phase and the machine lowering asks, until the
+// types of the nodes say it. data: the value's type shows and is Data (two such values that print the same are one).
+interface Notes {
+  data?: true;
+}
+export type Node = Shape & Notes;
+type Shape =
   // both phases
   | { $: "Var"; v: Var; ty: Ty }
   | { $: "Lit"; value: number | string | boolean; ty: Ty }
-  | { $: "Prim"; op: string; args: Node[]; ty: Ty } // a built-in operation, by its name in the printer's table
+  // a built-in operation, by its name in the printer's table. elem: of an array operation, the declared Lisp type of the elements
+  | { $: "Prim"; op: string; args: Node[]; ty: Ty; elem?: string }
   | { $: "Fail"; ty: Ty } // Bend's \{}: the program stops
   | { $: "Call"; def: DefId; args: Node[]; ty: Ty } // one argument for each parameter of the def
   | { $: "Apply"; f: Node; args: Node[]; ty: Ty } // a call of a function value
   | { $: "Lam"; params: Var[]; body: Node; ty: Ty }
-  // val is evaluated at once. more: in the machine phase, it goes on with the let* of the Let it is the body of
-  | { $: "Let"; v: Var; val: Node; body: Node; ty: Ty; more?: boolean }
+  // val is evaluated at once. more: in the machine phase, it goes on with the let* of the Let it is the body of.
+  // role, in the value phase: matched, v names the value the Match in its body takes apart, and val is the
+  // variable matched; field, v is the name an arm gives a field its pattern bound, and val is that field;
+  // field-unread, such a name that the arm does not read.
+  | { $: "Let"; v: Var; val: Node; body: Node; ty: Ty; more?: boolean; role?: "matched" | "field" | "field-unread" }
   | { $: "Make"; ctor: CtorId; args: Node[]; ty: Ty } // the fields are evaluated at once
-  | { $: "Match"; on: Node; arms: Arm[]; ty: Ty }
+  // num: a match on a number of that type (U32, F32, Nat). Its arms are Bend's rows, in order: a lit pattern takes the
+  // numbers whose low `bits` bits are `value` (all of them from 32 bits on), and the last row takes the rest.
+  | { $: "Match"; on: Node; arms: Arm[]; ty: Ty; num?: string }
+  // In the value phase, where a def ends: the next round of the loop the def is in, at the def loop[to]. In the
+  // machine phase: the next round of the enclosing Loop, at arms[to]. One argument for each parameter there.
+  | { $: "Jump"; to: number; args: Node[]; ty: Ty }
   // the machine phase only
   | { $: "Thunk"; body: Node; ty: Ty } // an argument for a lazy parameter, evaluated when first read
   | { $: "Pass"; v: Var; ty: Ty } // an argument for a lazy parameter: v as it is, thunk or value
   | { $: "Force"; v: Var; ty: Ty } // the value of a lazy parameter
   | { $: "Loop"; arms: LoopArm[]; entry: number; inits: Node[]; ty: Ty } // one arm for each def of the loop; starts at arms[entry] with inits
-  | { $: "Jump"; to: number; args: Node[]; ty: Ty } // the next round of the enclosing loop, at arms[to], one argument for each of its parameters
   | { $: "Field"; ctor: CtorId; index: number; of: Node; ty: Ty }
   | { $: "Fill"; into: Node; ctor: CtorId; args: Node[]; ty: Ty } // writes the fields into a record that exists
   | { $: "Values"; vals: Node[]; ty: Ty }
@@ -61,7 +77,7 @@ export interface LoopArm {
 
 export type Tag = Node["$"];
 export type Of<K extends Tag> = Extract<Node, { $: K }>;
-export const MACHINE_ONLY: ReadonlySet<Tag> = new Set<Tag>(["Thunk", "Pass", "Force", "Loop", "Jump", "Field", "Fill", "Values", "BindValues"]);
+export const MACHINE_ONLY: ReadonlySet<Tag> = new Set<Tag>(["Thunk", "Pass", "Force", "Loop", "Field", "Fill", "Values", "BindValues"]);
 
 export interface Origin {
   def: string; // the Bend def
@@ -76,6 +92,7 @@ export interface Def {
   params: Param[];
   ret: Ty;
   body: Node | null; // null: a def of another unit
+  values?: Node; // in a unit of the machine phase: the body in the value phase, over the same parameters
   loop: DefId[]; // the defs that tail-call each other in one loop, this one among them; else empty
   inline: "yes" | "no" | "twin";
   open: boolean; // another unit may call it
@@ -285,7 +302,8 @@ export function clone(u: Unit, n: Node, ren: Map<Var, Var> = new Map()): Node {
       }
       case "Match": {
         const on = go(x.on);
-        return { ...x, on, arms: x.arms.map((a) => ({ pat: a.pat.k === "ctor" ? { ...a.pat, fields: a.pat.fields.map(nv) } : a.pat, body: go(a.body) })) };
+        const pat = (p: Pat): Pat => (p.k === "ctor" ? { ...p, fields: p.fields.map(nv) } : p.k === "lit" && p.fields ? { ...p, fields: p.fields.map(nv) } : p);
+        return { ...x, on, arms: x.arms.map((a) => ({ pat: pat(a.pat), body: go(a.body) })) };
       }
       case "Loop": {
         const inits = x.inits.map(go);

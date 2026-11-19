@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { defShow, nodeShow, unitShow } from "../src/ir/dump.ts";
 import { clone, fresh, freeVars, ref, subst, unitNew, uses } from "../src/ir/node.ts";
-import type { Def, Node, Param, Unit, Var } from "../src/ir/node.ts";
+import type { Def, Node, Param, Pat, Unit, Var } from "../src/ir/node.ts";
 import { BOOL, NAT, U32 } from "../src/ir/types.ts";
 import type { Ty } from "../src/ir/types.ts";
 import { validate } from "../src/ir/validate.ts";
@@ -270,4 +270,79 @@ test("the machine phase: a parameter that is lazy to its body and is passed no t
   const body: Node = prim("+", U32, call("g", U32, pass(s!)), prim("+", U32, call("g", U32, pass(l!)), call("g", U32, { $: "Thunk", body: u32(1), ty: U32 })));
   def(u, "f", [strict(s!), lazy(l!)], U32, body);
   expect(validate(u)).toEqual(["f: a call of g passes l#2, which may hold a thunk, to parameter 1, which holds none", "f: a call of g passes a Thunk to parameter 1, which is not lazy"]);
+});
+
+test("the value phase: a def of a loop ends in a Jump to a def of that loop", () => {
+  const u = unit();
+  const [n, m, x, y] = [fresh(u, "n", U32), fresh(u, "m", U32), fresh(u, "x", U32), fresh(u, "y", U32)];
+  const jump = (to: number, ...args: Node[]): Node => ({ $: "Jump", to, args, ty: U32 });
+  // f(n) -> g(n, 1); g(m, x) -> f(m)
+  const f = def(u, "f", [strict(n)], U32, jump(1, ref(n), u32(1)), { loop: ["f", "g"] });
+  const g = def(u, "g", [strict(m), lazy(x)], U32, jump(0, ref(m)), { loop: ["f", "g"] });
+  expect(validate(u)).toEqual([]);
+  expect(nodeShow(f.body!)).toBe("(jump 1 n#0 1)");
+  f.body = jump(1, ref(n));
+  g.body = jump(2, ref(m));
+  expect(validate(u)).toEqual(["f: a Jump to arm 1 has 1 arguments for 2 parameters", "g: a Jump to arm 2 of a Loop with 2"]);
+  // not where the def ends; inside a function value the def has ended
+  f.body = prim("u32_add", U32, jump(1, ref(n), u32(1)), u32(1));
+  g.body = { $: "Lam", params: [y], body: jump(0, ref(y)), ty: U32 };
+  expect(validate(u)).toEqual(["f: a Jump that is not the last thing its Loop's round does", "g: a Jump in a def that is in no loop, or in a function value"]);
+  def(u, "h", [], U32, jump(0));
+  f.body = g.body = u32(0);
+  expect(validate(u)).toEqual(["h: a Jump in a def that is in no loop, or in a function value"]);
+});
+
+test("the value phase: an arm binds fields of its constructor, each once; a row of a number binds its parts", () => {
+  const u = unit();
+  const [a, lo, hi, p] = [fresh(u, "a", W64), fresh(u, "lo", U32), fresh(u, "hi", U32), fresh(u, "p", NAT)];
+  const on = (pat: Pat, body: Node): Node => ({ $: "Match", on: ref(a), arms: [{ pat, body }], ty: U32 });
+  const d = def(u, "f", [strict(a)], U32, on({ k: "ctor", ctor: "W64", fields: [lo], at: [1] }, ref(lo)));
+  expect(validate(u)).toEqual([]);
+  expect(nodeShow(d.body!)).toBe("(match a#0 ((W64 (lo#1 u32)) lo#1))");
+  d.body = on({ k: "ctor", ctor: "W64", fields: [lo, hi], at: [1, 1] }, ref(lo));
+  expect(validate(u)).toEqual(["f: an arm for W64, which has 2 fields, binds 2 at 1 1"]);
+  d.body = on({ k: "ctor", ctor: "W64", fields: [lo], at: [2] }, ref(lo));
+  expect(validate(u)).toEqual(["f: an arm for W64, which has 2 fields, binds 1 at 2"]);
+  // a Nat's predecessor
+  const n = fresh(u, "n", NAT);
+  const g = def(u, "g", [strict(n)], NAT, { $: "Match", on: ref(n), arms: [{ pat: { k: "lit", value: 0 }, body: ref(n) }, { pat: { k: "lit", value: 1, fields: [p] }, body: ref(p) }], ty: NAT, num: "Nat" });
+  d.body = u32(0);
+  expect(validate(u)).toEqual([]);
+  // a copy binds its own, and keeps what the node says beside its parts
+  const c = clone(u, g.body!) as Extract<Node, { $: "Match" }>;
+  expect(c.num).toBe("Nat");
+  expect(nodeShow(c)).toBe("(match n#4 (0 n#4) (1 p#5))");
+  u.phase = "machine";
+  expect(validate(u)).toEqual(["g: an arm for 1 binds fields in the machine phase"]);
+});
+
+test("a machine-phase unit keeps a def's value-phase body, which is checked as one", () => {
+  const u = unit();
+  u.phase = "machine";
+  const [p, f0, s] = [fresh(u, "p", W64), fresh(u, "f0", U32), fresh(u, "s", W64)];
+  const values: Node = { $: "Let", v: s, val: ref(p), body: { $: "Match", on: ref(s), arms: [{ pat: { k: "ctor", ctor: "W64", fields: [f0] }, body: ref(f0) }], ty: U32 }, ty: U32, role: "matched" };
+  const machine: Node = { $: "Match", on: { $: "Force", v: p, ty: W64 }, arms: [{ pat: { k: "ctor", ctor: "W64", fields: [] }, body: { $: "Field", ctor: "W64", index: 0, of: { $: "Force", v: p, ty: W64 }, ty: U32 } }], ty: U32 };
+  const d = def(u, "f", [lazy(p)], U32, machine, { values });
+  expect(validate(u)).toEqual([]);
+  d.values = { $: "Force", v: p, ty: W64 };
+  expect(validate(u)).toEqual(["f: in the value phase: Force in the value phase"]);
+  // the two bodies share the def's parameters and nothing else
+  d.values = values;
+  d.body = { $: "Let", v: s, val: { $: "Force", v: p, ty: W64 }, body: u32(0), ty: U32 };
+  expect(validate(u)).toEqual(["f: s#2 is bound twice"]);
+  u.phase = "values";
+  d.body = u32(0);
+  expect(validate(u)).toEqual(["f: it keeps a value-phase body beside its body, which is one"]);
+});
+
+test("withChildren and subst keep what a node says beside its parts", () => {
+  const u = unit();
+  const [x, y] = [fresh(u, "x", U32), fresh(u, "y", U32)];
+  const get: Node = { $: "Prim", op: "array_get", args: [ref(x), u32(0)], ty: U32, elem: "bend-u32", data: true };
+  const out = subst(get, new Map([[x, ref(y)]])) as Extract<Node, { $: "Prim" }>;
+  expect(out).not.toBe(get);
+  expect([out.elem, out.data, nodeShow(out)]).toEqual(["bend-u32", true, "(prim array_get y#1 0)"]);
+  const lets: Node = { $: "Let", v: fresh(u, "t", U32), val: ref(x), body: u32(0), ty: U32, role: "field-unread" };
+  expect((subst(lets, new Map([[x, ref(y)]])) as Extract<Node, { $: "Let" }>).role).toBe("field-unread");
 });

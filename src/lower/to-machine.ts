@@ -3,17 +3,17 @@ import { show, showTail } from "../codegen/print.ts";
 import { C } from "../context.ts";
 import type { Name, Scope } from "../emit-cl.ts";
 import { markThunked } from "../frontend/file.ts";
-import { fun_of, tele_fill } from "../frontend/terms.ts";
+import { fun_of } from "../frontend/terms.ts";
 import { forces, formOf } from "../codegen/form.ts";
 import { formCheck } from "./dup-check.ts";
 import { reportLocal, reportRef } from "../report.ts";
 import { fresh, ref } from "../ir/node.ts";
 import type { Def, Node, Var } from "../ir/node.ts";
-import { CHEAP_MAX, cheapSx, clTypeOf } from "./emit.ts";
+import { CHEAP_MAX, cheapSx } from "./emit.ts";
 import { headExtern } from "./heads.ts";
 import { CL_OPTIMIZED } from "./intrinsics.ts";
 import { LITS_TABLE_MIN, lits_const, lits_spare, lits_table } from "./match.ts";
-import { ALIAS, ELEM, FIELD_AT, NUM, SCRUT, BARE, DATA, P, POLY, POLY_ARGS, unsupported } from "./to-values.ts";
+import { P, bare, unsupported } from "./to-values.ts";
 // ---- Lowering: the Value Phase to the Machine Phase ----
 // The def's body as it is emitted. A value used twice in a scope is bound once (hold): two
 // values are the same when they print the same, so this lowering prints as it goes, and a
@@ -35,10 +35,11 @@ interface DefCx {
 type Env = Map<Var, Var | Node>;
 const isNode = (x: Var | Node | undefined): x is Node => x !== undefined && "$" in x;
 
-/** The machine-phase body of the def, from its value-phase body. `names`: the def's scope after its parameters were named. */
-export function bodyMachine(k: Name, head: Def, body: Node, names: Scope): Node {
+/** The machine-phase body of the def over head's parameters, from its value-phase body over `over`. `names`: the def's scope after its parameters were named. */
+export function bodyMachine(k: Name, head: Def, body: Node, over: Var[], names: Scope): Node {
   const d: DefCx = { self: k, params: head.params.map((p) => p.v), lazy: new Set(head.params.filter((p) => p.mode === "lazy").map((p) => p.v)), loop: head.loop };
-  return scoped({ names, binds: [], d }, (sc) => expr(sc, body, new Map()));
+  const env: Env = new Map(over.flatMap((v, i): [Var, Var][] => (v === d.params[i] ? [] : [[v, d.params[i]!]])));
+  return scoped({ names, binds: [], d }, (sc) => expr(sc, body, env));
 }
 
 // An argument for a lazy parameter (parameter `at` of `callee`, a def of this unit, or null):
@@ -47,11 +48,11 @@ export function bodyMachine(k: Name, head: Def, body: Node, names: Scope): Node 
 // At a round of the def's own loop, an argument that reads the parameter it is for (acc) is
 // computed now: kept lazy, each round would wrap the last round's thunk.
 function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number, acc: Var | null = null): Node {
-  if (acc && !BARE.has(a)) {
+  if (acc && !bare(a)) {
     if (forces(scoped(sc, (inner) => expr(inner, a, new Map(env))), acc)) return expr(sc, a, env);
   }
   const site = (): string => `argument for ${fun_of(callee!).live[at]?.[1] ?? `parameter ${at + 1}`} at the call in ${reportRef(name_id("$", sc.names.def))}`;
-  if (BARE.has(a)) {
+  if (bare(a)) {
     if (a.$ === "Prim" && a.op === P.nil) return a;
     if (a.$ === "Var") {
       const to = env.get(a.v) ?? a.v;
@@ -88,19 +89,17 @@ function hold(sc: MScope, val: Node, k: string, data: boolean, named: boolean): 
   return v;
 }
 
-const POLY_RET_TYPES = new Set(["bend-u32", "bend-nat", "boolean", "single-float"]);
-// A call of a def whose own result type is a type parameter is declared with the type at the call's arguments, when that is a scalar.
-function typed(src: Node, out: Node, k: Name): Node {
-  const T = POLY.get(src);
-  if (!T || clTypeOf(fun_of(k).ret, false) !== "t") return out;
-  const t = clTypeOf(tele_fill(T, POLY_ARGS.get(src)!), false);
-  return POLY_RET_TYPES.has(t) ? { $: "Prim", op: P.the, args: [{ $: "Lit", value: t, ty: { k: "any" } }, out], ty: out.ty } : out;
+const POLY_RET_TYPES: Record<string, string> = { u32: "bend-u32", nat: "bend-nat", bool: "boolean", f32: "single-float" };
+// A call the value phase typed (its def's own result type is a type parameter) is declared with that type.
+function typed(src: Node, out: Node): Node {
+  const t = POLY_RET_TYPES[src.ty.k];
+  return t ? { $: "Prim", op: P.the, args: [{ $: "Lit", value: t, ty: { k: "any" } }, out], ty: out.ty } : out;
 }
 
 // A match on a number: the rows in order as a chain of tests. A masked row whose arm is the last row's
 // leaves (lits_spare), and the literals 0 to n-1 with constant arms are read from a table (lits_table).
 function matchNumber(sc: MScope, n: Extract<Node, { $: "Match" }>, s: Var, env: Env): Node {
-  const kind = NUM.get(n)!;
+  const kind = n.num!;
   const any = { k: "any" } as const;
   const prim = (op: string, ...args: Node[]): Node => ({ $: "Prim", op, args, ty: any });
   const num = (value: number): Node => ({ $: "Lit", value, ty: any });
@@ -151,35 +150,35 @@ function expr(sc: MScope, n: Node, env: Env): Node {
       return n;
     case "Match": {
       const s = env.get((n.on as Extract<Node, { $: "Var" }>).v) as Var;
-      if (NUM.has(n)) return matchNumber(sc, n, s, env);
+      if (n.num) return matchNumber(sc, n, s, env);
       const struct = (k: string) => !CL_OPTIMIZED[C.FL.book.ctrs[k]!.f];
       for (const a of n.arms) if (a.pat.k === "ctor" && struct(a.pat.ctor)) C.FL.usedCtrs.add(a.pat.ctor);
       const arms = n.arms.map((a) => {
         const pat = a.pat;
         const e: Env = new Map(env);
-        if (pat.k === "ctor") pat.fields.forEach((f) => e.set(f, { $: "Field", ctor: pat.ctor, index: FIELD_AT.get(f)!, of: ref(s), ty: f.ty }));
-        return { pat: pat.k === "ctor" ? { ...pat, fields: [] } : pat, body: own(a.body, e) };
+        if (pat.k === "ctor") pat.fields.forEach((f, j) => e.set(f, { $: "Field", ctor: pat.ctor, index: pat.at?.[j] ?? j, of: ref(s), ty: f.ty }));
+        return { pat: pat.k === "ctor" ? { k: "ctor" as const, ctor: pat.ctor, fields: [] } : pat, body: own(a.body, e) };
       });
       return { $: "Match", on: ref(s), arms, ty: n.ty };
     }
     case "Let": {
-      if (SCRUT.has(n)) {
+      if (n.role === "matched") {
         // the matched value under a name: its own, or a binding made here for a field or for a forced parameter
         const cur = env.get((n.val as Extract<Node, { $: "Var" }>).v) ?? (n.val as Extract<Node, { $: "Var" }>).v;
         const s = isNode(cur) ? hold(sc, cur, "t", false, false) : sc.d.lazy.has(cur) ? hold(sc, { $: "Force", v: cur, ty: cur.ty }, "t", false, false) : cur;
         env.set(n.v, s);
         return go(n.body);
       }
-      if (ALIAS.has(n)) {
+      if (n.role) {
         // a matched field under the name the arm's function gives it; bound only where the arm reads it
         const src = env.get((n.val as Extract<Node, { $: "Var" }>).v);
         if (!isNode(src)) return unsupported("a named field under a second name");
         const v = fresh(C.UNIT, name_local(sc.names, n.v.hint), n.v.ty);
-        if (ALIAS.get(n)) sc.binds.push({ v, val: src, text: show(src) });
+        if (n.role === "field") sc.binds.push({ v, val: src, text: show(src) });
         env.set(n.v, v);
         return go(n.body);
       }
-      const v = hold(sc, go(n.val), n.v.hint, DATA.has(n.val), true);
+      const v = hold(sc, go(n.val), n.v.hint, n.val.data === true, true);
       env.set(n.v, v);
       return go(n.body);
     }
@@ -189,7 +188,7 @@ function expr(sc: MScope, n: Node, env: Env): Node {
         case P.or:
           return { ...n, args: [go(n.args[0]!), own(n.args[1]!)] };
         case P.if:
-          return typed(n, { ...n, args: [go(n.args[0]!), own(n.args[1]!), own(n.args[2]!)] }, "Bool.pick");
+          return typed(n, { ...n, args: [go(n.args[0]!), own(n.args[1]!), own(n.args[2]!)] });
         case P.nil:
         case P.eager:
         case P.store:
@@ -199,8 +198,7 @@ function expr(sc: MScope, n: Node, env: Env): Node {
       }
       // an intrinsic: an argument that is no variable and no constant is bound first
       const xs = n.args.map(go);
-      const out: Node = { ...n, args: xs.map((e, i) => (BARE.has(n.args[i]!) ? e : ref(hold(sc, e, "x", DATA.has(n.args[i]!), false)))) };
-      if (ELEM.has(n)) ELEM.set(out, ELEM.get(n)!);
+      const out: Node = { ...n, args: xs.map((e, i) => (bare(n.args[i]!) ? e : ref(hold(sc, e, "x", n.args[i]!.data === true, false)))) };
       if (n.op === "f32_read") {
         // the number read and whether there was one, as an Option
         C.FL.usedCtrs.add("None");
@@ -219,7 +217,7 @@ function expr(sc: MScope, n: Node, env: Env): Node {
       const lz = ext?.lazy ?? C.LAZY.get(n.def) ?? [];
       const out: Node = { ...n, args: n.args.map((a, i) => (lz[i] ? lazyArg(sc, a, env, ext ? null : n.def, i) : go(a))) };
       // the def's Lisp name is taken here, after its arguments' names, not where the printer comes to it
-      return ext ? out : (name_id("$", n.def), typed(n, out, n.def));
+      return ext ? out : (name_id("$", n.def), typed(n, out));
     }
     case "Jump": {
       const d = sc.d.loop[n.to]!;

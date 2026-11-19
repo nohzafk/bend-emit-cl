@@ -435,6 +435,8 @@ export async function emitCl(
   C.THUNKFREE = new Map();
   C.CHEAP_DEFS = new Map();
   let rawDefTexts: string[] = [];
+  // what the value phase saw of Bool.pick: a def's value-phase body is made once, in the round that first lowers it
+  C.PICK_SEEN = new Map();
   // Each round that changes something turns a parameter lazy, turns one not
   // thunk-free, or drops a def from SINGLE_CALL; CHEAP_DEFS follows from those.
   const paramCount = reachableDefs.reduce((n, [k]) => n + fun_of(k).live.length, 0);
@@ -447,7 +449,6 @@ export async function emitCl(
     C.ANALYSIS = new Map();
     C.THUNKED = new Map();
     C.THUNK_WHY = new Map();
-    C.PICK_SEEN = new Map();
     const lastCheap = C.CHEAP_DEFS;
     C.CHEAP_DEFS = new Map();
     let changed = false;

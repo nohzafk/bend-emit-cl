@@ -199,8 +199,10 @@ export function dup_check(k: Name): string | null {
 // The def's body through the IR: Bend terms, the value phase, the machine phase. names: the def's scope after its parameters were named.
 function bodyOf(k: Name, names: Scope, head: Def = headOf(k)): Node {
   try {
-    const values = bodyValues(k, head);
-    const machine = bodyMachine(k, head, values, names);
+    // the value-phase body is over the def's own parameters and is made once: it does not depend on the round
+    const own = headOf(k);
+    const values = (own.values ??= bodyValues(k, own));
+    const machine = bodyMachine(k, head, values, own.params.map((p) => p.v), names);
     // BEND_EMIT_IR_DUMP=<file>: each body in both phases, appended each time it is lowered
     if (process.env.BEND_EMIT_IR_DUMP) appendFileSync(process.env.BEND_EMIT_IR_DUMP, `(body ${JSON.stringify(Bend.name_key(k))}\n  (:params${head.params.map((p) => ` (${varShow(p.v)} ${tyShow(p.v.ty)} ${p.mode})`).join("")})\n  (:values ${nodeShow(values)})\n  (:machine ${nodeShow(machine)}))\n`);
     return machine;

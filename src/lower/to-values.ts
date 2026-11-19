@@ -1,12 +1,13 @@
 import { C } from "../context.ts";
 import { CLO_APPLY, DUMMY, die, memo, probe } from "../emit-cl.ts";
 import type { HTerm, Name, Of } from "../emit-cl.ts";
-import { call_eta, ctr_adt, ctr_doms, ctr_flds, ctr_live, def_foreign, fun_live, fun_of, fun_runs, intr_of, let_live, mat_head, nat_peel, op_name, rest_use, term_const, term_eta, term_open, term_spine, tld_of, ty_adt, ty_all, ty_peel } from "../frontend/terms.ts";
+import { call_eta, ctr_adt, ctr_doms, ctr_flds, ctr_live, def_foreign, fun_live, fun_of, fun_runs, intr_of, let_live, mat_head, nat_peel, op_name, rest_use, tele_fill, term_const, term_eta, term_open, term_spine, tld_of, ty_adt, ty_all, ty_peel } from "../frontend/terms.ts";
 import { pickSeen } from "../report.ts";
 import { fresh, ref } from "../ir/node.ts";
-import type { Def, Node, Var } from "../ir/node.ts";
+import type { Def, Node, Pat, Var } from "../ir/node.ts";
 import { ANY, CHAR, NAT, STRING, U32 } from "../ir/types.ts";
-import { arrayElemType, js_text, op_bare, term_ty, ty_data } from "./emit.ts";
+import type { Ty } from "../ir/types.ts";
+import { arrayElemType, clTypeOf, js_text, term_ty, ty_data } from "./emit.ts";
 import { CL_OPTIMIZED } from "./intrinsics.ts";
 import { arm_self, mat_ctrs, mat_rows } from "./match.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
@@ -23,24 +24,16 @@ export const unsupported = (why: string): never => {
 // The operations that are no intrinsic of Bend's: the printer writes each as its own form.
 export const P = { f32Read: ":f32-read-raw", natSub: ":-", toWord: ":u32-to-word", wordTail: ":wcon-tail", wordHead: ":wcon-head", bitsOf: ":f32-bits", lt: ":<", aref: ":aref", nil: ":nil", and: ":and", or: ":or", if: ":if", the: ":the", store: ":bstr-store", natAdd: ":nat-chk+", f32Bits: ":f32-from-bits", eager: ":beager" } as const;
 
-// What the machine lowering asks of an argument of an intrinsic or of a let's value, which the
-// Bend term said: BARE, it is a variable or a constant; DATA, its type shows and is Data.
-export const BARE = new WeakSet<Node>();
-export const DATA = new WeakSet<Node>();
-// POLY: of a call whose type arguments are all there, the type of its value at those arguments.
-export const POLY = new WeakMap<Node, HTerm>();
+// A constant: a literal, or a constructor or one of the operations a constant is written with, over constants.
+const ground = (n: Node): boolean =>
+  n.$ === "Lit" || ((n.$ === "Make" || (n.$ === "Prim" && (n.op === P.nil || n.op === P.store || n.op === P.f32Bits || n.op === P.natAdd))) && n.args.every(ground));
+/** The node is a variable or a constant: an argument that is one is evaluated nowhere. */
+export const bare = (n: Node): boolean => n.$ === "Var" || ground(n);
 
-// ALIAS: a Let that gives a matched field the name the arm's function has for it, and whether the arm reads it.
-export const ALIAS = new WeakMap<Node, boolean>();
-// FIELD_AT: of a field a match bound, its place among the constructor's fields.
-export const FIELD_AT = new WeakMap<Var, number>();
 // The fields a match bound that no function of an arm has named yet.
 const PENDING = new WeakSet<Var>();
-// SCRUT: a Let that names the value a match takes apart; its value is the variable matched.
-export const SCRUT = new WeakSet<Node>();
-// NUM: of a Match on a number, the type matched (U32, F32, Nat). Its arms are Bend's rows, in order: a lit
-// pattern takes the numbers whose low `bits` bits are `value` (all of them from 32 bits on), and the last row takes the rest.
-export const NUM = new WeakMap<Node, string>();
+// A call of a def whose own result type is a type parameter has the type at the call's type arguments, when that is one of these.
+const POLY_RET: Record<string, Ty> = { "bend-u32": U32, "bend-nat": NAT, boolean: { k: "bool" }, "single-float": { k: "f32" } };
 
 type Env = Map<number, Var | null>; // a Bend variable: a variable of the unit, or null where it is erased
 const nil = (): Node => ({ $: "Prim", op: P.nil, args: [], ty: ANY });
@@ -59,12 +52,10 @@ let LOOP: Name[] = [];
 let SELF: Name = "";
 // How many function values the lowering is inside of.
 let IN_LAM = 0;
-// ELEM: of an array operation on an array whose element type is declared, that type.
-export const ELEM = new WeakMap<Node, string>();
 
+// An argument of a call or of an intrinsic, or a let's value: whether the Bend term's type shows and is Data.
 function mark(n: Node, t: HTerm): Node {
-  if (op_bare(t)) BARE.add(n);
-  if (ty_data(term_ty(t))) DATA.add(n);
+  if (ty_data(term_ty(t))) n.data = true;
   return n;
 }
 
@@ -85,9 +76,7 @@ function func(tm: HTerm, ty0: HTerm | null, args: Var[], env: Env): Node {
       env.set(o.ps[0]!.i, v);
       const used = rest_use([o.b], o.ps[0]!) > 0;
       const body = func(o.b, all.B(o.ps[0]!), args.slice(1), env);
-      const n: Node = { $: "Let", v, val: ref(a), body, ty: body.ty };
-      ALIAS.set(n, used);
-      return n;
+      return { $: "Let", v, val: ref(a), body, ty: body.ty, role: used ? "field" : "field-unread" };
     }
     env.set(o.ps[0]!.i, a);
     return func(o.b, all.B(o.ps[0]!), args.slice(1), env);
@@ -118,16 +107,11 @@ function match(x: HTerm, ty: HTerm | null, args: Var[], env: Env): Node {
       const fields = Array.from({ length: f }, (_, i) => {
         const v = fresh(C.UNIT, `f${i}`, ANY);
         PENDING.add(v);
-        FIELD_AT.set(v, i);
         return v;
       });
       return { pat: { k: "lit" as const, value, bits, fields }, body: func(h, null, [...fields, ...args.slice(1)], env) };
     });
-    const m: Node = { $: "Match", on: ref(s), arms, ty: ANY };
-    NUM.set(m, adt.k);
-    const n: Node = { $: "Let", v: s, val: ref(args[0]!), body: m, ty: ANY };
-    SCRUT.add(n);
-    return n;
+    return { $: "Let", v: s, val: ref(args[0]!), body: { $: "Match", on: ref(s), arms, ty: ANY, num: adt.k }, ty: ANY, role: "matched" };
   }
   const native = CL_OPTIMIZED[adt.k];
   const rest = args.slice(1);
@@ -141,19 +125,19 @@ function match(x: HTerm, ty: HTerm | null, args: Var[], env: Env): Node {
     if (k === "") return { pat: { k: "default" as const }, body: func(h, null, [s, ...rest], env) };
     // a field that is the matched value itself (a Char is its code) is that variable; the others are the arm's own
     const fields: Var[] = [];
+    const at: number[] = [];
     const given = Array.from({ length: n }, (_, i) => {
       if (native && native[k]!.elim![i] === "$0") return s;
       const v = fresh(C.UNIT, `f${i}`, ANY);
       PENDING.add(v);
-      FIELD_AT.set(v, i);
       fields.push(v);
+      at.push(i);
       return v;
     });
-    return { pat: { k: "ctor" as const, ctor: k, fields }, body: func(h, null, [...given, ...rest], env) };
+    const pat: Pat = at.every((i, j) => i === j) ? { k: "ctor", ctor: k, fields } : { k: "ctor", ctor: k, fields, at };
+    return { pat, body: func(h, null, [...given, ...rest], env) };
   });
-  const n: Node = { $: "Let", v: s, val: ref(args[0]!), body: { $: "Match", on: ref(s), arms, ty: ANY }, ty: ANY };
-  SCRUT.add(n);
-  return n;
+  return { $: "Let", v: s, val: ref(args[0]!), body: { $: "Match", on: ref(s), arms, ty: ANY }, ty: ANY, role: "matched" };
 }
 
 // The let's live variables bound around what `body` makes of its body.
@@ -255,19 +239,17 @@ function call(k: Name, args: HTerm[], all: HTerm[] | undefined, live: boolean[] 
   if (k === CLO_APPLY) return { $: "Apply", f: expr(args[0]!, null, env), args: [expr(args[1]!, null, env)], ty: ANY };
   const xs = args.map((a) => mark(expr(a, null, env), a));
   if (intr) {
-    const n: Node = { $: "Prim", op, args: xs, ty: ANY };
     const elem = arrayElemType(all, live);
-    if (elem && (op === "array_get" || op === "array_get_unchecked" || op === "array_swap")) ELEM.set(n, elem);
-    return n;
+    return elem && (op === "array_get" || op === "array_get_unchecked" || op === "array_swap") ? { $: "Prim", op, args: xs, ty: ANY, elem } : { $: "Prim", op, args: xs, ty: ANY };
   }
   if (!fun_runs(tld)) die((def_foreign(tld) ? "a live call into foreign def " : "a live call into the law ") + Bend.name_key(k));
   return poly({ $: "Call", def: k, args: xs, ty: ANY }, k, all);
 }
 
-function poly(n: Node, k: Name, all: HTerm[] | undefined): Node {
+// The call n of the def k: where k's result type is a type parameter and the call's type arguments are all there, typed at them.
+function poly(n: Extract<Node, { $: "Call" | "Prim" }>, k: Name, all: HTerm[] | undefined): Node {
   const tld = tld_of(k);
-  if (all && tld?.$ === "Def" && all.length === fun_of(k).n) POLY.set(n, tld.T);
-  if (all) POLY_ARGS.set(n, all);
-  return n;
+  if (!all || tld?.$ !== "Def" || all.length !== fun_of(k).n || clTypeOf(fun_of(k).ret, false) !== "t") return n;
+  const ty = POLY_RET[clTypeOf(tele_fill(tld.T, all), false)];
+  return ty ? { ...n, ty } : n;
 }
-export const POLY_ARGS = new WeakMap<Node, HTerm[]>();

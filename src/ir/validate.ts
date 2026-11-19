@@ -1,14 +1,14 @@
 // ---- IR: The Validator ----
 // What must hold of a unit after every pass. docs/ir-rfc.md, section 3.4. It knows the unit's
-// phase. It checks how many values a node gives, not their types. It does not check that a
+// phase; a def of a machine-phase unit that keeps its value-phase body has that checked as one. It checks how many values a node gives, not their types. It does not check that a
 // linear value is used once: lowering's dup_check does that on the Bend terms.
 import { MACHINE_ONLY, varShow } from "./node.ts";
-import type { Def, LoopArm, Node, Param, Unit, Var } from "./node.ts";
+import type { Node, Param, Unit, Var } from "./node.ts";
 
 interface Ctx {
   scope: Set<Var>;
   lazy: Set<Var>; // the parameters in scope whose mode is lazy
-  loop: LoopArm[] | null; // the arms of the loop a Jump here would go round
+  loop: Param[][] | null; // the parameters of each arm of the loop a Jump here would go round
   tail: boolean; // the node's value is the value of the def, of the function value or of the loop's round
   want: number | null; // how many values are expected here; null: one, as a single value
 }
@@ -37,12 +37,18 @@ export function validate(u: Unit): string[] {
       bound.set(v, d.id);
       cx.scope.add(v);
     };
-    const cx: Ctx = { scope: new Set(), lazy: new Set(), loop: null, tail: true, want: d.ret.k === "values" ? d.ret.of.length : null };
+    // in the value phase a def of a loop ends in a Jump to a def of that loop; in the machine phase its body is the Loop
+    const group = (): Param[][] | null => (d.loop.length > 0 ? d.loop.map((k) => u.defs.get(k)?.params ?? []) : null);
+    const cx: Ctx = { scope: new Set(), lazy: new Set(), loop: u.phase === "values" ? group() : null, tail: true, want: d.ret.k === "values" ? d.ret.of.length : null };
     for (const p of d.params) {
       bind(p.v, cx);
       if (p.mode === "lazy") cx.lazy.add(p.v);
     }
     if (d.ret.k === "values" && u.phase === "values") err("it returns several values in the value phase");
+    if (d.values) {
+      if (u.phase === "values") err("it keeps a value-phase body beside its body, which is one");
+      check({ ...u, phase: "values" }, d.values, { scope: new Set(cx.scope), lazy: new Set(), loop: group(), tail: true, want: null }, bind, (what) => err(`in the value phase: ${what}`));
+    }
     if (d.body) check(u, d.body, cx, bind, err);
   }
   return errs;
@@ -164,8 +170,15 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
         if (a.pat.k === "ctor") {
           const c = u.ctors.get(a.pat.ctor);
           if (!c) err(`an arm for ${a.pat.ctor}, which is not in the unit`);
-          else if (u.phase === "values" && c.fields.length !== a.pat.fields.length) err(`an arm for ${a.pat.ctor} binds ${a.pat.fields.length} fields of ${c.fields.length}`);
+          else if (u.phase === "values") {
+            const at = a.pat.at ?? a.pat.fields.map((_, i) => i);
+            if (at.length !== a.pat.fields.length || at.some((i, j) => !index(i, c.fields.length) || at.indexOf(i) !== j)) err(`an arm for ${a.pat.ctor}, which has ${c.fields.length} fields, binds ${a.pat.fields.length} at ${at.join(" ")}`);
+          }
           if (u.phase === "machine" && a.pat.fields.length > 0) err(`an arm for ${a.pat.ctor} binds fields in the machine phase`);
+          for (const f of a.pat.fields) bind(f, cx2);
+        } else if (a.pat.k === "lit" && a.pat.fields) {
+          // a row of a match on a number binds what the number is made of: a Nat's predecessor, a word's bits
+          if (u.phase === "machine" && a.pat.fields.length > 0) err(`an arm for ${a.pat.value} binds fields in the machine phase`);
           for (const f of a.pat.fields) bind(f, cx2);
         }
         check(u, a.body, cx2, bind, err);
@@ -178,7 +191,7 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
       args(n.inits, first?.params, "a Loop's start");
       for (const a of n.arms) {
         // an arm sees its own parameters, not another arm's
-        const cx2: Ctx = { ...inner(), loop: n.arms, tail: true };
+        const cx2: Ctx = { ...inner(), loop: n.arms.map((x) => x.params), tail: true };
         for (const p of a.params) {
           bind(p.v, cx2);
           if (p.mode === "lazy") cx2.lazy.add(p.v);
@@ -189,12 +202,12 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
     }
     case "Jump": {
       const to = cx.loop && index(n.to, cx.loop.length) ? cx.loop[n.to]! : null;
-      if (!cx.loop) err("a Jump outside a Loop");
+      if (!cx.loop) err(u.phase === "values" ? "a Jump in a def that is in no loop, or in a function value" : "a Jump outside a Loop");
       else {
         if (!cx.tail) err("a Jump that is not the last thing its Loop's round does");
         if (!to) err(`a Jump to arm ${n.to} of a Loop with ${cx.loop.length}`);
       }
-      return args(n.args, to?.params, `a Jump to arm ${n.to}`);
+      return args(n.args, to ?? undefined, `a Jump to arm ${n.to}`);
     }
   }
 }
