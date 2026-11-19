@@ -71,6 +71,23 @@ def codes(n: Nat, +k: U32) -> String:
     case 1n+p:
       SCon{Char.from_u32(scalar(k)), codes(p, (k + 1 : U32))}
 
+# A record in a parameter, made anew at the call of itself: Pairs would take it
+# apart, and the loop must still be written.
+def swap(a: Char, b: Char) -> Char & Char:
+  (b, a)
+
+def copies(n: Nat, r: Char & Char) -> String:
+  match n:
+    case 0n:
+      ""
+    case 1n+p:
+      (+a, b) = r
+      SCon{a, copies(p, swap(a, b))}
+
+def copies_ab(n: Nat) -> String:
+  copies(n, ('a', 'b'))
+
+
 # The call read twice: left as it is.
 def twice(s: String) -> String:
   match s:

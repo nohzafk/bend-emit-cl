@@ -298,7 +298,7 @@ function framesCands(def: string): string[] {
   );
 }
 
-export function unwindCl(defTexts: string[]): string[] {
+export function unwindCl(defTexts: string[], leave: (def: string) => boolean = () => false): string[] {
   C.FRAMES_REPORT = [];
   const skip = (def: string, why: string): string => {
     for (const fn of framesCands(def)) report("frames", fn, `declined: ${why}`);
@@ -333,6 +333,7 @@ export function unwindCl(defTexts: string[]): string[] {
     return out;
   };
   return defTexts.map((def) => {
+    if (leave(def)) return skip(def, "Forward String writes it as a loop over a buffer");
     const at = def.search(/^\(defun /m);
     if (at < 0) return def;
     if (def.indexOf("\n(defun ", at + 1) >= 0) return skip(def, readBackWhy.several(def));

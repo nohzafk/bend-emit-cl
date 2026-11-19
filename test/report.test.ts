@@ -165,6 +165,8 @@ test("report: every line of build, fwd, rebuild, frames and pick for report_pass
     "rebuild rb.swap [$rb_swap]: declined: the RP made from b, a: its fields are not in the order they were read in",
     "rebuild rb.mix [$rb_mix]: declined: the RP made from a, d: its fields are read from more than one record: x, y",
     "rebuild rb.flip [$rb_flip]: applied, the RSB made from x, y is s itself",
+    "frames bd.fwd.go [$bd_fwd_go]: declined: Forward String writes it as a loop over a buffer",
+    "frames fw.clean [$fw_clean]: declined: Forward String writes it as a loop over a buffer",
     "frames fw.twice [$fw_twice]: declined: no value it returns holds a call of itself: each call's result is bound to a name or tested first",
     "frames fw.test [$fw_test]: declined: a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic",
     "frames fw.unread [$fw_unread]: declined: no value it returns holds a call of itself: each call's result is bound to a name or tested first",

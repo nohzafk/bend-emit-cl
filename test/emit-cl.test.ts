@@ -1030,7 +1030,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       const j = lispSrc.indexOf("\n(defun ", i + 1);
       return lispSrc.slice(i, j < 0 ? undefined : j);
     };
-    for (const f of ["$clean", "$esc", "$upto", "$pad", "$joinl", "$codes"]) {
+    for (const f of ["$clean", "$esc", "$upto", "$pad", "$joinl", "$codes", "$copies"]) {
       expect(defOf(f), f).toContain("(bfwd-done ");
       expect(defOf(f).split(`(${f} `).length, `${f} calls itself`).toBe(1);
     }
@@ -1056,6 +1056,9 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(assert (string= (bend.fwd:upto \"abc\") \"abc\"))",
       "(assert (string= (bend.fwd:upto \"|rest\") \"rest\"))",
       "(assert (string= (bend.fwd:upto \"\") \"\"))",
+      // a record parameter: 500000 rounds would not fit the stack
+      "(assert (string= (bend.fwd:copies-ab 5) \"ababa\"))",
+      "(assert (= (length (bend.fwd:copies-ab 500000)) 500000))",
       // a string in front, read from a lazy parameter
       "(assert (string= (bend.fwd:pad \"ab\" 3) \"ababab\"))",
       "(assert (string= (bend.fwd:pad \"ab\" 0) \"\"))",

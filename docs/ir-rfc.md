@@ -1,6 +1,6 @@
 # RFC：bend-emit-cl 的 IR
 
-- 状态：草稿。Q1 已定；Q2–Q6 不挡第 1 步
+- 状态：草稿。Q1、Q2 已定；Q3–Q6 不挡第 1 步
 - 作者：Claude，与 Randall
 - 决定者：Randall。未定日期。
 - 代码行号指 `main` @ `1091a3d`（A1 拆分之后）。
@@ -245,10 +245,15 @@ Field ctor i x   Fill x ctor args Values vs    BindValues xs v body
 - **Q1. 第 6 节各步“输出不变”怎么判。已定：S 表达式树相同。** 每个 `.lisp` 文件用
   `sx_parse` 读成树，树相同；其余文件逐字节相同（`bench/gen-same.ts`）。逐字节相同会要求
   打印器复制今天偶然的空白和换行。代价：注释和排版的变化门禁看不见。规则 4 已照此修改。
-- **Q2. 切点后移的顺序。** 链是 `fwdCl → peelCl → rebuildCl → unwindCl → pairCl → reuseCl →
-  buildCl → loopTypesCl → forceTypesCl`（`emit-cl.ts:488`）。单一切点意味着按这个顺序迁，
-  第一个是字符串 pass `fwdCl`，不是计划 A4 写的“严格性、递归、字符串、记录”。能不能先把
-  `rebuildCl` 换到链首，要试：换了之后输出是否相同。没试过。
+- **Q2. 切点后移的顺序。已定。** 链改为 `rebuildCl → unwindCl → fwdCl → peelCl → pairCl → reuseCl →
+  buildCl → loopTypesCl → forceTypesCl`，按这个顺序迁。原来的链以 `fwdCl → peelCl` 开头；
+  现在 `rebuildCl` 和 `unwindCl` 在前，Heap Frames 把 Forward String 会改写的 def 留给它
+  （`fwdTakes`）。输出只在 Heap Frames 造出的循环上变了：peel 现在能改写它们（`base` 的
+  4 个 def 和 `turn/linebuf` 的 `feed`）。
+  试过把三个字符串 pass 排到 `reuseCl` 之后，被评审拒绝：Pairs 拆出孪生函数之后，Forward
+  String 和 peel 不认得它写出的形状。一个该成循环的 def 变回递归，`regex` 的 `dfas` 丢了
+  cursor；pass 的应用次数和基准都没显示出来。Pairs 与字符串 pass 的先后，等 `rebuildCl` 和
+  `unwindCl` 迁完再定。
 - **Q3. 内联阈值的单位。** 今天是字符数。第 3 步为了输出不变，继续用打印出的文本长度；
   之后改成节点数会改变哪些 def 内联，要过记分牌。什么时候改，未定。
 - **Q4. `Fill` 之后的线性检查。** 校验器要知道一个值是 `is Type`。`TypeD` 里有这个事实；

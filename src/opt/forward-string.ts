@@ -116,6 +116,11 @@ export function fwdCl(defTexts: string[]): string[] {
 
 // def as a loop that writes forward; null when it is not one, with the check that stopped it
 // handed to no (for the report).
+/** Whether Forward String rewrites `def`. Heap Frames leaves such a def to it: a buffer is cheaper than frames on the heap. */
+export function fwdTakes(def: string): boolean {
+  return fwdDef(def) !== null;
+}
+
 function fwdDef(def: string, no: (why: string) => void = () => {}): string | null {
   if (!def.includes("(bstr-con ") && !def.includes("(bstr-append ")) return null;
   const at = def.search(/^\(defun /m);

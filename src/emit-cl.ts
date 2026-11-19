@@ -11,7 +11,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as Bend from "../vendor/bend/bend2/bend.ts";
 import { C } from "./context.ts";
-import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS, forceTypesCl, fwdCl, loopTypesCl } from "./opt/forward-string.ts";
+import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS, forceTypesCl, fwdCl, fwdTakes, loopTypesCl } from "./opt/forward-string.ts";
 import { peelCl, unwindCl } from "./opt/frames.ts";
 import { pairCl, sh_flat } from "./opt/pairs.ts";
 import { rebuildCl, rebuildCtors } from "./opt/rebuild.ts";
@@ -505,7 +505,10 @@ export async function emitCl(
   // each def's body is the machine-phase node of the last round
   C.UNIT.phase = "machine";
   unitCheck();
-  const defTexts = forceTypesCl(loopTypesCl(buildCl(reuseCl(pairCl(unwindCl(rebuildCl(peelCl(fwdCl(rawDefTexts)), rebuildCtors()))), reuseTypes(reachableDefs.map(([k]) => k))))));
+  // Loops are made first (rebuild, frames, fwd, peel), then records are taken apart and reused (pairs, reuse):
+  // fwd and peel do not know the twins Pairs writes.
+  const loops = peelCl(fwdCl(unwindCl(rebuildCl(rawDefTexts, rebuildCtors()), fwdTakes)));
+  const defTexts = forceTypesCl(loopTypesCl(buildCl(reuseCl(pairCl(loops), reuseTypes(reachableDefs.map(([k]) => k))))));
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
   // (Base has no public functions: a core calls Base's by their own symbols)
