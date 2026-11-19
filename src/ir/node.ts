@@ -45,12 +45,18 @@ export type Node =
   | { $: "Thunk"; body: Node; ty: Ty } // an argument for a lazy parameter, evaluated when first read
   | { $: "Pass"; v: Var; ty: Ty } // an argument for a lazy parameter: v as it is, thunk or value
   | { $: "Force"; v: Var; ty: Ty } // the value of a lazy parameter
-  | { $: "Loop"; params: Param[]; inits: Node[]; arms: Node[]; ty: Ty } // arms[i] is the body of the i-th def of the loop
-  | { $: "Jump"; to: number; args: Node[]; ty: Ty } // the next round of the enclosing loop, at arm `to`
+  | { $: "Loop"; arms: LoopArm[]; entry: number; inits: Node[]; ty: Ty } // one arm for each def of the loop; starts at arms[entry] with inits
+  | { $: "Jump"; to: number; args: Node[]; ty: Ty } // the next round of the enclosing loop, at arms[to], one argument for each of its parameters
   | { $: "Field"; ctor: CtorId; index: number; of: Node; ty: Ty }
   | { $: "Fill"; into: Node; ctor: CtorId; args: Node[]; ty: Ty } // writes the fields into a record that exists
   | { $: "Values"; vals: Node[]; ty: Ty }
   | { $: "BindValues"; vars: Var[]; val: Node; body: Node; ty: Ty };
+
+/** One def of a loop: its own parameters and its body. The printer gives the arms shared slots. */
+export interface LoopArm {
+  params: Param[];
+  body: Node;
+}
 
 export type Tag = Node["$"];
 export type Of<K extends Tag> = Extract<Node, { $: K }>;
@@ -124,7 +130,7 @@ export function binds(n: Node): Var[] {
     case "Match":
       return n.arms.flatMap((a) => (a.pat.k === "ctor" ? a.pat.fields : []));
     case "Loop":
-      return n.params.map((p) => p.v);
+      return n.arms.flatMap((a) => a.params.map((p) => p.v));
     case "BindValues":
       return n.vars;
     default:
@@ -156,7 +162,7 @@ export function children(n: Node): Node[] {
     case "Match":
       return [n.on, ...n.arms.map((a) => a.body)];
     case "Loop":
-      return [...n.inits, ...n.arms];
+      return [...n.inits, ...n.arms.map((a) => a.body)];
     case "Field":
       return [n.of];
     case "Fill":
@@ -192,7 +198,7 @@ export function withChildren(n: Node, kids: Node[]): Node {
     case "Match":
       return { ...n, on: kids[0]!, arms: n.arms.map((a, i) => ({ pat: a.pat, body: kids[i + 1]! })) };
     case "Loop":
-      return { ...n, inits: kids.slice(0, n.inits.length), arms: kids.slice(n.inits.length) };
+      return { ...n, inits: kids.slice(0, n.inits.length), arms: n.arms.map((a, i) => ({ params: a.params, body: kids[n.inits.length + i]! })) };
     case "Field":
       return { ...n, of: kids[0]! };
     case "Fill":
@@ -232,10 +238,20 @@ export function freeVars(n: Node, out: Set<Var> = new Set()): Set<Var> {
   return out;
 }
 
-/** The tree with each read of a variable in `map` replaced by its node. The nodes in `map` must bind nothing if a variable is read twice. */
+/**
+ * The tree with each read of a variable in `map` replaced by its node. A node of `map` that
+ * binds a variable may land in the result once only, over all the reads of all the variables
+ * that map to it: the caller sees to that, or clones. A Pass or a Force of a variable in `map`
+ * becomes one of the variable it maps to; mapped to anything else, it is an error.
+ */
 export function subst(n: Node, map: ReadonlyMap<Var, Node>): Node {
   if (n.$ === "Var") return map.get(n.v) ?? n;
-  if ((n.$ === "Pass" || n.$ === "Force") && map.has(n.v)) throw new Error(`ir: subst of ${n.$} ${n.v.hint}#${n.v.id}`);
+  if (n.$ === "Pass" || n.$ === "Force") {
+    const to = map.get(n.v);
+    if (!to) return n;
+    if (to.$ !== "Var") throw new Error(`ir: subst of ${n.$} ${varShow(n.v)} by a ${to.$}`);
+    return { ...n, v: to.v };
+  }
   const kids = children(n);
   const next = kids.map((c) => subst(c, map));
   return next.every((c, i) => c === kids[i]) ? n : withChildren(n, next);
@@ -269,8 +285,8 @@ export function clone(u: Unit, n: Node, ren: Map<Var, Var> = new Map()): Node {
       }
       case "Loop": {
         const inits = x.inits.map(go);
-        const params = x.params.map((p) => ({ v: nv(p.v), mode: p.mode }));
-        return { ...x, params, inits, arms: x.arms.map(go) };
+        // a Jump of one arm is in scope of no other arm's parameters, so each arm renames its own
+        return { ...x, inits, arms: x.arms.map((a) => ({ params: a.params.map((p) => ({ v: nv(p.v), mode: p.mode })), body: go(a.body) })) };
       }
       case "BindValues": {
         const val = go(x.val);

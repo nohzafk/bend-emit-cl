@@ -160,9 +160,14 @@ Let x v body     Make ctor args   Match x arms
 
 ```text
 Thunk body       Force x          Pass x
-Loop params body Jump args [pc]   Return v
+Loop arms start  Jump to args
 Field ctor i x   Fill x ctor args Values vs    BindValues xs v body
 ```
+
+- `Loop` 的每个分支是循环里的一个 def，带它自己的参数和求值方式；`Jump` 指明去哪个分支，
+  实参个数和 `Thunk`/`Pass` 的位置按那个分支的参数查。今天几个 def 共用 `$0..$n` 槽位
+  和 `$pc`，那是打印器的事。
+- 没有 `Return`：分支尾位置上不是 `Jump` 的节点，它的值就是循环的值。
 
 - `Fill` 是就地填一个记录（`reuseCl`），`Values`/`BindValues` 是多值（`pairCl` 的孪生函数）。
 - 字符串游标的形状（`peelCl`、`cursorCl`、`fwdCl`、`buildCl`）在迁那几个 pass 时加，本文不定。
@@ -178,8 +183,9 @@ Field ctor i x   Fill x ctor args Values vs    BindValues xs v body
 | `Force x`：`x` 是 `mode: lazy` 的参数 | | ✓ |
 | `Thunk`、`Pass` 只在实参位置，对应参数是 `lazy` | | ✓ |
 | `Jump` 在 `Loop` 的尾位置，个数相符 | | ✓ |
-| `Values` 只出现在期待多值的位置 | | ✓ |
-| `is Type` 的值没有被用两次 | ✓ | ✓ |
+| 每处给出的值的个数等于那里期待的个数（`Values`、返回多值的 `Call` 和 `Prim`） | | ✓ |
+| 变量的 `id` 在单元内唯一；变量不持有多值 | ✓ | ✓ |
+| `is Type` 的值没有被用两次（未实现，见 Q4） | ✓ | ✓ |
 
 ### 3.5 模块归属
 

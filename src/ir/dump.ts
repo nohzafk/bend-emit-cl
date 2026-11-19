@@ -5,7 +5,7 @@ import { tyShow } from "./types.ts";
 import { varDecl, varShow } from "./node.ts";
 import type { Def, Node, Unit } from "./node.ts";
 
-const lit = (v: number | string | boolean): string => (typeof v === "string" ? JSON.stringify(v) : String(v));
+const lit = (v: number | string | boolean): string => (typeof v === "string" ? JSON.stringify(v) : Object.is(v, -0) ? "-0" : String(v));
 
 /** One node on one line. */
 export function nodeShow(n: Node): string {
@@ -46,7 +46,11 @@ export function nodeShow(n: Node): string {
     case "Force":
       return list("force", varShow(n.v));
     case "Loop":
-      return list("loop", `(${n.params.map((p, i) => `(${varShow(p.v)} ${tyShow(p.v.ty)} ${p.mode} ${nodeShow(n.inits[i]!)})`).join(" ")})`, ...all(n.arms));
+      return list(
+        "loop",
+        list("start", String(n.entry), ...all(n.inits)),
+        ...n.arms.map((a) => `((${a.params.map((p) => `(${varShow(p.v)} ${tyShow(p.v.ty)} ${p.mode})`).join(" ")}) ${nodeShow(a.body)})`),
+      );
     case "Jump":
       return list("jump", String(n.to), ...all(n.args));
     case "Field":
