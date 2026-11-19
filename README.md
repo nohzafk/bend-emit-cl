@@ -120,7 +120,7 @@ where `<Bend def>` is the def as its file names it (as in the `;; bend:` origin 
 - `reuse` (record reuse): each parameter of an `is Type` record type of a def that reads fields and returns a record of that type. Applied: cell filled in and maker twin used. Declined: fields not read at head, no returning end makes one, another parameter already filled in, `@unsafe` def present, or `--arena`.
 - `build` (string builder loops): loop parameters updated by prepending characters in tail position. Applied: characters written into a buffer.
 - `fwd` (forward strings): defs prepending characters or strings in front of a self-call. Applied: pieces written forward into a buffer in a loop.
-- `rebuild` (record rebuilt from its own fields): makes of a record from fields read off the same record in order. Applied: original record returned directly. Declined: fields out of order, or read from more than one record.
+- `rebuild` (record rebuilt from its own fields): makes of a record from fields read off the same record in order. Applied: original record returned directly. Declined: fields out of order, or read from more than one record; a record that is not Data made more than once on a path, or in a function value.
 - `frames` (heap frames): defs with non-tail self-calls. Applied: counts of self-calls moved to heap frames (and closures if any), calls left on stack, and whether a pair result passes through in two values.
 - `pick` (`Bool.pick` as an `if`): calls of `Bool.pick` lowered directly to `if`.
 - `peel` (strings read in place): string loops converted to fixnum index loops (`its string read in place`) or carrying cursors `(base, idx, end)` across callees, noting any remaining escape sites that materialize a slice.

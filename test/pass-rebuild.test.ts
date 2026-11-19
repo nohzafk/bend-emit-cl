@@ -14,6 +14,10 @@ function unit(): Unit {
   u.modules.set("m", { id: "m", pkg: "bend.m", file: "m.bend" });
   u.types.set("T", { id: "T", module: "m", kind: "data", params: 0, ctors: ["m/X", "m/Y", "m/Z"] });
   for (const k of ["m/X", "m/Y"]) u.ctors.set(k, { id: k, type: "T", rep: "struct", fields: [{ name: "a", ty: U32 }, { name: "b", ty: U32 }] });
+  // R{a, b} and B{p: R, n}, each the one constructor of a type that is not Data
+  u.types.set("R", { id: "R", module: "m", kind: "type", params: 0, ctors: ["m/R"] });
+  u.types.set("B", { id: "B", module: "m", kind: "type", params: 0, ctors: ["m/B"] });
+  u.ctors.set("m/R", { id: "m/R", type: "R", rep: "struct", fields: [{ name: "a", ty: U32 }, { name: "b", ty: U32 }] });
   u.ctors.set("m/B", { id: "m/B", type: "B", rep: "struct", fields: [{ name: "p", ty: T }, { name: "n", ty: U32 }] });
   u.ctors.set("m/Z", { id: "m/Z", type: "T", rep: "struct", fields: [] });
   u.ctors.set("Cons", { id: "Cons", type: "List", rep: "native", fields: [{ name: "head", ty: U32 }, { name: "tail", ty: T }] });
@@ -81,7 +85,6 @@ test("rebuild: any other make is made", () => {
     ["a field twice", (a) => make("m/X", ref(a), ref(a)), "(make m/X a#5 a#5)", ["declined: the X made from a, a: its fields are not in the order they were read in"]],
     ["a field changed", (a, b) => make("m/X", ref(a), { $: "Prim", op: "u32_add", args: [ref(b), { $: "Lit", value: 1, ty: U32 }], ty: U32 }), "(make m/X a#5 (prim u32_add b#6 1))", []],
     ["a variable that is no field", (a, _b, _t, _p, q) => make("m/X", ref(a), ref(q)), "(make m/X a#5 q#1)", []],
-    ["a native constructor", (a, b) => make("Cons", ref(a), ref(b)), "(make Cons a#5 b#6)", []],
     ["a constructor without fields", () => make("m/Z"), "(make m/Z)", []],
   ];
   for (const [why, body, want, said] of cases) {
@@ -112,16 +115,73 @@ test("rebuild: fields of two records are a new record; a field the arm binds out
   expect(said).toEqual(["declined: the X made from field b of p, field b of p: its fields are not in the order they were read in"]);
 });
 
-test("rebuild: a record in a record, both made again as they were, is the outer one; a value the source did not name is the field it is", () => {
-  const u = unit();
-  // B{X{a, b}, n} = o; B{X{a, b}, n}
+// B{K{a, b}, n} = o; <body(a, b, n)>, as the lowering writes a pattern in a pattern.
+function nested(u: Unit, k: string, body: (a: Var, b: Var, n: Var) => Node): Node {
   const [o, t, g0, g1, t2, f0, f1, a, b, n] = ["o", "t", "f0", "f1", "t", "f0", "f1", "a", "b", "n"].map((h) => fresh(u, h, U32)) as Var[];
-  const inner = lets(a!, ref(f0!), lets(b!, ref(f1!), lets(n!, ref(g1!), make("m/B", make("m/X", ref(a!), ref(b!)), ref(n!)), "field"), "field"), "field");
-  const body = lets(t!, ref(o!), { $: "Match", on: ref(t!), arms: [{ pat: { k: "ctor", ctor: "m/B", fields: [g0!, g1!] }, body: lets(t2!, ref(g0!), { $: "Match", on: ref(t2!), arms: [{ pat: { k: "ctor", ctor: "m/X", fields: [f0!, f1!] }, body: inner }], ty: T }, "matched") }], ty: T }, "matched");
+  const inner = lets(a!, ref(f0!), lets(b!, ref(f1!), lets(n!, ref(g1!), body(a!, b!, n!), "field"), "field"), "field");
+  return lets(t!, ref(o!), { $: "Match", on: ref(t!), arms: [{ pat: { k: "ctor", ctor: "m/B", fields: [g0!, g1!] }, body: lets(t2!, ref(g0!), { $: "Match", on: ref(t2!), arms: [{ pat: { k: "ctor", ctor: k, fields: [f0!, f1!] }, body: inner }], ty: T }, "matched") }], ty: T }, "matched");
+}
+const run = (u: Unit, body: Node): { out: Node; said: string[] } => {
   const said: string[] = [];
-  const out = rebuild({ u, say: (s) => said.push(s), name: (v) => v.hint }, null as never, body);
+  return { out: rebuild({ u, say: (s) => said.push(s), name: (v) => v.hint }, null as never, body), said };
+};
+
+test("rebuild: a record in a record, both made again as they were, is the outer one; a value the source did not name is the field it is", () => {
+  // B{X{a, b}, n} = o; B{X{a, b}, n}
+  const { out, said } = run(unit(), nested(unit(), "m/X", (a, b, n) => make("m/B", make("m/X", ref(a), ref(b)), ref(n))));
   expect(said).toEqual(["applied, the X made from a, b is field p of o itself", "applied, the B made from field p of o, n is o itself"]);
+  // X is one of three constructors, so the Match on it stays; nothing reads its fields out
   expect(nodeShow(out)).toEndWith("(let (n#9 u32) f1#3 t#1)))))))))");
   const arm = ((((out as any).body.arms[0].body as any).body as any).arms[0].body) as Node;
   expect(roles(arm)).toEqual(["a:field-unread", "b:field-unread", "n:field-unread"]);
+});
+
+test("rebuild: a Match on a field whose arm reads nothing it binds is its arm, where the type has that one constructor", () => {
+  // B{R{a, b}, n} = o; B{R{a, b}, n}
+  const u = unit();
+  const { out } = run(u, nested(u, "m/R", (a, b, n) => make("m/B", make("m/R", ref(a), ref(b)), ref(n))));
+  expect(nodeShow(out)).toBe("(let (t#1 u32) o#0 (match t#1 ((m/B (f0#2 u32) (f1#3 u32)) (let (n#9 u32) f1#3 t#1))))");
+  // an arm that reads a field keeps its Match: B{R{a, b}, n} = o; Cons{a, B{R{a, b}, n}}
+  const u2 = unit();
+  const kept = run(u2, nested(u2, "m/R", (a, b, n) => make("Cons", ref(a), make("m/B", make("m/R", ref(a), ref(b)), ref(n))))).out;
+  expect(nodeShow(kept)).toContain("(match t#4 ((m/R (f0#5 u32) (f1#6 u32)) (let (a#7 u32) f0#5 ");
+  expect(nodeShow(kept)).toEndWith("(make Cons a#7 t#1))))))))))");
+});
+
+test("rebuild: a record that is not Data is the matched variable for one make on a path, and for none in a function value", () => {
+  const twice = (a: Var, b: Var): Node => ({ $: "Prim", op: "both", args: [make("m/R", ref(a), ref(b)), make("m/R", ref(a), ref(b))], ty: T });
+  const why = "a path of the def makes it more than once, and a record that is not Data may be written into";
+  // R{a, b} = p; both(R{a, b}, R{a, b}): two records
+  let u = unit();
+  let t = taken(u, "m/R", twice);
+  let before = t.d.body;
+  expect(t.run().said).toEqual([`declined: the R made from a, b: ${why}`, `declined: the R made from a, b: ${why}`]);
+  expect(t.d.body).toBe(before);
+  // one in each arm of a Match: one on any path
+  u = unit();
+  const [y0, y1] = [fresh(u, "y0", U32), fresh(u, "y1", U32)];
+  t = taken(u, "m/R", (a, b, _t, _p, q) => ({ $: "Match", on: ref(q), arms: [{ pat: { k: "ctor", ctor: "m/Y", fields: [y0, y1] }, body: make("m/R", ref(a), ref(b)) }, { pat: { k: "default" }, body: make("m/R", ref(a), ref(b)) }], ty: T }));
+  let r = t.run();
+  expect(r.said.length).toBe(2);
+  expect(r.out).toContain("(match q#3 ((m/Y (y0#0 u32) (y1#1 u32)) t#4) (_ t#4))");
+  // in a function value, which may run twice
+  u = unit();
+  t = taken(u, "m/R", (a, b) => ({ $: "Lam", params: [fresh(u, "x", U32)], body: make("m/R", ref(a), ref(b)), ty: T }));
+  before = t.d.body;
+  expect(t.run().said).toEqual(["declined: the R made from a, b: it is made in a function value, which may run more than once, and a record that is not Data may be written into"]);
+  expect(t.d.body).toBe(before);
+  // B{R{a, b}, n} = o; both(R{a, b}, B{R{a, b}, n}): the outer record holds the inner one, which would be given out twice
+  u = unit();
+  const both = run(u, nested(u, "m/R", (a, b, n) => ({ $: "Prim", op: "both", args: [make("m/R", ref(a), ref(b)), make("m/B", make("m/R", ref(a), ref(b)), ref(n))], ty: T })));
+  expect(both.said).toEqual([`declined: the R made from a, b: ${why}`, `declined: the R made from a, b: ${why}`]);
+  expect(nodeShow(both.out)).toContain("(prim both (make m/R a#7 b#8) (make m/B (make m/R a#7 b#8) n#9))");
+  // a Data record is the variable as often as it is made (the test above, in a function value too)
+});
+
+test("rebuild: a native constructor made from its own fields is made", () => {
+  const u = unit();
+  const { d, run } = taken(u, "Cons", (a, b) => make("Cons", ref(a), ref(b)));
+  const before = d.body;
+  expect(run().said).toEqual([]);
+  expect(d.body).toBe(before);
 });

@@ -488,7 +488,7 @@ export async function emitCl(
     if (round > maxRounds) die(`lazy parameters did not settle in ${maxRounds} rounds`);
   }
   reportPicks(reachableDefs.map(([k]) => k));
-  reportNotes(reachableDefs.map(([k]) => [name_id("$", k), C.PASS_NOTES.get(k)]));
+  reportNotes(reachableDefs.flatMap(([k]) => (C.PASS_NOTES.has(k) ? [[name_id("$", k), C.PASS_NOTES.get(k)]] : [])));
   // Eager arguments: each lazy parameter, thunk-free or not, and why not.
   for (const [k] of reachableDefs) {
     const lz = C.LAZY.get(k) ?? [];

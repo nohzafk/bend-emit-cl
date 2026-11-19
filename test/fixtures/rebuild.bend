@@ -80,13 +80,21 @@ def box.sum(o: Box) -> U32:
   Box{P{+a, +b}, +n} = o
   ((a + (b * 1000 : U32) : U32) + (n * 1000000 : U32) : U32)
 
+# Both made again and nothing else read: the record, and no field read out.
+def box.same(o: Box) -> Box:
+  Box{P{+a, +b}, +n} = o
+  Box{P{a, b}, n}
+
 def boxed(+a: U32, +b: U32, +n: U32, +k: U32) -> U32:
-  box.sum(box.keep(Box{P{a, b}, n}, k))
+  box.sum(box.keep(box.same(Box{P{a, b}, n}), k))
 
 # The Type-kinded records live in rebuild_type.bend: every def of this file is
 # public, and bend cannot take a Type value from the conformance driver.
 def rrun(k: Nat, +a: U32) -> U32:
   T.rrun(k, a)
+
+def rtwice(+a: U32) -> U32:
+  T.rtwice(a)
 
 def bt_list(xs: List<&2, U32>) -> List<&2, U32>:
   T.bt_list(xs)

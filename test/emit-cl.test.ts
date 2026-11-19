@@ -1270,6 +1270,10 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     // a record in a record, both made again as they were: the outer one; the other arm makes both
     const box = defText(src, "$box_keep");
     expect(box).toContain("(if (= _k_0 _n_0) _o_0 (make-box (make-p _b_0 _a_0) _n_0))");
+    expect(defText(src, "$box_same")).toMatch(/\(defun \$box_same \(_o_0\)\s+_o_0\)/);
+    // a Type-kinded record made twice on a path: two records, one of which r.inc fills in
+    expect(defText(src, "$rebuild_type_r_twice").match(/\(make-r _n_0 _w_0\)/g)?.length).toBe(2);
+    expect(defText(src, "$rebuild_type_r_inc")).toContain("(setf (r-n _o_0)");
     // a Type-kinded record rebuilt in one arm: o; the reuse pass fills in o in the other
     const step = defText(src, "$rebuild_type_r_step");
     expect(step).toContain("(_c_0 _o_0)");
@@ -1298,6 +1302,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "    (assert (= (bend.rebuild:swap a b) (u32 (+ b (* a 1000)))) () \"swap ~a\" c)",
       "    (assert (= (bend.rebuild:inc a b) (u32 (+ a (* (1+ b) 1000)))) () \"inc ~a\" c)",
       "    (assert (= (bend.rebuild:mix a b k a) (u32 (+ a (* a 1000)))) () \"mix ~a\" c)",
+      "    (assert (= (bend.rebuild:rtwice a) (u32 (+ (* 8 a) 1 (* 8000 a)))) () \"rtwice ~a\" c)",
       "    (assert (= (bend.rebuild:boxed a b k k) (u32 (+ a (* b 1000) (* k 1000000)))) () \"boxed kept ~a\" c)",
       "    (assert (= (bend.rebuild:boxed a b k (u32 (1+ k))) (u32 (+ b (* a 1000) (* k 1000000)))) () \"boxed swapped ~a\" c)",
       "    (dolist (sa '(t nil))",

@@ -33,6 +33,22 @@ def r.sum(o: R) -> U32:
   R{+n, +w} = o
   (n + (w * 7 : U32) : U32)
 
+# Made twice from its copyable fields: two records. r.inc fills in the one it
+# is given, which must not show in the other.
+def r.inc(o: R) -> R:
+  R{+n, +w} = o
+  R{(n + 1 : U32), w}
+
+def r.both(a: R, b: R) -> U32:
+  (r.sum(a) + (r.sum(b) * 1000 : U32) : U32)
+
+def r.twice(o: R) -> U32:
+  R{+n, +w} = o
+  r.both(r.inc(R{n, w}), R{n, w})
+
+def rtwice(+a: U32) -> U32:
+  r.twice(R{a, a})
+
 def rrun(k: Nat, +a: U32) -> U32:
   r.sum(r.run(k, {R{a, 1} : R}, a))
 
