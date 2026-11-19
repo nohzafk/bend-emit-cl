@@ -4,7 +4,7 @@ import type { Node } from "../ir/node.ts";
 import { clF32, clQuoteString, ignorableBinds } from "../lower/emit.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
 import { P } from "../lower/to-values.ts";
-import { ctorName, externFn, name_id } from "./naming.ts";
+import { clSlotSym, ctorName, externFn, name_id } from "./naming.ts";
 // ---- The Printer ----
 // A machine-phase node as Lisp text. It decides nothing: each node has one form.
 
@@ -66,6 +66,25 @@ function print(n: Node): string {
       } while (b.$ === "Let" && b.more);
       const body = show(b);
       return `(let* (${binds.map(([v, e]) => `(${v} ${e})`).join("\n        ")})\n${ignorableBinds(binds, body, "    ")}    ${body})`;
+    }
+    case "Fail":
+      return `(error "bend: runtime fail-stop")`;
+    case "Field": {
+      const native = CL_OPTIMIZED[C.FL.book.ctrs[n.ctor]!.f];
+      if (native) return tpl(native[n.ctor]!.elim![n.index]!, [show(n.of)]);
+      const slot = clSlotSym(C.UNIT.ctors.get(n.ctor)!.fields[n.index]!.name);
+      return `(${ctorName(n.ctor, (s) => `${s}-${slot}`)} ${show(n.of)})`;
+    }
+    case "Match": {
+      const s = show(n.on);
+      const last = n.arms.length - 1;
+      if (last === 0) return show(n.arms[0]!.body);
+      const test = (k: string): string => {
+        const native = CL_OPTIMIZED[C.FL.book.ctrs[k]!.f];
+        return native ? tpl(native[k]!.cond ?? "t", [s]) : `(${ctorName(k, (c) => `${c}-p`)} ${s})`;
+      };
+      const clauses = n.arms.map((a, i) => `    (${i === last || a.pat.k !== "ctor" ? "t" : test(a.pat.ctor)}\n     ${show(a.body)})`);
+      return `(cond\n${clauses.join("\n")})`;
     }
     default:
       throw new Error(`bend-emit-cl: the printer has no form for ${n.$}`);

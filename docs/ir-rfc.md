@@ -276,7 +276,9 @@ Field ctor i x   Fill x ctor args Values vs    BindValues xs v body
    移植：绑定的提升、共用和取名在这里）、`codegen/print.ts`。`BEND_EMIT_IR_BODY=check` 时
    新旧两条路径都跑并比较，`BEND_EMIT_IR_STATS=<文件>` 记下每个 def 的结果。过渡期变量的
    `hint` 就是 Lisp 名字，“共用”按打印出的文本判断。切片 1（无 match、函数值、惰性、循环）：
-   全镜像 35,306 个非循环 def 中 890 个走新路径，0 个不同。
+   全镜像 35,306 个非循环 def 中 890 个走新路径，0 个不同。切片 2（构造器上的 match）：15,931 个，
+   0 个不同；剩下的退回原因是惰性（19,109）、数字上的 match（188）、带元素类型的数组运算（44）、
+   函数值（34）。
 4. **严格性上 IR：** `strict`、`cheap`、调用点分类、内联计数在甲上算，删掉
    `emit-cl.ts:413-472` 的重发循环和 `sx_strict`。判据：每个 def 的 `mode` 与旧结果相同；
    输出不变；报发射时间。

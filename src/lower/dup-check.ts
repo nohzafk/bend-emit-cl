@@ -5,6 +5,7 @@ import { DEFPARAMS, thunkFree } from "../frontend/file.ts";
 import { loop_of } from "../frontend/reach.ts";
 import { ctr_flds, fun_of, intr_of, op_name, term_any, term_force, term_spine, term_strip, tld_of, ty_adt, ty_ann } from "../frontend/terms.ts";
 import { inlineCallsIn } from "./arena.ts";
+import * as fs from "node:fs";
 import { BODY_VIA_IR, headOf, headParams, headParts } from "./heads.ts";
 import { show } from "../codegen/print.ts";
 import { sx_parse } from "../opt/strictness.ts";
@@ -243,7 +244,7 @@ export function cl_def(k: Name): string {
         : withScope(sc, (inner) => cl_func(inner, h!, tld_of(k).T, params, false));
     if (via !== null && IR_BODY === "check" && JSON.stringify(sx_parse(via)) !== JSON.stringify(sx_parse(body))) {
       BODY_VIA_IR.set(k, "differs");
-      if (process.env.BEND_EMIT_IR_DIFF) console.error(`IRDIFF ${k}\n--- old\n${body}\n--- new\n${via}\n`);
+      if (process.env.BEND_EMIT_IR_DIFF) fs.appendFileSync(process.env.BEND_EMIT_IR_DIFF, `IRDIFF ${k}\n--- old\n${body}\n--- new\n${via}\n\n`);
     }
     C.ANALYSIS.set(k, { params, body });
     const { cost: addedCost, callees } = inlineCallsIn(body);

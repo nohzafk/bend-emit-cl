@@ -1,11 +1,13 @@
 import { C } from "../context.ts";
-import { CLO_APPLY, DUMMY, die } from "../emit-cl.ts";
+import { CLO_APPLY, DUMMY, die, memo, probe } from "../emit-cl.ts";
 import type { HTerm, Name, Of } from "../emit-cl.ts";
-import { call_eta, ctr_adt, ctr_doms, ctr_flds, def_foreign, fun_live, fun_of, fun_runs, intr_of, let_live, mat_head, nat_peel, op_name, term_const, term_open, term_spine, tld_of, ty_adt, ty_all, ty_peel } from "../frontend/terms.ts";
+import { call_eta, ctr_adt, ctr_doms, ctr_flds, ctr_live, def_foreign, fun_live, fun_of, fun_runs, intr_of, let_live, mat_head, nat_peel, op_name, rest_use, term_const, term_eta, term_open, term_spine, tld_of, ty_adt, ty_all, ty_peel } from "../frontend/terms.ts";
 import { fresh, ref } from "../ir/node.ts";
 import type { Def, Node, Var } from "../ir/node.ts";
 import { ANY, CHAR, NAT, STRING, U32 } from "../ir/types.ts";
 import { arrayElemType, js_text, op_bare, term_ty, ty_data } from "./emit.ts";
+import { CL_OPTIMIZED } from "./intrinsics.ts";
+import { arm_self, mat_ctrs, mat_rows } from "./match.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
 // ---- Lowering: Bend Terms to the Value Phase ----
 // A def's body as value-phase nodes (docs/ir-rfc.md, section 3.4): what is erased is gone,
@@ -27,6 +29,13 @@ export const BARE = new WeakSet<Node>();
 export const DATA = new WeakSet<Node>();
 // POLY: of a call whose type arguments are all there, the type of its value at those arguments.
 export const POLY = new WeakMap<Node, HTerm>();
+
+// ALIAS: a Let that gives a matched field the name the arm's function has for it, and whether the arm reads it.
+export const ALIAS = new WeakMap<Node, boolean>();
+// FIELD_AT: of a field a match bound, its place among the constructor's fields.
+export const FIELD_AT = new WeakMap<Var, number>();
+// The fields a match bound that no function of an arm has named yet.
+const PENDING = new WeakSet<Var>();
 
 type Env = Map<number, Var | null>; // a Bend variable: a variable of the unit, or null where it is erased
 const nil = (): Node => ({ $: "Prim", op: P.nil, args: [], ty: ANY });
@@ -54,14 +63,61 @@ function func(tm: HTerm, ty0: HTerm | null, args: Var[], env: Env): Node {
       env.set(o.ps[0]!.i, null);
       return func(o.b, all.B(o.ps[0]!), args, env);
     }
-    env.set(o.ps[0]!.i, args[0]!);
+    const a = args[0]!;
+    if (PENDING.has(a)) {
+      const v = fresh(C.UNIT, x.k, a.ty);
+      env.set(o.ps[0]!.i, v);
+      const used = rest_use([o.b], o.ps[0]!) > 0;
+      const body = func(o.b, all.B(o.ps[0]!), args.slice(1), env);
+      const n: Node = { $: "Let", v, val: ref(a), body, ty: body.ty };
+      ALIAS.set(n, used);
+      return n;
+    }
+    env.set(o.ps[0]!.i, a);
     return func(o.b, all.B(o.ps[0]!), args.slice(1), env);
   }
-  if (mat_head(x)) return unsupported("a match");
+  if (mat_head(x)) return match(x, ty, args, env);
   if (x.$ === "Let") return open(x, env, (b) => func(b, ty, args, env));
-  if (args.length > 0) return unsupported("a body that is a function value");
+  if (args.length > 0) return func(term_eta(x, ty!, 1), ty, args, env);
   const ck = term_spine(x);
   return ck.k === null ? expr(x, ty, env) : call(ck.k, ck.xs, ck.all, undefined, env);
+}
+
+// The match x of the first of args; each arm's function takes the fields it binds and the rest of args.
+function match(x: HTerm, ty: HTerm | null, args: Var[], env: Env): Node {
+  if (x.$ === "Efq") return { $: "Fail", ty: ANY };
+  const s = args[0]!;
+  PENDING.delete(s);
+  const { adt, rows, self } = memo(C.FL.rows, x, () => {
+    const selfVar = probe("~self");
+    const r = mat_rows(x, ty, selfVar);
+    return { adt: r.adt, rows: r.rows, self: selfVar };
+  });
+  if (rows !== null) return unsupported("a match on a number");
+  env.set(self.i, s);
+  const native = CL_OPTIMIZED[adt.k];
+  const rest = args.slice(1);
+  const lv = mat_ctrs(x, adt).map(([k, h]): [string, HTerm, number] => {
+    if (k === "" || k === "_") return ["", h, 0];
+    if (!native) return [k, h, ctr_live(C.FL.book.ctrs[k]!).length];
+    const [arm, n] = k === "Chr" ? arm_self(h, 1, self, ([p]) => Bend.Ctr("Chr", [p!])) : [h, Infinity];
+    return [k, arm, (native[k]!.elim ?? []).slice(0, n).length];
+  });
+  const arms = lv.map(([k, h, n]) => {
+    if (k === "") return { pat: { k: "default" as const }, body: func(h, null, [s, ...rest], env) };
+    // a field that is the matched value itself (a Char is its code) is that variable; the others are the arm's own
+    const fields: Var[] = [];
+    const given = Array.from({ length: n }, (_, i) => {
+      if (native && native[k]!.elim![i] === "$0") return s;
+      const v = fresh(C.UNIT, `f${i}`, ANY);
+      PENDING.add(v);
+      FIELD_AT.set(v, i);
+      fields.push(v);
+      return v;
+    });
+    return { pat: { k: "ctor" as const, ctor: k, fields }, body: func(h, null, [...given, ...rest], env) };
+  });
+  return { $: "Match", on: ref(s), arms, ty: ANY };
 }
 
 // The let's live variables bound around what `body` makes of its body.

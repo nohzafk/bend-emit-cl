@@ -7,7 +7,7 @@ import { fresh, ref } from "../ir/node.ts";
 import type { Def, Node, Var } from "../ir/node.ts";
 import { clTypeOf } from "./emit.ts";
 import { CL_OPTIMIZED } from "./intrinsics.ts";
-import { BARE, DATA, P, POLY, POLY_ARGS, unsupported } from "./to-values.ts";
+import { ALIAS, FIELD_AT, BARE, DATA, P, POLY, POLY_ARGS, unsupported } from "./to-values.ts";
 // ---- Lowering: the Value Phase to the Machine Phase ----
 // The def's body as it is emitted. A value used twice in a scope is bound once, as cl_expr's
 // emit_hold does it: two values are the same when they print the same, so this lowering
@@ -18,7 +18,9 @@ interface MScope {
   names: Scope; // the def's counters for local names
   binds: { v: Var; val: Node; text: string }[];
 }
-type Env = Map<Var, Var>; // a variable of the value phase that is another name for a bound one
+// A variable of the value phase: another name for a bound one, or a field of a matched value that no binding holds yet.
+type Env = Map<Var, Var | Node>;
+const isNode = (x: Var | Node | undefined): x is Node => x !== undefined && "$" in x;
 
 /** The machine-phase body of the def, from its value-phase body. `names`: the def's scope after its parameters were named. */
 export function bodyMachine(k: Name, head: Def, body: Node, names: Scope): Node {
@@ -56,13 +58,42 @@ function typed(src: Node, out: Node, k: Name): Node {
 
 function expr(sc: MScope, n: Node, env: Env): Node {
   const go = (x: Node) => expr(sc, x, env);
-  const own = (x: Node) => scoped(sc, (inner) => expr(inner, x, env));
+  // a scope of its own: what it binds and names is not there for what comes after it
+  const own = (x: Node, e: Env = new Map(env)) => scoped(sc, (inner) => expr(inner, x, e));
   switch (n.$) {
-    case "Var":
-      return ref(env.get(n.v) ?? n.v);
+    case "Var": {
+      const to = env.get(n.v);
+      return isNode(to) ? unsupported("a matched field read before it is named") : ref(to ?? n.v);
+    }
     case "Lit":
+    case "Fail":
       return n;
+    case "Match": {
+      const on = (n.on as Extract<Node, { $: "Var" }>).v;
+      const cur = env.get(on);
+      // the matched value has a name: its own, or a binding made here
+      const s = isNode(cur) ? hold(sc, cur, "t", false, false) : (cur ?? on);
+      env.set(on, s);
+      const struct = (k: string) => !CL_OPTIMIZED[C.FL.book.ctrs[k]!.f];
+      for (const a of n.arms) if (a.pat.k === "ctor" && struct(a.pat.ctor)) C.FL.usedCtrs.add(a.pat.ctor);
+      const arms = n.arms.map((a) => {
+        const pat = a.pat;
+        const e: Env = new Map(env);
+        if (pat.k === "ctor") pat.fields.forEach((f) => e.set(f, { $: "Field", ctor: pat.ctor, index: FIELD_AT.get(f)!, of: ref(s), ty: f.ty }));
+        return { pat: pat.k === "ctor" ? { ...pat, fields: [] } : pat, body: own(a.body, e) };
+      });
+      return { $: "Match", on: ref(s), arms, ty: n.ty };
+    }
     case "Let": {
+      if (ALIAS.has(n)) {
+        // a matched field under the name the arm's function gives it; bound only where the arm reads it
+        const src = env.get((n.val as Extract<Node, { $: "Var" }>).v);
+        if (!isNode(src)) return unsupported("a named field under a second name");
+        const v = fresh(C.UNIT, name_local(sc.names, n.v.hint), n.v.ty);
+        if (ALIAS.get(n)) sc.binds.push({ v, val: src, text: show(src) });
+        env.set(n.v, v);
+        return go(n.body);
+      }
       const v = hold(sc, go(n.val), n.v.hint, DATA.has(n.val), true);
       env.set(n.v, v);
       return go(n.body);
