@@ -3319,6 +3319,12 @@ const CL_RUNTIME = `
     (dotimes (i 128 v)
       (setf (svref v i) (make-string 1 :element-type 'character :initial-element (code-char i))))))
 
+;; A string of another representation, copied: out of line, so that a caller of str-in
+;; holds the test alone.
+(declaim (notinline str-in-copy))
+(defun str-in-copy (s)
+  (coerce s '(simple-array character (*))))
+
 (declaim (inline bchar bstr-empty-p bstr-head bstr-tail bstr-slice-tail bstr->string bstr-span bstr-store bstr-length str-in))
 
 (defun bchar (c)
@@ -3330,7 +3336,7 @@ const CL_RUNTIME = `
 (defun str-in (s)
   (if (typep s '(simple-array character (*)))
       s
-      (coerce s '(simple-array character (*)))))
+      (str-in-copy s)))
 
 (defun bstr-empty-p (s)
   (cond ((bstr-cat-p s) nil)
@@ -3391,10 +3397,11 @@ const CL_RUNTIME = `
 ;; A string stored in a field or a list: a slice under a quarter of its source
 ;; is copied out, so a stored slice keeps alive at most four times its own
 ;; length; a longer slice, a flat string or a concatenation is kept as is.
+;; 4n < l is written n < ceiling(l/4): four times a fixnum is not a fixnum.
 (defun bstr-store (s)
   (if (and (bstr-slice-p s)
-           (< (* 4 (the fixnum (- (bstr-slice-len s) (bstr-slice-pos s))))
-              (length (the bend-str (bstr-slice-str s)))))
+           (< (the fixnum (- (bstr-slice-len s) (bstr-slice-pos s)))
+              (ash (+ (length (the bend-str (bstr-slice-str s))) 3) -2)))
       (bstr->string s)
       s))
 
