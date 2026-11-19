@@ -6,7 +6,7 @@
 - **服务对象**：host-app 的镜像。它的所有模块都用 `--iface` 构建，载入同一个 SBCL 镜像。
 - **代码基线**：`main` @ `0e3ba61`。代码与 `8fdb94f` 相同，`src/emit-cl.ts` 有 8,629 行，本文的行号都指这个版本。
 - **读者**：维护者，以及执行任务的编码 agent。
-- **状态**：顺序已定（第 3 节）。阶段 0 进行中。
+- **状态**：顺序已定（第 3 节）。阶段 0、阶段 1 和 A1 已做；A2 的 RFC 是草稿。
 
 本文每条关于影响的说法都标了来源：
 
@@ -22,7 +22,7 @@
 1. **语义不变。** 不改变 Bend 2 的按需求值、线性类型（`is Type`、`Array`）的安全性、`F32` 的 IEEE-754 行为、`Nat` 超过 `2^48-1` 时的报错。按需求值包括“一个实参只在用到它的路径上求值”：提前求值会改变代价，也会改变 `Nat` 上限报错出现的时机。
 2. **先量后改。** 每个任务开始前和结束后各跑一次记分牌（阶段 0），在合入说明里给出差值。没有记分牌数字的优化不合入。
 3. **单一切点。** IR 迁移期间，pass 链上只有一个切点：切点之前读写 IR，切点之后读写 Lisp 文本。每迁完一个 pass，切点后移一步。不维护文本和 IR 两套并行的权威。
-4. **重构不改输出。** 只改结构的任务，判据是镜像全部模块和全部 fixture 的输出逐字节一致。做不到的地方，在合入说明里列出每处差异和原因。
+4. **重构不改输出。** 只改结构的任务，判据是镜像全部模块和全部 fixture 的输出不变。A1 按逐字节一致判。从 A3 起按 S 表达式树判：每个 `.lisp` 文件读成树后相同，其余文件逐字节一致（`bun bench/gen-same.ts <旧> <新>`）；空白、换行和注释不计，因为 IR 的打印器不复制今天的排版。做不到的地方，在合入说明里列出每处差异和原因。
 5. **一个任务一个分支。** 在 `.worktrees/<分支名>` 里做，独立验证，独立合入。并发和就地改写类的改动在合入前过一次独立评审。
 6. **非目标。**
    - 不写 C、LLVM 或机器码后端。
@@ -257,38 +257,36 @@ T1.1b、T1.4、T1.5 和 T1.3 剩下的字段类型没有做，留到 IR 之后�
 
 ### A1 机械拆分和 `CompileContext`
 
-把 `src/emit-cl.ts` 按职责拆成多个文件，把模块级可变变量收进一个 `CompileContext`。零语义改动，判据是规则 4。目标目录（A1 开始时定稿）：
+**已做**（`main@1091a3d`）。`src/emit-cl.ts` 从 8,712 行降到 922 行，只留入口、出处表和命令行；43 个模块级变量收进 `src/context.ts` 的对象 `C`。镜像 83 个模块的输出逐字节一致。
 
 ```text
 src/
-├── cli.ts, api.ts, context.ts
-├── frontend/   bend-bridge、可达性与 SCC、describe
-├── ir/         类型、节点、UnitIR、校验器
-├── lower/      HTerm -> IR、模式匹配
-├── opt/        strictness、cse、recursion、cursor-peel、product-unbox、record-opt、pipeline
-├── codegen/    IR -> Lisp 打印、符号卫生、源码映射
-├── runtime/    CL_RUNTIME
-└── link/       .iface.json
+├── emit-cl.ts, context.ts, report.ts
+├── frontend/   terms、reach、file、describe
+├── lower/      emit、match、arena、intrinsics、dup-check
+├── opt/        strictness、forward-string、frames、cursor、rebuild、pairs、reuse、string-builder、string-peel
+├── codegen/    naming
+└── runtime/    runtime
 ```
+
+拆分按原文件的分节头机械搬移，文本未改。分节的名字和内容有几处对不上，留给 A3、A4 重写时整理：
+
+- `codegen/naming.ts` 里混着接口文件、编译策略和内联表。
+- `cl_def` 在 `lower/dup-check.ts`，`file_new` 在 `report.ts`。
+- `loopTypesCl`、`forceTypesCl` 在 `opt/forward-string.ts`；`opt/loop-types.ts` 只有一行注释。
+
+emitter 的指纹（`.iface.json` 里的 `emitter`）现在覆盖 `src/` 下全部 `.ts` 文件。
 
 ### A2 IR 的 RFC
 
-在 `ir-records-rfc.md` 的基础上写定 IR。它已经决定：IR 是 TypeScript 里的带类型的树，打印形式是 S 表达式；不做 LLVM 式的 SSA 框架。还要定三件事：
+**草稿已写**：[ir-rfc.md](ir-rfc.md)。它定四件事：
 
-1. **两个阶段。** 严格性分析要在 thunk 出现之前做。现在是靠整文件反复重发到不动点。IR 需要两组不变量：阶段甲没有 `Thunk`/`Force`，循环也还没有成形；严格性和去 thunk 在甲上做；阶段乙有显式的 `Thunk`/`Force`、循环和多值。校验器知道当前在哪个阶段。
-2. **节点带 Bend 类型。** 不是 CL 类型字符串。CL 类型已经丢了 `is Type`/`is Data`、积类型的形状和容器的元素类型，而这些正是 pass 要用的；CL 类型在打印时由 Bend 类型算出。
-3. **绑定有唯一标识。** pass 不再各自追踪作用域。
+1. **两个阶段。** 阶段甲是擦除之后的 Bend，没有 thunk、循环和赋值；严格性、“便宜”判断和内联计数在甲上算，只更新 def 的头，不重发文本。阶段乙有显式的 `Thunk`/`Force`、循环、多值和就地写入。校验器知道当前在哪个阶段。
+2. **类型。** 自己的一小组 `Ty`，下降时从 Bend 类型算一次，保留元素类型和分量类型；CL 类型在打印时算出。
+3. **绑定。** 变量是对象，引用指向对象；Lisp 名字在打印时才取。
+4. **模块归属。** 每个 def 有所属模块，发到哪个包由打印器决定。发射形状（`emit-shape-rfc.md`）在 IR 落地之后做；它的 X 和 Y，RFC 建议 X，届时再定。
 
-决定者：Randall。
-
-RFC 还要回答第四件事：**发射的形状。** 现在的 `--runtime-package`、`--base-package`、`--iface` 和“一个 core 一个文件一个包”是历史形成的，不是约束。要定的是：
-
-- 一次发射的单位是什么（一个模块、一个包的全部模块、整个程序），哪些事实可以跨模块使用；
-- 文件怎样切分，编译策略写在哪里（B11）；
-- runtime 和 base 怎样到达每个模块；
-- 生产构建和基准构建是不是同一条路。
-
-B11、B2、B9 都是这个形状的后果。这一问的草稿是 `emit-shape-rfc.md`：方向是整镜像分析、按模块出文件；一次试验之后推迟到 IR 上实现，按模块分包的做法（它的 X 和 Y）在本 RFC 里定。B11 已解绑，单独做了（见 T1.6）。
+决定者：Randall。已定：迁移各步的判据是 S 表达式树相同（规则 4）。落地步骤在 RFC 第 6 节，A3 是它的第 1、2 步，A4 是第 3 到 5 步。
 
 ### A3 模块头和类型表（`UnitIR`）
 

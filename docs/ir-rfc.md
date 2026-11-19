@@ -1,6 +1,6 @@
 # RFC：bend-emit-cl 的 IR
 
-- 状态：草稿
+- 状态：草稿。Q1 已定；Q2–Q6 不挡第 1 步
 - 作者：Claude，与 Randall
 - 决定者：Randall。未定日期。
 - 代码行号指 `main` @ `1091a3d`（A1 拆分之后）。
@@ -236,9 +236,9 @@ Field ctor i x   Fill x ctor args Values vs    BindValues xs v body
 
 ### 未定
 
-- **Q1. 第 6 节各步“输出不变”怎么判。** 逐字节相同要求打印器复制今天偶然的空白和换行。
-  我建议改为：每个 `.lisp` 文件用 `sx_parse` 读成树，树相同；`.map.json` 逐字节相同。这是
-  对规则 4 的修改，要你定。
+- **Q1. 第 6 节各步“输出不变”怎么判。已定：S 表达式树相同。** 每个 `.lisp` 文件用
+  `sx_parse` 读成树，树相同；其余文件逐字节相同（`bench/gen-same.ts`）。逐字节相同会要求
+  打印器复制今天偶然的空白和换行。代价：注释和排版的变化门禁看不见。规则 4 已照此修改。
 - **Q2. 切点后移的顺序。** 链是 `fwdCl → peelCl → rebuildCl → unwindCl → pairCl → reuseCl →
   buildCl → loopTypesCl → forceTypesCl`（`emit-cl.ts:488`）。单一切点意味着按这个顺序迁，
   第一个是字符串 pass `fwdCl`，不是计划 A4 写的“严格性、递归、字符串、记录”。能不能先把
