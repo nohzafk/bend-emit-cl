@@ -9,16 +9,14 @@ export const C = {
   // forced on every path through its function's body (by the strictness pass
   // over the emitted body) is lazy: a caller passes a thunk for a non-trivial
   // argument there, and the body reads it through bforce. LAZY holds, per def,
-  // one flag per live parameter; LAZYSYM the Lisp parameters of the def being
-  // emitted that may hold a thunk; ANALYSIS each def's parameters and body as
+  // one flag per live parameter; ANALYSIS each def's parameters and body as
   // emitted, for the next round of the strictness pass.
   LAZY: new Map<Name, boolean[]>(),
-  LAZYSYM: new Set<string>(),
   ANALYSIS: new Map<Name, { params: string[]; body: string }>(),
   // Thunk-free lazy parameters. A lazy parameter whose every caller passes a
   // value, never a thunk, is read without bforce and typed like a strict one:
   // an argument that is cheap and total is computed before the call (see
-  // lazy_arg), so whether the callee needs it no longer matters. THUNKFREE holds
+  // lazyArg), so whether the callee needs it no longer matters. THUNKFREE holds
   // one flag per live parameter, true until some call site passes a thunk there
   // (THUNKED, filled in one round of emission); it only turns false, so the
   // rounds settle. Only where every call site is in this unit: with an
@@ -43,7 +41,7 @@ export const C = {
   // it looks at each def, then still finds its candidates, to say why it stopped.
   REPORTING: false,
   // The defs of this unit by the Lisp names of their defuns.
-  // For the report: each call of Bool.pick that cl_call met in the round at hand, by the def
+  // For the report: each call of Bool.pick that the value lowering met in the round at hand, by the def
   // that holds it, keyed by its test's term (a def can be emitted more than once in a round,
   // as an arm of each loop it shares), with why it stayed a call, or null where it became an if.
   PICK_SEEN: new Map<Name, Map<unknown, string | null>>(),

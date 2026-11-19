@@ -5,14 +5,13 @@ import { DEFPARAMS, thunkFree } from "../frontend/file.ts";
 import { loop_of } from "../frontend/reach.ts";
 import { ctr_flds, fun_of, intr_of, op_name, term_any, term_force, term_spine, term_strip, tld_of, ty_adt, ty_ann } from "../frontend/terms.ts";
 import { inlineCallsIn } from "./arena.ts";
-import * as fs from "node:fs";
-import { BODY_VIA_IR, headOf, headParams, headParts } from "./heads.ts";
+import { headOf, headParams, headParts } from "./heads.ts";
 import { show, showArm } from "../codegen/print.ts";
-import { sx_parse } from "../opt/strictness.ts";
 import { bodyMachine } from "./to-machine.ts";
 import { Unsupported, bodyValues } from "./to-values.ts";
-import type { Mode } from "../ir/node.ts";
-import { clQuoteString, clTypeOf, cl_func, identSet, ignorableBinds, scope_new, ty_data, withScope } from "./emit.ts";
+import type { Mode, Node } from "../ir/node.ts";
+import { die } from "../emit-cl.ts";
+import { clQuoteString, clTypeOf, identSet, scope_new, ty_data } from "./emit.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
 // ---- @unsafe Duplication Check ----
 // Bend lets an @unsafe def use a value of any kind more than once: its +
@@ -191,45 +190,26 @@ export function dup_check(k: Name): string | null {
   return null;
 }
 
-// BEND_EMIT_IR_BODY: off, a def's body is emitted by cl_func; check, also through the IR where
-// the IR takes it, and the two are compared; on, through the IR where the IR takes it.
-const IR_BODY = process.env.BEND_EMIT_IR_BODY ?? "on";
-function bodyViaIr(k: Name, names: Scope): string | null {
+// The def's body through the IR: Bend terms, the value phase, the machine phase. names: the def's scope after its parameters were named.
+function bodyOf(k: Name, names: Scope): Node {
   try {
     const head = headOf(k);
-    const text = show(bodyMachine(k, head, bodyValues(k, head), names));
-    BODY_VIA_IR.set(k, "ok");
-    return text;
+    return bodyMachine(k, head, bodyValues(k, head), names);
   } catch (e) {
     if (!(e instanceof Unsupported)) throw e;
-    BODY_VIA_IR.set(k, `no: ${e.message}`);
-    return null;
-  }
-}
-
-function armViaIr(d: Name, names: Scope, ps: string[], n: number): string | null {
-  try {
-    const head = headOf(d);
-    const text = showArm(ps, bodyMachine(d, head, bodyValues(d, head), names), n);
-    BODY_VIA_IR.set(d, "ok");
-    return text;
-  } catch (e) {
-    if (!(e instanceof Unsupported)) throw e;
-    BODY_VIA_IR.set(d, `no: ${e.message}`);
-    return null;
+    return die(`${Bend.name_key(k)}: the lowering does not take ${e.message}`);
   }
 }
 
 export function cl_def(k: Name): string {
   if (intr_of(k)) return "";
   const sc = scope_new(k);
-  const { live, ret, h } = fun_of(k);
+  const { live, ret } = fun_of(k);
   const loop = loop_of(k);
   const fname = name_id("$", k);
   const lzk = C.LAZY.get(k) ?? [];
   const paramTypes = live.map(([, , A], i) => (lzk[i] && !thunkFree(k, i) ? "t" : clTypeOf(A, false)));
   const retType = clTypeOf(ret, false);
-  C.LAZYSYM = new Set();
   const ftypeDecl = `(declaim (ftype (function (${paramTypes.join(" ")}) (values ${retType} &optional)) ${fname}))\n`;
   headParts(k);
   const modes = (d: Name): Mode[] => {
@@ -247,18 +227,9 @@ export function cl_def(k: Name): string {
 
   if (loop.length === 0) {
     const params = live.map(([, x]) => name_local(sc, x));
-    params.forEach((p, i) => lzk[i] && !thunkFree(k, i) && C.LAZYSYM.add(p));
     headParams(k, params, modes(k));
     DEFPARAMS.set(k, params);
-    const via = IR_BODY === "off" ? null : bodyViaIr(k, { def: k, fresh: new Map(sc.fresh), binds: [] });
-    const body =
-      via !== null && IR_BODY === "on"
-        ? via
-        : withScope(sc, (inner) => cl_func(inner, h!, tld_of(k).T, params, false));
-    if (via !== null && IR_BODY === "check" && JSON.stringify(sx_parse(via)) !== JSON.stringify(sx_parse(body))) {
-      BODY_VIA_IR.set(k, "differs");
-      if (process.env.BEND_EMIT_IR_DIFF) fs.appendFileSync(process.env.BEND_EMIT_IR_DIFF, `IRDIFF ${k}\n--- old\n${body}\n--- new\n${via}\n\n`);
-    }
+    const body = show(bodyOf(k, sc));
     C.ANALYSIS.set(k, { params, body });
     const { cost: addedCost, callees } = inlineCallsIn(body);
     const expCost = body.length + addedCost;
@@ -291,26 +262,11 @@ export function cl_def(k: Name): string {
   const pc = loop.length > 1;
 
   const arms = loop.map((d, i) => {
-    C.LAZYSYM = new Set();
     const fx: Scope = { def: d, fresh: new Map(), binds: [] };
     const ps = fun_of(d).live.map(([, x]) => name_local(fx, x));
-    ps.forEach((p, j) => fx.binds.push([p, `$${j}`]));
-    const lzd = C.LAZY.get(d) ?? [];
-    ps.forEach((p, j) => lzd[j] && !thunkFree(d, j) && C.LAZYSYM.add(p));
     headParams(d, ps, modes(d));
     DEFPARAMS.set(d, ps);
-    const via = IR_BODY === "off" ? null : armViaIr(d, { def: d, fresh: new Map(fx.fresh), binds: [] }, ps, loop.length);
-    const old = (): string => {
-      const innerBody = cl_func(fx, fun_of(d).h!, tld_of(d).T, ps, true);
-      const bindings = fx.binds.map(([v, e]) => `(${v} ${e})`).join("\n          ");
-      const ig = ignorableBinds(fx.binds, innerBody, "        ");
-      return fx.binds.length === 0 ? innerBody : `(let* (${bindings})\n${ig}        ${innerBody})`;
-    };
-    const letForm = via !== null && IR_BODY === "on" ? via : old();
-    if (via !== null && IR_BODY === "check" && JSON.stringify(sx_parse(via)) !== JSON.stringify(sx_parse(letForm))) {
-      BODY_VIA_IR.set(d, "differs");
-      if (process.env.BEND_EMIT_IR_DIFF) fs.appendFileSync(process.env.BEND_EMIT_IR_DIFF, `IRDIFF ${d}\n--- old\n${letForm}\n--- new\n${via}\n\n`);
-    }
+    const letForm = showArm(ps, bodyOf(d, fx), loop.length);
     C.ANALYSIS.set(d, { params: ps, body: letForm });
     return pc ? `      (${i}\n       ${letForm})` : `    ${letForm}`;
   });

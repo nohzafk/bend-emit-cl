@@ -1,4 +1,3 @@
-import * as fs from "node:fs";
 import { TUPLE, clSlotSym, ctorName, isExtern, name_id, typeName } from "../codegen/naming.ts";
 import type { PairPart, PairParts, ProdKind } from "../codegen/naming.ts";
 import { C } from "../context.ts";
@@ -75,15 +74,12 @@ function kindAt(k: Name, xs: HTerm[]): TypeD["kind"] {
   }
 }
 
-// How each def's body went through the IR in the last round: "ok", "differs", or why it did not.
-export const BODY_VIA_IR = new Map<Name, string>();
 
 /** With BEND_EMIT_IR_CHECK set: the unit must be well formed, or the emit stops. */
 export function unitCheck(): void {
   if (!process.env.BEND_EMIT_IR_CHECK) return;
   const errs = validate(C.UNIT);
   if (errs.length > 0) die(`the unit is not well formed:\n${errs.slice(0, 20).join("\n")}`);
-  if (process.env.BEND_EMIT_IR_STATS) fs.appendFileSync(process.env.BEND_EMIT_IR_STATS, [...BODY_VIA_IR].map(([k, s]) => `${s}\t${k}\n`).join(""));
   if (process.env.BEND_EMIT_IR_CHECK === "stats") console.error(`IRSTAT types=${C.UNIT.types.size} ctors=${C.UNIT.ctors.size} defs=${C.UNIT.defs.size} insts=${C.UNIT.insts.size} mixed=${INST_MIXED.size}`);
 }
 
@@ -95,7 +91,6 @@ export function unitReset(): void {
   PARTS.clear();
   INST_DEPTH.clear();
   INST_MIXED.clear();
-  BODY_VIA_IR.clear();
   C.UNIT = u;
   u.modules.set("", { id: "", pkg: "", file: "" }); // a unit is one module until the whole image is one unit
   for (const [k, t] of Object.entries(C.FL.book.tlds)) {
@@ -213,7 +208,7 @@ function recordKind(id: string): ProdKind | null {
   const c = t.ctors.length === 1 ? C.UNIT.ctors.get(t.ctors[0]!) : undefined;
   if (c && c.rep === "struct" && c.fields.length > 0) {
     try {
-      // the names cl_expr makes it with and cl_match reads it with
+      // the names the printer makes it with and reads it with
       out = {
         type: typeName(id),
         make: ctorName(c.id, (s) => `make-${s}`),

@@ -94,7 +94,7 @@ export function file_new(book: Bend.Book) {
       ].map((s) => s.toLowerCase()),
     ),
     locals: new Map<string, Name>(),
-    // the locals emit_hold made for a value the Bend source did not name (the report says so)
+    // the locals hold made for a value the Bend source did not name (the report says so)
     held: new Set<string>(),
     names: new Map<number, string>(),
     opens: new Map<Of<"Lam"> | Of<"Let">, Open>(),

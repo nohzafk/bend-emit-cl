@@ -13,10 +13,9 @@ import { CL_OPTIMIZED } from "./intrinsics.ts";
 import { LITS_TABLE_MIN, lits_const, lits_spare, lits_table } from "./match.ts";
 import { ALIAS, ELEM, FIELD_AT, NUM, SCRUT, BARE, DATA, P, POLY, POLY_ARGS, unsupported } from "./to-values.ts";
 // ---- Lowering: the Value Phase to the Machine Phase ----
-// The def's body as it is emitted. A value used twice in a scope is bound once, as cl_expr's
-// emit_hold does it: two values are the same when they print the same, so this lowering
-// prints as it goes, and a variable's hint is its Lisp name. Where a value-phase shape needs
-// what this lowering does not do yet (a thunk, a loop), it throws Unsupported.
+// The def's body as it is emitted. A value used twice in a scope is bound once (hold): two
+// values are the same when they print the same, so this lowering prints as it goes, and a
+// variable's hint is its Lisp name.
 
 interface MScope {
   names: Scope; // the def's counters for local names

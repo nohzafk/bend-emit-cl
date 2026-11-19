@@ -11,7 +11,7 @@ import type { Sx } from "./strictness.ts";
 // This pass replaces such a (make-X a1 .. an) by v, where each ai is a variable
 // a let, let* or cl:prog bound to (X-fi v), X's own reader of its slot i, with
 // one v for all. The struct reader proves v an X wherever the read ran: under
-// (safety 1) a reader checks its argument's type, and cl_match emits one only
+// (safety 1) a reader checks its argument's type, and the lowering emits one only
 // in the arm whose test is (X-p v), or the sole arm of a one-constructor type.
 // The fact ai = (X-fi v) holds where the make is when, between the two:
 //   - ai and v are still the variables the binding saw: a binding of either
@@ -39,7 +39,7 @@ export function rebuildCtors(): RebuildCtor[] {
   for (const c of C.UNIT.ctors.values()) {
     if (c.rep !== "struct" || c.fields.length === 0) continue;
     try {
-      // the names cl_expr makes it with and cl_match reads it with
+      // the names the printer makes it with and reads it with
       out.push({ make: ctorName(c.id, (s) => `make-${s}`), acc: c.fields.map((f) => ctorName(c.id, (s) => `${s}-${clSlotSym(f.name)}`)), bend: c.id });
     } catch {
       // a constructor of another package that does not emit it: never made here

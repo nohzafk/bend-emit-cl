@@ -13,8 +13,7 @@ import * as Bend from "../../vendor/bend/bend2/bend.ts";
 // ---- Lowering: Bend Terms to the Value Phase ----
 // A def's body as value-phase nodes (docs/ir-rfc.md, section 3.4): what is erased is gone,
 // each call has its arguments, a constant is a literal. Nothing here depends on which
-// parameters are lazy. A shape this lowering does not take yet throws Unsupported, and the
-// def's body is emitted by cl_func as before.
+// parameters are lazy. A shape this lowering does not take throws Unsupported, and the emit stops.
 
 export class Unsupported extends Error {}
 export const unsupported = (why: string): never => {
