@@ -1,4 +1,5 @@
 import type { Unit } from "./ir/node.ts";
+import type { Node } from "./ir/node.ts";
 import type { Name } from "./emit-cl.ts";
 import type { ReportRec, file_new } from "./report.ts";
 
@@ -9,10 +10,10 @@ export const C = {
   // forced on every path through its function's body (by the strictness pass
   // over the emitted body) is lazy: a caller passes a thunk for a non-trivial
   // argument there, and the body reads it through bforce. LAZY holds, per def,
-  // one flag per live parameter; ANALYSIS each def's parameters and body as
-  // emitted, for the next round of the strictness pass.
+  // one flag per live parameter; ANALYSIS each def's parameters and its
+  // machine-phase body, for the next round of the strictness pass.
   LAZY: new Map<Name, boolean[]>(),
-  ANALYSIS: new Map<Name, { params: string[]; body: string }>(),
+  ANALYSIS: new Map<Name, { params: string[]; body: Node }>(),
   // Thunk-free lazy parameters. A lazy parameter whose every caller passes a
   // value, never a thunk, is read without bforce and typed like a strict one:
   // an argument that is cheap and total is computed before the call (see

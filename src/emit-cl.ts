@@ -18,6 +18,7 @@ import { rebuildCl, rebuildCtors } from "./opt/rebuild.ts";
 import { unitCheck, unitReset } from "./lower/heads.ts";
 import { reuseCl, reuseTypes } from "./opt/reuse.ts";
 import { sx_parse, sx_strict } from "./opt/strictness.ts";
+import { formOf } from "./codegen/form.ts";
 import type { Sx } from "./opt/strictness.ts";
 import { buildCl } from "./opt/string-builder.ts";
 import { CL_RUNTIME } from "./runtime/runtime.ts";
@@ -406,14 +407,14 @@ export async function emitCl(
     let changed = false;
     for (const [d, { params, body }] of C.ANALYSIS) {
       const old = C.LAZY.get(d) ?? params.map(() => false);
-      const tree = sx_parse(body);
-      const now = params.map((q, j) => old[j] || !tree.some((t) => sx_strict(t, q)));
+      const tree = formOf(body);
+      const now = params.map((q, j) => old[j] || !sx_strict(tree, q));
       if (now.some((v, j) => v !== old[j])) changed = true;
       C.LAZY.set(d, now);
       const fname = name_id("$", d);
-      if (loop_of(d).length === 0 && tree.length === 1) {
+      if (loop_of(d).length === 0) {
         const budget = { n: CHEAP_MAX };
-        if (cheapSx(tree[0], budget)) C.CHEAP_DEFS.set(fname, CHEAP_MAX - budget.n);
+        if (cheapSx(tree, budget)) C.CHEAP_DEFS.set(fname, CHEAP_MAX - budget.n);
       }
     }
     C.ANALYSIS.clear();

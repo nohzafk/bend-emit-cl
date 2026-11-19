@@ -4,7 +4,8 @@ import { C } from "../context.ts";
 import type { Name, Scope } from "../emit-cl.ts";
 import { markThunked } from "../frontend/file.ts";
 import { fun_of, tele_fill } from "../frontend/terms.ts";
-import { sx_parse } from "../opt/strictness.ts";
+import { forces, formOf } from "../codegen/form.ts";
+import { formCheck } from "./dup-check.ts";
 import { reportLocal, reportRef } from "../report.ts";
 import { fresh, ref } from "../ir/node.ts";
 import type { Def, Node, Var } from "../ir/node.ts";
@@ -48,8 +49,7 @@ let LOOP: Name[] = [];
 // computed now: kept lazy, each round would wrap the last round's thunk.
 function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number, acc: Var | null = null): Node {
   if (acc && !BARE.has(a)) {
-    const peek = show(scoped(sc, (inner) => expr(inner, a, new Map(env))));
-    if (peek.includes(`(bforce ${acc.hint})`)) return expr(sc, a, env);
+    if (forces(scoped(sc, (inner) => expr(inner, a, new Map(env))), acc)) return expr(sc, a, env);
   }
   const site = (): string => `argument for ${fun_of(callee!).live[at]?.[1] ?? `parameter ${at + 1}`} at the call in ${reportRef(name_id("$", sc.names.def))}`;
   if (BARE.has(a)) {
@@ -64,7 +64,8 @@ function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number,
   }
   const body = scoped(sc, (inner) => expr(inner, a, new Map(env)));
   const budget: { n: number; why?: string } = { n: CHEAP_MAX };
-  if (cheapSx(sx_parse(show(body))[0] ?? "nil", budget)) return { $: "Prim", op: P.eager, args: [body], ty: body.ty };
+  if (process.env.BEND_EMIT_IR_CHECK) formCheck(sc.names.def, body, show(body));
+  if (cheapSx(formOf(body), budget)) return { $: "Prim", op: P.eager, args: [body], ty: body.ty };
   markThunked(callee, at, () => `${site()} is not cheap: ${budget.why ?? "it is not cheap and total"}`);
   return { $: "Thunk", body, ty: body.ty };
 }

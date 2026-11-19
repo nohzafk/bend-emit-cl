@@ -7,6 +7,8 @@ import { ctr_flds, fun_of, intr_of, op_name, term_any, term_force, term_spine, t
 import { inlineCallsIn } from "./arena.ts";
 import { headOf, headParams, headParts } from "./heads.ts";
 import { show, showArm } from "../codegen/print.ts";
+import { formOf, formRead, formSame } from "../codegen/form.ts";
+import { sx_parse, sx_strict } from "../opt/strictness.ts";
 import { bodyMachine } from "./to-machine.ts";
 import { Unsupported, bodyValues } from "./to-values.ts";
 import type { Mode, Node } from "../ir/node.ts";
@@ -201,6 +203,12 @@ function bodyOf(k: Name, names: Scope): Node {
   }
 }
 
+/** With BEND_EMIT_IR_CHECK set: the node's form is what its text reads as, or the emit stops. */
+export function formCheck(k: Name, node: Node, text: string): void {
+  const read = sx_parse(text);
+  if (read.length !== 1 || !formSame(formOf(node), formRead(read[0]!))) die(`${Bend.name_key(k)}: the form of a node is not what its text reads as: ${text}`);
+}
+
 export function cl_def(k: Name): string {
   if (intr_of(k)) return "";
   const sc = scope_new(k);
@@ -229,8 +237,10 @@ export function cl_def(k: Name): string {
     const params = live.map(([, x]) => name_local(sc, x));
     headParams(k, params, modes(k));
     DEFPARAMS.set(k, params);
-    const body = show(bodyOf(k, sc));
-    C.ANALYSIS.set(k, { params, body });
+    const node = bodyOf(k, sc);
+    const body = show(node);
+    C.ANALYSIS.set(k, { params, body: node });
+    if (process.env.BEND_EMIT_IR_CHECK) formCheck(k, node, body);
     const { cost: addedCost, callees } = inlineCallsIn(body);
     const expCost = body.length + addedCost;
     // Never inline functions with forward/self callers (prevents style warnings
@@ -266,8 +276,14 @@ export function cl_def(k: Name): string {
     const ps = fun_of(d).live.map(([, x]) => name_local(fx, x));
     headParams(d, ps, modes(d));
     DEFPARAMS.set(d, ps);
-    const letForm = showArm(ps, bodyOf(d, fx), loop.length);
-    C.ANALYSIS.set(d, { params: ps, body: letForm });
+    const node = bodyOf(d, fx);
+    const letForm = showArm(ps, node, loop.length);
+    C.ANALYSIS.set(d, { params: ps, body: node });
+    if (process.env.BEND_EMIT_IR_CHECK) {
+      // the arm's text also binds the parameters to the loop's slots, so the answers are compared
+      const read = sx_parse(letForm);
+      for (const p of ps) if (read.some((t) => sx_strict(t, p)) !== sx_strict(formOf(node), p)) die(`${Bend.name_key(d)}: the form of the body and its text differ on whether ${p} is always evaluated`);
+    }
     return pc ? `      (${i}\n       ${letForm})` : `    ${letForm}`;
   });
 

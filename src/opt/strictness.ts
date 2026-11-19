@@ -1,8 +1,9 @@
 // ---- Strictness Pass ----
-// Reads an emitted body back as s-expressions and asks whether running it
-// always forces a parameter. The emitted forms are few: cond, if, and/or,
-// let/let*, the loop forms, calls. A call evaluates all its arguments; a
-// lambda, a thunk or a bpass evaluates nothing.
+// Asks of a body's form (codegen/form.ts) whether running it always forces a
+// parameter. The forms are few: cond, if, and/or, let/let*, the loop forms,
+// calls. A call evaluates all its arguments; a lambda, a thunk or a bpass
+// evaluates nothing. sx_parse reads text as such forms, for the passes that
+// work on emitted text.
 
 export type Sx = string | Sx[];
 
