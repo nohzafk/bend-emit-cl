@@ -154,7 +154,9 @@ SBCL compile-file -> .fasl
 3. 压平之后，子树仍然能被 GC 回收。
 4. 单线程的 `bench/run.sh` 不变慢。
 
-候选做法：用 `sb-ext:compare-and-swap` 发布 `flat`，胜出的线程才清 `left`/`right`；读线程把 `left`、`right` 读进局部变量，任一为 `nil` 就重读 `flat`。同时把 `bstr->string` 确认为 `bend.runtime` 的导出符号。
+已做：旧 runtime 在 12 个线程、3,000 轮下报 `TYPE-ERROR` 并读出错串；`test/concurrency.test.ts` 是它的夹具。独立评审提出的两处已改（`bstr-head` 先走左子节点再看 `flat`）。
+
+做法：用 `sb-ext:compare-and-swap` 发布 `flat`，胜出的线程才清 `left`/`right`；读线程把 `left`、`right` 读进局部变量，任一为 `nil` 就重读 `flat`。同时把 `bstr->string` 确认为 `bend.runtime` 的导出符号。
 
 **T1.1b thunk（`bforce`）。** 先回答两个事实，再决定做不做：
 
@@ -231,6 +233,24 @@ note 数和时间的对应很弱：第 4 条去掉 2,378 条，时间不变。�
 
 `let`/`let*` 的绑定形如 `(v p)` 时，不直接判 `p` 严格，而是把 `v` 一起跟踪。然后查 `turn/cover` 的差异（host-app `docs/cores.md`），用 `--repro` 缩出最小例子，加进 fixture。
 
+### T1.6 每个 core 自带编译策略（B11）
+
+已做：带 `--runtime-package` 的 core 在 `in-package` 之后发一行 `(declaim (optimize (speed 3) (safety 1) (debug 0)))`。对 T1.3 之后的镜像，`file` lane（生产的构建方式）：
+
+| 负载 | 之前 ms | 之后 ms | 倍数 |
+|---|---:|---:|---:|
+| regex，20,000 条短用例 | 605 | 565 | 0.93 |
+| regex，5,000 条中等用例 | 367 | 343 | 0.93 |
+| hash，4,194,301 字节 | 32.5 | 17.6 | 0.54 |
+| hash，20,000 次 256 字节 | 43.0 | 23.8 | 0.55 |
+
+- fasl 合计 26,565,240 字节（基线 33,172,902）。
+- 全镜像在默认的 1 GB 堆里编得完（22 秒），host-app 的构建不用改。
+- 代价：SBCL 在构建时多印约 1,100 条 note。
+- `file` 和 `speed3` 两条 lane 从此是同一种构建。
+
+T1.1b、T1.4、T1.5 和 T1.3 剩下的字段类型没有做，留到 IR 之后：它们改的都是 A4 要换掉的文本层。T1.1b 已核对的事实：镜像的 704 个 thunk 体内没有就地写入，重复求值无害。
+
 ---
 
 ## 6. 阶段 2：架构
@@ -268,7 +288,7 @@ RFC 还要回答第四件事：**发射的形状。** 现在的 `--runtime-packa
 - runtime 和 base 怎样到达每个模块；
 - 生产构建和基准构建是不是同一条路。
 
-B11、B2、B9 都是这个形状的后果。B11 的修法随这个设计定，不单独先补一行。
+B11、B2、B9 都是这个形状的后果。这一问的草稿是 `emit-shape-rfc.md`：方向是整镜像分析、按模块出文件；一次试验之后推迟到 IR 上实现，按模块分包的做法（它的 X 和 Y）在本 RFC 里定。B11 已解绑，单独做了（见 T1.6）。
 
 ### A3 模块头和类型表（`UnitIR`）
 
