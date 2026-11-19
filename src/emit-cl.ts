@@ -3306,17 +3306,24 @@ const CL_RUNTIME = `
                   (if stack
                       (let ((e (pop stack))) (setf x (car e) end (cdr e)))
                       (return)))
-                (let* ((l (bstr-cat-left x))
-                       (r (bstr-cat-right x))
-                       (rl (len r)))
-                  (declare (type fixnum rl))
-                  (cond ((leaf r) (put r (- end rl)) (setf x l end (- end rl)))
-                        ((leaf l) (put l (- end (the fixnum (bstr-cat-len x)))) (setf x r))
-                        (t (push (cons r end) stack) (setf x l end (- end rl))))))))
-        (setf (bstr-cat-flat s) out
-              (bstr-cat-left s) nil
-              (bstr-cat-right s) nil)
-        out)))
+                (let ((l (bstr-cat-left x))
+                      (r (bstr-cat-right x)))
+                  (if (or (null l) (null r))
+                      ;; another thread flattened x after the test above: x is a leaf now
+                      (sb-thread:barrier (:read))
+                      (let ((rl (len r)))
+                        (declare (type fixnum rl))
+                        (cond ((leaf r) (put r (- end rl)) (setf x l end (- end rl)))
+                              ((leaf l) (put l (- end (the fixnum (bstr-cat-len x)))) (setf x r))
+                              (t (push (cons r end) stack) (setf x l end (- end rl))))))))))
+        ;; Threads may flatten s at once. One of them stores its string, and all of them
+        ;; return that one. It alone drops the children, and after the string is stored: a
+        ;; reader that finds a child gone finds the string.
+        (let ((first (sb-ext:compare-and-swap (bstr-cat-flat s) nil out)))
+          (cond (first)
+                (t (setf (bstr-cat-left s) nil
+                         (bstr-cat-right s) nil)
+                   out))))))
 
 (declaim (inline bstr-norm))
 (defun bstr-norm (s)
@@ -3355,7 +3362,9 @@ const CL_RUNTIME = `
   ;; Both sides of a cat are non-empty, so its first character is its leftmost
   ;; leaf's: found without flattening the whole cat
   (loop while (and (bstr-cat-p s) (null (bstr-cat-flat s)))
-        do (setf s (bstr-cat-left s)))
+        do (let ((l (bstr-cat-left s)))
+             ;; no left child: another thread flattened s after the test
+             (if l (setf s l) (sb-thread:barrier (:read)))))
   (let ((n (bstr-norm s)))
     (cond ((bstr-slice-p n)
            (char-code (schar (bstr-slice-str n) (bstr-slice-pos n))))
