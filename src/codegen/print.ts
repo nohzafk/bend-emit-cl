@@ -16,7 +16,41 @@ export function show(n: Node): string {
   return s;
 }
 
-function print(n: Node): string {
+// The node where an arm of a loop ends: its value leaves the loop, a Jump goes round.
+function showTail(n: Node): string {
+  switch (n.$) {
+    case "Let":
+    case "Match":
+      return print(n, showTail);
+    case "Fail":
+      return show(n);
+    case "Jump": {
+      const nexts = n.args.map((a, i) => `$${i} ${show(a)}`);
+      if (ARMS > 1) nexts.push(`$pc ${n.to}`);
+      return `(cl:progn (cl:psetq ${nexts.join(" ")}) (cl:go :loop))`;
+    }
+    default:
+      return `(cl:return ${show(n)})`;
+  }
+}
+let ARMS = 1;
+
+/** An arm of a loop of n arms: its parameters, named params, take the loop's slots. */
+export function showArm(params: string[], body: Node, n: number): string {
+  ARMS = n;
+  const binds: [string, string][] = params.map((p, j) => [p, `$${j}`]);
+  let b = body;
+  if (b.$ === "Let") {
+    do {
+      binds.push([b.v.hint, show(b.val)]);
+      b = b.body;
+    } while (b.$ === "Let" && b.more);
+  }
+  const inner = showTail(b);
+  return binds.length === 0 ? inner : `(let* (${binds.map(([v, e]) => `(${v} ${e})`).join("\n          ")})\n${ignorableBinds(binds, inner, "        ")}        ${inner})`;
+}
+
+function print(n: Node, sub: (n: Node) => string = show): string {
   switch (n.$) {
     case "Var":
       return n.v.hint;
@@ -66,7 +100,7 @@ function print(n: Node): string {
         binds.push([b.v.hint, show(b.val)]);
         b = b.body;
       } while (b.$ === "Let" && b.more);
-      const body = show(b);
+      const body = sub(b);
       return `(let* (${binds.map(([v, e]) => `(${v} ${e})`).join("\n        ")})\n${ignorableBinds(binds, body, "    ")}    ${body})`;
     }
     case "Force":
@@ -86,12 +120,12 @@ function print(n: Node): string {
     case "Match": {
       const s = show(n.on);
       const last = n.arms.length - 1;
-      if (last === 0) return show(n.arms[0]!.body);
+      if (last === 0) return sub(n.arms[0]!.body);
       const test = (k: string): string => {
         const native = CL_OPTIMIZED[C.FL.book.ctrs[k]!.f];
         return native ? tpl(native[k]!.cond ?? "t", [s]) : `(${ctorName(k, (c) => `${c}-p`)} ${s})`;
       };
-      const clauses = n.arms.map((a, i) => `    (${i === last || a.pat.k !== "ctor" ? "t" : test(a.pat.ctor)}\n     ${show(a.body)})`);
+      const clauses = n.arms.map((a, i) => `    (${i === last || a.pat.k !== "ctor" ? "t" : test(a.pat.ctor)}\n     ${sub(a.body)})`);
       return `(cond\n${clauses.join("\n")})`;
     }
     default:

@@ -28,16 +28,29 @@ const isNode = (x: Var | Node | undefined): x is Node => x !== undefined && "$" 
 /** The machine-phase body of the def, from its value-phase body. `names`: the def's scope after its parameters were named. */
 export function bodyMachine(k: Name, head: Def, body: Node, names: Scope): Node {
   LAZY = new Set(head.params.filter((p) => p.mode === "lazy").map((p) => p.v));
+  SELF = k;
+  PARAMS = head.params.map((p) => p.v);
+  LOOP = head.loop;
   return scoped({ names, binds: [] }, (sc) => expr(sc, body, new Map()));
 }
 
 // The parameters of the def being lowered that may hold a thunk.
 let LAZY = new Set<Var>();
+// The def being lowered, its parameters, and the defs of the loop it is in.
+let SELF: Name = "";
+let PARAMS: Var[] = [];
+let LOOP: Name[] = [];
 
 // An argument for a lazy parameter (parameter `at` of `callee`, a def of this unit, or null):
 // a constant as it is; a variable passed on as it is, thunk or value; a value that is cheap
 // and total computed before the call; anything else a thunk, its body in a scope of its own.
-function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number): Node {
+// At a round of the def's own loop, an argument that reads the parameter it is for (acc) is
+// computed now: kept lazy, each round would wrap the last round's thunk.
+function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number, acc: Var | null = null): Node {
+  if (acc && !BARE.has(a)) {
+    const peek = show(scoped(sc, (inner) => expr(inner, a, new Map(env))));
+    if (peek.includes(`(bforce ${acc.hint})`)) return expr(sc, a, env);
+  }
   const site = (): string => `argument for ${fun_of(callee!).live[at]?.[1] ?? `parameter ${at + 1}`} at the call in ${reportRef(name_id("$", sc.names.def))}`;
   if (BARE.has(a)) {
     if (a.$ === "Prim" && a.op === P.nil) return a;
@@ -153,6 +166,11 @@ function expr(sc: MScope, n: Node, env: Env): Node {
       const lz = ext?.lazy ?? C.LAZY.get(n.def) ?? [];
       const out: Node = { ...n, args: n.args.map((a, i) => (lz[i] ? lazyArg(sc, a, env, ext ? null : n.def, i) : go(a))) };
       return ext ? out : typed(n, out, n.def);
+    }
+    case "Jump": {
+      const d = LOOP[n.to]!;
+      const lz = C.LAZY.get(d) ?? [];
+      return { ...n, args: n.args.map((a, i) => (lz[i] ? lazyArg(sc, a, env, d, i, d === SELF ? (PARAMS[i] ?? null) : null) : go(a))) };
     }
     case "Apply":
       return { ...n, f: go(n.f), args: n.args.map(go) };

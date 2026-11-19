@@ -7,7 +7,7 @@ import { ctr_flds, fun_of, intr_of, op_name, term_any, term_force, term_spine, t
 import { inlineCallsIn } from "./arena.ts";
 import * as fs from "node:fs";
 import { BODY_VIA_IR, headOf, headParams, headParts } from "./heads.ts";
-import { show } from "../codegen/print.ts";
+import { show, showArm } from "../codegen/print.ts";
 import { sx_parse } from "../opt/strictness.ts";
 import { bodyMachine } from "./to-machine.ts";
 import { Unsupported, bodyValues } from "./to-values.ts";
@@ -207,6 +207,19 @@ function bodyViaIr(k: Name, names: Scope): string | null {
   }
 }
 
+function armViaIr(d: Name, names: Scope, ps: string[], n: number): string | null {
+  try {
+    const head = headOf(d);
+    const text = showArm(ps, bodyMachine(d, head, bodyValues(d, head), names), n);
+    BODY_VIA_IR.set(d, "ok");
+    return text;
+  } catch (e) {
+    if (!(e instanceof Unsupported)) throw e;
+    BODY_VIA_IR.set(d, `no: ${e.message}`);
+    return null;
+  }
+}
+
 export function cl_def(k: Name): string {
   if (intr_of(k)) return "";
   const sc = scope_new(k);
@@ -286,13 +299,18 @@ export function cl_def(k: Name): string {
     ps.forEach((p, j) => lzd[j] && !thunkFree(d, j) && C.LAZYSYM.add(p));
     headParams(d, ps, modes(d));
     DEFPARAMS.set(d, ps);
-    const innerBody = cl_func(fx, fun_of(d).h!, tld_of(d).T, ps, true);
-    const bindings = fx.binds.map(([v, e]) => `(${v} ${e})`).join("\n          ");
-    const ig = ignorableBinds(fx.binds, innerBody, "        ");
-    const letForm =
-      fx.binds.length === 0
-        ? innerBody
-        : `(let* (${bindings})\n${ig}        ${innerBody})`;
+    const via = IR_BODY === "off" ? null : armViaIr(d, { def: d, fresh: new Map(fx.fresh), binds: [] }, ps, loop.length);
+    const old = (): string => {
+      const innerBody = cl_func(fx, fun_of(d).h!, tld_of(d).T, ps, true);
+      const bindings = fx.binds.map(([v, e]) => `(${v} ${e})`).join("\n          ");
+      const ig = ignorableBinds(fx.binds, innerBody, "        ");
+      return fx.binds.length === 0 ? innerBody : `(let* (${bindings})\n${ig}        ${innerBody})`;
+    };
+    const letForm = via !== null && IR_BODY === "on" ? via : old();
+    if (via !== null && IR_BODY === "check" && JSON.stringify(sx_parse(via)) !== JSON.stringify(sx_parse(letForm))) {
+      BODY_VIA_IR.set(d, "differs");
+      if (process.env.BEND_EMIT_IR_DIFF) fs.appendFileSync(process.env.BEND_EMIT_IR_DIFF, `IRDIFF ${d}\n--- old\n${letForm}\n--- new\n${via}\n\n`);
+    }
     C.ANALYSIS.set(d, { params: ps, body: letForm });
     return pc ? `      (${i}\n       ${letForm})` : `    ${letForm}`;
   });

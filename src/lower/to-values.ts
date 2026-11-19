@@ -45,8 +45,12 @@ const nil = (): Node => ({ $: "Prim", op: P.nil, args: [], ty: ANY });
 /** The body of the def k over the parameters of its head. */
 export function bodyValues(k: Name, head: Def): Node {
   const { h } = fun_of(k);
+  LOOP = head.loop;
   return func(h!, tld_of(k).T, head.params.map((p) => p.v), new Map());
 }
+
+// The defs of the loop the def being lowered is in: a call of one of them where the def ends is the loop's next round.
+let LOOP: Name[] = [];
 
 function mark(n: Node, t: HTerm): Node {
   if (op_bare(t)) BARE.add(n);
@@ -82,6 +86,8 @@ function func(tm: HTerm, ty0: HTerm | null, args: Var[], env: Env): Node {
   if (x.$ === "Let") return open(x, env, (b) => func(b, ty, args, env));
   if (args.length > 0) return func(term_eta(x, ty!, 1), ty, args, env);
   const ck = term_spine(x);
+  const at = LOOP.indexOf(ck.k ?? "");
+  if (at >= 0) return { $: "Jump", to: at, args: ck.xs.map((a) => mark(expr(a, null, env), a)), ty: ANY };
   return ck.k === null ? expr(x, ty, env) : call(ck.k, ck.xs, ck.all, undefined, env);
 }
 
