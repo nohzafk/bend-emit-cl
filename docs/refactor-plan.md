@@ -264,7 +264,8 @@ src/
 ├── emit-cl.ts, context.ts, report.ts
 ├── frontend/   terms、reach、file、describe
 ├── lower/      emit、match、arena、intrinsics、dup-check
-├── opt/        strictness、forward-string、frames、cursor、rebuild、pairs、reuse、string-builder、string-peel
+├── pass/       IR 上的 pass：values（甲上 pass 的接口）、rebuild
+├── opt/        文本 pass：strictness、forward-string、frames、cursor、pairs、reuse、string-builder、string-peel
 ├── codegen/    naming
 └── runtime/    runtime
 ```

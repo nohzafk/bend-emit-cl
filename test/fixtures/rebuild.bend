@@ -67,6 +67,22 @@ def s.code(s: S) -> U32:
 def flip(+a: Bool, +x: U32, +y: U32) -> U32:
   s.code(s.flip(Bool.pick(S, a, SA{x, y}, SB{x, y})))
 
+# A record in a record, both taken apart and made again as they were: the outer
+# record itself, the inner one read out of it nowhere.
+type Box is Data:
+  Box{p: P, n: U32}
+
+def box.keep(o: Box, +k: U32) -> Box:
+  Box{P{+a, +b}, +n} = o
+  Bool.pick(Box, U32.is_eq(k, n), Box{P{a, b}, n}, Box{P{b, a}, n})
+
+def box.sum(o: Box) -> U32:
+  Box{P{+a, +b}, +n} = o
+  ((a + (b * 1000 : U32) : U32) + (n * 1000000 : U32) : U32)
+
+def boxed(+a: U32, +b: U32, +n: U32, +k: U32) -> U32:
+  box.sum(box.keep(Box{P{a, b}, n}, k))
+
 # The Type-kinded records live in rebuild_type.bend: every def of this file is
 # public, and bend cannot take a Type value from the conformance driver.
 def rrun(k: Nat, +a: U32) -> U32:

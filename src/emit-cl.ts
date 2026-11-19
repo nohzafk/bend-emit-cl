@@ -14,7 +14,7 @@ import { C } from "./context.ts";
 import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS, forceTypesCl, fwdCl, fwdTakes, loopTypesCl } from "./opt/forward-string.ts";
 import { peelCl, unwindCl } from "./opt/frames.ts";
 import { pairCl, sh_flat } from "./opt/pairs.ts";
-import { rebuildCl, rebuildCtors } from "./opt/rebuild.ts";
+import { reportNotes } from "./pass/values.ts";
 import { unitCheck, unitReset } from "./lower/heads.ts";
 import { reuseCl, reuseTypes } from "./opt/reuse.ts";
 import { sx_parse, sx_strict } from "./opt/strictness.ts";
@@ -34,8 +34,6 @@ import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "./lower/intrinsics.ts";
 import { REPORT_PASSES, REPORT_REF, file_new, report, reportPicks, reportRef } from "./report.ts";
 export { CUR_VARIANTS } from "./opt/cursor.ts";
 export { peelCl, unwindCl } from "./opt/frames.ts";
-export { rebuildCl } from "./opt/rebuild.ts";
-export type { RebuildCtor } from "./opt/rebuild.ts";
 
 export { INLINE_CALLER_MAX, INLINE_EXP_MAX, INLINE_MAX, PAIR_FLAT, TUPLE, clSlotSym, ctorName, isBuiltinCtr, isExtern, js_tag, name_id, prodNoun, typeName } from "./codegen/naming.ts";
 export type { PairParts, ProdKind } from "./codegen/naming.ts";
@@ -437,6 +435,7 @@ export async function emitCl(
   let rawDefTexts: string[] = [];
   // what the value phase saw of Bool.pick: a def's value-phase body is made once, in the round that first lowers it
   C.PICK_SEEN = new Map();
+  C.PASS_NOTES = new Map();
   // Each round that changes something turns a parameter lazy, turns one not
   // thunk-free, or drops a def from SINGLE_CALL; CHEAP_DEFS follows from those.
   const paramCount = reachableDefs.reduce((n, [k]) => n + fun_of(k).live.length, 0);
@@ -489,6 +488,7 @@ export async function emitCl(
     if (round > maxRounds) die(`lazy parameters did not settle in ${maxRounds} rounds`);
   }
   reportPicks(reachableDefs.map(([k]) => k));
+  reportNotes(reachableDefs.map(([k]) => [name_id("$", k), C.PASS_NOTES.get(k)]));
   // Eager arguments: each lazy parameter, thunk-free or not, and why not.
   for (const [k] of reachableDefs) {
     const lz = C.LAZY.get(k) ?? [];
@@ -506,9 +506,9 @@ export async function emitCl(
   // each def's body is the machine-phase node of the last round
   C.UNIT.phase = "machine";
   unitCheck();
-  // Loops are made first (rebuild, frames, fwd, peel), then records are taken apart and reused (pairs, reuse):
+  // Loops are made first (frames, fwd, peel), then records are taken apart and reused (pairs, reuse):
   // fwd and peel do not know the twins Pairs writes.
-  const loops = peelCl(fwdCl(unwindCl(rebuildCl(rawDefTexts, rebuildCtors()), fwdTakes)));
+  const loops = peelCl(fwdCl(unwindCl(rawDefTexts, fwdTakes)));
   const defTexts = forceTypesCl(loopTypesCl(buildCl(reuseCl(pairCl(loops), reuseTypes(reachableDefs.map(([k]) => k))))));
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
@@ -917,8 +917,9 @@ if (import.meta.main) {
     fs.writeFileSync(path.join(tmp, "base.bend"), "import Base\n");
     C.BASE_SELF = true;
     try {
-      const res = await emitCl(path.join(tmp, "base.bend"), baseOut, C.BASE_PKG, { debug });
+      const res = await emitCl(path.join(tmp, "base.bend"), baseOut, C.BASE_PKG, { debug, report: reportPasses ?? [] });
       console.log(`wrote ${res.lispPath} (${res.exports.length} exported symbols)`);
+      for (const l of res.report) console.log(l);
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
       process.exit(1);

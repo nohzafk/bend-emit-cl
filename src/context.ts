@@ -1,6 +1,7 @@
 import type { Unit } from "./ir/node.ts";
 import type { Node } from "./ir/node.ts";
 import type { Name } from "./emit-cl.ts";
+import type { PassNote } from "./pass/values.ts";
 import type { ReportRec, file_new } from "./report.ts";
 
 export const C = {
@@ -46,6 +47,8 @@ export const C = {
   // that holds it, keyed by its test's term (a def can be emitted more than once in a round,
   // as an arm of each loop it shares), with why it stayed a call, or null where it became an if.
   PICK_SEEN: new Map<Name, Map<unknown, string | null>>(),
+  // What the passes on the value phase said of each def, for --report.
+  PASS_NOTES: new Map<Name, PassNote[]>(),
   // Heap Frames Pass: [function, self-calls whose frame went to the heap, self-calls
   // left on the stack, heap frames that hold a closure, whether a pair result goes
   // through the frames as two values]
@@ -117,7 +120,6 @@ export const C = {
   F32_WORK: new Set<Name>(),
   // True once a def of this file uses the bfwd functions, which the runtime then carries.
   FWD_USED: false,
-  REBUILD_REPORT: [] as string[],
   PAIRS_REPORT: [] as string[],
   REUSE_REPORT: [] as string[],
   REUSED: new Set<string>(),

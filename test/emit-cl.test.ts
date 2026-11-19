@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe as testSuite, expect, test } from "bun:te
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { CUR_VARIANTS, describe as describeBend, emitCl, peelCl, rebuildCl, unwindCl } from "../src/emit-cl.ts";
+import { CUR_VARIANTS, describe as describeBend, emitCl, peelCl, unwindCl } from "../src/emit-cl.ts";
+import { sx_parse, sx_unreadable } from "../src/opt/strictness.ts";
 import { C } from "../src/context.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
@@ -1265,7 +1266,10 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(defText(src, "$p_mix")).toContain("(make-p _a_0 _d_0)");
     // SA's fields made into an SB: made; SB's made into an SB: the record
     expect(defText(src, "$s_flip")).toContain("(make-sb _x_0 _y_0)");
-    expect(defText(src, "$s_flip")).toContain("(t _s_0)");
+    expect(defText(src, "$s_flip")).toMatch(/\(t\s+_s_0\)/);
+    // a record in a record, both made again as they were: the outer one; the other arm makes both
+    const box = defText(src, "$box_keep");
+    expect(box).toContain("(if (= _k_0 _n_0) _o_0 (make-box (make-p _b_0 _a_0) _n_0))");
     // a Type-kinded record rebuilt in one arm: o; the reuse pass fills in o in the other
     const step = defText(src, "$rebuild_type_r_step");
     expect(step).toContain("(_c_0 _o_0)");
@@ -1294,6 +1298,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "    (assert (= (bend.rebuild:swap a b) (u32 (+ b (* a 1000)))) () \"swap ~a\" c)",
       "    (assert (= (bend.rebuild:inc a b) (u32 (+ a (* (1+ b) 1000)))) () \"inc ~a\" c)",
       "    (assert (= (bend.rebuild:mix a b k a) (u32 (+ a (* a 1000)))) () \"mix ~a\" c)",
+      "    (assert (= (bend.rebuild:boxed a b k k) (u32 (+ a (* b 1000) (* k 1000000)))) () \"boxed kept ~a\" c)",
+      "    (assert (= (bend.rebuild:boxed a b k (u32 (1+ k))) (u32 (+ b (* a 1000) (* k 1000000)))) () \"boxed swapped ~a\" c)",
       "    (dolist (sa '(t nil))",
       "      (assert (= (bend.rebuild:flip sa a b) (u32 (+ a (* b 10) 200000))) () \"flip ~a ~a\" sa c))))",
       "(dolist (k '(0 1 2 3 10 101))",
@@ -1308,41 +1314,6 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("REBUILD_OK");
   }, 60_000);
-
-  test("rebuild: a make is the record only while its fields' variables and the record's slots are as they were read", () => {
-    const ctors = [
-      { make: "make-x", acc: ["x-a", "x-b"] },
-      { make: "make-y", acc: ["y-a", "y-b"] },
-    ];
-    const def = (body: string) => `(defun $f (v w)\n  ${body})\n`;
-    const reads = "((a (x-a v)) (b (x-b v)))";
-    // the record itself; a reader read nowhere else goes
-    expect(rebuildCl([def(`(let* ${reads} (make-x a b))`)], ctors)).toEqual([def("v")]);
-    expect(C.REBUILD_REPORT).toEqual(["$f make-x v"]);
-    expect(rebuildCl([def(`(let ${reads} (cons a (make-x a b)))`)], ctors)).toEqual([def("(let ((a (x-a v))) (cons a v))")]);
-    // inside a closure, which reads the variables as they were
-    expect(rebuildCl([def(`(let* ${reads} (lambda (z) (cons z (make-x a b))))`)], ctors)).toEqual([def("(lambda (z) (cons z v))")]);
-    const kept: Record<string, string> = {
-      "another constructor's make": `(let* ${reads} (make-y a b))`,
-      "another order": `(let* ${reads} (make-x b a))`,
-      "two records": "(let* ((a (x-a v)) (b (x-b w))) (make-x a b))",
-      "a read through bforce": "(let* ((a (x-a (bforce v))) (b (x-b (bforce v)))) (make-x a b))",
-      "v set": `(let* ${reads} (cl:setq v w) (make-x a b))`,
-      "a field's variable set": `(let* ${reads} (cl:psetq a b b a) (make-x a b))`,
-      "a slot of v written": `(let* ${reads} (setf (x-a v) 0) (make-x a b))`,
-      "v bound again by let*": `(let* ((a (x-a v)) (b (x-b v)) (v w)) (make-x a b))`,
-      "v bound again by a parallel let": "(let ((a (x-a v)) (b (x-b v)) (v w)) (make-x a b))",
-      "a field's variable bound again by a lambda": `(let* ${reads} (lambda (a) (make-x a b)))`,
-      "v bound by another binding form": `(let* ${reads} (dolist (v w) (make-x a b)))`,
-    };
-    for (const [why, body] of Object.entries(kept)) {
-      const d = def(body);
-      expect(rebuildCl([d], ctors), why).toEqual([d]);
-    }
-    // a reader two constructors would share is neither's
-    const d = def(`(let* ${reads} (make-x a b))`);
-    expect(rebuildCl([d], [...ctors, { make: "make-z", acc: ["x-a", "z-b"] }])).toEqual([d]);
-  });
 
   test("pipe: a | in a string or a character leaves a def to every pass; a | or \\ in a symbol or a #| comment keeps it as it is", async () => {
     // pipe.bend: each def holds "|" in a string literal, and each pass rewrites one of them
@@ -1385,17 +1356,13 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.out).toContain("PIPE_OK");
 
     // the reader the passes share reads a | in a string or a character as Lisp does
-    const ctors = [{ make: "make-x", acc: ["x-a", "x-b"] }];
-    const def = (body: string) => `(defun $f (v w)\n  ${body})\n`;
-    const reads = "((a (x-a v)) (b (x-b v)))";
+    const def = (x: string) => `(defun $f (v w)\n  (cons ${x} v))\n`;
     for (const x of ['"|"', '"a (b|"', '"\\"|"', "#\\|", "#\\\\"]) {
-      expect(rebuildCl([def(`(let* ${reads} (cons ${x} (make-x a b)))`)], ctors), x).toEqual([def(`(cons ${x} v)`)]);
+      expect(sx_unreadable(def(x)), x).toBe(false);
+      expect(sx_parse(def(x)), x).toEqual([["defun", "$f", ["v", "w"], ["cons", x, "v"]]]);
     }
-    // a | or \ in a symbol, and a #| comment, it does not: the def is left as it is
-    for (const x of ["'|a (b|", "'a\\ b", "'a|b|", "#|(make-x a b)|# w"]) {
-      const d = def(`(let* ${reads} (cons ${x} (make-x a b)))`);
-      expect(rebuildCl([d], ctors), x).toEqual([d]);
-    }
+    // a | or \ in a symbol, and a #| comment, it does not: a pass leaves the def as it is
+    for (const x of ["'|a (b|", "'a\\ b", "'a|b|", "#|(make-x a b)|# w"]) expect(sx_unreadable(def(x)), x).toBe(true);
   });
 
   test("arena: an eligible public function runs in an arena and hands back the same result on the heap", async () => {

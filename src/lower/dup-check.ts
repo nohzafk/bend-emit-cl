@@ -11,6 +11,8 @@ import { formOf, formRead, formSame } from "../codegen/form.ts";
 import { sx_parse, sx_strict } from "../opt/strictness.ts";
 import { bodyMachine } from "./to-machine.ts";
 import { Unsupported, bodyValues } from "./to-values.ts";
+import { valuePasses } from "../pass/values.ts";
+import type { PassNote } from "../pass/values.ts";
 import type { Def, Mode, Node, Param } from "../ir/node.ts";
 import { fresh, ref, varShow } from "../ir/node.ts";
 import { nodeShow } from "../ir/dump.ts";
@@ -201,9 +203,17 @@ function bodyOf(k: Name, names: Scope, head: Def = headOf(k)): Node {
   try {
     // the value-phase body is over the def's own parameters and is made once: it does not depend on the round
     const own = headOf(k);
-    const values = (own.values ??= bodyValues(k, own));
+    let values = own.values;
+    if (!values) {
+      const lowered = bodyValues(k, own);
+      const notes: PassNote[] = [];
+      values = own.values = valuePasses(C.UNIT, own, lowered, notes);
+      if (notes.length > 0) C.PASS_NOTES.set(k, notes);
+      if (process.env.BEND_EMIT_IR_DUMP && values !== lowered) appendFileSync(process.env.BEND_EMIT_IR_DUMP, `(lowered ${JSON.stringify(Bend.name_key(k))} ${nodeShow(lowered)})\n`);
+    }
     const machine = bodyMachine(k, head, values, own.params.map((p) => p.v), names);
-    // BEND_EMIT_IR_DUMP=<file>: each body in both phases, appended each time it is lowered
+    // BEND_EMIT_IR_DUMP=<file>: each body in both phases, appended each time it is lowered; before that, once, the
+    // value-phase body as it was before the passes, where they changed it
     if (process.env.BEND_EMIT_IR_DUMP) appendFileSync(process.env.BEND_EMIT_IR_DUMP, `(body ${JSON.stringify(Bend.name_key(k))}\n  (:params${head.params.map((p) => ` (${varShow(p.v)} ${tyShow(p.v.ty)} ${p.mode})`).join("")})\n  (:values ${nodeShow(values)})\n  (:machine ${nodeShow(machine)}))\n`);
     return machine;
   } catch (e) {
