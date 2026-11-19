@@ -2,6 +2,7 @@ import { C } from "../context.ts";
 import { CLO_APPLY, DUMMY, die, memo, probe } from "../emit-cl.ts";
 import type { HTerm, Name, Of } from "../emit-cl.ts";
 import { call_eta, ctr_adt, ctr_doms, ctr_flds, ctr_live, def_foreign, fun_live, fun_of, fun_runs, intr_of, let_live, mat_head, nat_peel, op_name, rest_use, term_const, term_eta, term_open, term_spine, tld_of, ty_adt, ty_all, ty_peel } from "../frontend/terms.ts";
+import { pickSeen } from "../report.ts";
 import { fresh, ref } from "../ir/node.ts";
 import type { Def, Node, Var } from "../ir/node.ts";
 import { ANY, CHAR, NAT, STRING, U32 } from "../ir/types.ts";
@@ -21,7 +22,7 @@ export const unsupported = (why: string): never => {
 };
 
 // The operations that are no intrinsic of Bend's: the printer writes each as its own form.
-export const P = { natSub: ":-", toWord: ":u32-to-word", wordTail: ":wcon-tail", wordHead: ":wcon-head", bitsOf: ":f32-bits", lt: ":<", aref: ":aref", nil: ":nil", and: ":and", or: ":or", if: ":if", the: ":the", store: ":bstr-store", natAdd: ":nat-chk+", f32Bits: ":f32-from-bits", eager: ":beager" } as const;
+export const P = { f32Read: ":f32-read-raw", natSub: ":-", toWord: ":u32-to-word", wordTail: ":wcon-tail", wordHead: ":wcon-head", bitsOf: ":f32-bits", lt: ":<", aref: ":aref", nil: ":nil", and: ":and", or: ":or", if: ":if", the: ":the", store: ":bstr-store", natAdd: ":nat-chk+", f32Bits: ":f32-from-bits", eager: ":beager" } as const;
 
 // What the machine lowering asks of an argument of an intrinsic or of a let's value, which the
 // Bend term said: BARE, it is a variable or a constant; DATA, its type shows and is Data.
@@ -49,12 +50,14 @@ const nil = (): Node => ({ $: "Prim", op: P.nil, args: [], ty: ANY });
 export function bodyValues(k: Name, head: Def): Node {
   const { h } = fun_of(k);
   LOOP = head.loop;
+  SELF = k;
   IN_LAM = 0;
   return func(h!, tld_of(k).T, head.params.map((p) => p.v), new Map());
 }
 
 // The defs of the loop the def being lowered is in: a call of one of them where the def ends is the loop's next round.
 let LOOP: Name[] = [];
+let SELF: Name = "";
 // How many function values the lowering is inside of.
 let IN_LAM = 0;
 // ELEM: of an array operation on an array whose element type is declared, that type.
@@ -234,13 +237,25 @@ function call(k: Name, args: HTerm[], all: HTerm[] | undefined, live: boolean[] 
   const op = intr ? op_name(k) : "";
   if (op === "bool_and" || op === "bool_or") return { $: "Prim", op: op === "bool_and" ? P.and : P.or, args: [expr(args[0]!, null, env), expr(args[1]!, null, env)], ty: { k: "bool" } };
   if (k === "Bool.pick") {
-    if (C.REPORTING) return unsupported("Bool.pick while the report is written");
+    if (C.REPORTING)
+      pickSeen(
+        SELF,
+        args[0] ?? args,
+        args.length !== 3
+          ? `it has ${args.length} arguments, not a test and two values`
+          : tld?.$ !== "Def"
+            ? "Bool.pick is not a def here"
+            : def_foreign(tld)
+              ? "Bool.pick is another package's (--iface), so the call goes there"
+              : !fun_runs(tld)
+                ? "Bool.pick has no body here to run"
+                : null,
+      );
     if (args.length === 3 && tld?.$ === "Def" && !def_foreign(tld) && fun_runs(tld)) return poly({ $: "Prim", op: P.if, args: args.map((a) => expr(a, null, env)), ty: ANY }, k, all);
   }
   if (k === CLO_APPLY) return { $: "Apply", f: expr(args[0]!, null, env), args: [expr(args[1]!, null, env)], ty: ANY };
   const xs = args.map((a) => mark(expr(a, null, env), a));
   if (intr) {
-    if (op === "f32_read") return unsupported("F32.read");
     const n: Node = { $: "Prim", op, args: xs, ty: ANY };
     const elem = arrayElemType(all, live);
     if (elem && (op === "array_get" || op === "array_get_unchecked" || op === "array_swap")) ELEM.set(n, elem);

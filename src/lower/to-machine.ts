@@ -202,6 +202,16 @@ function expr(sc: MScope, n: Node, env: Env): Node {
       const xs = n.args.map(go);
       const out: Node = { ...n, args: xs.map((e, i) => (BARE.has(n.args[i]!) ? e : ref(hold(sc, e, "x", DATA.has(n.args[i]!), false)))) };
       if (ELEM.has(n)) ELEM.set(out, ELEM.get(n)!);
+      if (n.op === "f32_read") {
+        // the number read and whether there was one, as an Option
+        C.FL.usedCtrs.add("None");
+        C.FL.usedCtrs.add("Some");
+        const v = fresh(C.UNIT, name_local(sc.names, "v"), { k: "f32" });
+        const ok = fresh(C.UNIT, name_local(sc.names, "ok"), { k: "bool" });
+        const some: Node = { $: "Make", ctor: "Some", args: [ref(v)], ty: n.ty };
+        const body: Node = { $: "Prim", op: P.if, args: [ref(ok), some, { $: "Make", ctor: "None", args: [], ty: n.ty }], ty: n.ty };
+        return { $: "BindValues", vars: [v, ok], val: { $: "Prim", op: P.f32Read, args: out.args, ty: n.ty }, body, ty: n.ty };
+      }
       return out;
     }
     case "Call": {

@@ -78,6 +78,8 @@ function print(n: Node, sub: (n: Node) => string = show): string {
           return `(f32-from-bits ${xs[0]})`;
         case P.eager:
           return `(beager ${xs[0]})`;
+        case P.f32Read:
+          return `(f32-read-raw (bstr->string ${xs[0]}))`;
         case P.natSub:
         case P.toWord:
         case P.wordTail:
@@ -119,6 +121,8 @@ function print(n: Node, sub: (n: Node) => string = show): string {
       const body = sub(b);
       return `(let* (${binds.map(([v, e]) => `(${v} ${e})`).join("\n        ")})\n${ignorableBinds(binds, body, "    ")}    ${body})`;
     }
+    case "BindValues":
+      return `(multiple-value-bind (${n.vars.map((v) => v.hint).join(" ")}) ${show(n.val)} ${show(n.body)})`;
     case "Force":
       return `(bforce ${n.v.hint})`;
     case "Pass":
