@@ -1,5 +1,5 @@
 import { externFn, name_id, name_local } from "../codegen/naming.ts";
-import { show } from "../codegen/print.ts";
+import { show, showTail } from "../codegen/print.ts";
 import { C } from "../context.ts";
 import type { Name, Scope } from "../emit-cl.ts";
 import { markThunked } from "../frontend/file.ts";
@@ -10,7 +10,8 @@ import { fresh, ref } from "../ir/node.ts";
 import type { Def, Node, Var } from "../ir/node.ts";
 import { CHEAP_MAX, cheapSx, clTypeOf } from "./emit.ts";
 import { CL_OPTIMIZED } from "./intrinsics.ts";
-import { ALIAS, FIELD_AT, SCRUT, BARE, DATA, P, POLY, POLY_ARGS, unsupported } from "./to-values.ts";
+import { LITS_TABLE_MIN, lits_const, lits_spare, lits_table } from "./match.ts";
+import { ALIAS, FIELD_AT, NUM, SCRUT, BARE, DATA, P, POLY, POLY_ARGS, unsupported } from "./to-values.ts";
 // ---- Lowering: the Value Phase to the Machine Phase ----
 // The def's body as it is emitted. A value used twice in a scope is bound once, as cl_expr's
 // emit_hold does it: two values are the same when they print the same, so this lowering
@@ -97,6 +98,45 @@ function typed(src: Node, out: Node, k: Name): Node {
   return POLY_RET_TYPES.has(t) ? { $: "Prim", op: P.the, args: [{ $: "Lit", value: t, ty: { k: "any" } }, out], ty: out.ty } : out;
 }
 
+// A match on a number: the rows in order as a chain of tests. A masked row whose arm is the last row's
+// leaves (lits_spare), and the literals 0 to n-1 with constant arms are read from a table (lits_table).
+function matchNumber(sc: MScope, n: Extract<Node, { $: "Match" }>, s: Var, env: Env): Node {
+  const kind = NUM.get(n)!;
+  const any = { k: "any" } as const;
+  const prim = (op: string, ...args: Node[]): Node => ({ $: "Prim", op, args, ty: any });
+  const num = (value: number): Node => ({ $: "Lit", value, ty: any });
+  const bits = kind === "F32" ? prim(P.bitsOf, ref(s)) : ref(s);
+  const word = (j: number): Node => Array.from({ length: j }).reduce<Node>((w) => prim(P.wordTail, w), prim(P.toWord, bits));
+  const rows = n.arms.map((a) => a.pat as Extract<typeof a.pat, { k: "lit" }>);
+  const arms = n.arms.map((a, i) => {
+    const { value, fields = [] } = rows[i]!;
+    const b = rows[i]!.bits!;
+    const given = kind === "Nat" ? [prim(P.natSub, ref(s), num(value))] : fields.length === 1 ? [word(b)] : [prim(P.wordHead, word(b)), word(b + 1)];
+    const e: Env = new Map(env);
+    fields.forEach((f, j) => e.set(f, given[j]!));
+    return { pat: { k: "lit" as const, value, bits: b }, body: scoped(sc, (inner) => expr(inner, a.body, e)) };
+  });
+  const text = (i: number): string => (LOOP.length > 0 ? showTail(arms[i]!.body) : show(arms[i]!.body));
+  const bare = (i: number): boolean => (rows[i]!.fields ?? []).length === 0;
+  const last = arms.length - 1;
+  const spare =
+    kind !== "Nat" && bare(last)
+      ? lits_spare(rows.map((r) => [null as never, r.bits!, r.value, 0]), (i) => bare(i) && text(i) === text(last))
+      : new Set<number>();
+  const kept = arms.map((_, i) => i).filter((i) => i !== last && !spare.has(i));
+  if (kind === "U32" && LOOP.length === 0 && kept.length >= LITS_TABLE_MIN && bare(last) && kept.every((i) => rows[i]!.bits! >= 32 && bare(i) && lits_const(text(i)))) {
+    const at = new Map<number, string>();
+    for (const i of kept) if (!at.has(rows[i]!.value)) at.set(rows[i]!.value, text(i));
+    const size = Math.max(...at.keys()) + 1;
+    if (at.size === size || (lits_const(text(last)) && size <= 2 * at.size)) {
+      const vals = Array.from({ length: size }, (_, k) => at.get(k) ?? text(last));
+      const table: Node = { $: "Lit", value: lits_table(vals), ty: any };
+      return prim(P.if, prim(P.lt, ref(s), num(size)), prim(P.aref, table, ref(s)), arms[last]!.body);
+    }
+  }
+  return { $: "Match", on: bits, arms: arms.filter((_, i) => !spare.has(i)), ty: n.ty };
+}
+
 function expr(sc: MScope, n: Node, env: Env): Node {
   const go = (x: Node) => expr(sc, x, env);
   // a scope of its own: what it binds and names is not there for what comes after it
@@ -112,6 +152,7 @@ function expr(sc: MScope, n: Node, env: Env): Node {
       return n;
     case "Match": {
       const s = env.get((n.on as Extract<Node, { $: "Var" }>).v) as Var;
+      if (NUM.has(n)) return matchNumber(sc, n, s, env);
       const struct = (k: string) => !CL_OPTIMIZED[C.FL.book.ctrs[k]!.f];
       for (const a of n.arms) if (a.pat.k === "ctor" && struct(a.pat.ctor)) C.FL.usedCtrs.add(a.pat.ctor);
       const arms = n.arms.map((a) => {

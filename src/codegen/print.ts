@@ -3,6 +3,7 @@ import { tpl } from "../emit-cl.ts";
 import type { Node } from "../ir/node.ts";
 import { clF32, clQuoteString, ignorableBinds } from "../lower/emit.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
+import { cl_lits_cond } from "../lower/match.ts";
 import { P } from "../lower/to-values.ts";
 import { clSlotSym, ctorName, externFn, name_id } from "./naming.ts";
 // ---- The Printer ----
@@ -17,7 +18,7 @@ export function show(n: Node): string {
 }
 
 // The node where an arm of a loop ends: its value leaves the loop, a Jump goes round.
-function showTail(n: Node): string {
+export function showTail(n: Node): string {
   switch (n.$) {
     case "Let":
     case "Match":
@@ -77,6 +78,14 @@ function print(n: Node, sub: (n: Node) => string = show): string {
           return `(f32-from-bits ${xs[0]})`;
         case P.eager:
           return `(beager ${xs[0]})`;
+        case P.natSub:
+        case P.toWord:
+        case P.wordTail:
+        case P.wordHead:
+        case P.bitsOf:
+        case P.lt:
+        case P.aref:
+          return `(${n.op.slice(1)} ${xs.join(" ")})`;
       }
       return tpl(CL_OPERATIONS[n.op]!, xs);
     }
@@ -125,7 +134,7 @@ function print(n: Node, sub: (n: Node) => string = show): string {
         const native = CL_OPTIMIZED[C.FL.book.ctrs[k]!.f];
         return native ? tpl(native[k]!.cond ?? "t", [s]) : `(${ctorName(k, (c) => `${c}-p`)} ${s})`;
       };
-      const clauses = n.arms.map((a, i) => `    (${i === last || a.pat.k !== "ctor" ? "t" : test(a.pat.ctor)}\n     ${sub(a.body)})`);
+      const clauses = n.arms.map((a, i) => `    (${i === last || a.pat.k === "default" ? "t" : a.pat.k === "lit" ? cl_lits_cond(s, a.pat.bits!, a.pat.value) : test(a.pat.ctor)}\n     ${sub(a.body)})`);
       return `(cond\n${clauses.join("\n")})`;
     }
     default:

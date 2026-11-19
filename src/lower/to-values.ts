@@ -21,7 +21,7 @@ export const unsupported = (why: string): never => {
 };
 
 // The operations that are no intrinsic of Bend's: the printer writes each as its own form.
-export const P = { nil: ":nil", and: ":and", or: ":or", if: ":if", the: ":the", store: ":bstr-store", natAdd: ":nat-chk+", f32Bits: ":f32-from-bits", eager: ":beager" } as const;
+export const P = { natSub: ":-", toWord: ":u32-to-word", wordTail: ":wcon-tail", wordHead: ":wcon-head", bitsOf: ":f32-bits", lt: ":<", aref: ":aref", nil: ":nil", and: ":and", or: ":or", if: ":if", the: ":the", store: ":bstr-store", natAdd: ":nat-chk+", f32Bits: ":f32-from-bits", eager: ":beager" } as const;
 
 // What the machine lowering asks of an argument of an intrinsic or of a let's value, which the
 // Bend term said: BARE, it is a variable or a constant; DATA, its type shows and is Data.
@@ -38,6 +38,9 @@ export const FIELD_AT = new WeakMap<Var, number>();
 const PENDING = new WeakSet<Var>();
 // SCRUT: a Let that names the value a match takes apart; its value is the variable matched.
 export const SCRUT = new WeakSet<Node>();
+// NUM: of a Match on a number, the type matched (U32, F32, Nat). Its arms are Bend's rows, in order: a lit
+// pattern takes the numbers whose low `bits` bits are `value` (all of them from 32 bits on), and the last row takes the rest.
+export const NUM = new WeakMap<Node, string>();
 
 type Env = Map<number, Var | null>; // a Bend variable: a variable of the unit, or null where it is erased
 const nil = (): Node => ({ $: "Prim", op: P.nil, args: [], ty: ANY });
@@ -101,8 +104,23 @@ function match(x: HTerm, ty: HTerm | null, args: Var[], env: Env): Node {
     const r = mat_rows(x, ty, selfVar);
     return { adt: r.adt, rows: r.rows, self: selfVar };
   });
-  if (rows !== null) return unsupported("a match on a number");
   env.set(self.i, s);
+  if (rows !== null) {
+    const arms = rows.map(([h, bits, value, f]) => {
+      const fields = Array.from({ length: f }, (_, i) => {
+        const v = fresh(C.UNIT, `f${i}`, ANY);
+        PENDING.add(v);
+        FIELD_AT.set(v, i);
+        return v;
+      });
+      return { pat: { k: "lit" as const, value, bits, fields }, body: func(h, null, [...fields, ...args.slice(1)], env) };
+    });
+    const m: Node = { $: "Match", on: ref(s), arms, ty: ANY };
+    NUM.set(m, adt.k);
+    const n: Node = { $: "Let", v: s, val: ref(args[0]!), body: m, ty: ANY };
+    SCRUT.add(n);
+    return n;
+  }
   const native = CL_OPTIMIZED[adt.k];
   const rest = args.slice(1);
   const lv = mat_ctrs(x, adt).map(([k, h]): [string, HTerm, number] => {

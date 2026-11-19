@@ -23,7 +23,7 @@ export interface Param {
   mode: Mode;
 }
 
-export type Pat = { k: "ctor"; ctor: CtorId; fields: Var[] } | { k: "lit"; value: number } | { k: "default" };
+export type Pat = { k: "ctor"; ctor: CtorId; fields: Var[] } | { k: "lit"; value: number; bits?: number; fields?: Var[] } | { k: "default" };
 export interface Arm {
   pat: Pat;
   body: Node;
@@ -132,7 +132,7 @@ export function binds(n: Node): Var[] {
     case "Let":
       return [n.v];
     case "Match":
-      return n.arms.flatMap((a) => (a.pat.k === "ctor" ? a.pat.fields : []));
+      return n.arms.flatMap((a) => (a.pat.k === "ctor" ? a.pat.fields : a.pat.k === "lit" ? (a.pat.fields ?? []) : []));
     case "Loop":
       return n.arms.flatMap((a) => a.params.map((p) => p.v));
     case "BindValues":
