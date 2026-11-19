@@ -735,6 +735,11 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "              i (logand #xffffffff (+ i step)))))))",
       "(dolist (n '(0 1 2 7 1000 100000))",
       "  (assert (= (bend.loops:mix n) (ref-mix n)) () \"mix ~a: ~a, expected ~a\" n (bend.loops:mix n) (ref-mix n)))",
+      // two rounds that differ only in the def they go to are two arms
+      "(assert (= (bend.loops:bit-a 0) 10))",
+      "(assert (= (bend.loops:bit-a 1) 20))",
+      // a function value that calls the loop's def returns to the def that called it
+      "(assert (= (bend.loops:lam-step 2) 17))",
       '(write-line "LOOPS_OK")',
     ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [fasl]);

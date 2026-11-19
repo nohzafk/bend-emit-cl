@@ -17,28 +17,26 @@ export function show(n: Node): string {
   return s;
 }
 
-// The node where an arm of a loop ends: its value leaves the loop, a Jump goes round.
-export function showTail(n: Node): string {
+// The node where an arm of a loop of `arms` arms ends: its value leaves the loop, a Jump goes round.
+export function showTail(n: Node, arms: number): string {
   switch (n.$) {
     case "Let":
     case "Match":
-      return print(n, showTail);
+      return print(n, (x) => showTail(x, arms));
     case "Fail":
       return show(n);
     case "Jump": {
       const nexts = n.args.map((a, i) => `$${i} ${show(a)}`);
-      if (ARMS > 1) nexts.push(`$pc ${n.to}`);
+      if (arms > 1) nexts.push(`$pc ${n.to}`);
       return `(cl:progn (cl:psetq ${nexts.join(" ")}) (cl:go :loop))`;
     }
     default:
       return `(cl:return ${show(n)})`;
   }
 }
-let ARMS = 1;
 
 /** An arm of a loop of n arms: its parameters, named params, take the loop's slots. */
 export function showArm(params: string[], body: Node, n: number): string {
-  ARMS = n;
   const binds: [string, string][] = params.map((p, j) => [p, `$${j}`]);
   let b = body;
   if (b.$ === "Let") {
@@ -47,7 +45,7 @@ export function showArm(params: string[], body: Node, n: number): string {
       b = b.body;
     } while (b.$ === "Let" && b.more);
   }
-  const inner = showTail(b);
+  const inner = showTail(b, n);
   return binds.length === 0 ? inner : `(let* (${binds.map(([v, e]) => `(${v} ${e})`).join("\n          ")})\n${ignorableBinds(binds, inner, "        ")}        ${inner})`;
 }
 

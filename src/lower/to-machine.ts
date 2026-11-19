@@ -115,7 +115,7 @@ function matchNumber(sc: MScope, n: Extract<Node, { $: "Match" }>, s: Var, env: 
     fields.forEach((f, j) => e.set(f, given[j]!));
     return { pat: { k: "lit" as const, value, bits: b }, body: scoped(sc, (inner) => expr(inner, a.body, e)) };
   });
-  const text = (i: number): string => (LOOP.length > 0 ? showTail(arms[i]!.body) : show(arms[i]!.body));
+  const text = (i: number): string => (LOOP.length > 0 ? showTail(arms[i]!.body, LOOP.length) : show(arms[i]!.body));
   const bare = (i: number): boolean => (rows[i]!.fields ?? []).length === 0;
   const last = arms.length - 1;
   const spare =
@@ -217,7 +217,8 @@ function expr(sc: MScope, n: Node, env: Env): Node {
       const ext = externFn(n.def);
       const lz = ext?.lazy ?? C.LAZY.get(n.def) ?? [];
       const out: Node = { ...n, args: n.args.map((a, i) => (lz[i] ? lazyArg(sc, a, env, ext ? null : n.def, i) : go(a))) };
-      return ext ? out : typed(n, out, n.def);
+      // the def's Lisp name is taken here, after its arguments' names, not where the printer comes to it
+      return ext ? out : (name_id("$", n.def), typed(n, out, n.def));
     }
     case "Jump": {
       const d = LOOP[n.to]!;
