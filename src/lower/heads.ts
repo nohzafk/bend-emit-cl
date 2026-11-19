@@ -15,8 +15,9 @@ import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "./intrinsics.ts";
 // ---- Heads ----
 // The unit's type table and the head of each def, lowered from the Bend book (docs/ir-rfc.md,
 // section 3.1), and what the passes over the emitted text ask of them: they find a def's head
-// by the Lisp name of its defun. A def's body is still text, so a head holds no body; its
-// inline rule, its origin and its module are not filled in yet.
+// by the Lisp name of its defun. A def's body is the machine-phase node of the last round
+// (a def of a loop holds the whole loop, entered at its own arm); the passes still read its text.
+// A head's inline rule, its origin and its module are not filled in yet.
 
 const DEFS = new Map<string, Def>(); // by the Lisp name of the defun
 const KINDS = new Map<string, ProdKind | null>(); // the record kind of each Data type asked for
@@ -151,10 +152,32 @@ export function headOf(k: Name): Def {
   return d;
 }
 
+/** The head of a def of another unit that this one calls, made at the first call: no body, and lazy as its interface says. */
+export function headExtern(k: Name, lazy: boolean[]): void {
+  const u = C.UNIT;
+  if (u.defs.has(k)) return;
+  const { live, ret } = fun_of(k);
+  u.defs.set(k, {
+    id: k,
+    module: "",
+    params: live.map(([, x, A], i) => ({ v: fresh(u, x, tyOf(A)), mode: lazy[i] ? "lazy" : "strict" })),
+    ret: tyOf(ret),
+    body: null,
+    loop: [],
+    inline: "no",
+    open: true,
+    origin: { def: k, file: "", line: 0, variant: null },
+  });
+}
+
 /** The def's parameters as its emitted body names them, and how each is passed in this round. */
 export function headParams(k: Name, names: string[], modes: Mode[]): void {
   const d = headOf(k);
-  d.params = d.params.map((p, i) => ({ v: { ...p.v, hint: names[i]! }, mode: modes[i]! }));
+  d.params.forEach((p, i) => {
+    // a variable's hint is its Lisp name for now, and the name is known only here
+    (p.v as { hint: string }).hint = names[i]!;
+    p.mode = modes[i]!;
+  });
   // a lazy parameter's type is declared where it is forced: the file then emits the type
   for (const p of d.params) if (p.mode === "lazy") clTy(p.v.ty);
 }

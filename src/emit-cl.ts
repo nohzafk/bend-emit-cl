@@ -495,6 +495,8 @@ export async function emitCl(
       report("eager", fn, `declined: ${why}`);
     });
   }
+  // each def's body is the machine-phase node of the last round
+  C.UNIT.phase = "machine";
   unitCheck();
   const defTexts = forceTypesCl(loopTypesCl(buildCl(reuseCl(pairCl(unwindCl(rebuildCl(peelCl(fwdCl(rawDefTexts)), rebuildCtors()))), reuseTypes(reachableDefs.map(([k]) => k))))));
 

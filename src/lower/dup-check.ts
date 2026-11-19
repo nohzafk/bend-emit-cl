@@ -11,7 +11,8 @@ import { formOf, formRead, formSame } from "../codegen/form.ts";
 import { sx_parse, sx_strict } from "../opt/strictness.ts";
 import { bodyMachine } from "./to-machine.ts";
 import { Unsupported, bodyValues } from "./to-values.ts";
-import type { Mode, Node } from "../ir/node.ts";
+import type { Def, Mode, Node, Param } from "../ir/node.ts";
+import { fresh, ref } from "../ir/node.ts";
 import { die } from "../emit-cl.ts";
 import { clQuoteString, clTypeOf, identSet, scope_new, ty_data } from "./emit.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
@@ -193,9 +194,8 @@ export function dup_check(k: Name): string | null {
 }
 
 // The def's body through the IR: Bend terms, the value phase, the machine phase. names: the def's scope after its parameters were named.
-function bodyOf(k: Name, names: Scope): Node {
+function bodyOf(k: Name, names: Scope, head: Def = headOf(k)): Node {
   try {
-    const head = headOf(k);
     return bodyMachine(k, head, bodyValues(k, head), names);
   } catch (e) {
     if (!(e instanceof Unsupported)) throw e;
@@ -240,6 +240,7 @@ export function cl_def(k: Name): string {
     const node = bodyOf(k, sc);
     const body = show(node);
     C.ANALYSIS.set(k, { params, body: node });
+    headOf(k).body = node;
     if (process.env.BEND_EMIT_IR_CHECK) formCheck(k, node, body);
     const { cost: addedCost, callees } = inlineCallsIn(body);
     const expCost = body.length + addedCost;
@@ -271,14 +272,20 @@ export function cl_def(k: Name): string {
   );
   const pc = loop.length > 1;
 
+  // Each def of a loop holds the whole loop, so an arm's parameters are variables of this def's copy of it.
+  const armParams: Param[][] = [];
+  const bodies: Node[] = [];
   const arms = loop.map((d, i) => {
     const fx: Scope = { def: d, fresh: new Map(), binds: [] };
     const ps = fun_of(d).live.map(([, x]) => name_local(fx, x));
     headParams(d, ps, modes(d));
     DEFPARAMS.set(d, ps);
-    const node = bodyOf(d, fx);
+    const mine: Def = { ...headOf(d), params: headOf(d).params.map((p) => ({ ...p, v: fresh(C.UNIT, p.v.hint, p.v.ty) })) };
+    armParams.push(mine.params);
+    const node = bodyOf(d, fx, mine);
     const letForm = showArm(ps, node, loop.length);
     C.ANALYSIS.set(d, { params: ps, body: node });
+    bodies.push(node);
     if (process.env.BEND_EMIT_IR_CHECK) {
       // the arm's text also binds the parameters to the loop's slots, so the answers are compared
       const read = sx_parse(letForm);
@@ -286,6 +293,10 @@ export function cl_def(k: Name): string {
     }
     return pc ? `      (${i}\n       ${letForm})` : `    ${letForm}`;
   });
+
+  // the def's body: the loop entered at its own arm with its own parameters
+  const head = headOf(k);
+  head.body = { $: "Loop", arms: loop.map((_, i) => ({ params: armParams[i]!, body: bodies[i]! })), entry: loop.indexOf(k), inits: head.params.map((p) => (p.mode === "lazy" ? { $: "Pass", v: p.v, ty: p.v.ty } : ref(p.v))), ty: head.ret };
 
   const letVars = [`($pc ${loop.indexOf(k)})`, ...extraBinds].join(" ");
   const loopBody = pc

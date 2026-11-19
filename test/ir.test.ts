@@ -260,3 +260,14 @@ test("the machine phase: several values only where they are expected; an arm bin
     "bad10: Make of Nope, which is not in the unit",
   ]);
 });
+
+test("the machine phase: a parameter that is lazy to its body and is passed no thunk takes a Pass of a value, no Thunk", () => {
+  const u = unit();
+  u.phase = "machine";
+  const [p, s, l] = [fresh(u, "p", U32), fresh(u, "s", U32), fresh(u, "l", U32)];
+  def(u, "g", [{ v: p!, mode: "value" }], U32, ref(p!));
+  const pass = (v: Var): Node => ({ $: "Pass", v, ty: U32 });
+  const body: Node = prim("+", U32, call("g", U32, pass(s!)), prim("+", U32, call("g", U32, pass(l!)), call("g", U32, { $: "Thunk", body: u32(1), ty: U32 })));
+  def(u, "f", [strict(s!), lazy(l!)], U32, body);
+  expect(validate(u)).toEqual(["f: a call of g passes l#2, which may hold a thunk, to parameter 1, which holds none", "f: a call of g passes a Thunk to parameter 1, which is not lazy"]);
+});

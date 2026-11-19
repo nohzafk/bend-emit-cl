@@ -65,7 +65,8 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
     else if (cx.want === null) err(`${n.$} gives several values where one is expected`);
     else if (n.ty.of.length !== cx.want) err(`${n.$} gives ${n.ty.of.length} values where ${cx.want} are expected`);
   };
-  // The arguments of a call or of a jump, or a loop's first values: a Thunk or a Pass only where the parameter is lazy.
+  // The arguments of a call or of a jump, or a loop's first values: a Thunk only where the parameter is lazy, a Pass there
+  // or, of a variable that holds no thunk, where the parameter is lazy to its body and no call passes a thunk (value).
   // ps: the parameters; null: `what` has none that is lazy; undefined: not known, an error said why.
   const args = (xs: Node[], ps: Param[] | null | undefined, what: string) => {
     if (ps && xs.length !== ps.length) err(`${what} has ${xs.length} arguments for ${ps.length} parameters`);
@@ -74,7 +75,8 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
       if (u.phase === "values") return err(`${a.$} in the value phase`);
       if (a.ty.k === "values") err(`${a.$} has several values`);
       if (ps === null) err(`a ${a.$} is an argument of ${what}, which has no lazy parameter`);
-      else if (ps && ps[i] && ps[i]!.mode !== "lazy") err(`${what} passes a ${a.$} to parameter ${i + 1}, which is not lazy`);
+      else if (ps && ps[i] && (ps[i]!.mode === "strict" || (ps[i]!.mode === "value" && a.$ === "Thunk"))) err(`${what} passes a ${a.$} to parameter ${i + 1}, which is not lazy`);
+      else if (ps && ps[i] && ps[i]!.mode === "value" && a.$ === "Pass" && cx.lazy.has(a.v)) err(`${what} passes ${varShow(a.v)}, which may hold a thunk, to parameter ${i + 1}, which holds none`);
       if (a.$ === "Pass") seen(a.v);
       else check(u, a.body, { ...inner(), loop: null, tail: false, want: null }, bind, err);
     });

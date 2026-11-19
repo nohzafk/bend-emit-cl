@@ -10,6 +10,7 @@ import { reportLocal, reportRef } from "../report.ts";
 import { fresh, ref } from "../ir/node.ts";
 import type { Def, Node, Var } from "../ir/node.ts";
 import { CHEAP_MAX, cheapSx, clTypeOf } from "./emit.ts";
+import { headExtern } from "./heads.ts";
 import { CL_OPTIMIZED } from "./intrinsics.ts";
 import { LITS_TABLE_MIN, lits_const, lits_spare, lits_table } from "./match.ts";
 import { ALIAS, ELEM, FIELD_AT, NUM, SCRUT, BARE, DATA, P, POLY, POLY_ARGS, unsupported } from "./to-values.ts";
@@ -21,6 +22,14 @@ import { ALIAS, ELEM, FIELD_AT, NUM, SCRUT, BARE, DATA, P, POLY, POLY_ARGS, unsu
 interface MScope {
   names: Scope; // the def's counters for local names
   binds: { v: Var; val: Node; text: string }[];
+  d: DefCx;
+}
+// The def being lowered: its parameters, those of them that may hold a thunk, and the defs of the loop it is in.
+interface DefCx {
+  self: Name;
+  params: Var[];
+  lazy: Set<Var>;
+  loop: Name[];
 }
 // A variable of the value phase: another name for a bound one, or a field of a matched value that no binding holds yet.
 type Env = Map<Var, Var | Node>;
@@ -28,19 +37,9 @@ const isNode = (x: Var | Node | undefined): x is Node => x !== undefined && "$" 
 
 /** The machine-phase body of the def, from its value-phase body. `names`: the def's scope after its parameters were named. */
 export function bodyMachine(k: Name, head: Def, body: Node, names: Scope): Node {
-  LAZY = new Set(head.params.filter((p) => p.mode === "lazy").map((p) => p.v));
-  SELF = k;
-  PARAMS = head.params.map((p) => p.v);
-  LOOP = head.loop;
-  return scoped({ names, binds: [] }, (sc) => expr(sc, body, new Map()));
+  const d: DefCx = { self: k, params: head.params.map((p) => p.v), lazy: new Set(head.params.filter((p) => p.mode === "lazy").map((p) => p.v)), loop: head.loop };
+  return scoped({ names, binds: [], d }, (sc) => expr(sc, body, new Map()));
 }
-
-// The parameters of the def being lowered that may hold a thunk.
-let LAZY = new Set<Var>();
-// The def being lowered, its parameters, and the defs of the loop it is in.
-let SELF: Name = "";
-let PARAMS: Var[] = [];
-let LOOP: Name[] = [];
 
 // An argument for a lazy parameter (parameter `at` of `callee`, a def of this unit, or null):
 // a constant as it is; a variable passed on as it is, thunk or value; a value that is cheap
@@ -57,7 +56,7 @@ function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number,
     if (a.$ === "Var") {
       const to = env.get(a.v) ?? a.v;
       if (isNode(to)) return unsupported("a matched field passed on before it is named");
-      if (LAZY.has(to)) markThunked(callee, at, () => `${site()} is ${reportLocal(to.hint)}, which may hold a thunk`);
+      if (sc.d.lazy.has(to)) markThunked(callee, at, () => `${site()} is ${reportLocal(to.hint)}, which may hold a thunk`);
       return { $: "Pass", v: to, ty: a.ty };
     }
     return expr(sc, a, env);
@@ -72,7 +71,7 @@ function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number,
 
 // What fn makes in a scope of its own, inside the let* of what it bound there.
 function scoped(sc: MScope, fn: (inner: MScope) => Node): Node {
-  const inner: MScope = { names: sc.names, binds: [] };
+  const inner: MScope = { names: sc.names, binds: [], d: sc.d };
   const body = fn(inner);
   return inner.binds.reduceRight<Node>((b, { v, val }, i) => ({ $: "Let", v, val, body: b, ty: b.ty, ...(i > 0 ? { more: true } : {}) }), body);
 }
@@ -116,7 +115,7 @@ function matchNumber(sc: MScope, n: Extract<Node, { $: "Match" }>, s: Var, env: 
     fields.forEach((f, j) => e.set(f, given[j]!));
     return { pat: { k: "lit" as const, value, bits: b }, body: scoped(sc, (inner) => expr(inner, a.body, e)) };
   });
-  const text = (i: number): string => (LOOP.length > 0 ? showTail(arms[i]!.body, LOOP.length) : show(arms[i]!.body));
+  const text = (i: number): string => (sc.d.loop.length > 0 ? showTail(arms[i]!.body, sc.d.loop.length) : show(arms[i]!.body));
   const bare = (i: number): boolean => (rows[i]!.fields ?? []).length === 0;
   const last = arms.length - 1;
   const spare =
@@ -124,7 +123,7 @@ function matchNumber(sc: MScope, n: Extract<Node, { $: "Match" }>, s: Var, env: 
       ? lits_spare(rows.map((r) => [null as never, r.bits!, r.value, 0]), (i) => bare(i) && text(i) === text(last))
       : new Set<number>();
   const kept = arms.map((_, i) => i).filter((i) => i !== last && !spare.has(i));
-  if (kind === "U32" && LOOP.length === 0 && kept.length >= LITS_TABLE_MIN && bare(last) && kept.every((i) => rows[i]!.bits! >= 32 && bare(i) && lits_const(text(i)))) {
+  if (kind === "U32" && sc.d.loop.length === 0 && kept.length >= LITS_TABLE_MIN && bare(last) && kept.every((i) => rows[i]!.bits! >= 32 && bare(i) && lits_const(text(i)))) {
     const at = new Map<number, string>();
     for (const i of kept) if (!at.has(rows[i]!.value)) at.set(rows[i]!.value, text(i));
     const size = Math.max(...at.keys()) + 1;
@@ -145,7 +144,7 @@ function expr(sc: MScope, n: Node, env: Env): Node {
     case "Var": {
       const to = env.get(n.v) ?? n.v;
       if (isNode(to)) return unsupported("a matched field read before it is named");
-      return LAZY.has(to) ? { $: "Force", v: to, ty: to.ty } : ref(to);
+      return sc.d.lazy.has(to) ? { $: "Force", v: to, ty: to.ty } : ref(to);
     }
     case "Lit":
     case "Fail":
@@ -167,7 +166,7 @@ function expr(sc: MScope, n: Node, env: Env): Node {
       if (SCRUT.has(n)) {
         // the matched value under a name: its own, or a binding made here for a field or for a forced parameter
         const cur = env.get((n.val as Extract<Node, { $: "Var" }>).v) ?? (n.val as Extract<Node, { $: "Var" }>).v;
-        const s = isNode(cur) ? hold(sc, cur, "t", false, false) : LAZY.has(cur) ? hold(sc, { $: "Force", v: cur, ty: cur.ty }, "t", false, false) : cur;
+        const s = isNode(cur) ? hold(sc, cur, "t", false, false) : sc.d.lazy.has(cur) ? hold(sc, { $: "Force", v: cur, ty: cur.ty }, "t", false, false) : cur;
         env.set(n.v, s);
         return go(n.body);
       }
@@ -210,21 +209,22 @@ function expr(sc: MScope, n: Node, env: Env): Node {
         const ok = fresh(C.UNIT, name_local(sc.names, "ok"), { k: "bool" });
         const some: Node = { $: "Make", ctor: "Some", args: [ref(v)], ty: n.ty };
         const body: Node = { $: "Prim", op: P.if, args: [ref(ok), some, { $: "Make", ctor: "None", args: [], ty: n.ty }], ty: n.ty };
-        return { $: "BindValues", vars: [v, ok], val: { $: "Prim", op: P.f32Read, args: out.args, ty: n.ty }, body, ty: n.ty };
+        return { $: "BindValues", vars: [v, ok], val: { $: "Prim", op: P.f32Read, args: out.args, ty: { k: "values", of: [v.ty, ok.ty] } }, body, ty: n.ty };
       }
       return out;
     }
     case "Call": {
       const ext = externFn(n.def);
+      if (ext) headExtern(n.def, ext.lazy);
       const lz = ext?.lazy ?? C.LAZY.get(n.def) ?? [];
       const out: Node = { ...n, args: n.args.map((a, i) => (lz[i] ? lazyArg(sc, a, env, ext ? null : n.def, i) : go(a))) };
       // the def's Lisp name is taken here, after its arguments' names, not where the printer comes to it
       return ext ? out : (name_id("$", n.def), typed(n, out, n.def));
     }
     case "Jump": {
-      const d = LOOP[n.to]!;
+      const d = sc.d.loop[n.to]!;
       const lz = C.LAZY.get(d) ?? [];
-      return { ...n, args: n.args.map((a, i) => (lz[i] ? lazyArg(sc, a, env, d, i, d === SELF ? (PARAMS[i] ?? null) : null) : go(a))) };
+      return { ...n, args: n.args.map((a, i) => (lz[i] ? lazyArg(sc, a, env, d, i, d === sc.d.self ? (sc.d.params[i] ?? null) : null) : go(a))) };
     }
     case "Lam": {
       const v = fresh(C.UNIT, name_local(sc.names, "x"), n.params[0]!.ty);
