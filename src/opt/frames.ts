@@ -1,5 +1,5 @@
 import { C } from "../context.ts";
-import { report } from "../emit-cl.ts";
+import { report } from "../report.ts";
 import { cursorCl } from "./cursor.ts";
 import { FWD_PROG } from "./forward-string.ts";
 import { PAIR_BINDERS, readBackWhy, sx_bound } from "./pairs.ts";

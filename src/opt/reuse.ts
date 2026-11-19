@@ -1,5 +1,8 @@
 import { C } from "../context.ts";
-import { CL_OPTIMIZED, INLINE_CALLER_MAX, INLINE_EXP_MAX, INLINE_MAX, RUNTIME_BUILTINS, WORDS, clSlotSym, ctorName, ctr_live, fun_of, isBuiltinCtr, isExtern, js_tag, name_id, report, reportDefSyms, reportParam, reportRef, tld_of, ty_adt, typeName } from "../emit-cl.ts";
+import { INLINE_CALLER_MAX, INLINE_EXP_MAX, INLINE_MAX, clSlotSym, ctorName, isBuiltinCtr, isExtern, js_tag, name_id, typeName } from "../codegen/naming.ts";
+import { ctr_live, fun_of, tld_of, ty_adt } from "../frontend/terms.ts";
+import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "../lower/intrinsics.ts";
+import { report, reportDefSyms, reportParam, reportRef } from "../report.ts";
 import type { HTerm, Name } from "../emit-cl.ts";
 import { sx_flat, sx_has, sx_show } from "./frames.ts";
 import { pairUseAt, readBackWhy } from "./pairs.ts";

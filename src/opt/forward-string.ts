@@ -1,5 +1,5 @@
 import { C } from "../context.ts";
-import { report, reportLocal } from "../emit-cl.ts";
+import { report, reportLocal } from "../report.ts";
 import { sx_count_calls, sx_flat, sx_has, sx_show, sx_tails } from "./frames.ts";
 import { readBackWhy } from "./pairs.ts";
 import { sx_parse, sx_unreadable } from "./strictness.ts";

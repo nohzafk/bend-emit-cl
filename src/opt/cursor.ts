@@ -1,5 +1,5 @@
 import { C } from "../context.ts";
-import { report, reportDefSyms, reportParam, reportRef } from "../emit-cl.ts";
+import { report, reportDefSyms, reportParam, reportRef } from "../report.ts";
 import type { Name } from "../emit-cl.ts";
 import { sx_flat, sx_has, sx_show } from "./frames.ts";
 import { PAIR_BINDERS, readBackWhy, sx_bound } from "./pairs.ts";

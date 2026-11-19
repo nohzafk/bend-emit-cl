@@ -1,4 +1,6 @@
-import type { Name, PairParts, ProdKind, ReportRec, file_new } from "./emit-cl.ts";
+import type { PairParts, ProdKind } from "./codegen/naming.ts";
+import type { Name } from "./emit-cl.ts";
+import type { ReportRec, file_new } from "./report.ts";
 
 export const C = {
   FL: undefined! as ReturnType<typeof file_new>,

@@ -1,6 +1,7 @@
 import { C } from "../context.ts";
-import { PAIR_FLAT, TUPLE, prodNoun, report, reportDefSyms, reportLocal, reportParam, reportRef } from "../emit-cl.ts";
-import type { PairParts, ProdKind } from "../emit-cl.ts";
+import { PAIR_FLAT, TUPLE, prodNoun } from "../codegen/naming.ts";
+import { report, reportDefSyms, reportLocal, reportParam, reportRef } from "../report.ts";
+import type { PairParts, ProdKind } from "../codegen/naming.ts";
 import { sx_flat, sx_has, sx_show } from "./frames.ts";
 import { pairInline } from "./reuse.ts";
 import type { PairTwin } from "./reuse.ts";

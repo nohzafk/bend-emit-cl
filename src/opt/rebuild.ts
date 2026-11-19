@@ -1,5 +1,8 @@
 import { C } from "../context.ts";
-import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS, clSlotSym, ctorName, ctr_live, isBuiltinCtr, report, reportLocal } from "../emit-cl.ts";
+import { clSlotSym, ctorName, isBuiltinCtr } from "../codegen/naming.ts";
+import { ctr_live } from "../frontend/terms.ts";
+import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "../lower/intrinsics.ts";
+import { report, reportLocal } from "../report.ts";
 import { sx_flat, sx_has, sx_show } from "./frames.ts";
 import { PAIR_BINDERS, readBackWhy, sx_bound } from "./pairs.ts";
 import { sx_parse, sx_unreadable } from "./strictness.ts";
