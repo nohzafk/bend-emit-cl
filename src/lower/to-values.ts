@@ -49,11 +49,16 @@ const nil = (): Node => ({ $: "Prim", op: P.nil, args: [], ty: ANY });
 export function bodyValues(k: Name, head: Def): Node {
   const { h } = fun_of(k);
   LOOP = head.loop;
+  IN_LAM = 0;
   return func(h!, tld_of(k).T, head.params.map((p) => p.v), new Map());
 }
 
 // The defs of the loop the def being lowered is in: a call of one of them where the def ends is the loop's next round.
 let LOOP: Name[] = [];
+// How many function values the lowering is inside of.
+let IN_LAM = 0;
+// ELEM: of an array operation on an array whose element type is declared, that type.
+export const ELEM = new WeakMap<Node, string>();
 
 function mark(n: Node, t: HTerm): Node {
   if (op_bare(t)) BARE.add(n);
@@ -90,6 +95,7 @@ function func(tm: HTerm, ty0: HTerm | null, args: Var[], env: Env): Node {
   if (args.length > 0) return func(term_eta(x, ty!, 1), ty, args, env);
   const ck = term_spine(x);
   const at = LOOP.indexOf(ck.k ?? "");
+  if (at >= 0 && IN_LAM > 0) return unsupported("a round of the loop inside a function value");
   if (at >= 0) return { $: "Jump", to: at, args: ck.xs.map((a) => mark(expr(a, null, env), a)), ty: ANY };
   return ck.k === null ? expr(x, ty, env) : call(ck.k, ck.xs, ck.all, undefined, env);
 }
@@ -208,7 +214,13 @@ function expr(tm: HTerm, ty0: HTerm | null, env: Env): Node {
         env.set(o.ps[0]!.i, null);
         return expr(o.b, ty_all(ty).B(DUMMY), env);
       }
-      return unsupported("a function value");
+      const v = fresh(C.UNIT, "x", ANY);
+      IN_LAM++;
+      try {
+        return { $: "Lam", params: [v], body: func(x, ty, [v], env), ty: ANY };
+      } finally {
+        IN_LAM--;
+      }
     }
     default:
       return nil();
@@ -229,8 +241,10 @@ function call(k: Name, args: HTerm[], all: HTerm[] | undefined, live: boolean[] 
   const xs = args.map((a) => mark(expr(a, null, env), a));
   if (intr) {
     if (op === "f32_read") return unsupported("F32.read");
-    if (arrayElemType(all, live) && (op === "array_get" || op === "array_get_unchecked" || op === "array_swap")) return unsupported("an array of a declared element type");
-    return { $: "Prim", op, args: xs, ty: ANY };
+    const n: Node = { $: "Prim", op, args: xs, ty: ANY };
+    const elem = arrayElemType(all, live);
+    if (elem && (op === "array_get" || op === "array_get_unchecked" || op === "array_swap")) ELEM.set(n, elem);
+    return n;
   }
   if (!fun_runs(tld)) die((def_foreign(tld) ? "a live call into foreign def " : "a live call into the law ") + Bend.name_key(k));
   return poly({ $: "Call", def: k, args: xs, ty: ANY }, k, all);

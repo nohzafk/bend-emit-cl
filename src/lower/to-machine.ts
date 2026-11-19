@@ -11,7 +11,7 @@ import type { Def, Node, Var } from "../ir/node.ts";
 import { CHEAP_MAX, cheapSx, clTypeOf } from "./emit.ts";
 import { CL_OPTIMIZED } from "./intrinsics.ts";
 import { LITS_TABLE_MIN, lits_const, lits_spare, lits_table } from "./match.ts";
-import { ALIAS, FIELD_AT, NUM, SCRUT, BARE, DATA, P, POLY, POLY_ARGS, unsupported } from "./to-values.ts";
+import { ALIAS, ELEM, FIELD_AT, NUM, SCRUT, BARE, DATA, P, POLY, POLY_ARGS, unsupported } from "./to-values.ts";
 // ---- Lowering: the Value Phase to the Machine Phase ----
 // The def's body as it is emitted. A value used twice in a scope is bound once, as cl_expr's
 // emit_hold does it: two values are the same when they print the same, so this lowering
@@ -200,7 +200,9 @@ function expr(sc: MScope, n: Node, env: Env): Node {
       }
       // an intrinsic: an argument that is no variable and no constant is bound first
       const xs = n.args.map(go);
-      return { ...n, args: xs.map((e, i) => (BARE.has(n.args[i]!) ? e : ref(hold(sc, e, "x", DATA.has(n.args[i]!), false)))) };
+      const out: Node = { ...n, args: xs.map((e, i) => (BARE.has(n.args[i]!) ? e : ref(hold(sc, e, "x", DATA.has(n.args[i]!), false)))) };
+      if (ELEM.has(n)) ELEM.set(out, ELEM.get(n)!);
+      return out;
     }
     case "Call": {
       const ext = externFn(n.def);
@@ -212,6 +214,12 @@ function expr(sc: MScope, n: Node, env: Env): Node {
       const d = LOOP[n.to]!;
       const lz = C.LAZY.get(d) ?? [];
       return { ...n, args: n.args.map((a, i) => (lz[i] ? lazyArg(sc, a, env, d, i, d === SELF ? (PARAMS[i] ?? null) : null) : go(a))) };
+    }
+    case "Lam": {
+      const v = fresh(C.UNIT, name_local(sc.names, "x"), n.params[0]!.ty);
+      const e: Env = new Map(env);
+      e.set(n.params[0]!, v);
+      return { ...n, params: [v], body: own(n.body, e) };
     }
     case "Apply":
       return { ...n, f: go(n.f), args: n.args.map(go) };

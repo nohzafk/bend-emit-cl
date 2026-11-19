@@ -1,10 +1,10 @@
 import { C } from "../context.ts";
 import { tpl } from "../emit-cl.ts";
 import type { Node } from "../ir/node.ts";
-import { clF32, clQuoteString, ignorableBinds } from "../lower/emit.ts";
+import { clF32, clQuoteString, identSet, ignorableBinds } from "../lower/emit.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
 import { cl_lits_cond } from "../lower/match.ts";
-import { P } from "../lower/to-values.ts";
+import { ELEM, P } from "../lower/to-values.ts";
 import { clSlotSym, ctorName, externFn, name_id } from "./naming.ts";
 // ---- The Printer ----
 // A machine-phase node as Lisp text. It decides nothing: each node has one form.
@@ -87,7 +87,14 @@ function print(n: Node, sub: (n: Node) => string = show): string {
         case P.aref:
           return `(${n.op.slice(1)} ${xs.join(" ")})`;
       }
+      const elem = ELEM.get(n);
+      if (elem) return tpl(n.op === "array_get" ? `(array-get-as ${elem} $0 $1)` : n.op === "array_swap" ? `(array-swap-as ${elem} $0 $1 $2)` : `(make-tuple $0 (the ${elem} (aref $0 $1)))`, xs);
       return tpl(CL_OPERATIONS[n.op]!, xs);
+    }
+    case "Lam": {
+      const arg = n.params[0]!.hint;
+      const body = show(n.body);
+      return `(lambda (${arg}) ${identSet(body).has(arg) ? "" : `(declare (ignorable ${arg})) `}${body})`;
     }
     case "Call": {
       const f = externFn(n.def)?.sym ?? name_id("$", n.def);
