@@ -265,6 +265,9 @@ Field ctor i x   Fill x ctor args Values vs    BindValues xs v body
 2. **头（计划的 A3）：** 下降时填 `Unit.types` 和每个 `Def` 的头。`pairCl`、`reuseCl`、
    `rebuildCl`、`forceTypesCl` 改从它读，删掉 `C.PAIR_PARTS`、`C.RECORD_KINDS`、
    `C.FORCE_TYPES`、`rebuildCtors()`、`reuseTypes()`。函数体仍是文本。
+   已做（`src/lower/heads.ts`）：三张表删除，后两个函数改为从 `Unit` 推导。头里的 `inline`、
+   `origin`、`module` 还没填；函数类型只记为 `fn`，不含参数和结果。设 `BEND_EMIT_IR_CHECK`
+   时每个单元发射前过一次校验器。
 3. **函数体走 IR：** 新下降 `HTerm → 甲 → 乙 → 文本`，与旧下降并存。每个 def 先走新的，
    遇到还不支持的形状就退回旧的；`mode` 仍取自旧的不动点（`C.LAZY`）。进度是“走新路径的
    def 数 / 37,617”，每次提交输出都不变。到 100% 后删掉 `cl_func`、`cl_expr`、`cl_match`、

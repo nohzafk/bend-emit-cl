@@ -15,6 +15,7 @@ import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS, forceTypesCl, fwdCl, loopTypesCl }
 import { peelCl, unwindCl } from "./opt/frames.ts";
 import { pairCl, sh_flat } from "./opt/pairs.ts";
 import { rebuildCl, rebuildCtors } from "./opt/rebuild.ts";
+import { unitCheck, unitReset } from "./lower/heads.ts";
 import { reuseCl, reuseTypes } from "./opt/reuse.ts";
 import { sx_parse, sx_strict } from "./opt/strictness.ts";
 import type { Sx } from "./opt/strictness.ts";
@@ -367,8 +368,7 @@ export async function emitCl(
 
   const defPos = new Map<Name, number>(reachableDefs.map(([k], i) => [k, i]));
   C.NO_INLINE = new Set<Name>();
-  C.PAIR_PARTS = new Map();
-  C.RECORD_KINDS = new Map();
+  unitReset();
   const refCount = new Map<Name, number>();
   const lastCaller = new Map<Name, Name>();
   for (let i = 0; i < reachableDefs.length; i++) {
@@ -415,7 +415,6 @@ export async function emitCl(
   // propagate up topological order in the same round.
   C.LAZY = new Map();
   C.THUNKFREE = new Map();
-  C.FORCE_TYPES = new Map();
   C.CHEAP_DEFS = new Map();
   let rawDefTexts: string[] = [];
   // Each round that changes something turns a parameter lazy, turns one not
@@ -485,6 +484,7 @@ export async function emitCl(
       report("eager", fn, `declined: ${why}`);
     });
   }
+  unitCheck();
   const defTexts = forceTypesCl(loopTypesCl(buildCl(reuseCl(pairCl(unwindCl(rebuildCl(peelCl(fwdCl(rawDefTexts)), rebuildCtors()))), reuseTypes(reachableDefs.map(([k]) => k))))));
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.

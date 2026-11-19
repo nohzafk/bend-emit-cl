@@ -1,4 +1,5 @@
 import { C } from "../context.ts";
+import { pairPartsOf, recordKinds } from "../lower/heads.ts";
 import { PAIR_FLAT, TUPLE, prodNoun } from "../codegen/naming.ts";
 import { report, reportDefSyms, reportLocal, reportParam, reportRef } from "../report.ts";
 import type { PairParts, ProdKind } from "../codegen/naming.ts";
@@ -69,7 +70,7 @@ import type { Sx } from "./strictness.ts";
 // thunks: a constructor's argument forces a lazy parameter. An `is Type` record
 // stays whole, for the Cell Reuse Pass to fill in place. Each product's kind
 // (ProdKind) comes from the Bend type of the parameter or the result
-// (PAIR_PARTS); a parameter with none is taken for a pair.
+// (pairPartsOf); a parameter with none is taken for a pair.
 //
 // Code takes a pair apart where it gets it and hands a record on, so a record
 // parameter may also stand whole where its twin makes no record the caller did
@@ -472,7 +473,7 @@ export function pairCl(defTexts: string[]): string[] {
   // result. Its lines, with the index of its text, are sorted by that index at the end.
   const recs: { at: number; fn: string; text: string }[] = [];
   const pairShape = (name: string): { params: number[]; ret: boolean } | null => {
-    const pp = C.PAIR_PARTS.get(name);
+    const pp = pairPartsOf(name);
     if (!pp) return null;
     const params = pp.params.flatMap((x, i) => (x ? [i] : []));
     return params.length > 0 || pp.ret ? { params, ret: pp.ret !== null } : null;
@@ -522,7 +523,7 @@ export function pairCl(defTexts: string[]): string[] {
       }
       if (spec[0] === "inline" && spec.includes(name)) inline = true;
     }
-    const pp = C.PAIR_PARTS.get(name);
+    const pp = pairPartsOf(name);
     const retK = pp?.ret?.k ?? TUPLE;
     const pairRet = ret !== null && (ret === retK.type || (typeof ret !== "string" && ret[0] === "values" && ret[1] === retK.type));
     const kinds = params.map((_, i) => pp?.params[i]?.k ?? TUPLE);
@@ -547,7 +548,7 @@ export function pairCl(defTexts: string[]): string[] {
 
   // the kind e makes: a call of a kind's maker
   const makers = new Map<string, ProdKind>([[TUPLE.make, TUPLE]]);
-  for (const k of C.RECORD_KINDS.values()) if (k) makers.set(k.make, k);
+  for (const k of recordKinds()) makers.set(k.make, k);
   const makeK = (e: Sx): ProdKind | null => {
     const k = typeof e !== "string" && typeof e[0] === "string" ? makers.get(e[0]) : undefined;
     return k && (e as Sx[]).length === k.acc.length + 1 ? k : null;
@@ -787,8 +788,8 @@ export function pairCl(defTexts: string[]): string[] {
         const x = tailSh(t);
         if (x) s = sh_join(s, x);
       }
-      s = sh_join(s, recSh(C.PAIR_PARTS.get(k)?.ret ?? null, false));
-      s = sh_bound(s, C.PAIR_PARTS.get(k)?.ret ?? null);
+      s = sh_join(s, recSh(pairPartsOf(k)?.ret ?? null, false));
+      s = sh_bound(s, pairPartsOf(k)?.ret ?? null);
       if (!sh_eq(s, retSh.get(k)!)) {
         retSh.set(k, s);
         changed = true;
@@ -806,7 +807,7 @@ export function pairCl(defTexts: string[]): string[] {
       if (isMake(t)) return pairAt((t as Sx[])[path[0] + 1], path.slice(1));
       const g = localCall(t);
       if (!g?.pairRet) return false;
-      let ps = C.PAIR_PARTS.get(g.name)?.ret ?? null;
+      let ps = pairPartsOf(g.name)?.ret ?? null;
       for (const i of path) {
         if (!ps) return false;
         ps = ps.parts[i]?.sub ?? null;
@@ -839,7 +840,7 @@ export function pairCl(defTexts: string[]): string[] {
         });
         return { k, s: out };
       };
-      f.shapes[i] = rec(f.body, f.decls, p, [], k0, C.PAIR_PARTS.get(f.name)?.params[i] ?? null);
+      f.shapes[i] = rec(f.body, f.decls, p, [], k0, pairPartsOf(f.name)?.params[i] ?? null);
     }
   }
 
@@ -1289,7 +1290,7 @@ export function pairCl(defTexts: string[]): string[] {
     if (f.types && f.ret) {
       // a pair's components are values made before the pair, never thunks: they
       // have the types of A and B in A & B, even where the pair parameter is lazy
-      const parts = C.PAIR_PARTS.get(f.name);
+      const parts = pairPartsOf(f.name);
       const leafTypes = (ps: PairParts, sh: PairSh, at: string): string[] =>
         sh!.s.flatMap((s, j) => {
           const part = ps?.k === sh!.k ? ps.parts[j] : undefined;

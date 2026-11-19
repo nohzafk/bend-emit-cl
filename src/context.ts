@@ -1,4 +1,4 @@
-import type { PairParts, ProdKind } from "./codegen/naming.ts";
+import type { Unit } from "./ir/node.ts";
 import type { Name } from "./emit-cl.ts";
 import type { ReportRec, file_new } from "./report.ts";
 
@@ -14,9 +14,6 @@ export const C = {
   // emitted, for the next round of the strictness pass.
   LAZY: new Map<Name, boolean[]>(),
   LAZYSYM: new Set<string>(),
-  // FORCE_TYPES: of an emitted defun, the type of what each lazy parameter holds once forced,
-  // by the parameter's Lisp name; a name two arms of a loop give different types is left out.
-  FORCE_TYPES: new Map<string, Map<string, string | null>>(),
   ANALYSIS: new Map<Name, { params: string[]; body: string }>(),
   // Thunk-free lazy parameters. A lazy parameter whose every caller passes a
   // value, never a thunk, is read without bforce and typed like a strict one:
@@ -85,10 +82,8 @@ export const C = {
   // Functions refused inline by SINGLE_CALL alone: the Pair Values Pass may declare
   // their twins inline when a twin passes the other checks on its own body.
   TWIN_INLINE: new Set<string>(),
-  PAIR_PARTS: new Map<string, { params: PairParts[]; ret: PairParts }>(),
-  // The unit's record types by Bend name, each with its kind, or null for one that
-  // is emitted as no struct with fields.
-  RECORD_KINDS: new Map<Name, ProdKind | null>(),
+  // The type table and the def heads of the file being emitted (lower/heads.ts).
+  UNIT: undefined! as Unit,
   // Per twin of the Pair Values Pass, by its name up to and including its $s or $mv
   // piece: whether that piece takes a record apart, and whether a pair.
   PAIR_TWIN_KINDS: new Map<string, { rec: boolean; pair: boolean }>(),

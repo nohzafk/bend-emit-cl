@@ -14,7 +14,7 @@ const u32 = (value: number): Node => ({ $: "Lit", value, ty: U32 });
 function unit(): Unit {
   const u = unitNew();
   u.modules.set("kit/hash/hash", { id: "kit/hash/hash", pkg: "bend.kit.hash.hash", file: "hash.bend" });
-  u.types.set("W64", { id: "W64", module: "kit/hash/hash", kind: "data", ctors: ["W64"] });
+  u.types.set("W64", { id: "W64", module: "kit/hash/hash", kind: "data", params: 0, ctors: ["W64"] });
   u.ctors.set("W64", { id: "W64", type: "W64", rep: "struct", fields: [{ name: "hi", ty: U32 }, { name: "lo", ty: U32 }] });
   return u;
 }

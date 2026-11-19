@@ -39,21 +39,15 @@ export function reuseTypes(defs: Name[]): { types: Map<string, ReuseType>; off: 
           `the core has an @unsafe def, ${C.REPORTING ? reportRef(name_id("$", unsafe)) : unsafe}, which may use a record twice`
         : null;
   if (off && !C.REPORTING) return { types: out, off };
-  for (const [k, t] of Object.entries(C.FL.book.tlds)) {
-    if (t.$ !== "ADT" || t.n !== 0 || t.c.length !== 1) continue;
-    const T = t.T as HTerm;
-    if (T.$ !== "Typ" || T.g.$ !== "Qua" || T.g.q.$ !== "Lone") continue;
-    if (CL_OPTIMIZED[k] || WORDS[k] || RUNTIME_BUILTINS.has(k)) continue;
-    const ck = t.c[0].k;
-    const ctr = C.FL.book.ctrs[ck];
-    if (!ctr || isExtern(ck, "ctor") || isBuiltinCtr(ck)) continue;
-    const flds = ctr_live(ctr);
-    if (flds.length === 0) continue;
-    const sym = ctorName(ck);
-    const rt = { sym, slots: flds.map(([, f]) => clSlotSym(f)), bend: js_tag(k) };
+  for (const t of C.UNIT.types.values()) {
+    if (t.params !== 0 || t.ctors.length !== 1 || t.kind !== "type") continue;
+    const c = C.UNIT.ctors.get(t.ctors[0]!);
+    if (!c || c.rep !== "struct" || isExtern(c.id, "ctor") || c.fields.length === 0) continue;
+    const sym = ctorName(c.id);
+    const rt = { sym, slots: c.fields.map((f) => clSlotSym(f.name)), bend: js_tag(t.id) };
     out.set(sym, rt);
     // ftypes name the type, which is its own deftype when it differs from the constructor
-    out.set(typeName(k), rt);
+    out.set(typeName(t.id), rt);
   }
   return { types: out, off };
 }

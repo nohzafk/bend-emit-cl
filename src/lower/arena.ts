@@ -51,63 +51,6 @@ export function arenaBar(A: HTerm | null, param: boolean, seen = new Set<string>
   return null;
 }
 
-// The kind of a record type the Pair Values Pass takes apart: an `is Data` type
-// with one constructor, emitted as a struct with at least one field. A Data record
-// is never written into and has no identity, so its fields kept in values are the
-// record. An `is Type` record stays whole: the Cell Reuse Pass fills it in place.
-function recordKind(A: HTerm | null, k: Name): ProdKind | null {
-  if (!ty_data(A)) return null;
-  const hit = C.RECORD_KINDS.get(k);
-  if (hit !== undefined) return hit;
-  let out: ProdKind | null = null;
-  const tld = tld_of(k);
-  if (tld?.$ === "ADT" && tld.c.length === 1 && !CL_OPTIMIZED[k] && !WORDS[k] && !RUNTIME_BUILTINS.has(k)) {
-    const ck = tld.c[0].k;
-    const ctr = C.FL.book.ctrs[ck];
-    const flds = ctr && !isBuiltinCtr(ck) ? ctr_live(ctr) : [];
-    if (flds.length > 0) {
-      try {
-        // the names cl_expr makes it with and cl_match reads it with
-        out = {
-          type: typeName(k),
-          make: ctorName(ck, (s) => `make-${s}`),
-          acc: flds.map(([, f]) => ctorName(ck, (s) => `${s}-${clSlotSym(f)}`)),
-          leaf: flds.map(([, f]) => clSlotSym(f)),
-          code: flds.map((_, i) => `r${i}`),
-        };
-      } catch {
-        // a type of another package that does not emit it: never made here
-      }
-    }
-  }
-  C.RECORD_KINDS.set(k, out);
-  return out;
-}
-
-// The components of a product type, all of its fields live: for a pair, the
-// types of Tuple's fields filled with the pair type's arguments; for a record,
-// the types of its constructor's fields. A snd type that depends on fst is
-// stuck there and is no ADT, so it stays t. A component's Lisp type is one the
-// emitter declares without emitting a definition for it, else t. A component
-// that is a product has its components too, to a depth of PAIR_PART_DEPTH.
-const PAIR_PART_TYPES = new Set(["bend-u32", "bend-nat", "single-float", "boolean", "simple-vector", "list", "tuple"]);
-const PAIR_PART_DEPTH = 8;
-export function pairParts(A: HTerm | null, depth = 1): PairParts {
-  const adt = ty_adt(A);
-  const tld = adt ? tld_of(adt.k) : undefined;
-  const ctr = tld?.$ === "ADT" && tld.c.length === 1 ? C.FL.book.ctrs[tld.c[0].k] : undefined;
-  if (!adt || !ctr) return null;
-  const k = adt.k === "Sigma" ? TUPLE : recordKind(A, adt.k);
-  if (!k) return null;
-  const doms = ctr_doms(ctr, adt.x);
-  if (doms.length !== k.acc.length) return null;
-  const part = (T: HTerm): PairPart => {
-    const t = clTypeOf(T, false);
-    return { t: PAIR_PART_TYPES.has(t) ? t : "t", sub: depth < PAIR_PART_DEPTH ? pairParts(T, depth + 1) : null };
-  };
-  return { k, parts: doms.map(part) };
-}
-
 export function inlineCallsIn(body: string): { cost: number; callees: string[] } {
   let cost = 0;
   const seen = new Set<string>();

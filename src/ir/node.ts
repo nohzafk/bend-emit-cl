@@ -90,7 +90,8 @@ export interface CtorD {
 export interface TypeD {
   id: TypeId;
   module: string;
-  kind: "data" | "type"; // is Data: may be copied. is Type: linear
+  kind: "data" | "type" | "other"; // is Data: may be copied. is Type: linear. other: its kind does not show
+  params: number; // how many parameters the type takes
   ctors: CtorId[];
 }
 export interface Module {
@@ -105,12 +106,14 @@ export interface Unit {
   modules: Map<string, Module>;
   types: Map<TypeId, TypeD>;
   ctors: Map<CtorId, CtorD>;
+  // The field types of a type with one constructor at given arguments, by tyShow of the adt type.
+  insts: Map<string, Ty[]>;
   defs: Map<DefId, Def>;
   nextVar: number;
 }
 
 export function unitNew(): Unit {
-  return { phase: "values", modules: new Map(), types: new Map(), ctors: new Map(), defs: new Map(), nextVar: 0 };
+  return { phase: "values", modules: new Map(), types: new Map(), ctors: new Map(), insts: new Map(), defs: new Map(), nextVar: 0 };
 }
 
 /** A new variable of the unit. */

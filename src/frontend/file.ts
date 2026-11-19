@@ -1,14 +1,8 @@
 import { C } from "../context.ts";
-import type { HTerm, Name } from "../emit-cl.ts";
-import { clTypeOf } from "../lower/emit.ts";
+import type { Name } from "../emit-cl.ts";
 // ---- Compiler State per File ----
 
 
-export function forceType(fname: string, p: string, A: HTerm | null): void {
-  const ty = clTypeOf(A, false);
-  const of = C.FORCE_TYPES.get(fname)!;
-  of.set(p, of.has(p) && of.get(p) !== ty ? null : ty);
-}
 // The Lisp parameters of each def, as named in its own body.
 export const DEFPARAMS = new Map<Name, string[]>();
 export function openAbi(k: Name): boolean {

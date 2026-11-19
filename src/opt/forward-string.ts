@@ -1,4 +1,5 @@
 import { C } from "../context.ts";
+import { forceTypesOf } from "../lower/heads.ts";
 import { report, reportLocal } from "../report.ts";
 import { sx_count_calls, sx_flat, sx_has, sx_show, sx_tails } from "./frames.ts";
 import { readBackWhy } from "./pairs.ts";
@@ -329,7 +330,7 @@ export function forceTypesCl(defTexts: string[]): string[] {
         const name = /^\(defun (\S+) /.exec(part)?.[1];
         if (name === undefined) return part;
         const split = name.indexOf("$", 1);
-        const types = C.FORCE_TYPES.get(name) ?? (split > 0 ? C.FORCE_TYPES.get(name.slice(0, split)) : undefined);
+        const types = forceTypesOf(name) ?? (split > 0 ? forceTypesOf(name.slice(0, split)) : undefined);
         if (types === undefined) return part;
         return part.replace(/\(bforce ([^()\s]+)\)/g, (whole, p: string) => {
           const ty = types.get(p);

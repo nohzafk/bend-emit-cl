@@ -1,7 +1,5 @@
 import { C } from "../context.ts";
-import { clSlotSym, ctorName, isBuiltinCtr } from "../codegen/naming.ts";
-import { ctr_live } from "../frontend/terms.ts";
-import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "../lower/intrinsics.ts";
+import { clSlotSym, ctorName } from "../codegen/naming.ts";
 import { report, reportLocal } from "../report.ts";
 import { sx_flat, sx_has, sx_show } from "./frames.ts";
 import { PAIR_BINDERS, readBackWhy, sx_bound } from "./pairs.ts";
@@ -38,14 +36,11 @@ import type { Sx } from "./strictness.ts";
 export type RebuildCtor = { make: string; acc: string[]; bend?: string };
 export function rebuildCtors(): RebuildCtor[] {
   const out: RebuildCtor[] = [];
-  for (const k of Object.keys(C.FL.book.ctrs)) {
-    const ctr = C.FL.book.ctrs[k];
-    if (CL_OPTIMIZED[ctr.f] || WORDS[ctr.f] || RUNTIME_BUILTINS.has(ctr.f) || isBuiltinCtr(k)) continue;
-    const flds = ctr_live(ctr);
-    if (flds.length === 0) continue;
+  for (const c of C.UNIT.ctors.values()) {
+    if (c.rep !== "struct" || c.fields.length === 0) continue;
     try {
       // the names cl_expr makes it with and cl_match reads it with
-      out.push({ make: ctorName(k, (s) => `make-${s}`), acc: flds.map(([, f]) => ctorName(k, (s) => `${s}-${clSlotSym(f)}`)), bend: k });
+      out.push({ make: ctorName(c.id, (s) => `make-${s}`), acc: c.fields.map((f) => ctorName(c.id, (s) => `${s}-${clSlotSym(f.name)}`)), bend: c.id });
     } catch {
       // a constructor of another package that does not emit it: never made here
     }

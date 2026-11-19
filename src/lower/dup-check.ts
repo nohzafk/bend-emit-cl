@@ -1,10 +1,12 @@
 import { HUGE_BODY_LEN, INLINE_CALLER_MAX, INLINE_EXP_MAX, INLINE_MAX, hugeDecl, ifaceOf, isExtern, name_id, name_local } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import type { HTerm, Name, Of, Scope } from "../emit-cl.ts";
-import { DEFPARAMS, forceType, thunkFree } from "../frontend/file.ts";
+import { DEFPARAMS, thunkFree } from "../frontend/file.ts";
 import { loop_of } from "../frontend/reach.ts";
 import { ctr_flds, fun_of, intr_of, op_name, term_any, term_force, term_spine, term_strip, tld_of, ty_adt, ty_ann } from "../frontend/terms.ts";
-import { inlineCallsIn, pairParts } from "./arena.ts";
+import { inlineCallsIn } from "./arena.ts";
+import { headParams, headParts } from "./heads.ts";
+import type { Mode } from "../ir/node.ts";
 import { clQuoteString, clTypeOf, cl_func, identSet, ignorableBinds, scope_new, ty_data, withScope } from "./emit.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
 // ---- @unsafe Duplication Check ----
@@ -194,9 +196,12 @@ export function cl_def(k: Name): string {
   const paramTypes = live.map(([, , A], i) => (lzk[i] && !thunkFree(k, i) ? "t" : clTypeOf(A, false)));
   const retType = clTypeOf(ret, false);
   C.LAZYSYM = new Set();
-  C.FORCE_TYPES.set(fname, new Map());
   const ftypeDecl = `(declaim (ftype (function (${paramTypes.join(" ")}) (values ${retType} &optional)) ${fname}))\n`;
-  C.PAIR_PARTS.set(fname, { params: live.map(([, , A]) => pairParts(A)), ret: pairParts(ret) });
+  headParts(k);
+  const modes = (d: Name): Mode[] => {
+    const lz = C.LAZY.get(d) ?? [];
+    return fun_of(d).live.map((_, i) => (!lz[i] ? "strict" : thunkFree(d, i) ? "value" : "lazy"));
+  };
 
   const stub = C.DUP_STUBS.get(k);
   if (stub !== undefined) {
@@ -208,7 +213,8 @@ export function cl_def(k: Name): string {
 
   if (loop.length === 0) {
     const params = live.map(([, x]) => name_local(sc, x));
-    params.forEach((p, i) => lzk[i] && !thunkFree(k, i) && (C.LAZYSYM.add(p), forceType(fname, p, live[i][2])));
+    params.forEach((p, i) => lzk[i] && !thunkFree(k, i) && C.LAZYSYM.add(p));
+    headParams(k, params, modes(k));
     DEFPARAMS.set(k, params);
     const body = withScope(sc, (inner) =>
       cl_func(inner, h!, tld_of(k).T, params, false),
@@ -250,7 +256,8 @@ export function cl_def(k: Name): string {
     const ps = fun_of(d).live.map(([, x]) => name_local(fx, x));
     ps.forEach((p, j) => fx.binds.push([p, `$${j}`]));
     const lzd = C.LAZY.get(d) ?? [];
-    ps.forEach((p, j) => lzd[j] && !thunkFree(d, j) && (C.LAZYSYM.add(p), forceType(fname, p, fun_of(d).live[j][2])));
+    ps.forEach((p, j) => lzd[j] && !thunkFree(d, j) && C.LAZYSYM.add(p));
+    headParams(d, ps, modes(d));
     DEFPARAMS.set(d, ps);
     const innerBody = cl_func(fx, fun_of(d).h!, tld_of(d).T, ps, true);
     const bindings = fx.binds.map(([v, e]) => `(${v} ${e})`).join("\n          ");
