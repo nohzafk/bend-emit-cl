@@ -1,0 +1,71 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const cli = join(import.meta.dir, "../bench/score-static.ts");
+let dir: string;
+let gen: string;
+
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "bend-emit-cl-score-"));
+  gen = join(dir, "gen");
+  mkdirSync(join(gen, "kit"), { recursive: true });
+  writeFileSync(join(gen, "ORDER"), "z-first\n\nkit/second\n");
+  writeFileSync(join(gen, "z-first.lisp"), [
+    "(defun $one ()",
+    "  (bforce (bforce (make-bthunk (bend.base::$go)))))",
+    "; caf\u00e9",
+    "",
+  ].join("\n"));
+  writeFileSync(join(gen, "kit/second.lisp"), [
+    "(defun $two () (ecase $pc (0 (kit.extra-2:$go))))",
+    "(defun $end () (make-bthunk (make-bthunk nil)))",
+    "  (defun $indented () (bforce) (make-bthunk))",
+    "",
+  ].join("\n"));
+  mkdirSync(join(dir, "no-order"));
+  mkdirSync(join(dir, "no-module"));
+  writeFileSync(join(dir, "no-module", "ORDER"), "present\nmissing\n");
+  writeFileSync(join(dir, "no-module", "present.lisp"), "(defun $present ())\n");
+});
+
+afterAll(() => {
+  if (dir) rmSync(dir, { recursive: true, force: true });
+});
+
+function score(...args: string[]) {
+  const proc = Bun.spawnSync([process.execPath, cli, ...args], { stdout: "pipe", stderr: "pipe" });
+  return { code: proc.exitCode, out: proc.stdout.toString(), err: proc.stderr.toString() };
+}
+
+const header = "module\tbytes\tdefuns\tbforce\tthunks\tpc\txcalls\txcalls_base";
+
+test("scores every module in ORDER and sums each column", () => {
+  expect(score(gen)).toEqual({ code: 0, err: "", out: [
+    header,
+    "z-first\t75\t1\t2\t1\t0\t1\t1",
+    "kit/second\t144\t2\t0\t2\t1\t1\t0",
+    "TOTAL\t219\t3\t2\t3\t1\t2\t1",
+    "",
+  ].join("\n") });
+});
+
+test("--base-package changes which calls count as base calls", () => {
+  expect(score(gen, "--base-package", "kit.extra-2")).toEqual({ code: 0, err: "", out: [
+    header,
+    "z-first\t75\t1\t2\t1\t0\t1\t0",
+    "kit/second\t144\t2\t0\t2\t1\t1\t1",
+    "TOTAL\t219\t3\t2\t3\t1\t2\t1",
+    "",
+  ].join("\n") });
+});
+
+test.each([
+  ["no-dir", ""],
+  ["no-order", "ORDER"],
+  ["no-module", "missing.lisp"],
+])("reports a missing path in %s without writing any rows", (input, missing) => {
+  const genDir = join(dir, input);
+  expect(score(genDir)).toEqual({ code: 2, out: "", err: "Missing path: " + join(genDir, missing) + "\n" });
+});
