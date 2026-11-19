@@ -261,6 +261,14 @@ let FL: ReturnType<typeof file_new>;
 // emitted, for the next round of the strictness pass.
 let LAZY = new Map<Name, boolean[]>();
 let LAZYSYM = new Set<string>();
+// FORCE_TYPES: of an emitted defun, the type of what each lazy parameter holds once forced,
+// by the parameter's Lisp name; a name two arms of a loop give different types is left out.
+let FORCE_TYPES = new Map<string, Map<string, string | null>>();
+function forceType(fname: string, p: string, A: HTerm | null): void {
+  const ty = clTypeOf(A, false);
+  const of = FORCE_TYPES.get(fname)!;
+  of.set(p, of.has(p) && of.get(p) !== ty ? null : ty);
+}
 // The Lisp parameters of each def, as named in its own body.
 const DEFPARAMS = new Map<Name, string[]>();
 let ANALYSIS = new Map<Name, { params: string[]; body: string }>();
@@ -2572,6 +2580,7 @@ function cl_def(k: Name): string {
   const paramTypes = live.map(([, , A], i) => (lzk[i] && !thunkFree(k, i) ? "t" : clTypeOf(A, false)));
   const retType = clTypeOf(ret, false);
   LAZYSYM = new Set();
+  FORCE_TYPES.set(fname, new Map());
   const ftypeDecl = `(declaim (ftype (function (${paramTypes.join(" ")}) (values ${retType} &optional)) ${fname}))\n`;
   PAIR_PARTS.set(fname, { params: live.map(([, , A]) => pairParts(A)), ret: pairParts(ret) });
 
@@ -2585,7 +2594,7 @@ function cl_def(k: Name): string {
 
   if (loop.length === 0) {
     const params = live.map(([, x]) => name_local(sc, x));
-    params.forEach((p, i) => lzk[i] && !thunkFree(k, i) && LAZYSYM.add(p));
+    params.forEach((p, i) => lzk[i] && !thunkFree(k, i) && (LAZYSYM.add(p), forceType(fname, p, live[i][2])));
     DEFPARAMS.set(k, params);
     const body = withScope(sc, (inner) =>
       cl_func(inner, h!, tld_of(k).T, params, false),
@@ -2627,7 +2636,7 @@ function cl_def(k: Name): string {
     const ps = fun_of(d).live.map(([, x]) => name_local(fx, x));
     ps.forEach((p, j) => fx.binds.push([p, `$${j}`]));
     const lzd = LAZY.get(d) ?? [];
-    ps.forEach((p, j) => lzd[j] && !thunkFree(d, j) && LAZYSYM.add(p));
+    ps.forEach((p, j) => lzd[j] && !thunkFree(d, j) && (LAZYSYM.add(p), forceType(fname, p, fun_of(d).live[j][2])));
     DEFPARAMS.set(d, ps);
     const innerBody = cl_func(fx, fun_of(d).h!, tld_of(d).T, ps, true);
     const bindings = fx.binds.map(([v, e]) => `(${v} ${e})`).join("\n          ");
@@ -4306,6 +4315,29 @@ function fwdDef(def: string, no: (why: string) => void = () => {}): string | nul
     `(defun ${name} (${args.join(" ")})\n` +
     topDecls.map((d) => `  ${sx_flat(d)}\n`).join("") +
     `  (cl:prog (($fb "") ($fp 0))\n   (declare (type bend-str $fb) (type fixnum $fp))\n   :loop\n    ${sx_show(out, 4)}))\n`
+  );
+}
+
+// A lazy parameter is read as (bforce p), whose result SBCL knows nothing of. This pass, the
+// last, writes each such read as (the T (bforce p)), T the parameter's type. A function an
+// earlier pass split off a defun (its name the defun's and a suffix after a second $) holds
+// the same parameters under the same names.
+function forceTypesCl(defTexts: string[]): string[] {
+  return defTexts.map((text) =>
+    text
+      .split(/(?=^\(defun )/m)
+      .map((part) => {
+        const name = /^\(defun (\S+) /.exec(part)?.[1];
+        if (name === undefined) return part;
+        const split = name.indexOf("$", 1);
+        const types = FORCE_TYPES.get(name) ?? (split > 0 ? FORCE_TYPES.get(name.slice(0, split)) : undefined);
+        if (types === undefined) return part;
+        return part.replace(/\(bforce ([^()\s]+)\)/g, (whole, p: string) => {
+          const ty = types.get(p);
+          return ty === undefined || ty === null || ty === "t" ? whole : `(the ${ty} ${whole})`;
+        });
+      })
+      .join(""),
   );
 }
 
@@ -8044,6 +8076,7 @@ export async function emitCl(
   // propagate up topological order in the same round.
   LAZY = new Map();
   THUNKFREE = new Map();
+  FORCE_TYPES = new Map();
   CHEAP_DEFS = new Map();
   let rawDefTexts: string[] = [];
   // Each round that changes something turns a parameter lazy, turns one not
@@ -8113,7 +8146,7 @@ export async function emitCl(
       report("eager", fn, `declined: ${why}`);
     });
   }
-  const defTexts = loopTypesCl(buildCl(reuseCl(pairCl(unwindCl(rebuildCl(peelCl(fwdCl(rawDefTexts)), rebuildCtors()))), reuseTypes(reachableDefs.map(([k]) => k)))));
+  const defTexts = forceTypesCl(loopTypesCl(buildCl(reuseCl(pairCl(unwindCl(rebuildCl(peelCl(fwdCl(rawDefTexts)), rebuildCtors()))), reuseTypes(reachableDefs.map(([k]) => k))))));
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
   // (Base has no public functions: a core calls Base's by their own symbols)
