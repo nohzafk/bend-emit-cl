@@ -1,6 +1,7 @@
 # RFC：IR 上的优化 pass 怎样分族、排序和验收
 
-- 状态：已评（`pass-pipeline-review.md`），按判定修订；3.2 的“P 在 R 之前”待 3.7 的证伪步确认
+- 状态：已评（`pass-pipeline-review.md`），按判定修订；3.7 的证伪步已做，没有找到退回的理由
+  （`pass-pipeline-walkthrough.md`）
 - 作者：Claude（与 Randall 的会话）
 - 决定人：Randall
 - 取代：`ir-rfc.md` 第 6 节第 5 步（“按链上的顺序，一个 pass 一步”）和 Q2
@@ -158,6 +159,10 @@ HTerm → 甲
    应当通过，此后每一步都守着。
 2. 对这几个 def 手写 P、R 前后的 IR。写不通的地方是 IR 缺的东西。若 P 在前在 `dfas` 上
    写不通，退回“R、P 都在乙，R 在前”。
+
+两项都做了。第 1 项是 `bench/score-defs.ts` 和一份 46 个 def 的清单（进 host-app 的
+`tools/score`）；被拒顺序的输出过不了这份清单。第 2 项在 `pass-pipeline-walkthrough.md`：
+四个 def 都写得通，列出了甲缺的 8 样东西。
 
 ### 3.8 验收
 

@@ -12,7 +12,10 @@ import { sx_parse, sx_strict } from "../opt/strictness.ts";
 import { bodyMachine } from "./to-machine.ts";
 import { Unsupported, bodyValues } from "./to-values.ts";
 import type { Def, Mode, Node, Param } from "../ir/node.ts";
-import { fresh, ref } from "../ir/node.ts";
+import { fresh, ref, varShow } from "../ir/node.ts";
+import { nodeShow } from "../ir/dump.ts";
+import { tyShow } from "../ir/types.ts";
+import { appendFileSync } from "node:fs";
 import { die } from "../emit-cl.ts";
 import { clQuoteString, clTypeOf, identSet, scope_new, ty_data } from "./emit.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
@@ -196,7 +199,11 @@ export function dup_check(k: Name): string | null {
 // The def's body through the IR: Bend terms, the value phase, the machine phase. names: the def's scope after its parameters were named.
 function bodyOf(k: Name, names: Scope, head: Def = headOf(k)): Node {
   try {
-    return bodyMachine(k, head, bodyValues(k, head), names);
+    const values = bodyValues(k, head);
+    const machine = bodyMachine(k, head, values, names);
+    // BEND_EMIT_IR_DUMP=<file>: each body in both phases, appended each time it is lowered
+    if (process.env.BEND_EMIT_IR_DUMP) appendFileSync(process.env.BEND_EMIT_IR_DUMP, `(body ${JSON.stringify(Bend.name_key(k))}\n  (:params${head.params.map((p) => ` (${varShow(p.v)} ${tyShow(p.v.ty)} ${p.mode})`).join("")})\n  (:values ${nodeShow(values)})\n  (:machine ${nodeShow(machine)}))\n`);
+    return machine;
   } catch (e) {
     if (!(e instanceof Unsupported)) throw e;
     return die(`${Bend.name_key(k)}: the lowering does not take ${e.message}`);
