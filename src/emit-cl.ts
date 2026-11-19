@@ -659,8 +659,7 @@ let ARENA = false;
 // --debug: the emitted Lisp is compiled for a run that can be traced back to Bend. The
 // file's policy keeps every frame and checks every declaration (POLICY_DEBUG), and a huge
 // body's local policy lowers only speed. The Bend passes run as without it, so a failure
-// happens in the same code. A core that uses a --runtime-package carries its own policy
-// line: the runtime's declaim is global and would otherwise be the core's.
+// happens in the same code.
 let DEBUG = false;
 const POLICY = "(declaim (optimize (speed 3) (safety 1) (debug 0)))";
 const POLICY_DEBUG = "(declaim (optimize (speed 1) (safety 3) (debug 2)))";
@@ -7886,10 +7885,11 @@ function writeOriginMap(lispPath: string, pkg: string, fns: Map<string, Origin>)
   fs.writeFileSync(lispPath.replace(/\.lisp$/, ".map.json"), JSON.stringify(map, null, 1) + "\n");
 }
 
-// With --debug and a --runtime-package: the core's own policy, and a stop when the runtime
+// With a --runtime-package: the core's own policy, since a declaim ends with the file it is
+// in and the runtime's does not reach the core. With --debug as well, a stop when the runtime
 // was not written with --debug, whose functions would keep no frames and check nothing.
 function debugRuntimeCheck(pkg: string): string[] {
-  if (!DEBUG) return [];
+  if (!DEBUG) return [POLICY, ``];
   const rt = RUNTIME_PKG!.toUpperCase();
   return [
     POLICY_DEBUG,
