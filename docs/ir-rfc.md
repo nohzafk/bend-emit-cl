@@ -242,7 +242,9 @@ Field ctor i x   Fill x ctor args Values vs    BindValues xs v body
 
 ### 未定
 
-- **Q1. 第 6 节各步“输出不变”怎么判。已定：S 表达式树相同。** 每个 `.lisp` 文件用
+- **Q1. 第 6 节各步怎么判。第 1 到 4 步按“输出不变”（S 表达式树相同）；第 5 步起按行为判，
+  见计划的规则 4。** 前四步是搬运，输出不变是最便宜的判据；之后是重写优化，它成了多余的
+  约束。以下是前四步的判法：每个 `.lisp` 文件用
   `sx_parse` 读成树，树相同；其余文件逐字节相同（`bench/gen-same.ts`）。逐字节相同会要求
   打印器复制今天偶然的空白和换行。代价：注释和排版的变化门禁看不见。规则 4 已照此修改。
 - **Q2. 切点后移的顺序。已定。** 链改为 `rebuildCl → unwindCl → fwdCl → peelCl → pairCl → reuseCl →
@@ -263,7 +265,8 @@ Field ctor i x   Fill x ctor args Values vs    BindValues xs v body
 
 ## 6) 落地步骤
 
-每一步一个分支，判据是 Q1 定下的“输出不变”，另报记分牌差值。
+每一步一个分支。第 1 到 4 步的判据是 Q1 定下的“输出不变”，另报记分牌差值；第 5 步起按
+计划的规则 4 判行为。
 
 1. **`src/ir/`：** `Ty`、`Var`、节点、`Def`、`Unit`，两个阶段的校验器，`--dump-ir` 的打印。
    只加文件，不接进管线。判据：单元测试；现有输出不变。
