@@ -4,11 +4,14 @@
 ;;;;   SCORE_TEMP  a scratch directory with an empty fasl/ in it; this file writes there
 ;;;;               table (one row per module), raw (one row per note), and on a failure
 ;;;;               failed-module and failed-reason
-;;;; The modules are compiled as they are: under the policy each file declares, with no
-;;;; condition muffled.
+;;;;   SCORE_POLICY  file: each module compiles under the policy its file declares;
+;;;;                 speed3: (optimize (speed 3) (safety 1) (debug 0)) is proclaimed first
+;;;; No condition is muffled.
 
 (defvar *gen* (sb-ext:posix-getenv "SCORE_GEN"))
 (defvar *temp* (sb-ext:posix-getenv "SCORE_TEMP"))
+(when (equal (sb-ext:posix-getenv "SCORE_POLICY") "speed3")
+  (proclaim '(optimize (speed 3) (safety 1) (debug 0))))
 
 (defun module-ids ()
   (with-open-file (in (format nil "~a/ORDER" *gen*))

@@ -13,6 +13,7 @@ beforeAll(() => {
   mkdirSync(join(gen, "kit"), { recursive: true });
   writeFileSync(join(gen, "ORDER"), "z-first\n\nkit/second\n");
   writeFileSync(join(gen, "z-first.lisp"), [
+    ";; bend: one /checkout/vendor/bend/bend2/base.bend:57",
     "(defun $one ()",
     "  (bforce (bforce (make-bthunk (bend.base::$go)))))",
     "; caf\u00e9",

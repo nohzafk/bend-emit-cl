@@ -1,3 +1,9 @@
+// bun bench/score-static.ts <gen-dir> [--base-package <name>]
+// Counts what a generated directory holds (ORDER and <id>.lisp), one row per module and a TOTAL:
+//   module  bytes  defuns  bforce  thunks  pc  xcalls  xcalls_base
+// bytes leaves out the lines that say where a definition came from (";; bend: ..."): those of
+// Base hold the absolute path of the emitter's checkout, so they differ from one checkout to
+// another. xcalls counts the calls into another package, xcalls_base those into Base's.
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
@@ -15,11 +21,10 @@ try {
   const order = readFileSync(join(genDir, "ORDER"), "utf8");
   for (const id of order.split(/\r?\n/)) {
     if (id === "") continue;
-    const file = readFileSync(join(genDir, id + ".lisp"));
-    const text = file.toString("utf8");
+    const text = readFileSync(join(genDir, id + ".lisp"), "utf8");
     const calls = [...text.matchAll(/\(([a-z0-9._-]+)::?\$/g)];
     const counts = [
-      file.length,
+      Buffer.byteLength(text.replace(/^;; bend: .*\n/gm, "")),
       text.match(/(?:^|\n)\(defun /g)?.length ?? 0,
       text.match(/\(bforce /g)?.length ?? 0,
       text.match(/\(make-bthunk /g)?.length ?? 0,
