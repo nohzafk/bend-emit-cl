@@ -3361,10 +3361,12 @@ const CL_RUNTIME = `
 (defun bstr-head (s)
   ;; Both sides of a cat are non-empty, so its first character is its leftmost
   ;; leaf's: found without flattening the whole cat
-  (loop while (and (bstr-cat-p s) (null (bstr-cat-flat s)))
+  ;; A left child is followed whether or not its cat is flattened: the first character is
+  ;; the same. No left child: the cat is flattened, and after the barrier bstr-norm reads
+  ;; its string.
+  (loop while (bstr-cat-p s)
         do (let ((l (bstr-cat-left s)))
-             ;; no left child: another thread flattened s after the test
-             (if l (setf s l) (sb-thread:barrier (:read)))))
+             (if l (setf s l) (progn (sb-thread:barrier (:read)) (return)))))
   (let ((n (bstr-norm s)))
     (cond ((bstr-slice-p n)
            (char-code (schar (bstr-slice-str n) (bstr-slice-pos n))))
