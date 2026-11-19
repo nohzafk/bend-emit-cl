@@ -208,6 +208,21 @@ SBCL compile-file -> .fasl
 4. `bstr-store` 里 `(* 4 (- len pos))` 的范围声明，避免 128 位移位。
 5. `nat-chk` 的返回类型收紧为 `bend-nat`；统一 `nat-in`（上限 `2^53`）和公共 wrapper 的 `bend-nat`（上限 `2^48-1`）。后一条改变宿主契约，改之前要问。
 
+已完成的两条（emitter `0f77d80`、`9a595aa`）：
+
+- 第 4 条：`bstr-store` 的 `4*n < l` 写成 `n < ceiling(l/4)`。同一提交把 `str-in` 的 `coerce` 移到不内联的 `str-in-copy`：它原来被内联进每个调用点，816 条 note 来自它。
+- 第 2 条：最后一个 pass `forceTypesCl` 把 `(bforce p)` 写成 `(the T (bforce p))`。它排在所有按文本认 `(bforce p)` 的 pass 之后，所以那些 pass 不用改。`the` 在 `safety 1` 下带检查；检查的代价没有单独量。
+
+| 指标 | T1.2 之后 | 第 4 条 | 第 2 条 |
+|---|---:|---:|---:|
+| `speed 3` 下的 note | 3,821 | 1,443 | 1,093 |
+| 带类型的 `(bforce p)` / 全部 | 0 / 1,013 | 0 / 1,013 | 858 / 1,013 |
+| regex 20,000 条短用例，`file` / `speed3` ms | 675 / 629 | 675 / 629 | 605 / 562 |
+
+note 数和时间的对应很弱：第 4 条去掉 2,378 条，时间不变。其余负载在两步之后都在噪声之内。
+
+未做：第 1、3、5 条。剩下的 1,093 条里，主因是从 `tuple` 和 `List` 取出的值没有类型（`regex` 一个模块 516 条），其次是元素类型未知的数组（74 条）和 `turn/foldtime` 溢出到 128 位的乘法（64 条）。它们留给 IR 阶段：IR 的节点带 Bend 类型，绑定处的类型届时是现成的。
+
 ### T1.4 note 门禁
 
 用 T0.2 的计数做一个测试，接入 `./test.sh`：一组热路径 fixture 的指定函数里不得出现给定的 note（如 `forced to do GENERIC-+`）。名单从 T1.3 修掉的条目开始。
