@@ -38,7 +38,8 @@ export type Node =
   | { $: "Call"; def: DefId; args: Node[]; ty: Ty } // one argument for each parameter of the def
   | { $: "Apply"; f: Node; args: Node[]; ty: Ty } // a call of a function value
   | { $: "Lam"; params: Var[]; body: Node; ty: Ty }
-  | { $: "Let"; v: Var; val: Node; body: Node; ty: Ty } // val is evaluated at once
+  // val is evaluated at once. more: in the machine phase, it goes on with the let* of the Let it is the body of
+  | { $: "Let"; v: Var; val: Node; body: Node; ty: Ty; more?: boolean }
   | { $: "Make"; ctor: CtorId; args: Node[]; ty: Ty } // the fields are evaluated at once
   | { $: "Match"; on: Node; arms: Arm[]; ty: Ty }
   // the machine phase only

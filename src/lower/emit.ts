@@ -43,7 +43,7 @@ export function withScope(sc: Scope, fn: (inner: Scope) => string): string {
 
 // The type of a term, where the term says it: an annotation, a literal, a
 // constructor of a type without parameters, or a full call of a def.
-function term_ty(tm: HTerm): HTerm | "data" | null {
+export function term_ty(tm: HTerm): HTerm | "data" | null {
   const x = term_force(tm);
   if (x.$ === "Ann") return x.T;
   if (x.$ === "Lit") return "data";
@@ -101,7 +101,7 @@ function emit_alias(sc: Scope, e: string, k: string): string {
   return C.FL.locals.has(e) ? e : emit_hold(sc, [e], k)[0];
 }
 
-function op_bare(t: HTerm): boolean {
+export function op_bare(t: HTerm): boolean {
   const s = term_strip(t);
   return s.$ === "Var" || term_const(s);
 }
@@ -112,7 +112,7 @@ function char_new_str(c: number): string {
     : "\uFFFD";
 }
 
-function js_text(t: HTerm): string {
+export function js_text(t: HTerm): string {
   const s = Bend.term_strip(t);
   return s.$ === "Lit"
     ? String(s.v)
@@ -139,6 +139,10 @@ function cl_word(k: Name, u: number): string {
   const v = Bend.f32_from_bits(u);
   if (Number.isNaN(v)) return "(f32-from-bits " + u + ")";
   if (!Number.isFinite(v)) return `(f32-from-bits ${u})`;
+  return clF32(v);
+}
+/** A finite F32 as a Lisp single-float literal. */
+export function clF32(v: number): string {
   if (Object.is(v, -0)) return "-0.0f0";
   const str = String(v);
   return str.includes("e") || str.includes("E")
@@ -164,7 +168,7 @@ function cl_open(sc: Scope, x: Of<"Let">): HTerm {
 // with a type of their own: U32 and Char as bend-u32, F32 as single-float.
 // Every write into an array (Array.new's initial value, set, swap, ALeaf) is
 // a T by Bend's typing, evaluated before it is stored.
-function arrayElemType(all: HTerm[] | undefined, live: boolean[] | undefined): string | null {
+export function arrayElemType(all: HTerm[] | undefined, live: boolean[] | undefined): string | null {
   if (!all || !live || all.length === 0 || live[0]) return null;
   switch (ty_adt(all[0])?.k) {
     case "U32":

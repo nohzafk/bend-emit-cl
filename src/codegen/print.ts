@@ -1,0 +1,73 @@
+import { C } from "../context.ts";
+import { tpl } from "../emit-cl.ts";
+import type { Node } from "../ir/node.ts";
+import { clF32, clQuoteString, ignorableBinds } from "../lower/emit.ts";
+import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
+import { P } from "../lower/to-values.ts";
+import { ctorName, externFn, name_id } from "./naming.ts";
+// ---- The Printer ----
+// A machine-phase node as Lisp text. It decides nothing: each node has one form.
+
+const TEXT = new WeakMap<Node, string>();
+/** The node's Lisp text. */
+export function show(n: Node): string {
+  let s = TEXT.get(n);
+  if (s === undefined) TEXT.set(n, (s = print(n)));
+  return s;
+}
+
+function print(n: Node): string {
+  switch (n.$) {
+    case "Var":
+      return n.v.hint;
+    case "Lit":
+      return typeof n.value === "string" ? (n.ty.k === "string" ? clQuoteString(n.value) : n.value) : n.ty.k === "f32" ? clF32(n.value as number) : String(n.value);
+    case "Prim": {
+      const xs = n.args.map(show);
+      switch (n.op) {
+        case P.nil:
+          return "nil";
+        case P.and:
+          return `(and ${xs[0]} ${xs[1]})`;
+        case P.or:
+          return `(or ${xs[0]} ${xs[1]})`;
+        case P.if:
+          return `(if ${xs[0]} ${xs[1]} ${xs[2]})`;
+        case P.the:
+          return `(the ${xs[0]} ${xs[1]})`;
+        case P.store:
+          return `(bstr-store ${xs[0]})`;
+        case P.natAdd:
+          return `(nat-chk (+ ${xs[0]} ${xs[1]}))`;
+        case P.f32Bits:
+          return `(f32-from-bits ${xs[0]})`;
+      }
+      return tpl(CL_OPERATIONS[n.op]!, xs);
+    }
+    case "Call": {
+      const f = externFn(n.def)?.sym ?? name_id("$", n.def);
+      return n.args.length === 0 ? `(${f})` : `(${f} ${n.args.map(show).join(" ")})`;
+    }
+    case "Apply":
+      return `(funcall ${show(n.f)} ${n.args.map(show).join(" ")})`;
+    case "Make": {
+      const xs = n.args.map(show);
+      const native = CL_OPTIMIZED[C.FL.book.ctrs[n.ctor]!.f];
+      if (native) return tpl(native[n.ctor]!.intr, xs);
+      return xs.length === 0 ? ctorName(n.ctor, (s) => `+${s}+`) : `(${ctorName(n.ctor, (s) => `make-${s}`)} ${xs.join(" ")})`;
+    }
+    case "Let": {
+      // the bindings of one let*: this one and each below it that goes on with it
+      const binds: [string, string][] = [];
+      let b: Node = n;
+      do {
+        binds.push([b.v.hint, show(b.val)]);
+        b = b.body;
+      } while (b.$ === "Let" && b.more);
+      const body = show(b);
+      return `(let* (${binds.map(([v, e]) => `(${v} ${e})`).join("\n        ")})\n${ignorableBinds(binds, body, "    ")}    ${body})`;
+    }
+    default:
+      throw new Error(`bend-emit-cl: the printer has no form for ${n.$}`);
+  }
+}

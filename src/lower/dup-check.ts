@@ -5,7 +5,11 @@ import { DEFPARAMS, thunkFree } from "../frontend/file.ts";
 import { loop_of } from "../frontend/reach.ts";
 import { ctr_flds, fun_of, intr_of, op_name, term_any, term_force, term_spine, term_strip, tld_of, ty_adt, ty_ann } from "../frontend/terms.ts";
 import { inlineCallsIn } from "./arena.ts";
-import { headParams, headParts } from "./heads.ts";
+import { BODY_VIA_IR, headOf, headParams, headParts } from "./heads.ts";
+import { show } from "../codegen/print.ts";
+import { sx_parse } from "../opt/strictness.ts";
+import { bodyMachine } from "./to-machine.ts";
+import { Unsupported, bodyValues } from "./to-values.ts";
 import type { Mode } from "../ir/node.ts";
 import { clQuoteString, clTypeOf, cl_func, identSet, ignorableBinds, scope_new, ty_data, withScope } from "./emit.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
@@ -186,6 +190,22 @@ export function dup_check(k: Name): string | null {
   return null;
 }
 
+// BEND_EMIT_IR_BODY: off, a def's body is emitted by cl_func; check, also through the IR where
+// the IR takes it, and the two are compared; on, through the IR where the IR takes it.
+const IR_BODY = process.env.BEND_EMIT_IR_BODY ?? "on";
+function bodyViaIr(k: Name, names: Scope): string | null {
+  try {
+    const head = headOf(k);
+    const text = show(bodyMachine(k, head, bodyValues(k, head), names));
+    BODY_VIA_IR.set(k, "ok");
+    return text;
+  } catch (e) {
+    if (!(e instanceof Unsupported)) throw e;
+    BODY_VIA_IR.set(k, `no: ${e.message}`);
+    return null;
+  }
+}
+
 export function cl_def(k: Name): string {
   if (intr_of(k)) return "";
   const sc = scope_new(k);
@@ -216,9 +236,15 @@ export function cl_def(k: Name): string {
     params.forEach((p, i) => lzk[i] && !thunkFree(k, i) && C.LAZYSYM.add(p));
     headParams(k, params, modes(k));
     DEFPARAMS.set(k, params);
-    const body = withScope(sc, (inner) =>
-      cl_func(inner, h!, tld_of(k).T, params, false),
-    );
+    const via = IR_BODY === "off" ? null : bodyViaIr(k, { def: k, fresh: new Map(sc.fresh), binds: [] });
+    const body =
+      via !== null && IR_BODY === "on"
+        ? via
+        : withScope(sc, (inner) => cl_func(inner, h!, tld_of(k).T, params, false));
+    if (via !== null && IR_BODY === "check" && JSON.stringify(sx_parse(via)) !== JSON.stringify(sx_parse(body))) {
+      BODY_VIA_IR.set(k, "differs");
+      if (process.env.BEND_EMIT_IR_DIFF) console.error(`IRDIFF ${k}\n--- old\n${body}\n--- new\n${via}\n`);
+    }
     C.ANALYSIS.set(k, { params, body });
     const { cost: addedCost, callees } = inlineCallsIn(body);
     const expCost = body.length + addedCost;
