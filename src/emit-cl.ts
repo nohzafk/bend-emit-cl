@@ -167,7 +167,8 @@ function originResolver(seen: Map<string, string | null>, pubs: Map<string, Name
     if (key.startsWith("$") && tld_of(key.slice(1))?.$ === "Def") symDef.set(id, key.slice(1));
   }
   const rootReal = fs.realpathSync(C.ROOT_DIR);
-  const texts = new Map<string, string[]>();
+  // For each file, its lines, and the lines of each def by the name that follows `def`.
+  const texts = new Map<string, { lines: string[]; defs: Map<string, number[]> }>();
   const fail = (name: string, why: string): never => die(`no Bend origin for the emitted function ${name}: ${why}`);
   const ofDef = (name: string, k: Name, variants: string[]): Origin => {
     const tilde = k.indexOf("~");
@@ -179,10 +180,19 @@ function originResolver(seen: Map<string, string | null>, pubs: Map<string, Name
     const file = t.b ? Bend.BASE_BEND : nsFile.get(ns);
     if (file === undefined) return fail(name, `no file was loaded as module "${ns}"`);
     const def = ns !== "" && src.startsWith(ns + ":") ? src.slice(ns.length + 1) : src;
-    let lines = texts.get(file);
-    if (!lines) texts.set(file, (lines = fs.readFileSync(file, "utf8").split("\n")));
+    let text = texts.get(file);
+    if (!text) {
+      const lines = fs.readFileSync(file, "utf8").split("\n");
+      const defs = new Map<string, number[]>();
+      lines.forEach((l, i) => {
+        const m = /^\s*(?:@unsafe\s+)?def\s+([\w.]*)/.exec(l);
+        if (m) defs.set(m[1]!, [...(defs.get(m[1]!) ?? []), i + 1]);
+      });
+      texts.set(file, (text = { lines, defs }));
+    }
+    // a name of letters, digits, _ and . is the whole run of them after `def`; any other name is looked for line by line
     const re = new RegExp(`^\\s*(?:@unsafe\\s+)?def\\s+${def.replace(/[.]/g, "\\.")}(?![\\w.])`);
-    const at = lines.flatMap((l, i) => (re.test(l) ? [i + 1] : []));
+    const at = /^[\w.]+$/.test(def) ? (text.defs.get(def) ?? []) : text.lines.flatMap((l, i) => (re.test(l) ? [i + 1] : []));
     if (at.length !== 1) return fail(name, `def ${def} is in ${file} ${at.length} times`);
     const rel = path.relative(rootReal, file);
     const shown = rel.startsWith("..") || path.isAbsolute(rel) ? file : rel;
