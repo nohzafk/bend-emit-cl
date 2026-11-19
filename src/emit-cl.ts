@@ -279,8 +279,19 @@ let THUNKED = new Map<Name, boolean[]>();
 // the parameter stopped being thunk-free (THUNK_WHY_FIRST, kept over the rounds).
 let THUNK_WHY = new Map<Name, string[]>();
 let THUNK_WHY_FIRST = new Map<Name, (string | undefined)[]>();
+// --exports <file>: the export table, { <interface source>: [<def>, ...] }: the defs of each module
+// that another module refers to (an interface lists its module's own references under `uses`).
+// With it a module keeps its other defs to itself: the interface marks them closed, a module that
+// refers to one is refused, and only a listed def has parameters another module may pass a thunk
+// in. EXPORTED is the list of the module being emitted; null without --exports, when every def
+// is open to other modules.
+let EXPORTS: Record<string, string[]> | null = null;
+let EXPORTED: Set<Name> | null = null;
+function openAbi(k: Name): boolean {
+  return Boolean(IFACE_DIR) && (EXPORTED === null || EXPORTED.has(k));
+}
 function thunkFree(k: Name, i: number): boolean {
-  return !IFACE_DIR && (LAZY.get(k)?.[i] ?? false) && (THUNKFREE.get(k)?.[i] ?? true);
+  return !openAbi(k) && (LAZY.get(k)?.[i] ?? false) && (THUNKFREE.get(k)?.[i] ?? true);
 }
 function markThunked(k: Name | null, i: number, why: () => string): void {
   if (k === null) return;
@@ -461,12 +472,15 @@ interface Iface {
   fingerprint?: IfaceFingerprint; // absent in interfaces written before versioning
   // f32: whether the function can reach F32 work (see F32 Traps); an interface
   // without it is read as true
-  fns: Record<string, { sym: string; lazy: boolean[]; f32?: boolean }>;
+  // closed: the module was emitted with --exports and the function is not in its list; no other
+  // module may refer to it
+  fns: Record<string, { sym: string; lazy: boolean[]; f32?: boolean; closed?: boolean }>;
   ctors: Record<string, string>;
   types: Record<string, string>;
   pubs: Record<string, string>; // the public defun of each of the module's own functions
+  uses: Record<string, string[]>; // by interface source, the functions of other modules this one refers to
 }
-const IFACE_SCHEMA = 1;
+const IFACE_SCHEMA = 2;
 
 type IfaceOptions = {
   runtimePackage: string | null;
@@ -482,7 +496,7 @@ type IfaceFingerprint = {
 };
 let IFACE_DIR: string | null = null;
 const IFACES = new Map<string, { iface: Iface; hash: string }>();
-let IFACE_EMIT: { emitter: string; imports: Map<string, string> } | null = null;
+let IFACE_EMIT: { emitter: string; imports: Map<string, string>; uses: Map<string, Set<string>> } | null = null;
 
 function contentHash(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
@@ -591,6 +605,11 @@ function externFn(k: Name): { sym: string; lazy: boolean[] } | null {
   const name = k.slice(k.indexOf(":") + 1);
   const fn = it.fns[name];
   if (!fn) die(`${it.package} (${it.source}) does not emit ${name}, which this core calls`);
+  if (fn.closed) die(`${it.package} (${it.source}) keeps ${name} to itself, and this core calls it: ${name} is not in the export table (--exports) ${it.source} was emitted with; make the table again and emit ${it.source} again`);
+  if (IFACE_EMIT) {
+    const used = IFACE_EMIT.uses.get(it.source) ?? new Set<string>();
+    IFACE_EMIT.uses.set(it.source, used.add(name));
+  }
   return { sym: `${it.package}::${fn.sym}`, lazy: fn.lazy };
 }
 
@@ -7866,9 +7885,10 @@ export async function emitCl(
   THUNK_WHY_FIRST = new Map();
   const fullPath = path.resolve(corePath);
   const ifaceSource = BASE_SELF ? "Base" : fullPath;
+  EXPORTED = EXPORTS ? new Set(EXPORTS[ifaceSource] ?? []) : null;
   ifaceLoad();
   const source = IFACE_DIR ? sourceHash(ifaceSource) : undefined;
-  IFACE_EMIT = IFACE_DIR ? { emitter: emitterHash(), imports: new Map() } : null;
+  IFACE_EMIT = IFACE_DIR ? { emitter: emitterHash(), imports: new Map(), uses: new Map() } : null;
   ROOT_DIR = path.dirname(fullPath);
   const book = Bend.book_nil();
   const seen = new Map<string, string | null>();
@@ -8080,7 +8100,7 @@ export async function emitCl(
       const fn = name_id("$", k);
       if (thunkFree(k, i)) return report("eager", fn, `applied, parameter ${p} never holds a thunk`);
       const why =
-        IFACE_DIR
+        openAbi(k)
           ? `parameter ${p} may hold a thunk: with --iface a core of another module may call ${reportRef(fn)} and pass one`
           : (THUNK_WHY.get(k)?.[i] ?? THUNK_WHY_FIRST.get(k)?.[i] ?? `parameter ${p} may hold a thunk: a call passed one`);
       report("eager", fn, `declined: ${why}`);
@@ -8320,11 +8340,13 @@ export async function emitCl(
   writeOriginMap(lispPath, pkgName, origins);
   if (IFACE_DIR && IFACE_EMIT && source !== undefined) {
     const st = symtab();
-    const iface: Iface = { package: pkgName, source: ifaceSource, fns: {}, ctors: {}, types: {}, pubs: pubName };
+    const iface: Iface = { package: pkgName, source: ifaceSource, fns: {}, ctors: {}, types: {}, pubs: pubName, uses: {} };
     for (const [k] of reachableDefs) {
       const lz = LAZY.get(k) ?? [];
       iface.fns[k] = { sym: name_id("$", k), lazy: fun_of(k).live.map((_, i) => Boolean(lz[i])), f32: F32_WORK.has(k) };
+      if (EXPORTED && !EXPORTED.has(k)) iface.fns[k].closed = true;
     }
+    for (const from of [...IFACE_EMIT.uses.keys()].sort()) iface.uses[from] = [...IFACE_EMIT.uses.get(from)!].sort();
     for (const k of emittedTags) iface.ctors[k] = st.ctor.get(k) ?? clCtorSym(js_tag(k));
     for (const k of usedAdts) {
       const adt = tld_of(k);
@@ -8497,6 +8519,8 @@ function cliHelp(): string {
     "  --runtime <outdir>      Write that package as <outdir>/runtime.lisp and stop (with --runtime-package)",
     "  --iface <dir>           One package per Bend module: read the imports' interfaces from <dir>, write this core's there",
     "  --base <outdir>         Write Base's data types and functions as <outdir>/base.lisp and stop (with --base-package, --iface)",
+    "  --exports <file>        With --iface: the export table, JSON { <source>: [<def>, ...] }; a def of this module that",
+    "                          is not listed is closed to other modules, and its parameters are freed of thunks",
     "  --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;",
     "                          default: all of eager, pairs, reuse, build, fwd, rebuild, frames, pick, peel):",
     "                          whether the pass applied, or what stopped it",
@@ -8558,6 +8582,14 @@ if (import.meta.main) {
     } else if (a === "--iface") {
       if (i + 1 >= args.length) die("--iface requires a directory");
       ifaceDir(args[++i]);
+    } else if (a === "--exports") {
+      if (i + 1 >= args.length) die("--exports requires a file");
+      const file = args[++i]!;
+      try {
+        EXPORTS = JSON.parse(fs.readFileSync(file, "utf8"));
+      } catch (e) {
+        die(`--exports ${file}: ${(e as Error).message}`);
+      }
     } else if (a === "--base") {
       if (i + 1 >= args.length) die("--base requires an output directory");
       baseOut = args[++i];
@@ -8611,7 +8643,7 @@ if (import.meta.main) {
   // one argument too many, the word after --report among them: a pass name misspelt
   if (pos.length === 3 && afterReport !== null && pos.includes(afterReport)) passList(afterReport);
   if (!core || !out || pos.length > 2) {
-    console.error("usage: bend-emit-cl <core.bend> <outdir> [--package <pkg>] [--iface <dir>] [--base-package <pkg>] [--runtime-package <pkg>] [--report [<passes>]] [--arena] [--debug]");
+    console.error("usage: bend-emit-cl <core.bend> <outdir> [--package <pkg>] [--iface <dir>] [--exports <file>] [--base-package <pkg>] [--runtime-package <pkg>] [--report [<passes>]] [--arena] [--debug]");
     process.exit(2);
   }
   try {

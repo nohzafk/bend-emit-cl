@@ -84,6 +84,8 @@ Options:
   --runtime <outdir>      Write that package as <outdir>/runtime.lisp and stop (with --runtime-package)
   --iface <dir>           One package per Bend module: read the imports' interfaces from <dir>, write this core's there
   --base <outdir>         Write Base's data types and functions as <outdir>/base.lisp and stop (with --base-package, --iface)
+  --exports <file>        With --iface: the export table, JSON { <source>: [<def>, ...] }; a def of this module that
+                          is not listed is closed to other modules, and its parameters are freed of thunks
   --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;
                           default: all of eager, pairs, reuse, build, fwd, rebuild, frames, pick, peel):
                           whether the pass applied, or what stopped it
@@ -93,6 +95,8 @@ Options:
   -V, --version           Print tool and pinned Bend version
   -h, --help              Show this help text
 ```
+
+With `--iface`, a module cannot know which of its defs other modules call, so every parameter the strictness pass makes lazy stays one that may hold a thunk. `--exports <file>` tells it: the file is JSON, `{ <interface source>: [<def>, ...] }`, the defs of each module that another module refers to (a module's source is the absolute path of its file, Base's is `Base`). Each interface lists what its module refers to under `uses`, so the table is made by emitting every module once without `--exports` and joining those lists; every module is then emitted again with it. A def that is not listed is marked `closed` in the interface, and an emit that refers to a closed def is refused: the table is older than the sources, and has to be made again.
 
 With `--iface`, each interface records the schema version, a content hash of the emitter and vendored checker (including `BEND_VERSION`), the runtime and Base package names, the arena mode for regular modules, and SHA-256 hashes of the module source and the interfaces it used. An emit refuses a used interface if its fingerprint is absent, its schema, emitter or options differ, or its source or any recorded import interface no longer matches. The error names the module to emit again. Unused stale interfaces are ignored. This is a validation check, not a build cache.
 
@@ -111,7 +115,7 @@ Environment variables:
 
 where `<Bend def>` is the def as its file names it (as in the `;; bend:` origin lines) and `<Lisp name>` the defun's name in the `.lisp`. The lines come in a fixed order, and the emitted `.lisp` and `.map.json` are identical with and without `--report`.
 
-- `eager` (eager arguments): each parameter the strictness pass makes lazy. Applied: no call passes it a thunk, so it is read as a value. Declined: the first call that passes one (and why its argument is not cheap), or `--iface`.
+- `eager` (eager arguments): each parameter the strictness pass makes lazy. Applied: no call passes it a thunk, so it is read as a value. Declined: the first call that passes one (and why its argument is not cheap), or `--iface` when another module may call the def (every def without `--exports`, a listed def with it).
 - `pairs` (pairs and `is Data` records taken apart): each pair or single-constructor `is Data` record parameter and result. Applied: a twin made, and what it takes apart or returns as values. Declined: parameter used whole, non-constructed loop update, no matching caller/consumer, or cap of 8 twins per def.
 - `reuse` (record reuse): each parameter of an `is Type` record type of a def that reads fields and returns a record of that type. Applied: cell filled in and maker twin used. Declined: fields not read at head, no returning end makes one, another parameter already filled in, `@unsafe` def present, or `--arena`.
 - `build` (string builder loops): loop parameters updated by prepending characters in tail position. Applied: characters written into a buffer.

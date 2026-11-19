@@ -73,14 +73,14 @@ test("refuses an interface without a fingerprint", () => {
   const data = read("a");
   delete data.fingerprint;
   write("a", data);
-  refuses(module("b"), "a", "fingerprint", undefined, "schema 1");
+  refuses(module("b"), "a", "fingerprint", undefined, "schema 2");
 });
 
 test("refuses a different interface schema", () => {
   const data = read("a");
-  data.fingerprint.schema = 2;
+  data.fingerprint.schema = 3;
   write("a", data);
-  refuses(module("b"), "a", "schema", 2, 1);
+  refuses(module("b"), "a", "schema", 3, 2);
 });
 
 test("refuses an interface from a different emitter", () => {
@@ -136,4 +136,50 @@ test("ignores stale interfaces whose declarations are not used", () => {
   fs.writeFileSync(source("c"), "import Base\nimport ./a.bend as A\n\ndef run(+n: U32) -> U32:\n  n\n");
   accepts(module("c"));
   expect(read("c").fingerprint.imports.map((dep: { source: string }) => dep.source)).not.toContain(source("a"));
+});
+
+test("an interface lists the functions of other modules its module refers to", () => {
+  expect(read("a").uses).toEqual({});
+  expect(read("b").uses).toEqual({ [source("a")]: ["make"] });
+});
+
+function exportsFile(table: Record<string, string[]>): string {
+  const to = path.join(dir, "exports.json");
+  fs.writeFileSync(to, JSON.stringify(table));
+  return to;
+}
+
+test("--exports closes the defs it does not list, and an emit that refers to one is refused", () => {
+  accepts(module("a", "bend.runtime", "--exports", exportsFile({})));
+  expect(read("a").fns.make.closed).toBe(true);
+  const r = module("b");
+  expect(r.code, r.err).toBe(1);
+  expect(r.err.trim()).toBe(
+    `bend-emit-cl: bend.a (${source("a")}) keeps make to itself, and this core calls it: make is not in the export table (--exports) ${source("a")} was emitted with; make the table again and emit ${source("a")} again`,
+  );
+  accepts(module("a", "bend.runtime", "--exports", exportsFile({ [source("a")]: ["make"] })));
+  expect(read("a").fns.make.closed).toBeUndefined();
+  accepts(module("b", "bend.runtime", "--exports", exportsFile({ [source("a")]: ["make"] })));
+  expect(read("b").fns.next.closed).toBe(true);
+});
+
+test("with --exports only a listed def keeps parameters that may hold a thunk", () => {
+  const fixture = path.resolve(import.meta.dir, "fixtures/report.bend");
+  const eager = (...flags: string[]) => {
+    const r = Bun.spawnSync([process.execPath, cli, fixture, out, "--package", "bend.report", ...shared("bend.runtime"), "--report", "eager", ...flags]);
+    expect(r.exitCode, r.stderr.toString()).toBe(0);
+    return { lines: r.stdout.toString().split("\n").filter((l) => l.startsWith("eager ")), lisp: fs.readFileSync(path.join(out, "report.lisp"), "utf8") };
+  };
+  const open = "declined: parameter x may hold a thunk: with --iface a core of another module may call keep.ok and pass one";
+  const none = eager();
+  expect(none.lines).toContain(`eager keep.ok [$keep_ok]: ${open}`);
+  expect(none.lines.filter((l) => l.includes(": applied"))).toEqual([]);
+  const closed = eager("--exports", exportsFile({}));
+  expect(closed.lines).toContain("eager keep.ok [$keep_ok]: applied, parameter x never holds a thunk");
+  expect(closed.lines).toContain("eager keep.call [$keep_call]: declined: argument for x at the call in e.call is not cheap: it calls deep");
+  const listed = eager("--exports", exportsFile({ [fixture]: ["keep.ok"] }));
+  expect(listed.lines).toContain(`eager keep.ok [$keep_ok]: ${open}`);
+  expect(listed.lines).toContain("eager e.ok [$e_ok]: applied, parameter k never holds a thunk");
+  expect(listed.lisp).not.toBe(closed.lisp);
+  expect(eager().lisp).toBe(none.lisp);
 });
