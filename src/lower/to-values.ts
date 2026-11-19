@@ -21,7 +21,7 @@ export const unsupported = (why: string): never => {
 };
 
 // The operations that are no intrinsic of Bend's: the printer writes each as its own form.
-export const P = { nil: ":nil", and: ":and", or: ":or", if: ":if", the: ":the", store: ":bstr-store", natAdd: ":nat-chk+", f32Bits: ":f32-from-bits" } as const;
+export const P = { nil: ":nil", and: ":and", or: ":or", if: ":if", the: ":the", store: ":bstr-store", natAdd: ":nat-chk+", f32Bits: ":f32-from-bits", eager: ":beager" } as const;
 
 // What the machine lowering asks of an argument of an intrinsic or of a let's value, which the
 // Bend term said: BARE, it is a variable or a constant; DATA, its type shows and is Data.
@@ -36,6 +36,8 @@ export const ALIAS = new WeakMap<Node, boolean>();
 export const FIELD_AT = new WeakMap<Var, number>();
 // The fields a match bound that no function of an arm has named yet.
 const PENDING = new WeakSet<Var>();
+// SCRUT: a Let that names the value a match takes apart; its value is the variable matched.
+export const SCRUT = new WeakSet<Node>();
 
 type Env = Map<number, Var | null>; // a Bend variable: a variable of the unit, or null where it is erased
 const nil = (): Node => ({ $: "Prim", op: P.nil, args: [], ty: ANY });
@@ -86,8 +88,8 @@ function func(tm: HTerm, ty0: HTerm | null, args: Var[], env: Env): Node {
 // The match x of the first of args; each arm's function takes the fields it binds and the rest of args.
 function match(x: HTerm, ty: HTerm | null, args: Var[], env: Env): Node {
   if (x.$ === "Efq") return { $: "Fail", ty: ANY };
-  const s = args[0]!;
-  PENDING.delete(s);
+  // the matched value has a variable of its own: where the match is on a lazy parameter, it is the forced value
+  const s = fresh(C.UNIT, "t", args[0]!.ty);
   const { adt, rows, self } = memo(C.FL.rows, x, () => {
     const selfVar = probe("~self");
     const r = mat_rows(x, ty, selfVar);
@@ -117,7 +119,9 @@ function match(x: HTerm, ty: HTerm | null, args: Var[], env: Env): Node {
     });
     return { pat: { k: "ctor" as const, ctor: k, fields }, body: func(h, null, [...given, ...rest], env) };
   });
-  return { $: "Match", on: ref(s), arms, ty: ANY };
+  const n: Node = { $: "Let", v: s, val: ref(args[0]!), body: { $: "Match", on: ref(s), arms, ty: ANY }, ty: ANY };
+  SCRUT.add(n);
+  return n;
 }
 
 // The let's live variables bound around what `body` makes of its body.

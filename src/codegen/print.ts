@@ -41,6 +41,8 @@ function print(n: Node): string {
           return `(nat-chk (+ ${xs[0]} ${xs[1]}))`;
         case P.f32Bits:
           return `(f32-from-bits ${xs[0]})`;
+        case P.eager:
+          return `(beager ${xs[0]})`;
       }
       return tpl(CL_OPERATIONS[n.op]!, xs);
     }
@@ -67,6 +69,12 @@ function print(n: Node): string {
       const body = show(b);
       return `(let* (${binds.map(([v, e]) => `(${v} ${e})`).join("\n        ")})\n${ignorableBinds(binds, body, "    ")}    ${body})`;
     }
+    case "Force":
+      return `(bforce ${n.v.hint})`;
+    case "Pass":
+      return `(bpass ${n.v.hint})`;
+    case "Thunk":
+      return `(make-bthunk (lambda () ${show(n.body)}))`;
     case "Fail":
       return `(error "bend: runtime fail-stop")`;
     case "Field": {

@@ -1,13 +1,16 @@
-import { externFn, name_local } from "../codegen/naming.ts";
+import { externFn, name_id, name_local } from "../codegen/naming.ts";
 import { show } from "../codegen/print.ts";
 import { C } from "../context.ts";
 import type { Name, Scope } from "../emit-cl.ts";
+import { markThunked } from "../frontend/file.ts";
 import { fun_of, tele_fill } from "../frontend/terms.ts";
+import { sx_parse } from "../opt/strictness.ts";
+import { reportLocal, reportRef } from "../report.ts";
 import { fresh, ref } from "../ir/node.ts";
 import type { Def, Node, Var } from "../ir/node.ts";
-import { clTypeOf } from "./emit.ts";
+import { CHEAP_MAX, cheapSx, clTypeOf } from "./emit.ts";
 import { CL_OPTIMIZED } from "./intrinsics.ts";
-import { ALIAS, FIELD_AT, BARE, DATA, P, POLY, POLY_ARGS, unsupported } from "./to-values.ts";
+import { ALIAS, FIELD_AT, SCRUT, BARE, DATA, P, POLY, POLY_ARGS, unsupported } from "./to-values.ts";
 // ---- Lowering: the Value Phase to the Machine Phase ----
 // The def's body as it is emitted. A value used twice in a scope is bound once, as cl_expr's
 // emit_hold does it: two values are the same when they print the same, so this lowering
@@ -24,8 +27,33 @@ const isNode = (x: Var | Node | undefined): x is Node => x !== undefined && "$" 
 
 /** The machine-phase body of the def, from its value-phase body. `names`: the def's scope after its parameters were named. */
 export function bodyMachine(k: Name, head: Def, body: Node, names: Scope): Node {
-  if (head.params.some((p) => p.mode === "lazy")) return unsupported("a lazy parameter");
+  LAZY = new Set(head.params.filter((p) => p.mode === "lazy").map((p) => p.v));
   return scoped({ names, binds: [] }, (sc) => expr(sc, body, new Map()));
+}
+
+// The parameters of the def being lowered that may hold a thunk.
+let LAZY = new Set<Var>();
+
+// An argument for a lazy parameter (parameter `at` of `callee`, a def of this unit, or null):
+// a constant as it is; a variable passed on as it is, thunk or value; a value that is cheap
+// and total computed before the call; anything else a thunk, its body in a scope of its own.
+function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number): Node {
+  const site = (): string => `argument for ${fun_of(callee!).live[at]?.[1] ?? `parameter ${at + 1}`} at the call in ${reportRef(name_id("$", sc.names.def))}`;
+  if (BARE.has(a)) {
+    if (a.$ === "Prim" && a.op === P.nil) return a;
+    if (a.$ === "Var") {
+      const to = env.get(a.v) ?? a.v;
+      if (isNode(to)) return unsupported("a matched field passed on before it is named");
+      if (LAZY.has(to)) markThunked(callee, at, () => `${site()} is ${reportLocal(to.hint)}, which may hold a thunk`);
+      return { $: "Pass", v: to, ty: a.ty };
+    }
+    return expr(sc, a, env);
+  }
+  const body = scoped(sc, (inner) => expr(inner, a, new Map(env)));
+  const budget: { n: number; why?: string } = { n: CHEAP_MAX };
+  if (cheapSx(sx_parse(show(body))[0] ?? "nil", budget)) return { $: "Prim", op: P.eager, args: [body], ty: body.ty };
+  markThunked(callee, at, () => `${site()} is not cheap: ${budget.why ?? "it is not cheap and total"}`);
+  return { $: "Thunk", body, ty: body.ty };
 }
 
 // What fn makes in a scope of its own, inside the let* of what it bound there.
@@ -62,18 +90,15 @@ function expr(sc: MScope, n: Node, env: Env): Node {
   const own = (x: Node, e: Env = new Map(env)) => scoped(sc, (inner) => expr(inner, x, e));
   switch (n.$) {
     case "Var": {
-      const to = env.get(n.v);
-      return isNode(to) ? unsupported("a matched field read before it is named") : ref(to ?? n.v);
+      const to = env.get(n.v) ?? n.v;
+      if (isNode(to)) return unsupported("a matched field read before it is named");
+      return LAZY.has(to) ? { $: "Force", v: to, ty: to.ty } : ref(to);
     }
     case "Lit":
     case "Fail":
       return n;
     case "Match": {
-      const on = (n.on as Extract<Node, { $: "Var" }>).v;
-      const cur = env.get(on);
-      // the matched value has a name: its own, or a binding made here
-      const s = isNode(cur) ? hold(sc, cur, "t", false, false) : (cur ?? on);
-      env.set(on, s);
+      const s = env.get((n.on as Extract<Node, { $: "Var" }>).v) as Var;
       const struct = (k: string) => !CL_OPTIMIZED[C.FL.book.ctrs[k]!.f];
       for (const a of n.arms) if (a.pat.k === "ctor" && struct(a.pat.ctor)) C.FL.usedCtrs.add(a.pat.ctor);
       const arms = n.arms.map((a) => {
@@ -85,6 +110,13 @@ function expr(sc: MScope, n: Node, env: Env): Node {
       return { $: "Match", on: ref(s), arms, ty: n.ty };
     }
     case "Let": {
+      if (SCRUT.has(n)) {
+        // the matched value under a name: its own, or a binding made here for a field or for a forced parameter
+        const cur = env.get((n.val as Extract<Node, { $: "Var" }>).v) ?? (n.val as Extract<Node, { $: "Var" }>).v;
+        const s = isNode(cur) ? hold(sc, cur, "t", false, false) : LAZY.has(cur) ? hold(sc, { $: "Force", v: cur, ty: cur.ty }, "t", false, false) : cur;
+        env.set(n.v, s);
+        return go(n.body);
+      }
       if (ALIAS.has(n)) {
         // a matched field under the name the arm's function gives it; bound only where the arm reads it
         const src = env.get((n.val as Extract<Node, { $: "Var" }>).v);
@@ -106,6 +138,7 @@ function expr(sc: MScope, n: Node, env: Env): Node {
         case P.if:
           return typed(n, { ...n, args: [go(n.args[0]!), own(n.args[1]!), own(n.args[2]!)] }, "Bool.pick");
         case P.nil:
+        case P.eager:
         case P.store:
         case P.natAdd:
         case P.f32Bits:
@@ -118,8 +151,7 @@ function expr(sc: MScope, n: Node, env: Env): Node {
     case "Call": {
       const ext = externFn(n.def);
       const lz = ext?.lazy ?? C.LAZY.get(n.def) ?? [];
-      if (n.args.some((_, i) => lz[i])) return unsupported("an argument for a lazy parameter");
-      const out: Node = { ...n, args: n.args.map(go) };
+      const out: Node = { ...n, args: n.args.map((a, i) => (lz[i] ? lazyArg(sc, a, env, ext ? null : n.def, i) : go(a))) };
       return ext ? out : typed(n, out, n.def);
     }
     case "Apply":
