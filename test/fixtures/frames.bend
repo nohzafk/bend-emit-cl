@@ -118,3 +118,43 @@ def spare(xs: List<&2, U32>, u: U32) -> List<&2, U32>:
       []
     case x <> t:
       x <> spare(t, 0)
+
+# A function value made in a hole reads the result of the frame it was made in, not what a
+# later frame put in the loop's result variables.
+def held.count(r: (U32 -> U32) & U32) -> U32:
+  (g, n) = r
+  n
+
+def held.apply(r: (U32 -> U32) & U32) -> U32:
+  (g, n) = r
+  g(0)
+
+def held.f(n: Nat) -> (U32 -> U32) & U32:
+  match n:
+    case 0n:
+      ((x: U32) => x, 3)
+    case 1n+p:
+      r = held.f(p)
+      ((x: U32) => (x + held.count(r) : U32), 7)
+
+def held(n: Nat) -> U32:
+  held.apply(held.f(n))
+
+# A choice of two pairs with the call of itself in one end: the round ends there, in a frame.
+def chose.step(r: U32 & U32) -> U32 & U32:
+  (a, b) = r
+  ((a + 1 : U32), b)
+
+def chose.f(n: Nat, c: Bool) -> U32 & U32:
+  match n:
+    case 0n:
+      (0, 0)
+    case 1n+p:
+      Bool.pick(U32 & U32, c, (1, 0), chose.step(chose.f(p, False{})))
+
+def chose.fst(r: U32 & U32) -> U32:
+  (a, b) = r
+  a
+
+def chose(n: Nat) -> U32:
+  chose.fst(chose.f(n, False{}))

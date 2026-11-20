@@ -45,6 +45,8 @@ export function partTys(u: Unit, ty: Ty, r: Prod): Ty[] | null {
   if (r.kind === "pair") return ty.k === "pair" && r.parts.length === 2 ? [ty.a, ty.b] : null;
   const c = u.ctors.get(r.kind);
   if (ty.k !== "adt" || !c || c.type !== ty.id || c.fields.length !== r.parts.length) return null;
+  // an argument that is no type (an index) may decide what a field is, and the type does not show it
+  if (ty.args.some((a) => a.k === "any")) return null;
   return u.insts.get(tyShow(ty)) ?? c.fields.map((f) => f.ty);
 }
 /** The types of the leaves of rep in a value of type ty; null when ty is not of that shape. */

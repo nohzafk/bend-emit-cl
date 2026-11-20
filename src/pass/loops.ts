@@ -268,7 +268,7 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
   const all = ops.all;
   const r = fresh(u, "$r", several ? { k: "any" } : d.ret);
   // a loop that gives several values keeps them in $ra, $rb, ...
-  const rs = several?.map((t, i) => fresh(u, "$r" + "abcdefghijklmnopqrstuvwxyz"[i], t));
+  const rs = several?.map((t, i) => fresh(u, "$r" + ("abcdefghijklmnopqrstuvwxyz"[i] ?? i), t));
   const sites: Frames["sites"] = [];
   const stays = new Set<string>();
   let jumps = 0;
@@ -357,10 +357,10 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
       case "Jump":
         return n;
       case "Prim": {
-        if (rs) return n;
         const [a, b, c] = n.args;
         // a Bool.pick with a call of the def in an end: a Match on the Bool, so that a round can end there
         if (n.op === P.if && selfCalls(b!, d.id) + selfCalls(c!, d.id) > 0) return pick(n, ends(b!, wrap), ends(c!, wrap));
+        if (rs) return n;
         // a declared type over a value that branches is that type over each end
         if (n.op === P.the && branches(b!) && selfCalls(b!, d.id) > 0) return ends(b!, (e) => wrap({ ...n, args: [a!, e] }));
       }

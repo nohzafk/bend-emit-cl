@@ -1,4 +1,5 @@
-import type { Node } from "../ir/node.ts";
+import { children } from "../ir/node.ts";
+import type { Node, Var } from "../ir/node.ts";
 import { FWD_PROG } from "../opt/forward-string.ts";
 import { sx_expand_r, sx_pair_into, sx_r_apart, sx_show } from "../opt/frames.ts";
 import type { FrameInline } from "../opt/frames.ts";
@@ -57,7 +58,30 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>, pairRet: boole
     }
   };
   let out = one(showArm(arm.params.map((p) => p.v.hint), arm.body, 1, tail));
-  const texts = sites.map((s) => one(rs ? setAll(s.hole) : show(s.hole)));
+  // A function value or a thunk made in a hole that reads the result: it reads this frame's result, so it
+  // gets a binding of its own; the loop's variable is set again by the next frame.
+  const held = (h: Node): string[] => {
+    const res = new Set<Var>([fr.r, ...(fr.rs ?? [])]);
+    const out = new Set<string>();
+    const walk = (x: Node, under: boolean): void => {
+      if (under && x.$ === "Var" && res.has(x.v)) out.add(x.v.hint);
+      if (under && (x.$ === "Pass" || x.$ === "Force") && res.has(x.v)) out.add(x.v.hint);
+      children(x).forEach((c) => walk(c, under || x.$ === "Lam" || x.$ === "Thunk"));
+    };
+    walk(h, false);
+    return [...out];
+  };
+  // the hole's value, computed under those bindings; the loop's variables are set outside them
+  const own = (h: Node): string | null => {
+    const vs = held(h);
+    if (vs.length === 0) return null;
+    const value = h.$ === "Values" ? `(values ${h.vals.map(show).join(" ")})` : show(h);
+    return `(cl:let (${vs.map((v) => `(${v} ${v})`).join(" ")}) ${value})`;
+  };
+  const texts = sites.map((s) => {
+    const o = own(s.hole);
+    return one(rs ? (o ? `(cl:multiple-value-setq (${rs.join(" ")}) ${o})` : setAll(s.hole)) : (o ?? show(s.hole)));
+  });
 
   const apart = (h: Sx): Sx | null => {
     const into = sx_pair_into(h, false);

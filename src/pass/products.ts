@@ -65,7 +65,7 @@ export interface Products {
 }
 /** The most twins one def gets. */
 export const VARIANTS = 8;
-const DEPTH = 4;
+const DEPTH = 8;
 
 const isProd = (r: Rep | Sig["ret"]): r is Prod => r.k === "prod";
 function meet(a: Rep, b: Rep): Rep {

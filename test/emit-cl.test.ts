@@ -1214,6 +1214,9 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       // the newest frame first: the first element's frame is applied last
       "(assert (equal (bend.frames:inc '(1 2 3)) '(2 3 4)) () \"inc (1 2 3)\")",
       "(dolist (xs '(() (7) (1 2) (5 1 9) (10 0 4294967295 3) (1 2 3 4 5 6 7 8 9 10 11))) (check xs))",
+      "(assert (= (bend.frames:held 1) 3))",
+      "(assert (= (bend.frames:held 4) 7))",
+      "(assert (= (bend.frames:chose 1000000) 1000000))",
       // 1,000,000 elements: a frame of the control stack each overflowed it
       "(let ((xs (loop for i below 1000000 collect (u32 (* i 2654435761)))))",
       "  (check xs)",

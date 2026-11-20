@@ -192,3 +192,54 @@ def mixed.out(r: P & U32) -> U32:
 
 def mixed(n: Nat, +a: U32) -> U32:
   mixed.out(mixed.f(n, W{a, 1}))
+
+# A record of more fields than the alphabet has letters, through a loop with frames.
+type Wide is Data:
+  Wide{x0: U32, x1: U32, x2: U32, x3: U32, x4: U32, x5: U32, x6: U32, x7: U32, x8: U32, x9: U32, x10: U32, x11: U32, x12: U32, x13: U32, x14: U32, x15: U32, x16: U32, x17: U32, x18: U32, x19: U32, x20: U32, x21: U32, x22: U32, x23: U32, x24: U32, x25: U32, x26: U32, x27: U32}
+
+def wide.step(r: Wide) -> Wide:
+  Wide{x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27} = r
+  Wide{x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, (x26 + 1 : U32), x27}
+
+def wide.f(n: Nat) -> Wide:
+  match n:
+    case 0n:
+      Wide{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27}
+    case 1n+p:
+      wide.step(wide.f(p))
+
+def wide.sum(r: Wide) -> U32:
+  Wide{x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27} = r
+  (x26 + x27 : U32)
+
+def wide(n: Nat) -> U32:
+  wide.sum(wide.f(n))
+
+# A record whose field's type is decided by an index: it is not taken apart.
+def Idx.Field(n: Nat) -> Data:
+  match n:
+    case 0n: U32
+    case 1n+p: +Sigma<U32, _ => U32>
+
+type Idx<-n: Nat> is Data:
+  Idx{x: Idx.Field(n)}
+
+def idx.count(r: Idx<1n>) -> U32:
+  Idx{p} = r
+  (x, y) = p
+  x
+
+def idx.read(r: Idx<0n>) -> U32:
+  Idx{x} = r
+  x
+
+def idx.mk(x: U32) -> Idx<0n>:
+  Idx{x}
+
+def idx.relay(x: U32) -> Idx<0n>:
+  p = idx.mk(x)
+  q = p
+  q
+
+def idx(+a: U32) -> U32:
+  ((idx.count(Idx{(a, 0)}) + idx.read(idx.relay(20)) : U32) + idx.read(Idx{a}) : U32)
