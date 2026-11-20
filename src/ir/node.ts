@@ -75,7 +75,8 @@ type Shape =
   // start as the last `own` inits say, and each Jump gives their next values like any other argument.
   | { $: "Loop"; arms: LoopArm[]; entry: number; inits: Node[]; ty: Ty; frames?: Frames; buffer?: true; own?: number }
   | { $: "Field"; ctor: CtorId; index: number; of: Node; ty: Ty }
-  | { $: "Fill"; into: Node; ctor: CtorId; args: Node[]; ty: Ty } // writes the fields into a record that exists
+  // Writes the fields into the record held by into and returns it; same[i] skips a field that already holds args[i].
+  | { $: "Fill"; into: Node; ctor: CtorId; args: Node[]; ty: Ty; same?: readonly boolean[] }
   // both phases: several values where a def ends, and their names where a call of such a def is
   | { $: "Values"; vals: Node[]; ty: Ty }
   | { $: "BindValues"; vars: Var[]; val: Node; body: Node; ty: Ty };

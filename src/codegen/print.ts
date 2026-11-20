@@ -148,6 +148,22 @@ function print(n: Node, sub: (n: Node) => string = show): string {
       if (native) return tpl(native[n.ctor]!.intr, xs);
       return xs.length === 0 ? ctorName(n.ctor, (s) => `+${s}+`) : `(${ctorName(n.ctor, (s) => `make-${s}`)} ${xs.join(" ")})`;
     }
+    case "Fill": {
+      const into = show(n.into);
+      const binds: string[] = [];
+      const sets: string[] = [];
+      n.args.forEach((arg, i) => {
+        if (n.same?.[i]) return;
+        const text = show(arg);
+        const compound = text.trimStart().startsWith("(");
+        const v = compound ? `$u${binds.length}` : text;
+        if (compound) binds.push(`(${v} ${text})`);
+        const slot = clSlotSym(C.UNIT.ctors.get(n.ctor)!.fields[i]!.name);
+        sets.push(`(${ctorName(n.ctor, (s) => `${s}-${slot}`)} ${into}) ${v}`);
+      });
+      const body = sets.length ? `(setf ${sets.join(" ")}) ${into}` : into;
+      return binds.length ? `(let (${binds.join(" ")}) ${body})` : `(cl:progn ${body})`;
+    }
     case "Let": {
       // the bindings of one let*: this one and each below it that goes on with it
       const binds: [string, string][] = [];

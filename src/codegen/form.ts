@@ -100,6 +100,21 @@ function form(n: Node): Sx {
       if (native) return tpl(native[n.ctor]!.intr, xs);
       return xs.length === 0 ? ctorName(n.ctor, (s) => `+${s}+`) : [ctorName(n.ctor, (s) => `make-${s}`), ...xs];
     }
+    case "Fill": {
+      const into = formOf(n.into);
+      const binds: Sx[] = [];
+      const sets: Sx[] = [];
+      n.args.forEach((arg, i) => {
+        if (n.same?.[i]) return;
+        const expr = formOf(arg);
+        const v = typeof expr === "string" ? expr : `$u${binds.length}`;
+        if (typeof expr !== "string") binds.push([v, expr]);
+        const slot = clSlotSym(C.UNIT.ctors.get(n.ctor)!.fields[i]!.name);
+        sets.push([ctorName(n.ctor, (s) => `${s}-${slot}`), into], v);
+      });
+      const body: Sx[] = sets.length ? [["setf", ...sets], into] : [into];
+      return binds.length ? ["let", binds, ...body] : ["cl:progn", ...body];
+    }
     case "Let": {
       const binds: Sx[] = [];
       let b: Node = n;

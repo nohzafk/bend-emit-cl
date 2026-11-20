@@ -1,4 +1,9 @@
 import { expect, test } from "bun:test";
+import "../src/emit-cl.ts"; // Initialize the emitter before importing its codegen modules.
+import { formOf } from "../src/codegen/form.ts";
+import { show } from "../src/codegen/print.ts";
+import { C } from "../src/context.ts";
+import { sx_parse } from "../src/opt/strictness.ts";
 import { defShow, nodeShow, unitShow } from "../src/ir/dump.ts";
 import { clone, fresh, freeVars, ref, subst, unitNew, uses } from "../src/ir/node.ts";
 import type { Def, Node, Param, Pat, Unit, Var } from "../src/ir/node.ts";
@@ -403,4 +408,101 @@ test("types: a value stands only where its type fits, as far as both show", () =
   expect(validate(u)).toEqual(["f: n#1 is read as u32"]);
   f.body = { $: "Let", v: x, val: u32(0), body: { $: "Make", ctor: "W64", args: [ref(x), ref(n)], ty: W64 }, ty: W64 };
   expect(validate(u)).toEqual(["f: Make of W64 has nat for field 2, which is u32"]);
+});
+
+function fillUnit() {
+  const u = unit();
+  u.phase = "machine";
+  u.types.get("W64")!.kind = "type";
+  const c = fresh(u, "c", W64);
+  const a = fresh(u, "a", U32);
+  const fill: Extract<Node, { $: "Fill" }> = { $: "Fill", into: ref(c), ctor: "W64", args: [ref(a), u32(2)], ty: W64 };
+  const d = def(u, "fill", [strict(c), strict(a)], W64, fill);
+  return { u, d, fill };
+}
+
+function expectFillText(u: Unit, fill: Node, text: string) {
+  const { UNIT, SYMTAB } = C;
+  C.UNIT = u;
+  C.SYMTAB = { fl: C.FL, ctor: new Map([["W64", "w64"]]), type: new Map() };
+  try {
+    expect(show(fill)).toBe(text);
+    expect([formOf(fill)]).toEqual(sx_parse(show(fill)));
+  } finally {
+    Object.assign(C, { UNIT, SYMTAB });
+  }
+}
+
+test("Fill prints bare arguments in a progn", () => {
+  const { u, fill } = fillUnit();
+  expectFillText(u, fill, "(cl:progn (setf (w64-hi c) a (w64-lo c) 2) c)");
+});
+
+test("Fill binds compound arguments in order before writing", () => {
+  const { u, fill } = fillUnit();
+  fill.args = [prim("u32_add", U32, u32(3), u32(4)), prim("u32_add", U32, u32(5), u32(6))];
+  expectFillText(u, fill, "(let (($u0 (logand #xffffffff (+ 3 4))) ($u1 (logand #xffffffff (+ 5 6)))) (setf (w64-hi c) $u0 (w64-lo c) $u1) c)");
+});
+
+test("Fill skips same fields", () => {
+  const { u, fill } = fillUnit();
+  expectFillText(u, { ...fill, same: [true, false] }, "(cl:progn (setf (w64-lo c) 2) c)");
+  expectFillText(u, { ...fill, same: [true, true] }, "(cl:progn c)");
+});
+
+test("the validator accepts a Fill of a linear record", () => {
+  const { u, fill } = fillUnit();
+  fill.same = [true, false];
+  expect(validate(u)).toEqual([]);
+});
+
+test("the validator rejects a Fill whose target is not a Var", () => {
+  const { u, fill } = fillUnit();
+  fill.into = { $: "Make", ctor: fill.ctor, args: fill.args, ty: W64 };
+  expect(validate(u)).toEqual(["fill: a Fill whose target is not a Var"]);
+});
+
+test("the validator rejects a Fill of the wrong ADT", () => {
+  const { u, d, fill } = fillUnit();
+  u.types.set("Other", { id: "Other", module: d.module, kind: "type", params: 0, ctors: [] });
+  const other = fresh(u, "other", { k: "adt", id: "Other", args: [] });
+  d.params.push(strict(other));
+  fill.into = ref(other);
+  expect(validate(u)).toEqual(["fill: a Fill of W64 into (adt Other), not W64"]);
+});
+
+test("the validator rejects a Fill of a non-linear type", () => {
+  const { u } = fillUnit();
+  u.types.get("W64")!.kind = "data";
+  expect(validate(u)).toEqual(["fill: a Fill of W64 whose type W64 is not linear"]);
+});
+
+test("the validator rejects a Fill inside a Lam", () => {
+  const { u, d, fill } = fillUnit();
+  const arg = fresh(u, "x", U32);
+  d.ret = { k: "fn", params: [U32], ret: W64 };
+  d.body = { $: "Lam", params: [arg], body: fill, ty: d.ret };
+  expect(validate(u)).toEqual(["fill: a Fill inside a Lam"]);
+});
+
+test("the validator rejects a Fill inside a Thunk", () => {
+  const { u, d, fill } = fillUnit();
+  const arg = fresh(u, "x", W64);
+  def(u, "force", [lazy(arg)], W64, { $: "Force", v: arg, ty: W64 });
+  d.body = call("force", W64, { $: "Thunk", body: fill, ty: W64 });
+  expect(validate(u)).toEqual(["fill: a Fill inside a Thunk"]);
+});
+
+test("the validator rejects a Fill with the wrong number of same flags", () => {
+  const { u, fill } = fillUnit();
+  fill.same = [true];
+  expect(validate(u)).toEqual(["fill: a Fill with 1 same flags for 2 fields"]);
+});
+
+test("the IR dump shows same fields of a Fill and own slots of a Loop", () => {
+  const { u, fill } = fillUnit();
+  const body = { ...fill, same: [false, true] };
+  expect(nodeShow(body)).toBe("(fill c#0 W64 a#1 (same 2))");
+  expect(clone(u, body)).toMatchObject({ same: [false, true] });
+  expect(nodeShow({ $: "Loop", entry: 0, inits: [], arms: [], ty: W64, own: 1 })).toBe("(loop (start 0) (own 1))");
 });

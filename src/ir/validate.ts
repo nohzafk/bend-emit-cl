@@ -15,6 +15,7 @@ interface Ctx {
   want: number | null; // how many values are expected here; null: one, as a single value
   frames?: Frames | null; // the frames of the loop a Jump here would go round
   buffer?: boolean; // that loop has a buffer
+  closure?: "Lam" | "Thunk"; // the innermost closure containing this node
 }
 type Bind = (v: Var, cx: Ctx) => void;
 type Err = (what: string) => void;
@@ -93,7 +94,7 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
       else if (ps && ps[i] && (ps[i]!.mode === "strict" || (ps[i]!.mode === "value" && a.$ === "Thunk"))) err(`${what} passes a ${a.$} to parameter ${i + 1}, which is not lazy`);
       else if (ps && ps[i] && ps[i]!.mode === "value" && a.$ === "Pass" && cx.lazy.has(a.v)) err(`${what} passes ${varShow(a.v)}, which may hold a thunk, to parameter ${i + 1}, which holds none`);
       if (a.$ === "Pass") seen(a.v);
-      else check(u, a.body, { ...inner(), loop: null, tail: false, want: null }, bind, err);
+      else check(u, a.body, { ...inner(), loop: null, tail: false, want: null, closure: "Thunk" }, bind, err);
     });
   };
   if (u.phase === "values" && MACHINE_ONLY.has(n.$)) return err(`${n.$} in the value phase`);
@@ -150,7 +151,14 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
       if (!c) err(`${n.$} of ${n.ctor}, which is not in the unit`);
       else if (c.fields.length !== n.args.length) err(`${n.$} of ${n.ctor} has ${n.args.length} fields for ${c.fields.length}`);
       else n.args.forEach((x, i) => !tyFits(x.ty, c.fields[i]!.ty) && err(`${n.$} of ${n.ctor} has ${tyShow(x.ty)} for field ${i + 1}, which is ${tyShow(c.fields[i]!.ty)}`));
-      if (n.$ === "Fill") go(n.into);
+      if (n.$ === "Fill") {
+        if (n.into.$ !== "Var") err("a Fill whose target is not a Var");
+        else if (c && n.into.ty.k === "adt" && n.into.ty.id !== c.type) err(`a Fill of ${n.ctor} into ${tyShow(n.into.ty)}, not ${c.type}`);
+        if (c && u.types.get(c.type)?.kind !== "type") err(`a Fill of ${n.ctor} whose type ${c.type} is not linear`);
+        if (cx.closure) err(`a Fill inside a ${cx.closure}`);
+        if (n.same && n.same.length !== n.args.length) err(`a Fill with ${n.same.length} same flags for ${n.args.length} fields`);
+        go(n.into);
+      }
       return args(n.args, null, `${n.$} of ${n.ctor}`);
     }
     case "Field": {
@@ -162,7 +170,7 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
     }
     case "Lam": {
       gives(false);
-      const cx2: Ctx = { ...inner(), loop: null, tail: true, want: null };
+      const cx2: Ctx = { ...inner(), loop: null, tail: true, want: null, closure: "Lam" };
       for (const p of n.params) bind(p, cx2);
       return check(u, n.body, cx2, bind, err);
     }
@@ -242,7 +250,7 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
         if (n.arms.length !== 1) err(`a Loop with frames and ${n.arms.length} arms`);
         const lazy = new Set(n.arms.flatMap((a) => a.params.filter((p) => p.mode === "lazy").map((p) => p.v)));
         if (n.frames.sites.length === 0) err("a Loop with frames and no site");
-        const base: Ctx = { scope: new Set(), lazy: new Set(), loop: null, tail: false, want: n.frames.rs ? n.frames.rs.length : null, frames: null };
+        const base: Ctx = { scope: new Set(), lazy: new Set(), loop: null, tail: false, want: n.frames.rs ? n.frames.rs.length : null, frames: null, closure: cx.closure };
         bind(n.frames.r, base);
         for (const v of n.frames.rs ?? []) bind(v, base);
         for (const s of n.frames.sites) {

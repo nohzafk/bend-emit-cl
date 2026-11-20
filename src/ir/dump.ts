@@ -51,6 +51,7 @@ export function nodeShow(n: Node): string {
         "loop",
         list("start", String(n.entry), ...all(n.inits)),
         ...n.arms.map((a) => `((${a.params.map((p) => `(${varShow(p.v)} ${tyShow(p.v.ty)} ${p.mode})`).join(" ")}) ${nodeShow(a.body)})`),
+        ...(n.own === undefined ? [] : [list("own", String(n.own))]),
         ...(n.buffer ? ["(buffer)"] : []),
         ...(n.frames ? [list("frames", n.frames.rs ? `(${n.frames.rs.map(varShow).join(" ")})` : varShow(n.frames.r), ...n.frames.sites.map((s) => `((${s.saved.map(varShow).join(" ")}) ${nodeShow(s.hole)})`))] : []),
       );
@@ -59,7 +60,7 @@ export function nodeShow(n: Node): string {
     case "Field":
       return list("field", n.ctor, String(n.index), nodeShow(n.of));
     case "Fill":
-      return list("fill", nodeShow(n.into), n.ctor, ...all(n.args));
+      return list("fill", nodeShow(n.into), n.ctor, ...n.args.map((a, i) => n.same?.[i] ? list("same", nodeShow(a)) : nodeShow(a)));
     case "Values":
       return list("values", ...all(n.vals));
     case "BindValues":
