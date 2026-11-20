@@ -536,6 +536,10 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       expect(sq, f).toBeGreaterThanOrEqual(0);
       expect(body.indexOf("(bstr-span "), f).toBeGreaterThan(sq);
     }
+    // an argument the round evaluates comes before the string after it, in each def round_walk becomes
+    const rounds = [...lispSrc.matchAll(/^\(defun (\$round_walk\S*) /gm)].map((m) => defText(lispSrc, m[1]!)).filter((b) => b.includes("($sq "));
+    expect(rounds.length).toBeGreaterThan(0);
+    for (const b of rounds) expect(b.indexOf("($text "), b.slice(0, 60)).toBeGreaterThan(b.indexOf("($sq "));
     // the call that takes a string apart is an argument: what stands before it in the call around comes first
     const nest = defText(lispSrc, "$nest_walk$cur1");
     expect(nest.indexOf("($sq ")).toBeGreaterThanOrEqual(0);
@@ -547,7 +551,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     }
     const r = await sbclEvalForms(['(format t "SPANS=~a~%" (bend.cursor_spans::$main))'], [emitted.cursor_spans.faslPath]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
-    expect(r.out).toContain("SPANS=81"); // what bend gives
+    expect(r.out).toContain("SPANS=83"); // what bend gives
   });
 
   test("strings: cursor loops and reader twins, bstr-store copy-out, and >=64 rope flatten", async () => {

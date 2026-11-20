@@ -2,7 +2,7 @@ import { C } from "../context.ts";
 import type { Node } from "../ir/node.ts";
 import { children } from "../ir/node.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
-import { CUR_FORMS, P } from "../lower/to-values.ts";
+import { CUR_FORMS, P, PAIR_VALUES } from "../lower/to-values.ts";
 import { sx_parse } from "../opt/strictness.ts";
 import type { Sx } from "../opt/strictness.ts";
 import { clSlotSym, ctorName, externFn, name_id } from "./naming.ts";
@@ -21,7 +21,7 @@ function tpl(t: string, xs: Sx[]): Sx {
   if (tree === undefined) {
     const read = sx_parse(t);
     if (read.length !== 1) throw new Error(`bend-emit-cl: the template ${t} is not one form`);
-    TPL.set(t, (tree = read[0]!));
+    TPL.set(t, (tree = undeclared(read[0]!)));
   }
   const fill = (f: Sx): Sx => {
     if (typeof f !== "string") return f.map(fill);
@@ -31,6 +31,9 @@ function tpl(t: string, xs: Sx[]): Sx {
   };
   return fill(tree);
 }
+
+// A template's form less each (declare ...).
+const undeclared = (f: Sx): Sx => (Array.isArray(f) ? f.filter((x) => !(Array.isArray(x) && x[0] === "declare")).map(undeclared) : f);
 
 /** The node's form: what sx_parse reads of its text, less each (declare ...). */
 export function formOf(n: Node): Sx {
@@ -82,6 +85,7 @@ function form(n: Node): Sx {
       }
       if (CUR_FORMS[n.op]) return tpl(CUR_FORMS[n.op]!, xs);
       const elem = n.elem;
+      if (n.ty.k === "values" && PAIR_VALUES[n.op]) return tpl(PAIR_VALUES[n.op]!(elem ? (x) => `(the ${elem} ${x})` : (x) => x), xs);
       if (elem) return tpl(n.op === "array_get" ? `(array-get-as ${elem} $0 $1)` : n.op === "array_swap" ? `(array-swap-as ${elem} $0 $1 $2)` : `(make-tuple $0 (the ${elem} (aref $0 $1)))`, xs);
       return tpl(CL_OPERATIONS[n.op]!, xs);
     }

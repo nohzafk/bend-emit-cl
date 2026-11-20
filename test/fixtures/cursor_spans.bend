@@ -84,6 +84,19 @@ def call_walk(n: Nat, +a: String, +b: String, +m: Nat) -> Nat:
           +v = both(sq(m), t, b)
           (v + call_walk(k, t, b, m) : Nat)
 
+# m is lazy, and the Jump of the SNil arm reads it: sq(m) is evaluated in that round, before
+# text(m) is taken apart.
+def round_walk(n: Nat, +m: Nat, s: String) -> Nat:
+  match n:
+    case 0n:
+      String.length(s)
+    case 1n+k:
+      match s:
+        case SNil{}:
+          round_walk(k, sq(m), text(m))
+        case SCon{x, t}:
+          round_walk(k, m, t)
+
 def sq2(+n: Nat) -> Nat:
   (n * n + 1n : Nat)
 
@@ -116,4 +129,4 @@ def osc(n: Nat, +a: String, +b: String) -> String:
       osc(j, a, r)
 
 def main() -> Nat:
-  (esc_walk(2n, "abc", "wxyz") + esc_direct(2n, "ab", "wxyz") + jump_walk(3n, 2n, "a") + call_walk(2n, "abc", "wx", 3n) + nest_walk(2n, "abc", "wx", 3n) + String.length(osc(2n, "abc", "abcde")) : Nat)
+  (esc_walk(2n, "abc", "wxyz") + esc_direct(2n, "ab", "wxyz") + jump_walk(3n, 2n, "a") + call_walk(2n, "abc", "wx", 3n) + nest_walk(2n, "abc", "wx", 3n) + String.length(osc(2n, "abc", "abcde")) + round_walk(3n, sq(2n), "a") : Nat)

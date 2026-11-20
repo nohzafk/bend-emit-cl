@@ -5,7 +5,7 @@ import type { Node } from "../ir/node.ts";
 import { clF32, clQuoteString, identSet, ignorableBinds } from "../lower/emit.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
 import { cl_lits_cond } from "../lower/match.ts";
-import { CUR_FORMS, P } from "../lower/to-values.ts";
+import { CUR_FORMS, P, PAIR_VALUES } from "../lower/to-values.ts";
 import { clSlotSym, ctorName, externFn, name_id } from "./naming.ts";
 // ---- The Printer ----
 // A machine-phase node as Lisp text. It decides nothing: each node has one form.
@@ -183,10 +183,3 @@ function print(n: Node, sub: (n: Node) => string = show): string {
   }
 }
 
-// The operations that make a pair, as code that ends in values. the: declares the element read.
-const PAIR_VALUES: Record<string, (the: (x: string) => string) => string> = {
-  array_get: (the) => `(let* (($ga $0) ($gi $1)) (values $ga ${the("(aref $ga (logand $gi (1- (length $ga))))")}))`,
-  array_get_unchecked: (the) => `(let* (($ga $0) ($gi $1)) (values $ga ${the("(aref $ga $gi)")}))`,
-  array_swap: (the) => `(let* (($ga $0) ($gi $1) ($gv $2) ($gx (logand $gi (1- (length $ga)))) ($go ${the("(aref $ga $gx)")})) (setf (aref $ga $gx) $gv) (values $ga $go))`,
-  nat_divmod: () => "(let (($ga $0) ($gb $1)) (declare (type integer $ga $gb)) (if (= $gb 0) (values 0 $ga) (truncate $ga $gb)))",
-};
