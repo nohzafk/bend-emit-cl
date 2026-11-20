@@ -287,7 +287,7 @@ src/
 ├── ir/         types、node、validate、dump
 ├── lower/      to-values（HTerm→甲）、to-machine（甲→乙）、heads、dup-check、emit、match、arena、intrinsics
 ├── pass/       IR 上的 pass：values（接口）、rebuild、normal、sig、twin、products、cursor、strict、strict-ops、inline、loops
-├── opt/        仍读文本的 pass：reuse、string-builder、forward-string（loopTypesCl、forceTypesCl）；辅助：frames、pairs、strictness
+├── opt/        仍读文本的 pass：reuse、forward-string（loopTypesCl、forceTypesCl）；辅助：frames、pairs、strictness
 ├── codegen/    print、print-frames、form、naming
 └── runtime/    runtime
 ```
@@ -312,7 +312,7 @@ src/
 1. **已做。** 函数体走 `HTerm → 甲 → 乙 → 文本`，旧的文本下降已删。
 2. 切点越过的顺序与原计划不同，按 pass-pipeline-rfc.md：
    - **已做**：记录重建（甲）、递归的循环和堆帧与前向字符串（乙）、严格性和内联（甲，不再多轮重发）、积和字符串游标（甲）。对应的文本 pass 都已删。
-   - **未做**：就地填写（`reuseCl`）、反向的 String Builder（`buildCl`）。
+   - **未做**：就地填写（`reuseCl`）。反向的 String Builder 已在 `pass/loops.ts`（`toBuilder`）。
 3. **未做。** `loopTypesCl`、`forceTypesCl` 并进打印器。
 
 校验器每次发射都跑，甲和乙的函数体都查：变量先绑定后使用、实参个数、多值的个数、类型相容。线性检查还没有，随就地填写上 IR 时加。

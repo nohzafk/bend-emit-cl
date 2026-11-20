@@ -545,7 +545,7 @@ export const CL_RUNTIME = `
                    (setf (schar out (the fixnum (+ la j))) (schar sb j)))))))))
 
 ;; A loop that builds a string by putting characters in front of it (see
-;; buildCl) keeps them in the back of a buffer, bb from bp on, and joins the
+;; toBuilder, pass/loops.ts) keeps them in the back of a buffer, bb from bp on, and joins the
 ;; buffer to the string it started from when it returns. The buffer starts
 ;; empty, so a call that puts no character allocates none; the string it
 ;; started from is joined through bstr-store, as bstr-con would have kept it.

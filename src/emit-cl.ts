@@ -19,7 +19,6 @@ import { bodyLowered, settle } from "./pass/strict.ts";
 import { decide } from "./pass/inline.ts";
 import { STRICT_OPS } from "./pass/strict-ops.ts";
 import { headOf, reachTy } from "./lower/heads.ts";
-import { buildCl } from "./opt/string-builder.ts";
 import { BEND_VERSION_FILE, CL_RUNTIME_SYMBOLS, DEBUG_MARK, HUGE_UNIT_DEFS, IFACE_SCHEMA, POLICY, POLICY_DEBUG, baseData, clCtorSym, clExactSym, clPublicSym, clRuntime, clSlotSym, ctorName, emitterHash, ifaceDir, ifaceLoad, ifaceOptions, isBuiltinCtr, isExtern, js_tag, name_id, runtimeFile, sourceHash, symtab, typeName } from "./codegen/naming.ts";
 import type { Iface } from "./codegen/naming.ts";
 import { DEFPARAMS, openAbi, thunkFree } from "./frontend/file.ts";
@@ -571,7 +570,7 @@ export async function emitCl(
   C.UNIT.phase = "machine";
   unitCheck();
   const loops = loopsCl(rawDefTexts, rawDefKeys);
-  const defTexts = forceTypesCl(loopTypesCl(buildCl(reuseCl(loops, reuseTypes(reachableDefs.map(([k]) => k))))));
+  const defTexts = forceTypesCl(loopTypesCl(reuseCl(loops, reuseTypes(reachableDefs.map(([k]) => k)))));
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
   // (Base has no public functions: a core calls Base's by their own symbols)

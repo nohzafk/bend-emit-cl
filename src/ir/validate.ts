@@ -234,6 +234,7 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
         }
         check(u, a.body, cx2, bind, err);
       }
+      if (n.own && (n.arms.length !== 1 || n.frames || n.buffer || n.own > (first?.params.length ?? 0))) err(`a Loop with ${n.own} slots of its own that has several arms, frames, a buffer or fewer parameters`);
       if (n.buffer && n.ty.k === "values") err("a Loop with a buffer that gives several values");
       if (n.frames && (n.ty.k === "values" ? n.frames.rs?.length !== n.ty.of.length : n.frames.rs !== undefined)) err("a Loop with frames whose result variables are not as many as the values it gives");
       if (n.buffer && (n.frames || n.arms.length !== 1)) err(n.frames ? "a Loop with a buffer and frames" : `a Loop with a buffer and ${n.arms.length} arms`);

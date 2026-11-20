@@ -30,13 +30,14 @@ import { showLoop } from "../codegen/print.ts";
 import { C } from "../context.ts";
 import { children, clone, freeVars, fresh, ref, subst, uses, withChildren } from "../ir/node.ts";
 import type { Def, Frames, LoopArm, Node, Piece, Unit, Var } from "../ir/node.ts";
+import { BSTR, IDX } from "../ir/types.ts";
 import { headOf, unitCheck } from "../lower/heads.ts";
-import { P } from "../lower/to-values.ts";
+import { P, bare } from "../lower/to-values.ts";
 import { sx_call_head, sx_flat } from "../opt/frames.ts";
 import { readBackWhy } from "../opt/pairs.ts";
 import { sx_parse } from "../opt/strictness.ts";
 import type { Sx } from "../opt/strictness.ts";
-import { report, reportLocal } from "../report.ts";
+import { report, reportDefSyms, reportLocal, reportParam } from "../report.ts";
 
 type Loop = Extract<Node, { $: "Loop" }>;
 type Call = Extract<Node, { $: "Call" }>;
@@ -385,6 +386,158 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
   return { kind: "frames", loop, jumps, calls: selfCalls(out, d.id), was };
 }
 
+// ---- A String Built from the Back ----
+// A loop that puts one character in front of an accumulator parameter each round, acc' = SCon{c, acc}, and reads
+// acc nowhere but where it ends, makes a node for each character, and the string is a chain of them until something
+// flattens it. Such a loop keeps the characters in a buffer of its own, filled from the back: two more slots, the
+// buffer and where its characters start (Loop.own, ir/node.ts). The parameter keeps the string it came in with, and
+// an end that reads it reads the buffer joined to that string, made once there (bsb-con, bsb-done in the runtime).
+// A parameter that some Jump gives a character in front of something is a candidate, and is reported once.
+type Jump = Extract<Node, { $: "Jump" }>;
+const hasJump = (n: Node): boolean => n.$ === "Jump" || children(n).some(hasJump);
+const jumpsOf = (n: Node, out: Jump[] = []): Jump[] => (n.$ === "Jump" ? (out.push(n), out) : (children(n).forEach((c) => jumpsOf(c, out)), out));
+const reads = (n: Node, v: Var): number => ((n.$ === "Var" || n.$ === "Force" || n.$ === "Pass") && n.v === v ? 1 : 0) + children(n).reduce((k, c) => k + reads(c, v), 0);
+const deferred = (n: Node, v: Var): boolean => (n.$ === "Thunk" || n.$ === "Lam" ? reads(n, v) > 0 : children(n).some((c) => deferred(c, v)));
+// The nodes an arm ends in, as the printer takes them (showTail): a Jump goes round, any other gives the loop's value.
+function mapEnds(n: Node, jump: (j: Jump) => Node, end: (x: Node) => Node): Node {
+  switch (n.$) {
+    case "Let":
+    case "BindValues":
+      return { ...n, body: mapEnds(n.body, jump, end) };
+    case "Match":
+      return { ...n, arms: n.arms.map((a) => ({ ...a, body: mapEnds(a.body, jump, end) })) };
+    case "Jump":
+      return jump(n);
+    case "Fail":
+      return n;
+    case "Prim":
+      if (n.op === P.if && hasJump(n)) return { ...n, args: [n.args[0]!, mapEnds(n.args[1]!, jump, end), mapEnds(n.args[2]!, jump, end)] };
+      if (n.op === P.the && hasJump(n.args[1]!)) return { ...n, args: [n.args[0]!, mapEnds(n.args[1]!, jump, end)] };
+      return end(n);
+    default:
+      return end(n);
+  }
+}
+
+/** The loop with a buffer for each parameter it builds from the back, or null when it has none. name: a parameter as a report names it. */
+export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name: (k: number, v: Var | null) => string, ops: Ops = FORMS): Loop | null {
+  const front = (a: Node | undefined): boolean => a !== undefined && ops.piece(a) === true;
+  if (loop.arms.length > 1) {
+    const all = loop.arms.flatMap((a) => jumpsOf(a.body));
+    loop.arms[loop.entry]!.params.forEach((_, k) => {
+      if (all.some((j) => front(j.args[k]))) say(`declined: parameter ${name(k, null)}: its loop runs several defs that call each other in tail position, and they share its parameters`);
+    });
+    return null;
+  }
+  const arm = loop.arms[0]!;
+  const cands = arm.params.map((_, k) => k).filter((k) => jumpsOf(arm.body).some((j) => front(j.args[k])));
+  if (cands.length === 0) return null;
+  if (loop.frames || loop.buffer || loop.own) {
+    for (const k of cands) say(`declined: parameter ${name(k, arm.params[k]!.v)}: its loop has variables of its own or more than one form: another pass (Heap Frames, Forward String) made it`);
+    return null;
+  }
+  // (bstr-store x) is x for what is put in front of what
+  const unstore = (n: Node): Node => {
+    const f = formOf(n);
+    const kids = children(n);
+    return typeof f !== "string" && f[0] === "bstr-store" && kids.length === 1 ? kids[0]! : n;
+  };
+  let body = arm.body;
+  const params = [...arm.params];
+  const inits = [...loop.inits];
+  let own = 0;
+  let tmp = 0;
+  for (const k of cands) {
+    const v = arm.params[k]!.v;
+    const no = (why: string): void => say(`declined: parameter ${name(k, v)}: ${why}`);
+    const js = jumpsOf(body);
+    let why = "";
+    for (const j of js) {
+      const a = j.args[k]!;
+      if ((a.$ === "Var" || a.$ === "Pass") && a.v === v) why = "a call of itself in tail position passes it on as it is";
+      else if (!front(a)) why = "a call of itself in tail position passes something other than a character in front of it";
+      else {
+        const [c, acc] = children(a) as [Node, Node];
+        const inner = unstore(acc);
+        if (!(inner.$ === "Var" && inner.v === v))
+          why = inner.$ === "Force" && inner.v === v ? "it is lazy: a call of itself in tail position forces it to put a character in front of it" : "a call of itself in tail position puts a character in front of something other than it";
+        else if (reads(c, v) > 0) why = "a call of itself in tail position reads it to compute the character it puts in front";
+      }
+      if (why) break;
+    }
+    if (why) {
+      no(why);
+      continue;
+    }
+    // the rest of the reads are where the loop ends, evaluated there
+    let atEnds = 0;
+    let late = false;
+    mapEnds(body, (j) => j, (x) => {
+      const r = reads(x, v);
+      atEnds += r;
+      if (r > 0 && deferred(x, v)) late = true;
+      return x;
+    });
+    if (late) {
+      no("a value the loop returns reads it inside a lambda or a thunk");
+      continue;
+    }
+    if (reads(body, v) !== js.length + atEnds) {
+      no("a round reads it other than to put a character in front of it");
+      continue;
+    }
+    const sb = fresh(u, `${v.hint}$sb`, BSTR);
+    const sp = fresh(u, `${v.hint}$sp`, IDX);
+    body = mapEnds(
+      body,
+      (j) => {
+        const [c] = children(j.args[k]!) as [Node, Node];
+        // what the Jump evaluated before the character is evaluated before it still
+        const early: [Var, Node][] = [];
+        const args = j.args.map((x, i): Node => {
+          if (i === k) return ref(v);
+          if (i > k || bare(x) || x.$ === "Thunk" || x.$ === "Pass") return x;
+          const t = fresh(u, `$bd${tmp++}`, x.ty);
+          early.push([t, x]);
+          return ref(t);
+        });
+        const nb = fresh(u, `${v.hint}$nb`, BSTR);
+        const np = fresh(u, `${v.hint}$np`, IDX);
+        let out: Node = { $: "BindValues", vars: [nb, np], val: { $: "Prim", op: P.sbCon, args: [ref(sb), ref(sp), c], ty: { k: "values", of: [BSTR, IDX] } }, body: { ...j, args: [...args, ref(nb), ref(np)] }, ty: j.ty };
+        for (const [t, x] of early.reverse()) out = { $: "BindValues", vars: [t], val: { $: "Values", vals: [x], ty: { k: "values", of: [x.ty] } }, body: out, ty: j.ty };
+        return out;
+      },
+      (x) => {
+        if (reads(x, v) === 0) return x;
+        // the whole string, made once: the name stands for it in this end
+        const whole = fresh(u, v.hint, v.ty);
+        return { $: "Let", v: whole, val: { $: "Prim", op: P.sbDone, args: [ref(sb), ref(sp), ref(v)], ty: v.ty }, body: subst(x, new Map([[v, ref(whole)]])), ty: x.ty };
+      },
+    );
+    params.push({ v: sb, mode: "strict" }, { v: sp, mode: "strict" });
+    inits.push({ $: "Lit", value: '""', ty: BSTR }, { $: "Lit", value: 0, ty: IDX });
+    own += 2;
+    say(`applied, parameter ${name(k, v)}: the characters go into a buffer`);
+  }
+  // each Jump gives every own slot: one a later parameter added is handed on as it is by the Jumps before it
+  return own === 0 ? null : { ...loop, arms: [{ params, body }], inits, own };
+}
+
+// The def's text with its loop written again when the loop builds a string from the back.
+function builderCl(def: string, key: string, d: Def): string {
+  if (d.body?.$ !== "Loop") return def;
+  const loop = d.body;
+  const fn = name_id("$", key);
+  const syms: ReturnType<typeof reportDefSyms> = C.REPORTING ? reportDefSyms() : new Map();
+  const name = (k: number, v: Var | null): string => (v && C.FL.locals.has(v.hint) ? reportLocal(v.hint) : reportParam(syms, fn, k, `$${k}`));
+  const res = toBuilder(C.UNIT, loop, (text) => report("build", fn, text), name);
+  if (!res) return def;
+  const old = showLoop(loop);
+  if (!def.includes(old)) throw new Error(`bend-emit-cl: ${fn}: its loop is not in its text as the printer writes it`);
+  d.body = res;
+  return def.replace(old, () => showLoop(res));
+}
+
 /**
  * The def texts with each def the pass makes a loop written again: the declaims in front of the defun stay, and the
  * defun takes the loop's slots. keys[i] is the def of defTexts[i].
@@ -393,7 +546,8 @@ export function loopsCl(defTexts: string[], keys: string[]): string[] {
   C.FWD_USED = false;
   const out = defTexts.map((def, i) => {
     const d = headOf(keys[i]!);
-    if (!d.body || selfCalls(d.body, d.id) === 0) return def;
+    if (!d.body) return def;
+    if (selfCalls(d.body, d.id) === 0) return builderCl(def, keys[i]!, d);
     const fn = name_id("$", keys[i]!);
     const say = (pass: "fwd" | "frames", text: string) => report(pass, fn, text);
     const no = (why: string): string => (say("frames", `declined: ${why}`), def);
@@ -413,7 +567,7 @@ export function loopsCl(defTexts: string[], keys: string[]): string[] {
     }
     if (rest.length !== 1) return no(readBackWhy.body);
     const res = toLoop(C.UNIT, d, say);
-    if (!res) return def;
+    if (!res) return builderCl(def, keys[i]!, d);
     if (!res.was) {
       // the defun's parameters are the loop's slots now
       const slot = new Map((params as string[]).map((p, j) => [p, `$${j}`]));
@@ -422,6 +576,7 @@ export function loopsCl(defTexts: string[], keys: string[]): string[] {
     }
     const text = res.loop.buffer ? showBufferLoop(res.loop) : res.loop.frames ? showFrameLoop(res.loop) : showLoop(res.loop);
     d.body = res.loop;
+    builderCl(def, keys[i]!, d); // only says why not: the loop is this pass's now
     if (res.kind === "buffer") C.FWD_USED = true;
     else say("frames", `applied, calls of itself: ${res.jumps} on the heap, ${res.calls} on the stack`);
     return `${def.slice(0, at)}(defun ${fn} (${params.map((_, j) => `$${j}`).join(" ")})\n${decls.map((x) => `  ${sx_flat(x)}\n`).join("")}  ${text})\n`;

@@ -71,7 +71,9 @@ type Shape =
   // one arm for each def of the loop; starts at arms[entry] with inits
   // buffer: the loop's value is a string, and the loop has a buffer the Jumps with pieces write forward into; a
   // round that ends in a value ends the loop with what was written in front of that value.
-  | { $: "Loop"; arms: LoopArm[]; entry: number; inits: Node[]; ty: Ty; frames?: Frames; buffer?: true }
+  // own: the last `own` parameters of the one arm are slots of the loop's own, not parameters of the def: they
+  // start as the last `own` inits say, and each Jump gives their next values like any other argument.
+  | { $: "Loop"; arms: LoopArm[]; entry: number; inits: Node[]; ty: Ty; frames?: Frames; buffer?: true; own?: number }
   | { $: "Field"; ctor: CtorId; index: number; of: Node; ty: Ty }
   | { $: "Fill"; into: Node; ctor: CtorId; args: Node[]; ty: Ty } // writes the fields into a record that exists
   // both phases: several values where a def ends, and their names where a call of such a def is

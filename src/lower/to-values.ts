@@ -23,7 +23,7 @@ export const unsupported = (why: string): never => {
 };
 
 // The operations that are no intrinsic of Bend's: the printer writes each as its own form.
-export const P = { f32Read: ":f32-read-raw", natSub: ":-", toWord: ":u32-to-word", wordTail: ":wcon-tail", wordHead: ":wcon-head", bitsOf: ":f32-bits", lt: ":<", aref: ":aref", nil: ":nil", and: ":and", or: ":or", if: ":if", the: ":the", store: ":bstr-store", natAdd: ":nat-chk+", f32Bits: ":f32-from-bits", eager: ":beager", curSpan: ":bstr-span", idxEnd: ":idx>=", curHead: ":cur-head", idxNext: ":idx+1", curSlice: ":cur-slice", curLen: ":cur-len" } as const;
+export const P = { sbCon: ":sb-con", sbDone: ":sb-done", f32Read: ":f32-read-raw", natSub: ":-", toWord: ":u32-to-word", wordTail: ":wcon-tail", wordHead: ":wcon-head", bitsOf: ":f32-bits", lt: ":<", aref: ":aref", nil: ":nil", and: ":and", or: ":or", if: ":if", the: ":the", store: ":bstr-store", natAdd: ":nat-chk+", f32Bits: ":f32-from-bits", eager: ":beager", curSpan: ":bstr-span", idxEnd: ":idx>=", curHead: ":cur-head", idxNext: ":idx+1", curSlice: ":cur-slice", curLen: ":cur-len" } as const;
 // The operations that make a pair, as code that ends in values. the: declares the element read.
 export const PAIR_VALUES: Record<string, (the: (x: string) => string) => string> = {
   array_get: (the) => `(let* (($ga $0) ($gi $1)) (values $ga ${the("(aref $ga (logand $gi (1- (length $ga))))")}))`,
@@ -33,6 +33,9 @@ export const PAIR_VALUES: Record<string, (the: (x: string) => string) => string>
 };
 // The Lisp of the operations on a cursor (pass/cursor.ts): its string $0, an index, its end.
 export const CUR_FORMS: Record<string, string> = {
+  // a buffer filled from the back (pass/loops.ts, toBuilder): a character put in front, and the string at the end
+  [P.sbCon]: "(bsb-con $0 $1 $2)",
+  [P.sbDone]: "(bsb-done $0 $1 $2)",
   [P.curSpan]: "(bstr-span $0)",
   [P.idxEnd]: "(>= (the fixnum $0) (the fixnum $1))",
   [P.curHead]: "(char-code (schar (the bend-str $0) (the fixnum $1)))",

@@ -450,7 +450,7 @@ const mod: Template = {
 
 // ---- build: a string built one character at a time in front of what came before ----
 // form=loop: go puts ch(i) in front of an accumulator it reads only at its return (the
-// String Builder Loop Pass, buildCl); with accs=2, a second accumulator beside it.
+// String Builder Loop Pass, toBuilder); with accs=2, a second accumulator beside it.
 // form=fwd: go puts ch(i) (accs=2: and a second character) in front of its call on the
 // rest, SCon{c, go(..)} (the Forward String Pass, fwdCl), and returns the start at the end.
 // start: what the string starts as: "", a short literal, or a few characters skipped

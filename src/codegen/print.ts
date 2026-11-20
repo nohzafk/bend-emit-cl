@@ -5,6 +5,7 @@ import type { Node } from "../ir/node.ts";
 import { clF32, clQuoteString, identSet, ignorableBinds } from "../lower/emit.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
 import { cl_lits_cond } from "../lower/match.ts";
+import { clTy } from "../lower/heads.ts";
 import { CUR_FORMS, P, PAIR_VALUES } from "../lower/to-values.ts";
 import { clSlotSym, ctorName, externFn, name_id } from "./naming.ts";
 // ---- The Printer ----
@@ -68,7 +69,16 @@ export function showLoop(loop: Extract<Node, { $: "Loop" }>): string {
   if (loop.frames) throw new Error("bend-emit-cl: a loop with frames is written by showFrameLoop");
   const n = loop.arms.length;
   const forms = loop.arms.map((a) => showArm(a.params.map((q) => q.v.hint), a.body, n));
-  if (n === 1) return `(cl:prog ()\n   :loop\n    ${forms[0]})`;
+  if (n === 1) {
+    const prog = `(cl:prog ()\n   :loop\n    ${forms[0]})`;
+    const own = loop.own ?? 0;
+    if (own === 0) return prog;
+    // the loop's own slots come after the defun's parameters
+    const ps = loop.arms[0]!.params;
+    const at = ps.length - own;
+    const mine = ps.slice(at).map((q, i) => ({ slot: `$${at + i}`, init: show(loop.inits[at + i]!), type: clTy(q.v.ty) }));
+    return `(let (${mine.map((m) => `(${m.slot} ${m.init})`).join(" ")})\n    (declare ${mine.map((m) => `(type ${m.type} ${m.slot})`).join(" ")})\n    ${prog})`;
+  }
   const mine = loop.arms[loop.entry]!.params.length;
   const most = Math.max(...loop.arms.map((a) => a.params.length));
   const vars = [`($pc ${loop.entry})`];
