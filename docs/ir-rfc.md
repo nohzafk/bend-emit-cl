@@ -1,325 +1,73 @@
-# RFC：bend-emit-cl 的 IR
-
-- 状态：草稿。Q1、Q2 已定；Q3–Q6 不挡第 1 步
-- 作者：Claude，与 Randall
-- 决定者：Randall。未定日期。
-- 代码行号指 `main` @ `1091a3d`（A1 拆分之后）。
-- 在此之前已定（`ir-records-rfc.md`）：IR 是 TypeScript 里带类型的树，打印形式是 S 表达式；
-  不做 LLVM 式的 SSA 框架；pass 不在 Lisp 里跑。
-- 本文定四件事：两个阶段、类型的表示、绑定的表示、def 的模块归属。它是
-  `refactor-plan.md` 的 A2，定下之后 A3、A4 按第 6 节落地。
+# bend-emit-cl 的 IR
 
 ## 1) 问题
 
-下降阶段把检查过的 Bend 项（`HTerm`）写成 Lisp 文本，之后的一切都在文本上做。每条都读过
-代码：
+IR 给严格性分析和函数体改写一棵可直接走访的带类型的树。分析用变量对象认绑定，用节点认调用、分支和构造器，不必为了得到这些事实而发出并读回 Lisp。值阶段描述擦除后的计算；机器阶段把求值和循环的实现写成显式节点，供打印器使用。
 
-1. **严格性靠整单元重发。** `emit-cl.ts:413-472` 每一轮把全部可达 def 重新发成文本
-   （`cl_def`），再把文本解析回来（`sx_parse`），问每个参数是不是每条路径都被求值
-   （`sx_strict`，`opt/strictness.ts:77`）。结果写进 `C.LAZY`，下一轮再发，直到没有变化。
-   内联成本、`SINGLE_CALL`、`CHEAP_DEFS` 也跟着每轮重算。
-2. **“这个变量是惰性的”是一段文本。** `cl_func` 把惰性参数的名字登记成字符串
-   `(bforce k)`（`lower/emit.ts:501`）；`lazy_arg` 再用正则 `^\(bforce (\S+)\)$` 把它认出来
-   （`lower/emit.ts:303`）。`src/` 里有 7 处这样按文本认 `bforce`，另有 4 处按树的头认。
-3. **类型在一处丢掉。** `clTypeOf`（`lower/emit.ts:640-682`）把 Bend 类型变成 CL 类型字符串：
-   `List` 和 `Sigma` 只看名字，不看元素和分量；不认识的 ADT 是 `t`。之后没有任何地方知道
-   一个 `car` 取出的是什么。这是 `speed 3` 下剩余 1,093 条 note 的主因（T1.3）。
-4. **事实靠两条路过界。** 一是写进文本再解析回来：`pairCl`、`reuseCl`、`cursorCl`、
-   `loopTypesCl` 都解析 `(declaim (ftype …))`。二是边表：`C.PAIR_PARTS`、`C.RECORD_KINDS`、
-   `C.FORCE_TYPES`、`rebuildCtors()`、`reuseTypes()`，按 Lisp 名字查。
-5. **每个 pass 自己追作用域。** 五套互不相同的实现：`opt/frames.ts:143-199`、
-   `opt/rebuild.ts:157-196`、`opt/pairs.ts:307-318` 及 `650`、`917`、`opt/reuse.ts:276-286`、
-   `opt/cursor.ts:187-197`。`Scope`（`emit-cl.ts:76-80`）只有改名计数和已发出的绑定文本，
-   不记录一个变量的类型和求值方式。
-6. **阈值按字符数算。** 是否内联看 `body.length`（`lower/dup-check.ts:218-229`，
-   `INLINE_MAX = 400` 个字符）。
-7. **一次发射只有一个包。** 整镜像试验（`emit-shape-rfc.md` 第 8 节）停在这里：文本层没有
-   “这个 def 属于哪个模块”的位置。
+## 2) 范围
 
-## 2) 目标和非目标
+IR 是 TypeScript 里的树，不是 SSA、基本块或控制流图。它描述函数体及分析所需的头和类型表，不是整个 Lisp 文件的表示。IR 的调试输出是 S 表达式，不是 Lisp 读取并执行的 IR 方言；发射和 pass 都在 TypeScript 里运行。
 
-目标：
-
-- **G1.** 一个结构持有 pass 需要的全部事实：类型、求值方式、绑定、def 的归属。
-- **G2.** 严格性在 IR 上算一次，不重发文本。
-- **G3.** pass 不追作用域，不按名字认形状。
-- **G4.** 交给 SBCL 的类型声明由节点的类型生成，包括取出的字段。
-- **G5.** 一个 def 发到哪个包是 IR 里的一个字段，整镜像分析（`emit-shape-rfc.md`）因此可做。
-- **G6.** 迁移一步一验：每一步之后镜像的输出不变，或者差异逐条列出（规则 4）。
-
-非目标：
-
-- SSA、基本块、CFG。循环展开、寄存器、指令选择留给 SBCL。
-- 改变 Bend 的语义（规则 1）。
-- 新的优化。本文只定结构；O1–O8 各自立项。
-- 整镜像发射本身。本文只保证 IR 容得下它。
-- Lisp 读得懂的 IR 方言。
-
-## 3) 方案
+## 3) 表示
 
 ### 3.1 三层
 
-```text
-Unit    一次发射的全部：模块表、类型表、def 表
- Def    头：参数、返回类型、求值方式、内联策略、循环组、出处、所属模块
-  Node  函数体：带类型的树
-```
+- `Unit` 持有阶段、模块表、def 表、数据类型表、构造器表和变量计数器。`insts` 按 ADT 类型的打印形状查单构造器类型在给定类型实参处的字段类型。
+- `Def` 记录参数、返回类型、函数体、循环组、内联策略、出处和所属模块。出处包括 Bend def、文件、行以及变体标记；`open` 表示别的单元可能调用它。外部 def 的 `body` 为空；有机器阶段体的 def 也可以在 `values` 中保留值阶段体。
+- `Node` 是带类型的函数体树。`Param` 持有一个 `Var` 和求值方式：`strict` 持有值，`lazy` 可能持有 thunk，`value` 在分析上是惰性的但没有调用点传 thunk。
+- `TypeD` 记录模块、种类（`data`、`type` 或 `other`）、类型参数个数和构造器键。`CtorD` 另存所属类型、活字段的名字及类型、Lisp 表示类别。表示类型容许 `struct`、`native` 和 `const`；单元初始化把类型表里的构造器登记为结构体或原生表示。
 
-```ts
-interface Unit { modules: Module[]; types: Map<TypeId, TypeD>; defs: Map<DefId, Def>; phase: "甲" | "乙" }
-interface Module { id: string; pkg: string; file: string }
-interface Def {
-  id: DefId; module: Module;
-  params: Param[]; ret: Ty; body: Node | null;       // null: 别的单元里的 def
-  loop: DefId[];                                     // 互尾递归的一组，今天的 loop_of
-  inline: "yes" | "no" | "twin"; origin: Origin;     // Origin: Bend def、文件、行、它是谁的变体
-  open: boolean;                                     // 别的单元可能调用它（今天的 openAbi）
-}
-interface Param { v: Var; mode: "strict" | "lazy" | "value" }
-```
+### 3.2 类型
 
-- `mode` 的三个值对应今天的三种情形：`strict`（不在 `C.LAZY` 里）、`lazy`（可能收到
-  thunk）、`value`（惰性但没有调用点传 thunk，今天的 `thunkFree`）。
-- `TypeD` 是一个数据类型的一条记录：`is Data` 还是 `is Type`，每个构造器的字段名和字段类型，
-  以及它在 Lisp 里的表示（`defstruct`、原生的 `cons`/`nil`、常量）。它取代
-  `rebuildCtors()`、`reuseTypes()`、`C.RECORD_KINDS` 和 `C.PAIR_PARTS`。
-- 逐模块发射时，`Unit` 是一个模块加上它从 `.iface.json` 读到的外部 def（`body: null`）。
-  整镜像发射时，`Unit` 是整个镜像。IR 的形状相同。
+`Ty` 保留标量、列表和数组的元素类型、对的分量及线性标记、ADT 的键和类型实参、函数类型及多值的各分量类型。不能确定、被擦除或多态的类型可记为 `any`。游标不是单独一种类型：平坦字符串用 `bstr`，位置和终点用 `idx`。前端 `describe` 有自己的 `Ty` 定义。
 
-### 3.2 类型：自己的一小组，从 `HTerm` 算一次
+`tyOf` 从 Bend 类型得出 IR 类型。`clTy` 把 IR 类型映到 Lisp 类型，例如列表映到 `list`、`any` 映到 `t`；IR 仍保留列表的元素类型。签名和部分表达式声明用 IR 类型，例如机器下降可给返回类型已特化的调用加声明。不是所有声明都从 IR 来，包装函数的签名仍经 `clTypeOf` 从 Bend 类型取得。
 
-```ts
-type Ty =
-  | { k: "nat" | "u32" | "f32" | "char" | "bool" | "string" }
-  | { k: "list"; e: Ty } | { k: "array"; e: Ty }
-  | { k: "pair"; a: Ty; b: Ty; lin: boolean }
-  | { k: "adt"; id: TypeId; args: Ty[] }
-  | { k: "fn"; params: Ty[]; ret: Ty }
-  | { k: "any" }                     // 被擦除的、多态的、算不出来的
-```
+### 3.3 绑定
 
-- 它是 `frontend/describe.ts:18` 已有的 `Ty` 加上 `f32`、`array`、`fn`、`any` 和类型实参。
-  `describe` 改用同一个定义。
-- 下降时由 `ty_erased_wnf` 的结果算一次，记在节点上。算不出来就是 `any`，不报错：今天这种
-  情形的 CL 类型是 `t`。
-- CL 类型在打印时由 `Ty` 算出，`clTypeOf` 变成打印器的一个函数。`(list u32)` 的 ftype 仍写
-  `list`，但从它 `car` 出来的节点类型是 `u32`，打印器据此声明（G4）。
-- 阶段乙另加两种只在 IR 里出现的类型：`values`（多值）和 `cursor`（字符串游标）。
+绑定点用 `fresh` 在单元内分配 `Var`；引用持有对象，不按同名字符串查找，因此源名字遮蔽不会混淆引用。`uses`、`freeVars`、`subst` 是共用的树操作。Lisp 名字不等到打印时才取：机器阶段下降用 `name_local` 分配局部名字，参数名经 `headParams` 写入 `hint`，打印器用这个名字。机器下降的 `hold` 也会在当前作用域内按打印文本查找可共用的绑定。
 
-不直接用 `HTerm` 当类型的原因：它的绑定体是 JavaScript 函数（`All`、`Lam` 的 `BodyOf`，`vendor/bend/bend2/bend.ts:290-291`），
-不能比较、打印、做表的键；每次用都要重新归一。
+### 3.4 值阶段与机器阶段
 
-### 3.3 绑定：变量是对象，引用指向对象
+**值阶段。** `bodyValues` 从检查过的 `HTerm` 去掉擦除的项和参数，把 HOAS 的绑定展开成变量对象，形成带活实参的调用。它不依赖参数是否惰性；遇到不支持的形状会报错并停止发射。常用节点有 `Var`、`Lit`、`Prim`、`Fail`、`Call`、`Apply`、`Lam`、`Let`、`Make` 和 `Match`。`Let` 的右侧和 `Make` 的字段立即求值。`Match` 可以给被匹配的值起名，构造器分支绑定所用字段，数字分支可以绑定数字的组成部分。数字匹配的类型、模式中所绑定字段的位置、数组操作的元素声明可分别记在 `num`、`at`、`elem` 字段上。循环组成员在尾位置调用组内 def 时，已经写成 `Jump`；此时目标按 def 的循环组索引解释，还没有 `Loop` 节点。
 
-```ts
-interface Var { id: number; hint: string; ty: Ty }
-```
+**机器阶段。** `bodyMachine` 把可能持有 thunk 的参数读取改成 `Force`。传给惰性参数的实参，按常量、转传变量、便宜且必定终止的计算等情形处理：直接用值、用 `Pass` 转传，或封入 `Thunk`。循环自身的累加实参若读取它所更新的参数，也可直接求值，避免每轮的 thunk 包住上一轮。`Match` 不再在模式里绑定字段；下降在需要读取的地方生成绑定和读取表达式，例如记录的 `Field`。
 
-- 每个绑定点新建一个 `Var`，`id` 在单元内唯一；引用节点持有这个对象。遮蔽不可能出现。
-- `freeVars`、`uses`、`subst` 各只有一份实现，对所有 pass 通用（G3）。
-- Lisp 名字在打印时才取：`hint` 加计数后缀，规则与今天的 `name_local` 相同，所以打印出来的
-  名字不变。
-- pass 造新变量时调用 `fresh(hint, ty)`，不需要知道周围有哪些名字。
+循环组的机器阶段体是 `Loop`，各分支有自己的参数；初值送入入口分支，`Jump` 的目标是该循环的分支。分支尾位置若给出值而不是跳转，就结束该轮；普通循环以此返回。带帧或缓冲区的循环还有专用的打印形状。`Fill` 表示就地写入已有记录，属于机器阶段的节点定义，但发射链的记录复用不生成它，打印器也没有它的分支。`Values` 和 `BindValues` 不限于机器阶段；值阶段的孪生函数就可返回和绑定多值。
 
-### 3.4 两个阶段
+打印器的 `show` 把机器节点写成 Lisp，例如 `Force` 写成 `bforce` 调用。`showLoop` 用槽位和跳转打印普通循环；`showFrameLoop` 和 `showBufferLoop` 分别打印带帧和带缓冲区的循环。`Prim` 按操作选打印形式，一部分仍用 `CL_OPERATIONS` 的模板；原生构造器也仍用 `CL_OPTIMIZED`。`Field` 带 IR 类型，但其打印分支只写读取表达式，不按该类型附加声明。
 
-**阶段甲：值。** 没有 thunk，没有循环，没有赋值。
+**校验。** `validate` 按单元阶段检查函数体；机器阶段单元保留的 `values` 按值阶段检查。它检查模块和循环组引用、绑定对象和编号的唯一性、引用作用域、已知调用目标和实参个数，以及变量不持有多值。它在若干边界用 `tyFits` 检查类型适配，并在节点及其上下文检查值的个数。值阶段不允许 `MACHINE_ONLY` 中的节点；构造器模式的字段位置须有效且不重复。机器阶段的模式不绑定字段，也不给匹配对象起名；`Force` 只读可持有 thunk 的参数，机器阶段不能把这种参数当普通变量读。`Thunk` 和 `Pass` 在调用、跳转和循环初值的参数位置按目标参数检查；`value` 参数可接收不持有 thunk 的转传变量。`Jump` 须在相应循环的尾位置，目标和实参个数须有效，不能从函数值或 thunk 内跳到外层循环。校验器还检查帧和缓冲区的形状，不检查线性使用。
 
-```text
-Var x            Lit              Prim op args        Fail
-Call def args    Apply f args     Lam params body
-Let x v body     Make ctor args   Match x arms
-```
-
-- 它是擦除之后的 Bend：证明和类型实参已经去掉（`Eql`、`Rfl`、`Rwt`、`Ann`、量为 `None` 的
-  `Lam`），HOAS 已经展开成一阶绑定，调用已经是饱和的（今天的 `term_spine` 和 `term_eta`）。
-- 语义是 Bend 的按需求值：实参只在用到它的路径上求值。`Let` 和 `Make` 的字段是立即求值的，
-  与今天的发射一致：今天 thunk 只在调用点给惰性参数传实参时产生
-  （`lazy_arg`，`lower/emit.ts:292-316`）。
-- `Match` 的分支带字段变量：`{ ctor, fields: Var[], body }`，或字面量，或默认分支。
-- `Prim` 是内建运算（`+`、`bstr-con`、`aref`……），由一张表映到 Lisp，取代
-  `CL_OPTIMIZED` 的模板字符串。
-
-在甲上做的事，都是分析，结果写进 `Def` 的头：
-
-| 今天 | 在甲上 |
-|---|---|
-| `sx_strict` 加整单元重发 | `strict(node, x)`：`x` 是否在每条路径上被求值。按 SCC 的依赖顺序迭代到不动点，只重算头，不重新下降。 |
-| `cheapSx`、`C.CHEAP_DEFS` | `cheap(node)`：便宜且必定终止的表达式 |
-| `markThunked`、`C.THUNKED` | 每个调用点对每个惰性参数：实参是常量、变量、便宜的，还是要包 thunk |
-| `C.SINGLE_CALL`、`C.INLINE_COST` | 调用图上的计数和节点数 |
-
-**甲到乙：一次下降。** 读头里的 `mode`，做三件事：
-
-1. 给惰性参数的每次读取插入 `Force`；在调用点按上表插入 `Thunk`、`Pass` 或直接求值。
-2. 把尾调用自己或同组 def 的 def 变成 `Loop`，尾调用变成 `Jump`（今天的 `cl:prog`、
-   `cl:psetq`、`$pc`）。
-3. 把 `Match` 的字段变量变成显式的字段读取（`Field ctor i x`），每个读取带类型。
-
-**阶段乙：机器形状。** 甲的节点之外，增加：
-
-```text
-Thunk body       Force x          Pass x
-Loop arms start  Jump to args
-Field ctor i x   Fill x ctor args Values vs    BindValues xs v body
-```
-
-- `Loop` 的每个分支是循环里的一个 def，带它自己的参数和求值方式；`Jump` 指明去哪个分支，
-  实参个数和 `Thunk`/`Pass` 的位置按那个分支的参数查。今天几个 def 共用 `$0..$n` 槽位
-  和 `$pc`，那是打印器的事。
-- 没有 `Return`：分支尾位置上不是 `Jump` 的节点，它的值就是循环的值。
-
-- `Fill` 是就地填一个记录（`reuseCl`），`Values`/`BindValues` 是多值（`pairCl` 的孪生函数）。
-- 字符串游标的形状（`peelCl`、`cursorCl`、`fwdCl`、`buildCl`）在迁那几个 pass 时加，本文不定。
-- 现有 9 个文本 pass 全部落在乙上：它们要么需要循环，要么需要多值或就地写入。
-
-**校验器。** 每个 pass 之后跑，知道当前阶段。
-
-| 检查 | 甲 | 乙 |
-|---|---|---|
-| 每个 `Var` 只绑定一次，引用都在作用域里 | ✓ | ✓ |
-| `Call` 的实参个数等于 def 的参数个数 | ✓ | ✓ |
-| 没有 `Thunk`、`Pass`、`Force`、`Loop`、`Field`、`Fill`、`Values`、`BindValues` | ✓ | |
-| `Jump` 在 def 的尾位置、不在函数值里，def 在循环组里，个数与目标 def 的参数相符 | ✓ | |
-| 分支绑定的字段是构造器的字段，各一次（`Pat.at`）；数字行绑定它的组成部分 | ✓ | |
-| 分支不绑定字段 | | ✓ |
-| `Force x`：`x` 是 `mode: lazy` 的参数 | | ✓ |
-| `Thunk`、`Pass` 只在实参位置，对应参数是 `lazy` | | ✓ |
-| `Jump` 在 `Loop` 的尾位置，个数相符 | | ✓ |
-| 每处给出的值的个数等于那里期待的个数（`Values`、返回多值的 `Call` 和 `Prim`） | | ✓ |
-| 变量的 `id` 在单元内唯一；变量不持有多值 | ✓ | ✓ |
-| `is Type` 的值没有被用两次（未实现，见 Q4） | ✓ | ✓ |
+发射器在初次打印函数体后把单元标为机器阶段并调用 `unitCheck`，循环改写后再查；不是每个 pass 后都查。另设 `BEND_EMIT_IR_CHECK` 时，下降和初次打印还会检查 `formOf` 生成的 Lisp 形式与读回的文本是否一致；循环组分支另比较参数严格性的判断。
 
 ### 3.5 模块归属
 
-每个 `Def` 和 `TypeD` 有 `module`。打印器按模块分文件；引用别的模块的 def 时写
-`包::符号`，这只是打印器里的一个比较。所以 `emit-shape-rfc.md` 留下的 X 和 Y，我建议 X：
-内部函数也按模块分包，包名和今天一样。当初 X 贵，是因为文本层每个生成点都要知道当前模块；
-在 IR 里它是一个字段。
+`Def` 和 `TypeD` 的 `module` 是 `Unit` 的模块表键。实际发射按输出文件建单元，模块表只有一个空键占位，def 和类型都用这个键。外部调用由接口信息解析 Lisp 符号和惰性参数，并登记无体的外部 def；不是打印器比较两个 IR 模块来决定限定名。文件的 Lisp 包由 `emitCl` 选择，也不按 IR 模块表拆文件。
 
-模板实例（`List.map~3`）的归属，建议一条规则：**它引用到的模块里载入顺序最靠后的那个。**
-用到这个实例的模块都导入了它引用的模块，所以都在它之后载入。这条规则到整镜像发射那一步
-才用得上，届时再验证。
+### 3.6 调试输出
 
-### 3.6 打印形式和 `--dump-ir`
-
-`--dump-ir <dir>` 把每个 def 在每个 pass 之后的 IR 写成 S 表达式，供调试和做测试的黄金文件。
-它没有版本，Lisp 不读它。
-
-```lisp
-(def $hash_w64_xor (:module "kit/hash/hash") (:bend "W64.xor" "hash.bend" 13)
-  (:params (a#1 w64 strict) (b#2 w64 strict)) (:ret w64) (:inline yes)
-  (match a#1 ((w64 ah#3 al#4)
-    (match b#2 ((w64 bh#5 bl#6)
-      (make w64 (prim logxor ah#3 bh#5) (prim logxor al#4 bl#6)))))))
-```
+`nodeShow`、`defShow`、`unitShow` 提供没有版本的 S 表达式调试表示。设置 `BEND_EMIT_IR_DUMP` 为文件路径时，发射器在每次机器下降时追加一条 `body` 记录，含参数及方式、值阶段体和机器阶段体。如果值阶段 pass 改了初次下降的树，取得值阶段体时还会先追加一条 `lowered` 记录，写改写前的体。这个入口不逐 pass 写快照，也不调用 `unitShow` 写整单元。
 
 ## 4) 考虑过的其他方案
 
-- **A1. 留在文本上，共用一套工具。** 把五套作用域代码合成一套，边表合成一张。便宜，能解决
-  问题 5 和问题 4 的一半。解决不了 1、2、3、7：文本里没有类型和模块，严格性仍要重发。
-- **A2. 只有一个阶段，从一开始就有 `Thunk`/`Force`。** 上一版计划的 14 个节点是这样。只要
-  一个校验器。但严格性分析就得去掉已经插入的 thunk，比不插入难；而且今天的规则
-  （“便宜的直接求值”“变量直接传”）是关于调用点的判断，不是关于 thunk 的改写。
-- **A3. 不设阶段甲，分析直接在 `HTerm` 上做。** 少写一组节点。但 `HTerm` 有 21 种标签，
-  含证明项和被擦除的参数，绑定体是函数；每个分析都要重做擦除、展开和饱和，结果也没有地方
-  挂。阶段甲就是“这些事做完一次之后的 `HTerm`”。
-- **A4. 更低的 IR：ANF 或基本块。** 数据流分析更整齐。但要多写一步重建 Lisp 的嵌套结构，
-  而现有 pass 的规则都是树形的（“函数体的每个结尾”“`let*` 里的自调用”）。SBCL 自己会做
-  这一层。
-- **A5. 类型直接用 CL 类型字符串或 `HTerm`。** 前者已经丢了元素类型（问题 3）；后者见 3.2。
+- **留在文本上，共用一套工具。** 共用作用域工具和边表可以减少重复，但文本本身不保留绑定对象、元素类型或模块归属。若以打印结果为分析输入，改变求值方式后仍须重发才能看到变化。
+- **只有一个阶段，从一开始就有 `Thunk` 和 `Force`。** 少一种阶段形状，但严格性分析要越过已经插入的 thunk；“便宜的直接求值”“变量直接传”本是调用点的判断，不是对已有 thunk 的改写。
+- **直接在 `HTerm` 上分析。** 少写一组节点，但分析要各自处理证明项、擦除的参数、函数形式的绑定体和饱和调用；`HTerm` 本身也没有存放 def 分析结果的头。值阶段把这些工作集中在下降里，分析共享下降结果。
+- **更低的 IR：ANF 或基本块。** 数据流更整齐，但要重建 Lisp 的嵌套结构；不少发射器的改写本来就以树的尾位置或局部绑定为单位。更低层的编译交给 SBCL。
+- **类型直接用 CL 类型字符串或 `HTerm`。** 前者会丢掉元素类型和分量；后者含函数形式的绑定体，不能直接作结构比较、打印或查表的键，还需要归一才能读出形状。
 
-**要避开的状态：两套权威。** 一个 pass 写 IR、下一个 pass 读文本、再下一个又读 IR，每个边界
-都要互相转换。规则 3 的单一切点管的就是这个：切点之前全在 IR 上，之后全在文本上，切点只
-向后移。同理，IR 里不设“一段原样的 Lisp”这种节点。
+不把 IR 和反解析的 Lisp 树当作交替改写的两套权威：这会在每个交界处增加转换。IR 不设原样插入 Lisp 文本的节点。实际的文本交界见下节。
 
-## 5) 代价和未定的问题
+## 5) IR 上的 pass、文本交界与未定问题
 
-### 代价
+- **值阶段。** `valuesOf` 在 `bodyValues` 下降后经 `valuePasses` 运行 `rebuild`，把从同一个值取齐字段再造的记录换成原变量（满足该 pass 的条件时），并缓存改写后的体。`settle` 在值阶段体上迭代，判定每条路径都求值的参数、哪些惰性参数收到 thunk，以及便宜调用的成本；迭代不重发 Lisp。
+- **值阶段的改写与内联。** `products` 给适用的对和记录生成按分量传参或返回多值的孪生函数；`cursors` 接着处理原函数及乘积孪生函数，用平坦字符串、当前位置和终点传递游标，可用位置返回后缀。孪生函数用签名和树改写的共用工具；`normal` 用在相应的乘积改写中，不单独跑全单元。改写后再用 `settle`，固定已定的严格性，重算 thunk 和成本。`decide` 用值阶段体的加权大小、展开成本和调用信息决定哪些 def 声明可内联；大小不是字符数，也不是简单数节点，实际内联由 SBCL 做。
+- **机器阶段。** `cl_def` 下降并初次打印函数体。随后 `loopsCl` 读回 defun 的外形和声明以保留或调整外壳，实际的递归分析及改写由 `toLoop` 在机器阶段树上做：先试把递归返回前的字符串片段写入循环缓冲区，再试把非尾自调用的后续工作保存为堆上的帧。成功时更新机器阶段体并重印该 def。这是同时接触 Lisp 外壳和 IR 函数体的边界，不是从文本重建函数体 IR。
+- **Lisp 文本。** 循环改写之后依次运行 `reuseCl`（记录复用）、`buildCl`（字符串构建器）、`loopTypesCl`（循环变量类型声明）、`forceTypesCl`（强制求值的类型声明）。它们取 Lisp 文本，不改 IR；记录复用还取 `reuseTypes` 提供的类型表。`forceTypesCl` 在文本中找 `bforce`，用 def 参数的类型为可声明的读取加上声明。重复使用非 `Data` 值的检查则在 IR 之前，由 `dup_check` 在 Bend 项上做。
 
-- **下降要重写。** `src/lower/` 约 1,800 行，现在返回字符串，要改成返回节点。
-  `ir-records-rfc.md` 的 A2 因此否决过这条路（“不能一次只改一个 pass”）。现在可行，靠的是
-  第 6 节第 3 步的做法：新旧下降并存，逐个 def 比较输出。
-- **打印器要学会今天的排版。** 见 Q1。
-- **迁移期间有两份下降。** 第 3 步结束时删掉旧的。
+仍未定：
 
-### 未定
-
-- **Q1. 第 6 节各步怎么判。第 1 到 4 步按“输出不变”（S 表达式树相同）；第 5 步起按行为判，
-  见计划的规则 4。** 前四步是搬运，输出不变是最便宜的判据；之后是重写优化，它成了多余的
-  约束。以下是前四步的判法：每个 `.lisp` 文件用
-  `sx_parse` 读成树，树相同；其余文件逐字节相同（`bench/gen-same.ts`）。逐字节相同会要求
-  打印器复制今天偶然的空白和换行。代价：注释和排版的变化门禁看不见。规则 4 已照此修改。
-- **Q2. 切点后移的顺序。已定。** 链改为 `rebuildCl → unwindCl → fwdCl → peelCl → pairCl → reuseCl →
-  buildCl → loopTypesCl → forceTypesCl`，按这个顺序迁。原来的链以 `fwdCl → peelCl` 开头；
-  现在 `rebuildCl` 和 `unwindCl` 在前，Heap Frames 把 Forward String 会改写的 def 留给它
-  （`fwdTakes`）。输出只在 Heap Frames 造出的循环上变了：peel 现在能改写它们（`base` 的
-  4 个 def 和 `turn/linebuf` 的 `feed`）。
-  试过把三个字符串 pass 排到 `reuseCl` 之后，被评审拒绝：Pairs 拆出孪生函数之后，Forward
-  String 和 peel 不认得它写出的形状。一个该成循环的 def 变回递归，`regex` 的 `dfas` 丢了
-  cursor；pass 的应用次数和基准都没显示出来。Pairs 与字符串 pass 的先后，等 `rebuildCl` 和
-  `unwindCl` 迁完再定。
-- **Q3. 内联阈值的单位。** 今天是字符数。第 3 步为了输出不变，继续用打印出的文本长度；
-  之后改成节点数会改变哪些 def 内联，要过记分牌。什么时候改，未定。
-- **Q4. `Fill` 之后的线性检查。** 校验器要知道一个值是 `is Type`。`TypeD` 里有这个事实；
-  多态位置上的 `any` 怎么算，未定。今天的 `dup_check` 在 `HTerm` 上做，第 3 步先保留。
-- **Q5. X 还是 Y，模板实例的归属。** 3.5 给了建议，到整镜像发射那一步才定。
-- **Q6. 发射时间。** 多一层树，少了多轮重发。净效果没量过；第 4 步之后量。
-
-## 6) 落地步骤
-
-每一步一个分支。第 1 到 4 步的判据是 Q1 定下的“输出不变”，另报记分牌差值；第 5 步起按
-计划的规则 4 判行为。
-
-1. **`src/ir/`：** `Ty`、`Var`、节点、`Def`、`Unit`，两个阶段的校验器，`--dump-ir` 的打印。
-   只加文件，不接进管线。判据：单元测试；现有输出不变。
-2. **头（计划的 A3）：** 下降时填 `Unit.types` 和每个 `Def` 的头。`pairCl`、`reuseCl`、
-   `rebuildCl`、`forceTypesCl` 改从它读，删掉 `C.PAIR_PARTS`、`C.RECORD_KINDS`、
-   `C.FORCE_TYPES`、`rebuildCtors()`、`reuseTypes()`。函数体仍是文本。
-   已做（`src/lower/heads.ts`）：三张表删除，后两个函数改为从 `Unit` 推导。头里的 `inline`、
-   `origin`、`module` 还没填；函数类型只记为 `fn`，不含参数和结果。设 `BEND_EMIT_IR_CHECK`
-   时每个单元发射前过一次校验器。
-3. **函数体走 IR：** 新下降 `HTerm → 甲 → 乙 → 文本`，与旧下降并存。每个 def 先走新的，
-   遇到还不支持的形状就退回旧的；`mode` 仍取自旧的不动点（`C.LAZY`）。进度是“走新路径的
-   def 数 / 37,617”，每次提交输出都不变。到 100% 后删掉 `cl_func`、`cl_expr`、`cl_match`、
-   `cl_call` 的文本版。全部文本 pass 不动。
-   已做：旧下降（`cl_func`、`cl_expr`、`cl_match`、`cl_call`、`lazy_arg`）已删除，`BEND_EMIT_IR_BODY`
-   等对比开关随之删除；下面是做的过程。
-   `lower/to-values.ts`（HTerm→甲）、`lower/to-machine.ts`（甲→乙，旧 `cl_expr` 的
-   移植：绑定的提升、共用和取名在这里）、`codegen/print.ts`。`BEND_EMIT_IR_BODY=check` 时
-   新旧两条路径都跑并比较，`BEND_EMIT_IR_STATS=<文件>` 记下每个 def 的结果。过渡期变量的
-   `hint` 就是 Lisp 名字，“共用”按打印出的文本判断。切片 1（无 match、函数值、惰性、循环）：
-   全镜像 35,306 个非循环 def 中 890 个走新路径，0 个不同。切片 2（构造器上的 match）：15,931 个，
-   0 个不同；剩下的退回原因是惰性（19,109）、数字上的 match（188）、带元素类型的数组运算（44）、
-   函数值（34）。切片 3（惰性：`Thunk`、`Pass`、`Force`、提前求值）：35,040 个，0 个不同。切片 4（循环：`Jump` 和循环的分支）：循环里的 def 有 464 个，290 个走新路径；连同循环外的共 35,330 / 35,770，0 个不同。切片 5（数字上的 match：行、省掉的掩码行、查表）：35,656 / 35,770，0 个不同。切片 6（函数值、带元素类型的数组）：35,766 / 35,770，0 个不同；剩下的 4 个是函数值里有循环的下一轮。之后函数值里对本循环 def 的调用改为普通调用（旧下降在闭包里写 `go`，只在被调方尾调用该闭包时才对）：全部 35,770 个走新路径；eztoml 的 `rows.find`、`rows.look` 各一行与旧输出不同，门禁的参考随之更新。
-4. **严格性上 IR：** `strict`、`cheap`、调用点分类、内联计数在甲上算，删掉
-   `emit-cl.ts:413-472` 的重发循环和 `sx_strict`。判据：每个 def 的 `mode` 与旧结果相同；
-   输出不变；报发射时间。
-   已做的是改小了的一版，原样做不到“输出不变”：“便宜”数的是实参发成 Lisp 之后的表达式个数，
-   取决于乙阶段的提升和共用；参数是否严格又经循环的“读了自己的参数就当轮求值”规则依赖
-   它。所以逐轮重降保留（全镜像 164 次发射共 532 轮、9.5 秒 CPU，不是时间所在），改的是
-   判断的依据：`codegen/form.ts` 从乙节点直接建出形式树，`sx_strict` 和 `cheapSx` 问它，
-   不再把文本解析回来；“读了自己的参数”查节点。函数体存进 `Def.body`（循环里的 def 存整个
-   `Loop`，各分支用自己的参数变量），别的单元的 def 在第一次调用时建一个没有体的头，
-   `BEND_EMIT_IR_CHECK` 于是校验每个函数体，并逐体比较形式树与文本。校验表多一条：`value`
-   参数接受不含 thunk 的变量的 `Pass`，不接受 `Thunk`。乙阶段的四个模块级变量收进作用域。
-   在甲上分析、只降一次，后来按 `pass-pipeline-rfc.md` 的第 3 步做了（`src/pass/strict.ts`）：逐轮重降
-   已删，“便宜”按甲节点的步数定，内联按甲函数体的权重定。
-5. **pass 上 IR：** 按 `pass-pipeline-rfc.md`，它取代了这里原来的“按 Q2 定的顺序，一个 pass
-   一步”；每一步的状态在该文 3.6 节。已做到它的第 4 步：rebuild、严格性、内联、积、游标在甲上，
-   循环在乙上；`reuseCl`、`buildCl`、`loopTypesCl`、`forceTypesCl` 仍读文本。
-   甲函数体存在 `Def.values`，乙函数体在 `Def.body`，各降一次，校验器每次发射都查两者。
-   `to-values.ts` 的边表没有了：`data`、`Match.num`、`Pat.at`、`Prim.elem` 是节点的字段，节点带
-   真实的 `Ty`；`Let.role` 已去掉，被匹配的值有自己的变量（`Match.self`）。
-6. **字段类型（B3 第 1 条）：** 打印器给 `Field` 的结果声明类型。这一步改输出；判据是
-   记分牌的 note 数和基准。
-7. **整镜像：** `Unit` 取整个镜像，按 `emit-shape-rfc.md`。
-
-第 1 到 4 步之后，问题 1、2、6 消失；第 5 步之后，问题 4、5 消失；第 6、7 步对应问题 3、7。
-
-## 7) 参考
-
-- [refactor-plan.md](refactor-plan.md)：规则 3、4；A2–A4。
-- [ir-records-rfc.md](ir-records-rfc.md)：IR 的第一版草图，头的设计（3.1）来自它。
-- [emit-shape-rfc.md](emit-shape-rfc.md)：整镜像发射，X 和 Y（第 8 节）。
-- [techniques.md](techniques.md)：现有每个 pass 的规则。
+- 如果在 IR 上检查 `Fill` 之后的线性使用，多态处的 `any` 应如何判定？IR 校验器没有这项检查。
+- 如果一个 IR 单元覆盖整个镜像，内部 def 怎样分包，模板实例归哪个模块？当前单元的模块占位不回答这个问题。
+- 以树下降和在树上迭代取代反复发射与读回，发射时间的净影响是多少？实现本身不给出测量结果。
