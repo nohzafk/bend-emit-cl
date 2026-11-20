@@ -103,7 +103,7 @@ function hold(sc: MScope, val: Node, k: string, data: boolean, named: boolean): 
 const POLY_RET_TYPES: Record<string, string> = { u32: "bend-u32", nat: "bend-nat", bool: "boolean", f32: "single-float" };
 // A call the value phase typed (its def's own result type is a type parameter) is declared with that type.
 function typed(src: Node, out: Node): Node {
-  const t = POLY_RET_TYPES[src.ty.k];
+  const t = src.declared ? POLY_RET_TYPES[src.ty.k] : undefined;
   return t ? { $: "Prim", op: P.the, args: [{ $: "Lit", value: t, ty: { k: "any" } }, out], ty: out.ty } : out;
 }
 

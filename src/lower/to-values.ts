@@ -5,8 +5,9 @@ import { call_eta, ctr_adt, ctr_doms, ctr_flds, ctr_live, def_foreign, fun_live,
 import { pickSeen } from "../report.ts";
 import { fresh, ref } from "../ir/node.ts";
 import type { Def, Node, Pat, Var } from "../ir/node.ts";
-import { ANY, CHAR, NAT, STRING, U32 } from "../ir/types.ts";
+import { ANY, CHAR, NAT, STRING, U32, tyEq } from "../ir/types.ts";
 import type { Ty } from "../ir/types.ts";
+import { tyOf } from "./heads.ts";
 import { arrayElemType, clTypeOf, js_text, term_ty, ty_data } from "./emit.ts";
 import { CL_OPTIMIZED } from "./intrinsics.ts";
 import { arm_self, mat_ctrs, mat_rows } from "./match.ts";
@@ -100,14 +101,15 @@ function match(x: HTerm, ty: HTerm | null, args: Var[], env: Env): Node {
   env.set(self.i, on);
   if (rows !== null) {
     const arms = rows.map(([h, bits, value, f]) => {
-      const fields = Array.from({ length: f }, (_, i) => {
-        const v = fresh(C.UNIT, "", ANY);
+      const fields = Array.from({ length: f }, () => {
+        // a row of a Nat gives its predecessor
+        const v = fresh(C.UNIT, "", adt.k === "Nat" ? NAT : ANY);
         PENDING.add(v);
         return v;
       });
       return { pat: { k: "lit" as const, value, bits, fields }, body: func(h, null, [...fields, ...args.slice(1)], env) };
     });
-    return { $: "Match", on: ref(on), arms, ty: ANY, num: adt.k };
+    return { $: "Match", on: ref(on), arms, ty: armsTy(arms), num: adt.k };
   }
   const native = CL_OPTIMIZED[adt.k];
   const rest = args.slice(1);
@@ -122,9 +124,10 @@ function match(x: HTerm, ty: HTerm | null, args: Var[], env: Env): Node {
     // a field that is the matched value itself (a Char is its code) is that variable; the others are the arm's own
     const fields: Var[] = [];
     const at: number[] = [];
+    const doms = tyDoms(k, adt);
     const given = Array.from({ length: n }, (_, i) => {
       if (native && native[k]!.elim![i] === "$0") return on;
-      const v = fresh(C.UNIT, "", ANY);
+      const v = fresh(C.UNIT, "", doms[i] ?? ANY);
       PENDING.add(v);
       fields.push(v);
       at.push(i);
@@ -133,7 +136,16 @@ function match(x: HTerm, ty: HTerm | null, args: Var[], env: Env): Node {
     const pat: Pat = at.every((i, j) => i === j) ? { k: "ctor", ctor: k, fields } : { k: "ctor", ctor: k, fields, at };
     return { pat, body: func(h, null, [...given, ...rest], env) };
   });
-  return { $: "Match", on: ref(on), arms, ty: ANY };
+  return { $: "Match", on: ref(on), arms, ty: armsTy(arms) };
+}
+
+// The types of the live fields of the constructor k of the type adt, in order; none where they cannot be computed.
+function tyDoms(k: Name, adt: Of<"ADT">): Ty[] {
+  try {
+    return ctr_doms(C.FL.book.ctrs[k]!, adt.x).map((A) => tyAt(() => A));
+  } catch {
+    return [];
+  }
 }
 
 // The let's live variables bound around what `body` makes of its body.
@@ -142,8 +154,9 @@ function open(x: Of<"Let">, env: Env, body: (b: HTerm) => Node): Node {
   const lets: [Var, Node][] = [];
   let_live(x).forEach((on, j) => {
     if (!on) return env.set(o.ps[j]!.i, null);
-    const v = fresh(C.UNIT, x.k[j]!, ANY);
-    lets.push([v, mark(expr(x.v[j]!, null, env), x.v[j]!)]);
+    const val = mark(expr(x.v[j]!, null, env), x.v[j]!);
+    const v = fresh(C.UNIT, x.k[j]!, val.ty.k === "values" ? ANY : val.ty);
+    lets.push([v, val]);
     env.set(o.ps[j]!.i, v);
   });
   return lets.reduceRight<Node>((b, [v, val]) => ({ $: "Let", v, val, body: b, ty: b.ty }), body(o.b));
@@ -184,7 +197,7 @@ function expr(tm: HTerm, ty0: HTerm | null, env: Env): Node {
         // A slice stored into a List<String> or a field is copied out
         return ty_adt(doms[j] ?? null)?.k === "String" ? { $: "Prim", op: P.store, args: [e], ty: STRING } : e;
       });
-      return { $: "Make", ctor: x.k, args, ty: ANY };
+      return { $: "Make", ctor: x.k, args, ty: tyAt(() => adt) };
     }
     case "Let":
       return open(x, env, (b) => expr(b, ty, env));
@@ -196,7 +209,7 @@ function expr(tm: HTerm, ty0: HTerm | null, env: Env): Node {
         env.set(o.ps[0]!.i, null);
         return expr(o.b, ty_all(ty).B(DUMMY), env);
       }
-      const v = fresh(C.UNIT, "x", ANY);
+      const v = fresh(C.UNIT, "x", x.$ === "Efq" ? ANY : tyAt(() => ty && ty_all(ty).A));
       IN_LAM++;
       try {
         return { $: "Lam", params: [v], body: func(x, ty, [v], env), ty: ANY };
@@ -236,10 +249,10 @@ function call(k: Name, args: HTerm[], all: HTerm[] | undefined, live: boolean[] 
   const xs = args.map((a) => mark(expr(a, null, env), a));
   if (intr) {
     const elem = arrayElemType(all, live);
-    return elem && (op === "array_get" || op === "array_get_unchecked" || op === "array_swap") ? { $: "Prim", op, args: xs, ty: ANY, elem } : { $: "Prim", op, args: xs, ty: ANY };
+    return elem && (op === "array_get" || op === "array_get_unchecked" || op === "array_swap") ? { $: "Prim", op, args: xs, ty: retTy(k, all), elem } : { $: "Prim", op, args: xs, ty: retTy(k, all) };
   }
   if (!fun_runs(tld)) die((def_foreign(tld) ? "a live call into foreign def " : "a live call into the law ") + Bend.name_key(k));
-  return poly({ $: "Call", def: k, args: xs, ty: ANY }, k, all);
+  return poly({ $: "Call", def: k, args: xs, ty: retTy(k, all) }, k, all);
 }
 
 // The call n of the def k: where k's result type is a type parameter and the call's type arguments are all there, typed at them.
@@ -247,5 +260,31 @@ function poly(n: Extract<Node, { $: "Call" | "Prim" }>, k: Name, all: HTerm[] | 
   const tld = tld_of(k);
   if (!all || tld?.$ !== "Def" || all.length !== fun_of(k).n || clTypeOf(fun_of(k).ret, false) !== "t") return n;
   const ty = POLY_RET[clTypeOf(tele_fill(tld.T, all), false)];
-  return ty ? { ...n, ty } : n;
+  return ty ? { ...n, ty, declared: true } : n;
+}
+
+// The type of a value of the Bend type, as far as it shows; any where it cannot be computed.
+function tyAt(make: () => HTerm | null | undefined): Ty {
+  try {
+    return tyOf(make() ?? null);
+  } catch {
+    return ANY;
+  }
+}
+// The type the arms give, where those that give a value agree.
+function armsTy(arms: readonly { body: Node }[]): Ty {
+  let out: Ty | null = null;
+  for (const { body } of arms) {
+    if (body.$ === "Fail") continue;
+    if (body.ty.k === "any" || (out && !tyEq(out, body.ty))) return ANY;
+    out = body.ty;
+  }
+  return out ?? ANY;
+}
+// The result type of a call of the def or intrinsic k: at the call's type arguments where they are all there.
+function retTy(k: Name, all: HTerm[] | undefined): Ty {
+  const tld = tld_of(k);
+  if (tld?.$ !== "Def") return ANY;
+  const at = all && all.length === fun_of(k).n ? tyAt(() => tele_fill(tld.T, all)) : ANY;
+  return at.k !== "any" ? at : tyAt(() => fun_of(k).ret);
 }

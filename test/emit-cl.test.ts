@@ -1865,6 +1865,20 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(ioRes.code, ioRes.err).toBe(0);
     expect(ioRes.out).toContain("(0 exported symbols)");
   });
+  test("types: the value phase types what a pattern binds, what a let holds and what a call gives", async () => {
+    const dump = path.join(tmpDir, "types.ir");
+    const out = path.join(tmpDir, "types-out");
+    const r = await runCmd(["bun", CLI, path.join(ROOT, "test/fixtures/basic.bend"), out], { env: { BEND_EMIT_IR_DUMP: dump } });
+    expect(r.code).toBe(0);
+    const ir = fs.readFileSync(dump, "utf8");
+    const values = (def: string): string => new RegExp(`\\(body "${def.replace(".", "\\.")}"\\n.*\\n  \\(:values (.*)\\)\\n`).exec(ir)?.[1] ?? "";
+    // a List's element type is its last argument; a Con's fields are the element and the list
+    expect(ir).toContain("(_xs_0#");
+    expect(values("sum_list.go")).toMatch(/\(Con \(x#\d+ nat\) \(rest#\d+ \(list nat\)\)\)/);
+    // the machine phase binds the fields under the same types
+    expect(ir).toMatch(/\(let \(_x_0#\d+ nat\) \(field Con 0 /);
+    expect(ir).toMatch(/\(let \(_rest_0#\d+ \(list nat\)\) \(field Con 1 /);
+  });
 });
 
 // F32 edge inputs and the bits native bend gives (see the test of F32 operations on edge inputs).

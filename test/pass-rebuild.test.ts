@@ -20,7 +20,7 @@ function unit(): Unit {
   u.ctors.set("m/R", { id: "m/R", type: "R", rep: "struct", fields: [{ name: "a", ty: U32 }, { name: "b", ty: U32 }] });
   u.ctors.set("m/B", { id: "m/B", type: "B", rep: "struct", fields: [{ name: "p", ty: T }, { name: "n", ty: U32 }] });
   u.ctors.set("m/Z", { id: "m/Z", type: "T", rep: "struct", fields: [] });
-  u.ctors.set("Cons", { id: "Cons", type: "List", rep: "native", fields: [{ name: "head", ty: U32 }, { name: "tail", ty: T }] });
+  u.ctors.set("Cons", { id: "Cons", type: "List", rep: "native", fields: [{ name: "head", ty: U32 }, { name: "tail", ty: { k: "any" } }] });
   return u;
 }
 const make = (ctor: string, ...args: Node[]): Node => ({ $: "Make", ctor, args, ty: T });
@@ -29,7 +29,7 @@ const match = (on: Var, ctor: string, fields: Var[], body: Node): Node => ({ $: 
 
 // def f(p, q): X{a, b} = p; <body(a, b, p, q)>.
 function taken(u: Unit, ctor: string, body: (a: Var, b: Var, p: Var, q: Var) => Node): { d: Def; run: () => { out: string; said: string[] } } {
-  const [p, q, a, b] = [fresh(u, "p", T), fresh(u, "q", T), fresh(u, "a", U32), fresh(u, "b", U32)];
+  const [p, q, a, b] = [fresh(u, "p", T), fresh(u, "q", { k: "any" }), fresh(u, "a", U32), fresh(u, "b", U32)];
   const whole = match(p, ctor, [a, b], body(a, b, p, q));
   const d: Def = { id: "f", module: "m", params: [{ v: p, mode: "strict" }, { v: q, mode: "strict" }], ret: T, body: whole, loop: [], inline: "no", open: false, origin: { def: "f", file: "m.bend", line: 1, variant: null } };
   u.defs.set("f", d);

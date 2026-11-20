@@ -106,7 +106,7 @@ test("loops: two sites have a frame each; a site with two calls takes the last, 
   const { run } = walk(u, (x, t, xs, k) => prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), cons(ref(x), call("f", LIST, ref(t), ref(k))), call("g", LIST, call("f", LIST, ref(xs), ref(x)), call("f", LIST, ref(t), ref(x)))));
   // g takes two values here
   const g = u.defs.get("g")!;
-  g.params = g.params.map((p) => ({ v: p.v, mode: "strict" }));
+  g.params = g.params.map((p) => ({ v: fresh(u, p.v.hint, LIST), mode: "strict" }));
   const { res } = run();
   expect([res!.jumps, res!.calls]).toEqual([2, 0]);
   const fr = res!.loop.frames!;

@@ -37,7 +37,8 @@ export function tyOf(A: HTerm | null, depth = 0): Ty {
     const named = NAMED[adt.k];
     if (named) return named;
     const arg = (i: number): Ty => (i < adt.x.length ? tyOf(adt.x[i]!, depth + 1) : ANY);
-    if (adt.k === "List" || adt.k === "Array") return { k: adt.k === "List" ? "list" : "array", e: arg(0) };
+    // what it holds is its last argument: the ones before are no types
+    if (adt.k === "List" || adt.k === "Array") return { k: adt.k === "List" ? "list" : "array", e: arg(adt.x.length - 1) };
     if (adt.k === "Sigma") {
       const doms = fieldsOf(adt.k, adt.x);
       if (doms?.length === 2) return { k: "pair", a: tyOf(doms[0]!, depth + 1), b: tyOf(doms[1]!, depth + 1), lin: !isData(adt.k, adt.x) };

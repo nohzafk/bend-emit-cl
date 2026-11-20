@@ -45,3 +45,27 @@ export function tyShow(t: Ty): string {
 export function tyEq(a: Ty, b: Ty): boolean {
   return tyShow(a) === tyShow(b);
 }
+
+/** A value of type a may stand where one of type b is wanted, as far as both show: any fits anything, at any depth. */
+export function tyFits(a: Ty, b: Ty): boolean {
+  if (a.k === "any" || b.k === "any") return true;
+  // a Char is its code
+  const word = (t: Ty): boolean => t.k === "char" || t.k === "u32";
+  if (word(a) && word(b)) return true;
+  if (a.k !== b.k) return false;
+  switch (a.k) {
+    case "list":
+    case "array":
+      return tyFits(a.e, (b as typeof a).e);
+    case "pair":
+      return a.lin === (b as typeof a).lin && tyFits(a.a, (b as typeof a).a) && tyFits(a.b, (b as typeof a).b);
+    case "adt":
+      return a.id === (b as typeof a).id && a.args.every((x, i) => tyFits(x, (b as typeof a).args[i] ?? ANY));
+    case "fn":
+      return true; // a function's own type is not lowered
+    case "values":
+      return a.of.length === (b as typeof a).of.length && a.of.every((x, i) => tyFits(x, (b as typeof a).of[i]!));
+    default:
+      return true;
+  }
+}

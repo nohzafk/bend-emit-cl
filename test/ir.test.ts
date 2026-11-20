@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { defShow, nodeShow, unitShow } from "../src/ir/dump.ts";
 import { clone, fresh, freeVars, ref, subst, unitNew, uses } from "../src/ir/node.ts";
 import type { Def, Node, Param, Pat, Unit, Var } from "../src/ir/node.ts";
-import { BOOL, NAT, U32 } from "../src/ir/types.ts";
+import { BOOL, NAT, U32, tyFits } from "../src/ir/types.ts";
 import type { Ty } from "../src/ir/types.ts";
 import { validate } from "../src/ir/validate.ts";
 
@@ -346,4 +346,34 @@ test("withChildren and subst keep what a node says beside its parts", () => {
   const lets: Node = { $: "Let", v: fresh(u, "t", U32), val: ref(x), body: u32(0), ty: U32, more: true };
   const changed = subst(lets, new Map([[x, ref(y)]]));
   expect(changed).toMatchObject({ $: "Let", val: ref(y), more: true });
+});
+
+test("types: a value stands only where its type fits, as far as both show", () => {
+  const LIST = (e: Ty): Ty => ({ k: "list", e });
+  const ANYT: Ty = { k: "any" };
+  expect(tyFits(U32, U32)).toBe(true);
+  expect(tyFits(U32, NAT)).toBe(false);
+  // a Char is its code
+  expect(tyFits({ k: "char" }, U32)).toBe(true);
+  expect(tyFits(ANYT, W64)).toBe(true);
+  expect(tyFits(LIST(U32), LIST(ANYT))).toBe(true);
+  expect(tyFits(LIST(U32), LIST(NAT))).toBe(false);
+  expect(tyFits(W64, { k: "adt", id: "Other", args: [] })).toBe(false);
+  expect(tyFits({ k: "pair", a: U32, b: NAT, lin: false }, { k: "pair", a: U32, b: NAT, lin: true })).toBe(false);
+
+  const u = unit();
+  const [a, n, x] = [fresh(u, "a", W64), fresh(u, "n", NAT), fresh(u, "x", U32)];
+  def(u, "g", [strict(fresh(u, "p", U32))], U32, null);
+  const f = def(u, "f", [strict(a), strict(n)], U32, call("g", U32, u32(1)));
+  expect(validate(u)).toEqual([]);
+  f.body = call("g", U32, ref(n));
+  expect(validate(u)).toEqual(["f: a call of g passes nat to parameter 1, which is u32"]);
+  f.body = call("g", NAT, u32(1));
+  expect(validate(u)).toEqual(["f: a call of g is typed nat, and the def returns u32"]);
+  f.body = { $: "Let", v: x, val: ref(n), body: ref(x), ty: U32 };
+  expect(validate(u)).toEqual(["f: x#2 is bound to a value typed nat"]);
+  f.body = { $: "Var", v: n, ty: U32 };
+  expect(validate(u)).toEqual(["f: n#1 is read as u32"]);
+  f.body = { $: "Let", v: x, val: u32(0), body: { $: "Make", ctor: "W64", args: [ref(x), ref(n)], ty: W64 }, ty: W64 };
+  expect(validate(u)).toEqual(["f: Make of W64 has nat for field 2, which is u32"]);
 });

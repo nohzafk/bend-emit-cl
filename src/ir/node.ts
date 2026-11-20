@@ -31,10 +31,12 @@ export interface Arm {
   body: Node;
 }
 
-// What the lowering from Bend says of a node of the value phase and the machine lowering asks, until the
-// types of the nodes say it. data: the value's type shows and is Data (two such values that print the same are one).
+// What the lowering from Bend says of a node of the value phase and the machine lowering asks.
+// data: the value's type shows and is Data (two such values that print the same are one).
 interface Notes {
   data?: true;
+  // of a call: the def's own result type is a type parameter, and the call is declared with its type here
+  declared?: true;
 }
 export type Node = Shape & Notes;
 type Shape =

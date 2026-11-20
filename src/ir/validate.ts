@@ -3,6 +3,7 @@
 // phase; a def of a machine-phase unit that keeps its value-phase body has that checked as one. It checks how many values a node gives, not their types. It does not check that a
 // linear value is used once: lowering's dup_check does that on the Bend terms.
 import { MACHINE_ONLY, varShow } from "./node.ts";
+import { tyFits, tyShow } from "./types.ts";
 import type { Frames, Node, Param, Unit, Var } from "./node.ts";
 
 interface Ctx {
@@ -94,6 +95,7 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
     case "Var":
       gives(false);
       seen(n.v);
+      if (!tyFits(n.ty, n.v.ty)) err(`${varShow(n.v)} is read as ${tyShow(n.ty)}`);
       if (cx.lazy.has(n.v) && u.phase === "machine") err(`${varShow(n.v)} is lazy and is read without a Force`);
       return;
     case "Lit":
@@ -109,6 +111,11 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
       if (!callee) err(`a call of ${n.def}, which is not in the unit`);
       else {
         const [has, says] = [callee.ret, n.ty].map((t) => (t.k === "values" ? t.of.length : null));
+        if (has === null && !tyFits(n.ty, callee.ret)) err(`a call of ${n.def} is typed ${tyShow(n.ty)}, and the def returns ${tyShow(callee.ret)}`);
+        n.args.forEach((x, i) => {
+          const p = callee.params[i];
+          if (p && x.ty.k !== "values" && !tyFits(x.ty, p.v.ty)) err(`a call of ${n.def} passes ${tyShow(x.ty)} to parameter ${i + 1}, which is ${tyShow(p.v.ty)}`);
+        });
         if (has !== says) err(`a call of ${n.def} is typed as ${says ?? "one value"}${says === null ? "" : " values"}, and the def returns ${has ?? "one"}`);
       }
       return args(n.args, callee?.params, `a call of ${n.def}`);
@@ -123,6 +130,7 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
       const c = u.ctors.get(n.ctor);
       if (!c) err(`${n.$} of ${n.ctor}, which is not in the unit`);
       else if (c.fields.length !== n.args.length) err(`${n.$} of ${n.ctor} has ${n.args.length} fields for ${c.fields.length}`);
+      else n.args.forEach((x, i) => !tyFits(x.ty, c.fields[i]!.ty) && err(`${n.$} of ${n.ctor} has ${tyShow(x.ty)} for field ${i + 1}, which is ${tyShow(c.fields[i]!.ty)}`));
       if (n.$ === "Fill") go(n.into);
       return args(n.args, null, `${n.$} of ${n.ctor}`);
     }
@@ -155,6 +163,7 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
     // The four below hand on the value of their last part, which sees the same expectation.
     case "Let": {
       go(n.val);
+      if (n.val.ty.k !== "values" && !tyFits(n.val.ty, n.v.ty)) err(`${varShow(n.v)} is bound to a value typed ${tyShow(n.val.ty)}`);
       const cx2 = inner();
       bind(n.v, cx2);
       return check(u, n.body, cx2, bind, err);

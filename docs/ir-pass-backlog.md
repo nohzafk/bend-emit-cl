@@ -30,7 +30,7 @@ decided once before the defs are lowered; the defs are lowered and printed once,
 
 | # | Suggestion | Ruling |
 |---|---|---|
-| IR-1 | Give value-phase nodes and variables their real `Ty` (pattern fields, `Let`, `Make`, `Call`) instead of `any` | Agreed. P needs the types of fields to split nested products and to find string leaves; step 6 (declarations) needs them too. Before P. |
+| IR-1 | Give the value-phase nodes real types instead of `any`: pattern fields, `Let` variables, `Make`, calls | Done. On host-app's image 98.5% of the pattern fields, 99% of the variable reads and 99.5% of the calls are typed; what stays `any` is a result that is a type parameter with no type arguments at the call, a `Jump`, `Bool.pick`, and a word row's parts. A `List`'s element type is its last argument (it was read from the first, which is no type). The validator checks that a type fits where the value goes (`tyFits`: a call's arguments and result, a `Let`, a `Make`, a variable's read); a `Char` fits a `U32`. A call the printer declares with its type says so itself (`declared`), not by having a type at all. |
 | IR-2 | Take `Let.role` (matched, field, field-unread) out of the value phase: `Match.on` is the parameter, pattern variables carry the source names, the lowering binds a field only where the arm reads it | Done. A field the source does not name has an empty hint. Inside an arm of a Match on a parameter that may hold a thunk, a read of the parameter is the forced value (`cheap` knows it: `StrictCx.forced`). A field is still bound where its arm begins, not in the one inner arm that reads it: the text Cell Reuse Pass finds a record taken apart by the reads at the head of a body; sink the bindings when that pass is on the IR. |
 | IR-3.1 | `Values` and `BindValues` in the value phase | Agreed, with P (already in the walkthrough's list). |
 | IR-3.2 | `Ty` for a string's backing store and an index (`bend-str`, `fixnum`) | Agreed, with P. |
@@ -72,3 +72,21 @@ decided once before the defs are lowered; the defs are lowered and printed once,
 5. M, B; the validator's linearity check.
 6. Declarations from `Var.ty`; freeze-type; truly-the.
 7. Additions: accumulator rule at non-tail self-calls; cons loops.
+
+## The type declarations of step 6: where SBCL loses a type
+
+The emitter writes for SBCL's compiler, which derives types bottom-up and does the unboxing:
+a pass that does what SBCL does is wasted, and a form that makes SBCL derive `t` costs every
+operation after it a generic call and a box. The notes that remain under speed 3 come from
+four places where it derives `t` (or too wide a type), and the IR now holds what closes each.
+
+| Where | Why SBCL loses it | What to print |
+|---|---|---|
+| `(car x)`, `(cdr x)` of a List | a cons holds anything | the field's binding declared from the pattern variable's type (IR-1 gives the element type and the list type): `(the <type> (car s))` or a `declare` on the bound variable |
+| `(bforce x)` | a thunk's value slot is `t` | `(the <type> (bforce x))` from the Force's variable; the text pass forceTypesCl goes |
+| a loop's slots (`$0`, `$1`, …) and a frame loop's result | an ftype is an assertion at entry; after `psetq` the slot is `t` | `declare` from each arm's parameter types and `Frames.r`; needs `Ty` for a cursor's string (`bend-str`) and index (`fixnum`) (IR-3.2); the text pass loopTypesCl goes |
+| a loop of several defs (`$pc`) | its arms share slots of different types, so none is declared (B4) | slots allotted by (position, Lisp type): arms share a slot only where the type is the same, and every slot is declared |
+| `nat-chk` | its parameter is `integer` and only the upper bound is tested, so the result may be negative for SBCL | `(the bend-nat n)` in the branch that returns, or the parameter as `(integer 0 *)` |
+
+`freeze-type` and `truly-the` are in the table above (IR/SBCL rows); `truly-the` only where the
+validator's type check holds and under `--debug` never.
