@@ -73,7 +73,8 @@ export const C = {
   ARENA_REPORT: [] as [Name, string | null][],
   INLINE_COST: new Map<string, number>(),
   NO_INLINE: new Set<Name>(),
-  SINGLE_CALL: new Set<Name>(),
+  // Which defs are declared inline, their sizes in nodes, and the defs a unit of very many defs holds back (pass/inline.ts).
+  INLINE: { size: new Map<Name, number>(), exp: new Map<Name, number>(), inline: new Set<Name>(), single: new Set<Name>() },
   // Per emitted function: its expanded cost, as cl_def measured it for the budgets.
   EXP_COST: new Map<string, number>(),
   // Functions refused inline by SINGLE_CALL alone: the Pair Values Pass may declare

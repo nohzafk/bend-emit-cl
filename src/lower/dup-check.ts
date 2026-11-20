@@ -1,4 +1,4 @@
-import { HUGE_BODY_LEN, INLINE_CALLER_MAX, INLINE_EXP_MAX, INLINE_MAX, hugeDecl, ifaceOf, isExtern, name_id, name_local } from "../codegen/naming.ts";
+import { hugeDecl, ifaceOf, isExtern, name_id, name_local } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import type { HTerm, Name, Of, Scope } from "../emit-cl.ts";
 import { DEFPARAMS, thunkFree } from "../frontend/file.ts";
@@ -14,6 +14,7 @@ import { Unsupported, bodyValues } from "./to-values.ts";
 import { valuePasses } from "../pass/values.ts";
 import type { PassNote } from "../pass/values.ts";
 import type { Def, Mode, Node, Param } from "../ir/node.ts";
+import { LIMITS } from "../pass/inline.ts";
 import { fresh, ref, varShow } from "../ir/node.ts";
 import { nodeShow } from "../ir/dump.ts";
 import { tyShow } from "../ir/types.ts";
@@ -269,19 +270,18 @@ export function cl_def(k: Name): string {
     const body = show(node);
     headOf(k).body = node;
     if (process.env.BEND_EMIT_IR_CHECK) formCheck(k, node, body);
+    // Whether the def is declared inline was decided on its value-phase body (pass/inline.ts). The lengths in
+    // characters are kept for the text passes, which still budget their twins by them.
     const { cost: addedCost, callees } = inlineCallsIn(body);
-    const expCost = body.length + addedCost;
-    // Never inline functions with forward/self callers (prevents style warnings
-    // and non-tail mutual inline cycles), single-call lookup-table nodes in huge
-    // units, or functions whose expanded body grows past INLINE_EXP_MAX.
     const ruled = !C.NO_INLINE.has(k);
-    const doInline = ruled && !C.SINGLE_CALL.has(k) && body.length <= INLINE_MAX && expCost <= INLINE_EXP_MAX;
-    if (doInline) C.INLINE_COST.set(fname, expCost);
-    if (ruled && C.SINGLE_CALL.has(k)) C.TWIN_INLINE.add(fname);
-    C.EXP_COST.set(fname, expCost);
+    const doInline = C.INLINE.inline.has(k);
+    if (doInline) C.INLINE_COST.set(fname, body.length + addedCost);
+    if (ruled && C.INLINE.single.has(k)) C.TWIN_INLINE.add(fname);
+    C.EXP_COST.set(fname, body.length + addedCost);
+    const over = (C.INLINE.exp.get(k) ?? 0) > LIMITS.caller;
     const inlineDecl = doInline ? `(declaim (inline ${fname}))\n` : "";
-    const suppressInline = expCost > INLINE_CALLER_MAX && callees.length > 0;
-    const huge = body.length > HUGE_BODY_LEN || expCost > INLINE_CALLER_MAX;
+    const suppressInline = over && callees.length > 0;
+    const huge = over || (C.INLINE.size.get(k) ?? 0) > LIMITS.huge;
 
     const optDecl = huge ? hugeDecl() : "";
     const noInlineDecl = suppressInline ? `(declare (notinline ${callees.join(" ")}))\n  ` : "";
@@ -322,17 +322,12 @@ export function cl_def(k: Name): string {
   const loopBody = showLoop(whole);
 
   const { cost: addedCost, callees } = inlineCallsIn(loopBody);
-  const loopExpCost = loopBody.length + addedCost;
-  C.EXP_COST.set(fname, loopExpCost);
-  const suppressInline = loopExpCost > INLINE_CALLER_MAX && callees.length > 0;
-  // A loop is where the time goes, and SBCL with compilation-speed above speed skips copy
-  // propagation, local inlining and full constraint propagation, so a loop keeps the file's
-  // policy up to INLINE_CALLER_MAX; HUGE_BODY_LEN is for generated tables, which run once.
-  const huge = loopExpCost > INLINE_CALLER_MAX;
-  const optDecl = huge ? hugeDecl() : "";
+  C.EXP_COST.set(fname, loopBody.length + addedCost);
+  // A loop keeps the file's policy whatever it weighs (pass/inline.ts); past the caller's limit it inlines nothing.
+  const suppressInline = (C.INLINE.exp.get(k) ?? 0) > LIMITS.caller && callees.length > 0;
   const noInlineDecl = suppressInline ? `(declare (notinline ${callees.join(" ")}))\n  ` : "";
 
-  return `${pc ? "" : ftypeDecl}(defun ${fname} (${entryParams.join(" ")})\n  ${optDecl}${noInlineDecl}${loopBody})\n`;
+  return `${pc ? "" : ftypeDecl}(defun ${fname} (${entryParams.join(" ")})\n  ${noInlineDecl}${loopBody})\n`;
 }
 
 // ANSI Common Lisp external symbols (package-locked in SBCL)

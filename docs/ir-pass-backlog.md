@@ -5,21 +5,24 @@ quoted here read the tree at 6b76f48, before step 3; each item has the ruling on
 
 ## Decided: inlining by IR size (before the representation passes)
 
-Now: a def is declared `inline` when its printed machine-phase body is at most 400 characters
-(`INLINE_MAX`, src/lower/dup-check.ts `cl_def`), and at most `INLINE_EXP_MAX` with what it
-inlines. In a huge unit a def called once is not inlined (`SINGLE_CALL`), unless its caller is
-inlined in several places; that is why the defs are still emitted in rounds.
+Done. A def is declared `inline` by the weight of its value-phase body (`src/pass/inline.ts`),
+decided once before the defs are lowered; the defs are lowered and printed once, no rounds.
 
-What is wrong with it: characters follow names, package prefixes and declarations, not code;
-the length is taken before the text passes change the body; any pass that shortens a body
-flips declarations it did not mean to (rebuild flipped 20); a representation pass renames
-parameters and would flip more.
-
-To do, as a step of its own, after step 3 is merged and before P:
-- the size of a def is a count of IR nodes, taken once before the lowering;
-- `SINGLE_CALL` is settled on the call graph of the unit, with no emit rounds;
-- the node limit is chosen so that the set of inlined defs changes least against the
-  character limit; judged by the scoreboard and the fasl sizes.
+- Weight: a variable, a constant and a binding 0; an operation, a constructor, a field read, a
+  function value 1; a call 2; a match 1 for each arm that computes something. SBCL's cost at an
+  expansion follows these, not the length of a name.
+- Limits: body 24, body with its inline callees 96, a caller that inlines nothing 1800, a body
+  compiled for compile time 480. A loop is never compiled under that policy: it turns off local
+  inlining and full constraint propagation.
+- How the limits were chosen. At body 16 the set of inline defs changed least against the
+  character limits (198 lost, 178 gained), and regex ran 1.15 to 1.9 times slower: `dfa_go`,
+  `scan_step`, `learn`, `map_seek` were lost. At 24 no workload is slower, a few are faster
+  (regex is_match rows 0.80 to 0.95, hash 0.95); the image's fasls are 6.6% larger and compile
+  17% longer (toml's module 32% and 67%).
+- The text passes still budget the twins they make by characters (`INLINE_COST`, `EXP_COST`,
+  `TWIN_INLINE`); that goes when P is on the IR and a twin is decided as a def is.
+- `BEND_EMIT_INLINE_LOG=<file>` appends, per def: name, weight, expansion, inline, held back,
+  forward, defs in its loop.
 
 ## The review's suggestions
 

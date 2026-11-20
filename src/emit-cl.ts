@@ -4,6 +4,7 @@
 //
 // Pipeline: .bend -> Bend.book_load / Bend.book_valid (vendor/bend/bend2/bend.ts) -> HTerm -> .lisp
 
+import { appendFileSync } from "node:fs";
 import * as crypto from "node:crypto";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
@@ -19,6 +20,7 @@ import { reportNotes } from "./pass/values.ts";
 import { unitCheck, unitReset } from "./lower/heads.ts";
 import { reuseCl, reuseTypes } from "./opt/reuse.ts";
 import { bodyLowered, settle } from "./pass/strict.ts";
+import { decide } from "./pass/inline.ts";
 import { STRICT_OPS } from "./pass/strict-ops.ts";
 import { headOf } from "./lower/heads.ts";
 import type { Sx } from "./opt/strictness.ts";
@@ -402,13 +404,6 @@ export async function emitCl(
       return false;
     });
   }
-  C.SINGLE_CALL = new Set<Name>();
-  if (reachableDefs.length > HUGE_UNIT_DEFS) {
-    for (const [k] of reachableDefs) {
-      if ((refCount.get(k) ?? 0) < 2) C.SINGLE_CALL.add(k);
-    }
-  }
-
   // what the value phase saw of Bool.pick: a def's value-phase body is made once, before the first round
   C.PICK_SEEN = new Map();
   C.PASS_NOTES = new Map();
@@ -429,40 +424,28 @@ export async function emitCl(
     C.THUNKFREE = new Map([...facts.thunked].map(([k, v]) => [k, v.map((x) => !x)]));
     C.STEPS = facts;
     C.THUNK_FOUND = facts.why;
+    // which defs are declared inline, on the same bodies
+    C.INLINE = decide(
+      ins.map((d) => ({ id: d.id, body: d.body, loop: d.loop, refs: refCount.get(d.id) ?? 0, forward: C.NO_INLINE.has(d.id), ...(lastCaller.has(d.id) ? { caller: lastCaller.get(d.id)! } : {}) })),
+      reachableDefs.length > HUGE_UNIT_DEFS,
+    );
+    if (process.env.BEND_EMIT_INLINE_LOG)
+      appendFileSync(process.env.BEND_EMIT_INLINE_LOG, ins.map((d) => [name_id("$", d.id), C.INLINE.size.get(d.id), C.INLINE.exp.get(d.id), C.INLINE.inline.has(d.id), C.INLINE.single.has(d.id), C.NO_INLINE.has(d.id), d.loop.length].join("\t") + "\n").join(""));
   }
-  let rawDefTexts: string[] = [];
-  let rawDefKeys: Name[] = []; // the def of each text
-  // The defs are emitted until SINGLE_CALL stops changing: a round can only drop a def from it.
-  for (let round = 0; ; round++) {
-    C.INLINE_COST = new Map();
-    C.EXP_COST = new Map();
-    C.TWIN_INLINE = new Set();
-    C.LITS_TABLES = new Map();
-    C.THUNK_WHY = new Map();
-    let changed = false;
-    rawDefTexts = [];
-    rawDefKeys = [];
-    for (const [k] of reachableDefs) {
-      const def = cl_def(k);
-      if (def) {
-        rawDefTexts.push(def);
-        rawDefKeys.push(k);
-      }
+  // every def is lowered and printed once
+  C.INLINE_COST = new Map();
+  C.EXP_COST = new Map();
+  C.TWIN_INLINE = new Set();
+  C.LITS_TABLES = new Map();
+  C.THUNK_WHY = new Map();
+  const rawDefTexts: string[] = [];
+  const rawDefKeys: Name[] = []; // the def of each text
+  for (const [k] of reachableDefs) {
+    const def = cl_def(k);
+    if (def) {
+      rawDefTexts.push(def);
+      rawDefKeys.push(k);
     }
-    // A single-call helper whose caller is inlined and called from several
-    // places is expanded wherever the caller is: it has as many call sites, so
-    // it is no table node; it may be inlined too (the next round decides). A
-    // caller that is itself single-call does not count, so a chain of table
-    // nodes under an inlined function stays out of line.
-    for (const k of C.SINGLE_CALL) {
-      const c = lastCaller.get(k);
-      if (c !== undefined && (refCount.get(c) ?? 0) >= 2 && C.INLINE_COST.has(name_id("$", c))) {
-        C.SINGLE_CALL.delete(k);
-        changed = true;
-      }
-    }
-    if (!changed) break;
-    if (round > maxRounds) die(`the defs called once did not settle in ${maxRounds} rounds`);
   }
   reportPicks(reachableDefs.map(([k]) => k));
   reportNotes(reachableDefs.flatMap(([k]) => (C.PASS_NOTES.has(k) ? [[name_id("$", k), C.PASS_NOTES.get(k)]] : [])));
