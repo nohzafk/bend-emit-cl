@@ -482,7 +482,7 @@ test("the validator rejects a Fill inside a Lam", () => {
   const arg = fresh(u, "x", U32);
   d.ret = { k: "fn", params: [U32], ret: W64 };
   d.body = { $: "Lam", params: [arg], body: fill, ty: d.ret };
-  expect(validate(u)).toEqual(["fill: a Fill inside a Lam"]);
+  expect(validate(u)).toEqual(["fill: a Fill inside a Lam", "fill: a read of Fill target c#0 inside a Lam"]);
 });
 
 test("the validator rejects a Fill inside a Thunk", () => {
@@ -490,13 +490,112 @@ test("the validator rejects a Fill inside a Thunk", () => {
   const arg = fresh(u, "x", W64);
   def(u, "force", [lazy(arg)], W64, { $: "Force", v: arg, ty: W64 });
   d.body = call("force", W64, { $: "Thunk", body: fill, ty: W64 });
-  expect(validate(u)).toEqual(["fill: a Fill inside a Thunk"]);
+  expect(validate(u)).toEqual([
+    "fill: a Fill into c#0 that is not an end",
+    "fill: a Fill inside a Thunk",
+    "fill: a read of Fill target c#0 inside a Thunk",
+  ]);
 });
 
 test("the validator rejects a Fill with the wrong number of same flags", () => {
   const { u, fill } = fillUnit();
   fill.same = [true];
   expect(validate(u)).toEqual(["fill: a Fill with 1 same flags for 2 fields"]);
+});
+
+test("the validator accepts two field reads before a final Fill", () => {
+  const { u, d, fill } = fillUnit();
+  const c = d.params[0]!.v;
+  d.params[0] = { v: c, mode: "value" };
+  const hi = fresh(u, "hi", U32);
+  const lo = fresh(u, "lo", U32);
+  fill.args = [ref(lo), ref(hi)];
+  d.body = {
+    $: "Let", v: hi, val: { $: "Field", of: ref(c), ctor: "W64", index: 0, ty: U32 }, ty: W64,
+    body: { $: "Let", v: lo, val: { $: "Field", of: ref(c), ctor: "W64", index: 1, ty: U32 }, body: fill, ty: W64 },
+  };
+  expect(validate(u)).toEqual([]);
+});
+
+test("the validator accepts matching, filling, returning or handing on a record at a def's ends", () => {
+  const { u, d, fill } = fillUnit();
+  const c = d.params[0]!.v;
+  const x = fresh(u, "x", W64);
+  def(u, "identity", [strict(x)], W64, ref(x));
+  u.types.get("W64")!.ctors.push("OtherW64");
+  u.ctors.set("OtherW64", { id: "OtherW64", type: "W64", rep: "struct", fields: [] });
+  d.body = { $: "Match", on: ref(c), ty: W64, arms: [
+    { pat: { k: "ctor", ctor: "W64", fields: [] }, body: fill },
+    { pat: { k: "ctor", ctor: "OtherW64", fields: [] }, body: ref(c) },
+    { pat: { k: "default" }, body: call("identity", W64, ref(c)) },
+  ] };
+  expect(validate(u)).toEqual([]);
+});
+
+test("the validator rejects a Fill in a Let's value", () => {
+  const { u, d, fill } = fillUnit();
+  const x = fresh(u, "x", W64);
+  d.body = { $: "Let", v: x, val: fill, body: ref(x), ty: W64 };
+  expect(validate(u)).toEqual(["fill: a Fill into c#0 that is not an end"]);
+});
+
+test("the validator rejects a Fill into a Let-bound variable", () => {
+  const { u, d, fill } = fillUnit();
+  const c = d.params.shift()!.v;
+  d.body = { $: "Let", v: c, val: { $: "Make", ctor: "W64", args: [u32(1), u32(2)], ty: W64 }, body: fill, ty: W64 };
+  expect(validate(u)).toEqual(["fill: a Fill target c#0 is not a non-lazy parameter"]);
+});
+
+test("the validator rejects a Fill into a lazy parameter", () => {
+  const { u, d } = fillUnit();
+  d.params[0]!.mode = "lazy";
+  expect(validate(u)).toEqual([
+    "fill: a Fill target c#0 is not a non-lazy parameter",
+    "fill: c#0 is lazy and is read without a Force",
+  ]);
+});
+
+test("the validator rejects passing a filled record to a non-tail Call", () => {
+  const { u, d, fill } = fillUnit();
+  const c = d.params[0]!.v;
+  const x = fresh(u, "x", W64);
+  const y = fresh(u, "y", W64);
+  def(u, "identity", [strict(x)], W64, ref(x));
+  d.body = { $: "Let", v: y, val: call("identity", W64, ref(c)), body: fill, ty: W64 };
+  expect(validate(u)).toEqual(["fill: an unsupported read of Fill target c#0"]);
+});
+
+test("the validator rejects reading a filled record's field inside a Thunk", () => {
+  const { u, d, fill } = fillUnit();
+  const c = d.params[0]!.v;
+  const x = fresh(u, "x", U32);
+  const y = fresh(u, "y", U32);
+  def(u, "force", [lazy(x)], U32, { $: "Force", v: x, ty: U32 });
+  const field: Node = { $: "Field", of: ref(c), ctor: "W64", index: 0, ty: U32 };
+  d.body = { $: "Let", v: y, val: call("force", U32, { $: "Thunk", body: field, ty: U32 }), body: fill, ty: W64 };
+  expect(validate(u)).toEqual(["fill: a read of Fill target c#0 inside a Thunk"]);
+});
+
+test("the validator rejects matching a filled record inside a Lam", () => {
+  const { u, d, fill } = fillUnit();
+  const c = d.params[0]!.v;
+  const f = fresh(u, "f", { k: "fn", params: [], ret: U32 });
+  const match: Node = { $: "Match", on: ref(c), arms: [{ pat: { k: "default" }, body: u32(0) }], ty: U32 };
+  d.body = { $: "Let", v: f, val: { $: "Lam", params: [], body: match, ty: f.ty }, body: fill, ty: W64 };
+  expect(validate(u)).toEqual(["fill: a read of Fill target c#0 inside a Lam"]);
+});
+
+test("the validator limits filled record reads to targets in the machine body", () => {
+  const { u, d } = fillUnit();
+  const c = d.params[0]!.v;
+  const x = fresh(u, "x", W64);
+  const y = fresh(u, "y", W64);
+  def(u, "identity", [strict(x)], W64, ref(x));
+  d.values = { $: "Let", v: y, val: call("identity", W64, ref(c)), body: ref(y), ty: W64 };
+  expect(validate(u)).toEqual([]);
+  d.body = d.values;
+  delete d.values;
+  expect(validate(u)).toEqual([]);
 });
 
 test("the IR dump shows same fields of a Fill and own slots of a Loop", () => {
