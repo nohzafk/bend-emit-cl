@@ -23,7 +23,16 @@ export const unsupported = (why: string): never => {
 };
 
 // The operations that are no intrinsic of Bend's: the printer writes each as its own form.
-export const P = { f32Read: ":f32-read-raw", natSub: ":-", toWord: ":u32-to-word", wordTail: ":wcon-tail", wordHead: ":wcon-head", bitsOf: ":f32-bits", lt: ":<", aref: ":aref", nil: ":nil", and: ":and", or: ":or", if: ":if", the: ":the", store: ":bstr-store", natAdd: ":nat-chk+", f32Bits: ":f32-from-bits", eager: ":beager" } as const;
+export const P = { f32Read: ":f32-read-raw", natSub: ":-", toWord: ":u32-to-word", wordTail: ":wcon-tail", wordHead: ":wcon-head", bitsOf: ":f32-bits", lt: ":<", aref: ":aref", nil: ":nil", and: ":and", or: ":or", if: ":if", the: ":the", store: ":bstr-store", natAdd: ":nat-chk+", f32Bits: ":f32-from-bits", eager: ":beager", curSpan: ":bstr-span", idxEnd: ":idx>=", curHead: ":cur-head", idxNext: ":idx+1", curSlice: ":cur-slice", curLen: ":cur-len" } as const;
+// The Lisp of the operations on a cursor (pass/cursor.ts): its string $0, an index, its end.
+export const CUR_FORMS: Record<string, string> = {
+  [P.curSpan]: "(bstr-span $0)",
+  [P.idxEnd]: "(>= (the fixnum $0) (the fixnum $1))",
+  [P.curHead]: "(char-code (schar (the bend-str $0) (the fixnum $1)))",
+  [P.idxNext]: "(the fixnum (1+ (the fixnum $0)))",
+  [P.curLen]: "(the fixnum (max 0 (- (the fixnum $1) (the fixnum $0))))",
+  [P.curSlice]: '(if (>= (the fixnum $1) (the fixnum $2)) "" (make-bstr-slice $0 $1 $2))',
+};
 
 // A constant: a literal, or a constructor or one of the operations a constant is written with, over constants.
 const ground = (n: Node): boolean =>

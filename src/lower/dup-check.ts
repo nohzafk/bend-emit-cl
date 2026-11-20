@@ -245,7 +245,8 @@ export function cl_def(k: Name): string {
   const sc = scope_new(k);
   const srcNames = (d: Name): string[] => (TWINS.has(d) ? headOf(d).params.map((p) => p.v.hint) : fun_of(d).live.map(([, x]) => x));
   const live = srcNames(k);
-  const loop = hd ? hd.loop : loop_of(k);
+  // the head's loop: a def that became an entry of a twin is no loop any more
+  const loop = headOf(k).loop;
   const fname = name_id("$", k);
   const lzk = C.LAZY.get(k) ?? [];
   const paramTypes = live.map((_, i) => (lzk[i] && !thunkFree(k, i) ? "t" : hd ? clTy(hd.params[i]!.v.ty) : clTypeOf(fun_of(k).live[i]![2], false)));

@@ -1,10 +1,11 @@
 import { C } from "../context.ts";
 import { tpl } from "../emit-cl.ts";
+import { children } from "../ir/node.ts";
 import type { Node } from "../ir/node.ts";
 import { clF32, clQuoteString, identSet, ignorableBinds } from "../lower/emit.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
 import { cl_lits_cond } from "../lower/match.ts";
-import { P } from "../lower/to-values.ts";
+import { CUR_FORMS, P } from "../lower/to-values.ts";
 import { clSlotSym, ctorName, externFn, name_id } from "./naming.ts";
 // ---- The Printer ----
 // A machine-phase node as Lisp text. It decides nothing: each node has one form.
@@ -31,10 +32,16 @@ export function showTail(n: Node, arms: number): string {
       if (arms > 1) nexts.push(`$pc ${n.to}`);
       return `(cl:progn (cl:psetq ${nexts.join(" ")}) (cl:go :loop))`;
     }
+    case "Prim":
+      // a choice that goes round at one end: each end is written as an end
+      if (n.op === P.if && jumps(n)) return `(if ${show(n.args[0]!)} ${showTail(n.args[1]!, arms)} ${showTail(n.args[2]!, arms)})`;
+      if (n.op === P.the && jumps(n.args[1]!)) return showTail(n.args[1]!, arms);
+      return `(cl:return ${show(n)})`;
     default:
       return `(cl:return ${show(n)})`;
   }
 }
+const jumps = (n: Node): boolean => n.$ === "Jump" || children(n).some(jumps);
 
 /** The node's text with `sub` writing the nodes it ends in: the body of a Let, the arms of a Match. */
 export function showSub(n: Node, sub: (n: Node) => string): string {
@@ -107,6 +114,7 @@ function print(n: Node, sub: (n: Node) => string = show): string {
         case P.aref:
           return `(${n.op.slice(1)} ${xs.join(" ")})`;
       }
+      if (CUR_FORMS[n.op]) return tpl(CUR_FORMS[n.op]!, xs);
       const elem = n.elem;
       // an operation that makes a pair, giving its two parts as values
       if (n.ty.k === "values" && PAIR_VALUES[n.op]) return tpl(PAIR_VALUES[n.op]!(elem ? (x) => `(the ${elem} ${x})` : (x) => x), xs);

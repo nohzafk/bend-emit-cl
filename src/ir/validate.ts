@@ -113,7 +113,13 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
       if (n.op === ":if" && n.args.length === 3 && n.ty.k === "values") {
         if (cx.want !== n.ty.of.length) err(`${n.$} gives ${n.ty.of.length} values where ${cx.want ?? "one"} ${cx.want === null ? "is" : "are"} expected`);
         go(n.args[0]!);
-        for (const end of n.args.slice(1)) check(u, end, { ...cx, tail: false }, bind, err);
+        for (const end of n.args.slice(1)) check(u, end, cx, bind, err);
+        return;
+      }
+      // a choice: each end stands where the choice does, and may be a Jump; so the end under a type
+      if ((n.op === ":if" && n.args.length === 3) || (n.op === ":the" && n.args.length === 2)) {
+        go(n.args[0]!);
+        for (const end of n.args.slice(1)) check(u, end, cx, bind, err);
         return;
       }
       gives(true);

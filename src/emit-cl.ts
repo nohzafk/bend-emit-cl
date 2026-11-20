@@ -36,6 +36,7 @@ import { validate } from "./ir/validate.ts";
 import { nodeShow } from "./ir/dump.ts";
 import type { Unit, Var } from "./ir/node.ts";
 import { products } from "./pass/products.ts";
+import { cursors } from "./pass/cursor.ts";
 import { TWINS } from "./lower/heads.ts";
 import { children } from "./ir/node.ts";
 import type { Node } from "./ir/node.ts";
@@ -168,6 +169,7 @@ const ORIGIN_SUFFIXES: [RegExp, string | ((twin: string) => string)][] = [
     },
   ],
   [/^r$/, "fills in a given record"],
+  [/^suf\d+$/, "gives the rest of its string as an index"],
   [/^peel$/, "string slice read in place"],
   [/^cur\d+(?:_\d+)*$/, "string taken as a cursor"],
 ];
@@ -421,6 +423,8 @@ export async function emitCl(
   // what the value phase saw of Bool.pick: a def's value-phase body is made once, before the first round
   C.PICK_SEEN = new Map();
   const P_IR = process.env.BEND_EMIT_P !== "text";
+  // BEND_EMIT_CUR=ir: strings are made cursors on the value phase (pass/cursor.ts), and the text peel does not run
+  const CUR_IR = P_IR && process.env.BEND_EMIT_CUR === "ir";
   const TWINS_OF = new Map<Name, Name[]>();
   C.PASS_NOTES = new Map();
   // Which parameters are lazy, which of those no call passes a thunk, and which defs are cheap to call: settled on
@@ -476,6 +480,43 @@ export async function emitCl(
       }
       // the same parameters are lazy; which of them a call passes a thunk, and what a def costs, are found again
       const twinIns = [...pr.twins.values()].map((t) => ({ id: t.id, params: t.params, body: t.body, loop: headOf(t.id).loop, open: false, fixed: t.lazy }));
+      if (CUR_IR) {
+        const held = (d: (typeof ins)[number]) => (facts.lazy.get(d.id) ?? []).map((lz, i) => lz && (d.open || facts.thunked.get(d.id)?.[i] === true));
+        // a twin's parameter may hold a thunk where the def's parameter it is of may
+        const heldOf = new Map(ins.map((d) => [d.id, held(d)]));
+        const rootOf = new Map<Name, Name>([...pr.twins.values()].map((t) => [t.id, t.of]));
+        const cr = cursors(
+          C.UNIT,
+          [
+            ...ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop, lazy: facts.lazy.get(d.id) ?? [], held: held(d) })),
+            ...[...pr.twins.values()].map((t) => ({ id: t.id, params: t.params, ret: t.ret, body: t.body, loop: headOf(t.id).loop, lazy: t.lazy, held: t.lazy.map((lz, i) => lz && heldOf.get(t.of)?.[t.from[i]!] !== false) })),
+          ],
+          { span: P.curSpan, end: P.idxEnd, head: P.curHead, next: P.idxNext, slice: P.curSlice, len: "string_length", curLen: P.curLen, pick: P.if, fn: (d, sig) => name_id("$", d) + (sig ? suffix(sig) : ""), local: (v) => reportLocal(v.hint), ...(process.env.BEND_EMIT_CUR_LOG ? { log: (l: string) => appendFileSync(process.env.BEND_EMIT_CUR_LOG!, l + "\n") } : {}) },
+        );
+        if (C.REPORTING) for (const x of cr.notes) report("peel", name_id("$", x.def), x.text);
+        const twinInOf = new Map(twinIns.map((t) => [t.id, t]));
+        const wasLoop = new Map([...cr.twins.values()].map((t) => [t.of, headOf(t.of).loop.length > 0]));
+        for (const [id, body] of cr.bodies) {
+          // an entry: it takes the string apart and calls its twin, which is the loop now
+          const h = headOf(id);
+          h.values = body;
+          h.loop = [];
+          const d = ins.find((x) => x.id === id) ?? twinInOf.get(id)!;
+          d.body = body;
+          d.loop = [];
+        }
+        for (const t of cr.twins.values()) {
+          const h = headOf(t.of);
+          const fname = name_id("$", t.of) + suffix(t.sig);
+          C.FL.ids.set("$" + t.id, fname);
+          C.FL.taken.add(fname);
+          const loops = wasLoop.get(t.of)!;
+          headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v, mode: "strict" })), ret: t.ret, body: null, values: t.body, loop: loops ? [t.id] : [], inline: "no", open: false, origin: { ...h.origin, variant: (h.origin.variant ?? "") + suffix(t.sig) } }, fname);
+          const root = rootOf.get(t.of) ?? t.of;
+          (TWINS_OF.get(root) ?? TWINS_OF.set(root, []).get(root)!).push(t.id);
+          twinIns.push({ id: t.id, params: t.params, body: t.body, loop: loops ? [t.id] : [], open: false, fixed: t.lazy });
+        }
+      }
       // a twin is given right after its def, as it is printed: a def given later sees what a call of it costs
       const twinIn = new Map(twinIns.map((t) => [t.id, t]));
       const again = settle(
@@ -561,7 +602,7 @@ export async function emitCl(
   unitCheck();
   // Loops are made first (frames, fwd, peel), then records are taken apart and reused (pairs, reuse):
   // fwd and peel do not know the twins Pairs writes.
-  const loops = peelCl(loopsCl(rawDefTexts, rawDefKeys));
+  const loops = CUR_IR ? loopsCl(rawDefTexts, rawDefKeys) : peelCl(loopsCl(rawDefTexts, rawDefKeys));
   const defTexts = forceTypesCl(loopTypesCl(buildCl(reuseCl(P_IR ? loops : pairCl(loops), reuseTypes(reachableDefs.map(([k]) => k))))));
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
