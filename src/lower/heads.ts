@@ -86,6 +86,7 @@ export function unitCheck(): void {
 
 /** A new unit for the file being emitted: every data type and constructor of the book, in the book's order. */
 export function unitReset(): void {
+  TWINS.clear();
   const u = unitNew();
   DEFS.clear();
   KINDS.clear();
@@ -125,6 +126,15 @@ function instances(A: HTerm | null, depth: number): void {
     INST_DEPTH.set(key, depth);
   }
   if (depth < PAIR_PART_DEPTH) for (const T of doms) instances(T, depth + 1);
+}
+
+/** The twins: defs a pass made, which Bend's book does not hold. */
+export const TWINS = new Set<Name>();
+/** A twin's head, under its Lisp name. */
+export function headTwin(d: Def, fname: string): void {
+  C.UNIT.defs.set(d.id, d);
+  DEFS.set(fname, d);
+  TWINS.add(d.id);
 }
 
 /** The head of the def k, made at the first call. */

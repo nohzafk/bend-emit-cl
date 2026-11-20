@@ -110,7 +110,7 @@ test("the value phase has no thunk, no loop, no field read", () => {
   const [fa, fr, fb, fc] = [fresh(fl, "a", U32), fresh(fl, "$r", U32), fresh(fl, "b", U32), fresh(fl, "c", U32)];
   const round: Node = { $: "BindValues", vars: [fb, fc], val: { $: "Values", vals: [u32(1), u32(2)], ty: VV }, body: { $: "Jump", to: 0, args: [ref(fb)], ty: VV, frame: 0 }, ty: VV };
   def(fl, "fl", [strict(fresh(fl, "p", U32))], VV, { $: "Loop", arms: [{ params: [strict(fa)], body: round }], entry: 0, inits: [u32(0)], ty: VV, frames: { r: fr, sites: [{ saved: [], hole: ref(fr) }] } });
-  expect(validate(fl)).toEqual(["fl: a Jump that is not the last thing its Loop's round does", "fl: a Loop with frames that gives several values"]);
+  expect(validate(fl)).toEqual(["fl: a Loop with frames whose result variables are not as many as the values it gives"]);
   // a machine-phase unit keeps a value-phase body of two values
   const w = unit();
   w.phase = "machine";

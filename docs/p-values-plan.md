@@ -41,3 +41,25 @@ again for the twins → inline → lower → loops (R) → text reuse → text b
 - A signature text pairs reaches by running after the loops pass (a loop's slots written by
   psetf) may have no counterpart before lowering. P2's comparison is where that shows; the
   fallback is the review's: both families in the machine phase, R first.
+
+## What happened at the cutover of the products (P4, first half)
+
+The product analysis was cut over before the cursor analysis existed on the IR, against
+"Shadow before cutover" above. It held: the text peel and cursor passes read the printed twins
+of src/pass/products.ts as they read text pairs' twins, and tools/score/defs-keep.tsv fails
+only where a def is now an entry that calls its twin (the conditions of those lines change).
+
+- `BEND_EMIT_P=text` runs text pairs instead; the tests assert the shapes of the default.
+- A loop of several defs keeps its parameters whole (text pairs took its slots apart). In
+  host-app's image that is two defuns of Base. The engine would need a twin of the whole loop.
+- A twin's round that makes one more product goes on in the twin that takes that apart too
+  (`$dfas$s17` to `$dfas$s4_17`). Without it, a loop entered through a twin never takes apart
+  what its rounds make: regex's find was 1.7 times slower on one pattern.
+- A lazy parameter that no call passes a thunk is taken apart as a strict one is.
+- A choice (Bool.pick) at the end of a twin that gives several values gives them at each end.
+- A frame loop gives several values (Frames.rs); a buffer loop does not.
+- A twin is declared inline by the weight of its body, as a def is; in a unit of very many
+  defs a twin referred to once is not.
+
+Left: the cursor analysis on the IR (P3), then deleting pairs.ts, cursor.ts and
+string-peel.ts; P5.

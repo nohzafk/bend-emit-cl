@@ -36,14 +36,20 @@ import { validate } from "./ir/validate.ts";
 import { nodeShow } from "./ir/dump.ts";
 import type { Unit, Var } from "./ir/node.ts";
 import { products } from "./pass/products.ts";
+import { TWINS } from "./lower/heads.ts";
+import { children } from "./ir/node.ts";
+import type { Node } from "./ir/node.ts";
+import type { InlineIn } from "./pass/inline.ts";
+import { headTwin } from "./lower/heads.ts";
 import { suffix } from "./pass/sig.ts";
-import { CHEAP_MAX, cheap } from "./pass/strict.ts";
+import type { Sig } from "./pass/sig.ts";
+import { CHEAP_MAX, cheap, stepsSeen } from "./pass/strict.ts";
 import type { StrictCx } from "./pass/strict.ts";
 import { P } from "./lower/to-values.ts";
 import { CL_LOCKED_SYMBOLS, cl_def, dup_check, f32Entry, f32Work, host_in, host_out, valuesOf } from "./lower/dup-check.ts";
 import { clTypeOf } from "./lower/emit.ts";
 import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "./lower/intrinsics.ts";
-import { REPORT_PASSES, REPORT_REF, file_new, report, reportPicks, reportRef } from "./report.ts";
+import { REPORT_PASSES, REPORT_REF, file_new, report, reportLocal, reportPicks, reportRef } from "./report.ts";
 export { CUR_VARIANTS } from "./opt/cursor.ts";
 export { peelCl } from "./opt/frames.ts";
 
@@ -414,6 +420,8 @@ export async function emitCl(
   }
   // what the value phase saw of Bool.pick: a def's value-phase body is made once, before the first round
   C.PICK_SEEN = new Map();
+  const P_IR = process.env.BEND_EMIT_P !== "text";
+  const TWINS_OF = new Map<Name, Name[]>();
   C.PASS_NOTES = new Map();
   // Which parameters are lazy, which of those no call passes a thunk, and which defs are cheap to call: settled on
   // the value-phase bodies, before any def is lowered to the machine phase (pass/strict.ts).
@@ -432,39 +440,80 @@ export async function emitCl(
     C.THUNKFREE = new Map([...facts.thunked].map(([k, v]) => [k, v.map((x) => !x)]));
     C.STEPS = facts;
     C.THUNK_FOUND = facts.why;
-    // BEND_EMIT_P_SHADOW=<file>: the product pass runs on the bodies, its twins are checked, the twins it chose are
-    // appended to the file, and all of it is dropped
-    if (process.env.BEND_EMIT_P_SHADOW) {
-      const scx = (thunks: ReadonlySet<Var>): StrictCx => ({ ops: STRICT_OPS, lazy: (d) => facts.lazy.get(d) ?? [], thunk: (v) => thunks.has(v), steps: () => undefined });
+    let twinInline: InlineIn[] = [];
+    let inlineOrder = new Map<Name, number>();
+    // BEND_EMIT_P=ir: the product pass makes the twins on the value phase, and text pairs does not run
+    if (P_IR) {
+      const scx = (thunks: ReadonlySet<Var>, self: Name): StrictCx => ({ ops: STRICT_OPS, lazy: (d) => facts.lazy.get(d) ?? [], thunk: (v) => thunks.has(v), steps: stepsSeen(facts, self) });
       const PAIR_PRIMS = new Set(["array_get", "array_get_unchecked", "array_swap", "nat_divmod"]);
       const pr = products(
         C.UNIT,
-        ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop, lazy: facts.lazy.get(d.id) ?? [] })),
-        { pairPrim: (n) => n.$ === "Prim" && PAIR_PRIMS.has(n.op), pick: (n) => n.$ === "Prim" && n.op === P.if, safe: (a, thunks) => cheap(a, { n: CHEAP_MAX }, scx(thunks)) },
+        // may hold a thunk: lazy, and some call passes one or another unit may
+        ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop, lazy: (facts.lazy.get(d.id) ?? []).map((lz, i) => lz && (d.open || facts.thunked.get(d.id)?.[i] === true)) })),
+        { pairPrim: (n) => n.$ === "Prim" && PAIR_PRIMS.has(n.op), pick: (n) => n.$ === "Prim" && n.op === P.if, safe: (a, thunks, self) => cheap(a, { n: CHEAP_MAX }, scx(thunks, self)), fn: (d, sig) => name_id("$", d) + (sig ? suffix(sig) : ""), local: (v) => reportLocal(v.hint) },
       );
-      const scratch: Unit = { ...C.UNIT, phase: "values", defs: new Map() };
-      for (const [id, d] of C.UNIT.defs) {
-        const { values: _v, ...head } = d;
-        scratch.defs.set(id, { ...head, body: pr.bodies.get(id) ?? null });
+      if (C.REPORTING) for (const x of pr.notes) report("pairs", name_id("$", x.def), x.text);
+      for (const d of ins) {
+        d.body = pr.bodies.get(d.id)!;
+        headOf(d.id).values = d.body;
       }
+      // what each twin takes apart, for its origin line
+      const holds = (r: Sig["params"][number] | Sig["ret"], rec: boolean): boolean => r.k === "prod" && ((r.kind !== "pair") === rec || r.parts.some((x) => holds(x, rec)));
+      const kindsOf = (rs: (Sig["params"][number] | Sig["ret"])[]) => ({ rec: rs.some((x) => holds(x, true)), pair: rs.some((x) => holds(x, false)) });
+      C.PAIR_TWIN_KINDS = new Map();
+      C.PAIRS_REPORT = [];
       for (const t of pr.twins.values()) {
-        const h = C.UNIT.defs.get(t.of)!;
-        scratch.defs.set(t.id, { id: t.id, module: h.module, params: t.params.map((v, j) => ({ v, mode: t.lazy[j] ? "lazy" : "strict" })), ret: t.ret, body: t.body, loop: h.loop.length > 0 ? [t.id] : [], inline: "no", open: false, origin: { ...h.origin, variant: suffix(t.sig) } });
+        const h = headOf(t.of);
+        const fname = name_id("$", t.of) + suffix(t.sig);
+        const mv = t.sig.ret.k === "prod";
+        if (t.sig.params.some((r) => r.k === "prod")) C.PAIR_TWIN_KINDS.set(mv ? fname.slice(0, fname.lastIndexOf("$mv")) : fname, kindsOf(t.sig.params));
+        if (mv) C.PAIR_TWIN_KINDS.set(fname, kindsOf([t.sig.ret]));
+        C.PAIRS_REPORT.push(fname);
+        C.FL.ids.set("$" + t.id, fname);
+        C.FL.taken.add(fname);
+        headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v, mode: "strict" })), ret: t.ret, body: null, values: t.body, loop: h.loop.length > 0 ? [t.id] : [], inline: "no", open: false, origin: { ...h.origin, variant: suffix(t.sig) } }, fname);
+        (TWINS_OF.get(t.of) ?? TWINS_OF.set(t.of, []).get(t.of)!).push(t.id);
       }
-      const errs = validate(scratch).filter((e) => !/a call of \S+, which is not in the unit$/.test(e) || pr.twins.has(/a call of (\S+),/.exec(e)![1]!));
-      appendFileSync(
-        process.env.BEND_EMIT_P_SHADOW,
-        [...pr.twins.values()].map((t) => `twin	${name_id("$", t.of)}	${suffix(t.sig)}
-`).join("") + pr.notes.map((x) => `note	${x}
-`).join("") + errs.map((x) => `invalid	${x}	${nodeShow(scratch.defs.get(x.slice(0, x.indexOf(": ")))?.body ?? { $: "Fail", ty: { k: "any" } })}
-`).join(""),
+      // the same parameters are lazy; which of them a call passes a thunk, and what a def costs, are found again
+      const twinIns = [...pr.twins.values()].map((t) => ({ id: t.id, params: t.params, body: t.body, loop: headOf(t.id).loop, open: false, fixed: t.lazy }));
+      // a twin is given right after its def, as it is printed: a def given later sees what a call of it costs
+      const twinIn = new Map(twinIns.map((t) => [t.id, t]));
+      const again = settle(
+        ins.flatMap((d) => [{ ...d, fixed: facts.lazy.get(d.id) ?? [] }, ...(TWINS_OF.get(d.id) ?? []).map((t) => twinIn.get(t)!)]),
+        STRICT_OPS,
+        maxRounds * 2,
       );
+      C.LAZY = again.lazy;
+      C.THUNKFREE = new Map([...again.thunked].map(([k, v]) => [k, v.map((x) => !x)]));
+      C.STEPS = again;
+      C.THUNK_FOUND = again.why;
+      // a twin is declared inline as a def is, by its body's weight: it is given after its def, so a call of it from
+      // a def given later can be inlined
+      const at = new Map<Name, number>();
+      for (const [k] of reachableDefs) for (const d of [k, ...(TWINS_OF.get(k) ?? [])]) at.set(d, at.size);
+      const refs = new Map<Name, number>();
+      const caller = new Map<Name, Name>();
+      const forward = new Set<Name>();
+      const calls = (from: Name, n: Node): void => {
+        if (n.$ === "Call" && TWINS.has(n.def)) {
+          refs.set(n.def, (refs.get(n.def) ?? 0) + 1);
+          caller.set(n.def, from);
+          if ((at.get(n.def) ?? 0) >= (at.get(from) ?? 0)) forward.add(n.def);
+        }
+        children(n).forEach((c) => calls(from, c));
+      };
+      for (const d of [...ins, ...twinIns]) calls(d.id, d.body);
+      twinInline = twinIns.map((t) => ({ id: t.id, body: t.body, loop: t.loop, refs: refs.get(t.id) ?? 0, forward: forward.has(t.id), ...(caller.has(t.id) ? { caller: caller.get(t.id)! } : {}) }));
+      inlineOrder = at;
     }
     // which defs are declared inline, on the same bodies
     C.INLINE = decide(
-      ins.map((d) => ({ id: d.id, body: d.body, loop: d.loop, refs: refCount.get(d.id) ?? 0, forward: C.NO_INLINE.has(d.id), ...(lastCaller.has(d.id) ? { caller: lastCaller.get(d.id)! } : {}) })),
+      [...ins.map((d): InlineIn => ({ id: d.id, body: d.body, loop: d.loop, refs: refCount.get(d.id) ?? 0, forward: C.NO_INLINE.has(d.id), ...(lastCaller.has(d.id) ? { caller: lastCaller.get(d.id)! } : {}) })), ...twinInline].sort(
+        (a, b) => (inlineOrder.get(a.id) ?? 0) - (inlineOrder.get(b.id) ?? 0),
+      ),
       reachableDefs.length > HUGE_UNIT_DEFS,
     );
+    if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, twinInline.map((d) => [name_id("$", d.id), C.INLINE.size.get(d.id), C.INLINE.exp.get(d.id), C.INLINE.inline.has(d.id), C.INLINE.single.has(d.id), d.forward, d.loop.length, d.refs].join("\t") + "\n").join(""));
     if (process.env.BEND_EMIT_INLINE_LOG)
       appendFileSync(process.env.BEND_EMIT_INLINE_LOG, ins.map((d) => [name_id("$", d.id), C.INLINE.size.get(d.id), C.INLINE.exp.get(d.id), C.INLINE.inline.has(d.id), C.INLINE.single.has(d.id), C.NO_INLINE.has(d.id), d.loop.length].join("\t") + "\n").join(""));
   }
@@ -477,10 +526,12 @@ export async function emitCl(
   const rawDefTexts: string[] = [];
   const rawDefKeys: Name[] = []; // the def of each text
   for (const [k] of reachableDefs) {
-    const def = cl_def(k);
-    if (def) {
-      rawDefTexts.push(def);
-      rawDefKeys.push(k);
+    for (const d of [k, ...(TWINS_OF.get(k) ?? [])]) {
+      const def = cl_def(d);
+      if (def) {
+        rawDefTexts.push(def);
+        rawDefKeys.push(d);
+      }
     }
   }
   reportPicks(reachableDefs.map(([k]) => k));
@@ -511,7 +562,7 @@ export async function emitCl(
   // Loops are made first (frames, fwd, peel), then records are taken apart and reused (pairs, reuse):
   // fwd and peel do not know the twins Pairs writes.
   const loops = peelCl(loopsCl(rawDefTexts, rawDefKeys));
-  const defTexts = forceTypesCl(loopTypesCl(buildCl(reuseCl(pairCl(loops), reuseTypes(reachableDefs.map(([k]) => k))))));
+  const defTexts = forceTypesCl(loopTypesCl(buildCl(reuseCl(P_IR ? loops : pairCl(loops), reuseTypes(reachableDefs.map(([k]) => k))))));
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
   // (Base has no public functions: a core calls Base's by their own symbols)

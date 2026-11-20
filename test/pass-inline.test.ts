@@ -80,8 +80,8 @@ test("decide: in a unit of very many defs a def referred to once is held back, u
   expect(many.single.has("node")).toBe(true);
   expect(many.single.has("table")).toBe(true);
   expect(many.inline.has("node")).toBe(false);
-  // inner's caller is helper, referred to once: held back
-  expect(many.single.has("inner")).toBe(true);
+  // inner's caller is helper, which is expanded in several places with its own caller: so is inner
+  expect(many.single.has("inner")).toBe(false);
   // a unit of few defs holds nothing back
   const few = decide(defs, false, limits);
   expect(few.single.size).toBe(0);

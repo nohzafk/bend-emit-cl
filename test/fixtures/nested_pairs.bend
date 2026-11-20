@@ -208,3 +208,28 @@ def tail.add(t: U32 & U32) -> U32:
 
 def tail_sum(n: Nat, +x: U32) -> U32:
   tail.add(tail.go(n, tri.next(x, 1, 2)))
+# A loop entered with one pair made at the call and one held whole: the round that makes the
+# second goes on in the twin that takes both apart.
+def hop.go(n: Nat, a: U32 & U32, b: U32 & U32) -> U32:
+  match n:
+    case 0n:
+      (x, y) = a
+      (z, w) = b
+      ((x + y : U32) + (z * w : U32) : U32)
+    case 1n+p:
+      (x, y) = a
+      (z, w) = b
+      hop.go(p, (y, (x + 1 : U32)), (w, (z + 2 : U32)))
+
+def hop.with(n: Nat, +x: U32, b: U32 & U32) -> U32:
+  hop.go(n, (x, 1), b)
+
+def hop.pair(+x: U32) -> U32 & U32:
+  match x:
+    case 0:
+      (1, 2)
+    case _:
+      (x, 3)
+
+def hop(n: Nat, +x: U32) -> U32:
+  hop.with(n, x, hop.pair(x))

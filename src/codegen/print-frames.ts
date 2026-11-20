@@ -31,10 +31,14 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>, pairRet: boole
   if (!fr || !arm || loop.arms.length !== 1 || fr.r.hint !== "$r") throw new Error("bend-emit-cl: showFrameLoop takes a loop of one arm with frames, its result variable named $r");
   const sites = fr.sites;
   const many = sites.length > 1;
+  // several values: they are kept in the variables rs, and set together
+  const rs = fr.rs?.map((v) => v.hint);
+  const setAll = (x: Node): string => (x.$ === "Values" ? `(cl:psetq ${x.vals.map((v, i) => `${rs![i]} ${show(v)}`).join(" ")})` : `(cl:multiple-value-setq (${rs!.join(" ")}) ${show(x)})`);
   const tail = (x: Node): string => {
     switch (x.$) {
       case "Let":
       case "Match":
+      case "BindValues":
         return showSub(x, tail);
       case "Fail":
         return show(x);
@@ -49,18 +53,18 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>, pairRet: boole
         return `(cl:progn ${steps.join(" ")})`;
       }
       default:
-        return `(cl:progn (cl:setq $r ${show(x)}) (cl:go :unwind))`;
+        return `(cl:progn ${rs ? setAll(x) : `(cl:setq $r ${show(x)})`} (cl:go :unwind))`;
     }
   };
   let out = one(showArm(arm.params.map((p) => p.v.hint), arm.body, 1, tail));
-  const texts = sites.map((s) => one(show(s.hole)));
+  const texts = sites.map((s) => one(rs ? setAll(s.hole) : show(s.hole)));
 
   const apart = (h: Sx): Sx | null => {
     const into = sx_pair_into(h, false);
     return into && sx_r_apart(into);
   };
   const holes: Sx[] = [];
-  if (pairRet) {
+  if (pairRet && !rs) {
     for (const h of texts) {
       const expanded = sx_expand_r(h, inl);
       const a = apart(h) ?? (expanded && apart(expanded));
@@ -68,7 +72,7 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>, pairRet: boole
       holes.push(a);
     }
   }
-  const pair = pairRet && holes.length === sites.length;
+  const pair = !rs && pairRet && holes.length === sites.length;
   // a value the loop ends in, handed to $ra and $rb
   const ret = (x: Sx): Sx => {
     if (typeof x === "string") return x;
@@ -78,14 +82,14 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>, pairRet: boole
   };
   if (pair) out = ret(out);
   const step = (i: number): Sx => {
-    const fill: Sx = pair ? holes[i]! : ["cl:setq", "$r", texts[i]!];
+    const fill: Sx = pair ? holes[i]! : rs ? texts[i]! : ["cl:setq", "$r", texts[i]!];
     const names = sites[i]!.saved.map((v) => v.hint);
     if (names.length === 0) return many ? fill : ["cl:progn", ["cl:pop", "$k"], fill];
     return ["let*", [...names].reverse().map((v) => [v, ["cl:pop", "$k"]]), fill];
   };
   const unwind: Sx = many ? ["cl:case", ["cl:pop", "$k"], ...sites.map((_, i) => [i === sites.length - 1 ? "cl:t" : String(i), step(i)])] : step(0);
-  const vars: Sx[] = pair ? [["$k", "nil"], ["$ra", "nil"], ["$rb", "nil"]] : [["$k", "nil"], ["$r", "nil"]];
-  const result: Sx = pair ? ["make-tuple", "$ra", "$rb"] : "$r";
+  const vars: Sx[] = rs ? [["$k", "nil"], ...rs.map((v): Sx => [v, "nil"])] : pair ? [["$k", "nil"], ["$ra", "nil"], ["$rb", "nil"]] : [["$k", "nil"], ["$r", "nil"]];
+  const result: Sx = rs ? ["values", ...rs] : pair ? ["make-tuple", "$ra", "$rb"] : "$r";
   return { text: sx_show(["cl:prog", vars, ":loop", out, ":unwind", ["cl:when", ["cl:null", "$k"], ["cl:return", result]], unwind, ["cl:go", ":unwind"]], 2), pair };
 }
 
@@ -100,6 +104,7 @@ export function showBufferLoop(loop: Extract<Node, { $: "Loop" }>): string {
     switch (x.$) {
       case "Let":
       case "Match":
+      case "BindValues":
         return showSub(x, tail);
       case "Fail":
         return show(x);

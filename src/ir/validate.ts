@@ -109,6 +109,13 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
     case "Fail":
       return; // it gives nothing, so it stands where any count is expected
     case "Prim":
+      // a choice of several values: each end gives them
+      if (n.op === ":if" && n.args.length === 3 && n.ty.k === "values") {
+        if (cx.want !== n.ty.of.length) err(`${n.$} gives ${n.ty.of.length} values where ${cx.want ?? "one"} ${cx.want === null ? "is" : "are"} expected`);
+        go(n.args[0]!);
+        for (const end of n.args.slice(1)) check(u, end, { ...cx, tail: false }, bind, err);
+        return;
+      }
       gives(true);
       return args(n.args, null, `the operation ${n.op}`);
     case "Call": {
@@ -177,8 +184,6 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
     case "BindValues": {
       check(u, n.val, { ...cx, tail: false, want: n.vars.length }, bind, err);
       const cx2 = inner();
-      // a loop with frames or a buffer is written by a printer that does not go round from under a BindValues
-      if (cx.frames || cx.buffer) cx2.tail = false;
       for (const v of n.vars) bind(v, cx2);
       return check(u, n.body, cx2, bind, err);
     }
@@ -223,14 +228,16 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
         }
         check(u, a.body, cx2, bind, err);
       }
-      if ((n.frames || n.buffer) && n.ty.k === "values") err(`a Loop with ${n.frames ? "frames" : "a buffer"} that gives several values`);
+      if (n.buffer && n.ty.k === "values") err("a Loop with a buffer that gives several values");
+      if (n.frames && (n.ty.k === "values" ? n.frames.rs?.length !== n.ty.of.length : n.frames.rs !== undefined)) err("a Loop with frames whose result variables are not as many as the values it gives");
       if (n.buffer && (n.frames || n.arms.length !== 1)) err(n.frames ? "a Loop with a buffer and frames" : `a Loop with a buffer and ${n.arms.length} arms`);
       if (n.frames) {
         if (n.arms.length !== 1) err(`a Loop with frames and ${n.arms.length} arms`);
         const lazy = new Set(n.arms.flatMap((a) => a.params.filter((p) => p.mode === "lazy").map((p) => p.v)));
         if (n.frames.sites.length === 0) err("a Loop with frames and no site");
-        const base: Ctx = { scope: new Set(), lazy: new Set(), loop: null, tail: false, want: null, frames: null };
+        const base: Ctx = { scope: new Set(), lazy: new Set(), loop: null, tail: false, want: n.frames.rs ? n.frames.rs.length : null, frames: null };
         bind(n.frames.r, base);
+        for (const v of n.frames.rs ?? []) bind(v, base);
         for (const s of n.frames.sites) {
           // a hole is evaluated after the round that made its frame, and outside the arm: it reads r and what the
           // frame saved, and nothing else, not even what is in scope where the Loop is

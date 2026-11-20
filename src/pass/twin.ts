@@ -113,7 +113,9 @@ export function flatArgs(cx: FlatCx, args: readonly Node[], reps: readonly Rep[]
     const bound = (vals: Node, tys: readonly Ty[]): Var[] => {
       bindBefore();
       const vars = tys.map((t) => fresh(u, "", t));
-      wraps.push((rest) => ({ $: "BindValues", vars, val: vals, body: rest, ty: rest.ty }));
+      // what is bound around the node that gives the values is bound around the rest: the node stands where a loop sees it
+      const around = (val: Node, rest: Node): Node => (val.$ === "BindValues" || val.$ === "Let" ? { ...val, body: around(val.body, rest), ty: rest.ty } : { $: "BindValues", vars, val, body: rest, ty: rest.ty });
+      wraps.push((rest) => around(vals, rest));
       return vars;
     };
     const all = cx.give(a, r);

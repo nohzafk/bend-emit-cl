@@ -5,7 +5,7 @@ import { DEFPARAMS, thunkFree } from "../frontend/file.ts";
 import { loop_of } from "../frontend/reach.ts";
 import { ctr_flds, fun_of, intr_of, op_name, term_any, term_force, term_spine, term_strip, tld_of, ty_adt, ty_ann } from "../frontend/terms.ts";
 import { inlineCallsIn } from "./arena.ts";
-import { headOf, headParams, headParts } from "./heads.ts";
+import { TWINS, clTy, headOf, headParams, headParts } from "./heads.ts";
 import { show, showArm, showLoop } from "../codegen/print.ts";
 import { formOf, formRead, formSame } from "../codegen/form.ts";
 import { sx_parse, sx_strict } from "../opt/strictness.ts";
@@ -239,31 +239,34 @@ export function formCheck(k: Name, node: Node, text: string): void {
 }
 
 export function cl_def(k: Name): string {
-  if (intr_of(k)) return "";
+  // a twin has a head and a value-phase body, and nothing in Bend's book
+  const hd = TWINS.has(k) ? headOf(k) : null;
+  if (!hd && intr_of(k)) return "";
   const sc = scope_new(k);
-  const { live, ret } = fun_of(k);
-  const loop = loop_of(k);
+  const srcNames = (d: Name): string[] => (TWINS.has(d) ? headOf(d).params.map((p) => p.v.hint) : fun_of(d).live.map(([, x]) => x));
+  const live = srcNames(k);
+  const loop = hd ? hd.loop : loop_of(k);
   const fname = name_id("$", k);
   const lzk = C.LAZY.get(k) ?? [];
-  const paramTypes = live.map(([, , A], i) => (lzk[i] && !thunkFree(k, i) ? "t" : clTypeOf(A, false)));
-  const retType = clTypeOf(ret, false);
+  const paramTypes = live.map((_, i) => (lzk[i] && !thunkFree(k, i) ? "t" : hd ? clTy(hd.params[i]!.v.ty) : clTypeOf(fun_of(k).live[i]![2], false)));
+  const retType = hd ? (hd.ret.k === "values" ? hd.ret.of.map(clTy).join(" ") : clTy(hd.ret)) : clTypeOf(fun_of(k).ret, false);
   const ftypeDecl = `(declaim (ftype (function (${paramTypes.join(" ")}) (values ${retType} &optional)) ${fname}))\n`;
-  headParts(k);
+  if (!hd) headParts(k);
   const modes = (d: Name): Mode[] => {
     const lz = C.LAZY.get(d) ?? [];
-    return fun_of(d).live.map((_, i) => (!lz[i] ? "strict" : thunkFree(d, i) ? "value" : "lazy"));
+    return srcNames(d).map((_, i) => (!lz[i] ? "strict" : thunkFree(d, i) ? "value" : "lazy"));
   };
 
   const stub = C.DUP_STUBS.get(k);
   if (stub !== undefined) {
-    const params = live.map(([, x]) => name_local(sc, x));
+    const params = live.map((x) => name_local(sc, x));
     DEFPARAMS.set(k, params);
     const ig = params.length > 0 ? `(declare (ignore ${params.join(" ")}))\n  ` : "";
     return `${ftypeDecl}(defun ${fname} (${params.join(" ")})\n  ${ig}(error ${clQuoteString("bend: " + stub)}))\n`;
   }
 
   if (loop.length === 0) {
-    const params = live.map(([, x]) => name_local(sc, x));
+    const params = live.map((x) => name_local(sc, x));
     headParams(k, params, modes(k));
     DEFPARAMS.set(k, params);
     const node = bodyOf(k, sc);
@@ -291,7 +294,7 @@ export function cl_def(k: Name): string {
     return `${ftypeDecl}${inlineDecl}(defun ${fname} (${params.join(" ")})\n  ${optDecl}${noInlineDecl}${ig}${body})\n`;
   }
 
-  const myArity = fun_of(k).live.length;
+  const myArity = live.length;
   const entryParams = [...Array(myArity).keys()].map((i) => `$${i}`);
   const pc = loop.length > 1;
 
@@ -300,7 +303,7 @@ export function cl_def(k: Name): string {
   const bodies: Node[] = [];
   loop.forEach((d) => {
     const fx: Scope = { def: d, fresh: new Map(), binds: [] };
-    const ps = fun_of(d).live.map(([, x]) => name_local(fx, x));
+    const ps = srcNames(d).map((x) => name_local(fx, x));
     headParams(d, ps, modes(d));
     DEFPARAMS.set(d, ps);
     const mine: Def = { ...headOf(d), params: headOf(d).params.map((p, j) => ({ ...p, v: fresh(C.UNIT, ps[j]!, p.v.ty) })) };

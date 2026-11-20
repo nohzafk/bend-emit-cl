@@ -108,6 +108,8 @@ function print(n: Node, sub: (n: Node) => string = show): string {
           return `(${n.op.slice(1)} ${xs.join(" ")})`;
       }
       const elem = n.elem;
+      // an operation that makes a pair, giving its two parts as values
+      if (n.ty.k === "values" && PAIR_VALUES[n.op]) return tpl(PAIR_VALUES[n.op]!(elem ? (x) => `(the ${elem} ${x})` : (x) => x), xs);
       if (elem) return tpl(n.op === "array_get" ? `(array-get-as ${elem} $0 $1)` : n.op === "array_swap" ? `(array-swap-as ${elem} $0 $1 $2)` : `(make-tuple $0 (the ${elem} (aref $0 $1)))`, xs);
       return tpl(CL_OPERATIONS[n.op]!, xs);
     }
@@ -172,3 +174,11 @@ function print(n: Node, sub: (n: Node) => string = show): string {
       throw new Error(`bend-emit-cl: the printer has no form for ${n.$}`);
   }
 }
+
+// The operations that make a pair, as code that ends in values. the: declares the element read.
+const PAIR_VALUES: Record<string, (the: (x: string) => string) => string> = {
+  array_get: (the) => `(let* (($ga $0) ($gi $1)) (values $ga ${the("(aref $ga (logand $gi (1- (length $ga))))")}))`,
+  array_get_unchecked: (the) => `(let* (($ga $0) ($gi $1)) (values $ga ${the("(aref $ga $gi)")}))`,
+  array_swap: (the) => `(let* (($ga $0) ($gi $1) ($gv $2) ($gx (logand $gi (1- (length $ga)))) ($go ${the("(aref $ga $gx)")})) (setf (aref $ga $gx) $gv) (values $ga $go))`,
+  nat_divmod: () => "(let (($ga $0) ($gb $1)) (declare (type integer $ga $gb)) (if (= $gb 0) (values 0 $ga) (truncate $ga $gb)))",
+};

@@ -200,6 +200,8 @@ export interface DefIn {
   body: Node;
   loop: readonly DefId[];
   open: boolean;
+  /** Which parameters are lazy, where that is known and not to be found out: a twin's, and its def's as they were. */
+  fixed?: readonly boolean[];
 }
 /** Where a parameter was first found to be passed a thunk: a call in the def `from`, in some round. The tables of a
  *  later round may give that argument another kind; the parameter stays one that may hold a thunk all the same. */
@@ -231,7 +233,7 @@ export const stepsSeen =
  *  are passed a thunk (kept from round to round); the last round changes nothing, so every argument has, under the
  *  tables returned, the kind the round gave it. */
 export function settle(defs: readonly DefIn[], ops: StrictOps, maxRounds: number): Facts {
-  const lazy = new Map<DefId, boolean[]>(defs.map((d) => [d.id, d.params.map(() => false)]));
+  const lazy = new Map<DefId, boolean[]>(defs.map((d) => [d.id, d.fixed ? [...d.fixed] : d.params.map(() => false)]));
   const thunked = new Map<DefId, boolean[]>(defs.map((d) => [d.id, d.params.map(() => false)]));
   const why = new Map<DefId, (Witness | undefined)[]>(defs.map((d) => [d.id, []]));
   const order = new Map<DefId, number>(defs.map((d, i) => [d.id, i]));
@@ -243,7 +245,7 @@ export function settle(defs: readonly DefIn[], ops: StrictOps, maxRounds: number
       const lz = lazy.get(d.id)!;
       const cx: StrictCx = { ops, lazy: (x) => lazy.get(x) ?? none, thunk: () => false, steps: () => undefined, ...selfOf(d) };
       d.params.forEach((p, i) => {
-        if (lz[i] || always(d.body, p, cx)) return;
+        if (d.fixed || lz[i] || always(d.body, p, cx)) return;
         lz[i] = changed = true;
       });
     }

@@ -92,6 +92,8 @@ export interface Piece {
  */
 export interface Frames {
   r: Var;
+  /** In a loop that gives several values: one variable for each, in r's place. */
+  rs?: Var[];
   sites: { saved: Var[]; hole: Node }[];
 }
 
@@ -177,7 +179,7 @@ export function binds(n: Node): Var[] {
     case "Match":
       return [...(n.self ? [n.self] : []), ...n.arms.flatMap((a) => (a.pat.k === "ctor" ? a.pat.fields : a.pat.k === "lit" ? (a.pat.fields ?? []) : []))];
     case "Loop":
-      return [...n.arms.flatMap((a) => a.params.map((p) => p.v)), ...(n.frames ? [n.frames.r] : [])];
+      return [...n.arms.flatMap((a) => a.params.map((p) => p.v)), ...(n.frames ? [n.frames.r, ...(n.frames.rs ?? [])] : [])];
     case "BindValues":
       return n.vars;
     default:
@@ -355,7 +357,8 @@ export function clone(u: Unit, n: Node, ren: Map<Var, Var> = new Map()): Node {
         if (!x.frames) return { ...x, inits, arms };
         // the saved variables are bound in the arms, which are renamed by now
         const r = nv(x.frames.r);
-        return { ...x, inits, arms, frames: { r, sites: x.frames.sites.map((s) => ({ saved: s.saved.map(rv), hole: go(s.hole) })) } };
+        const rs = x.frames.rs?.map(nv);
+        return { ...x, inits, arms, frames: { r, ...(rs ? { rs } : {}), sites: x.frames.sites.map((s) => ({ saved: s.saved.map(rv), hole: go(s.hole) })) } };
       }
       case "BindValues": {
         const val = go(x.val);

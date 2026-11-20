@@ -11,7 +11,7 @@ import type { Def, Node, Var } from "../ir/node.ts";
 import { CHEAP_MAX, argKind, stepsSeen } from "../pass/strict.ts";
 import { STRICT_OPS } from "../pass/strict-ops.ts";
 import type { StrictCx } from "../pass/strict.ts";
-import { headExtern } from "./heads.ts";
+import { TWINS, headExtern } from "./heads.ts";
 import { CL_OPTIMIZED } from "./intrinsics.ts";
 import { LITS_TABLE_MIN, lits_const, lits_spare, lits_table } from "./match.ts";
 import { P, bare, unsupported } from "./to-values.ts";
@@ -65,7 +65,7 @@ function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number,
   };
   const budget: { n: number; why?: string } = { n: CHEAP_MAX };
   const kind = argKind(a, cx, acc, budget);
-  const site = (): string => `argument for ${fun_of(callee!).live[at]?.[1] ?? `parameter ${at + 1}`} at the call in ${reportRef(name_id("$", sc.names.def))}`;
+  const site = (): string => `argument for ${(TWINS.has(callee!) ? undefined : fun_of(callee!).live[at]?.[1]) ?? `parameter ${at + 1}`} at the call in ${reportRef(name_id("$", sc.names.def))}`;
   if (kind === "round") return expr(sc, a, env);
   if (kind === "const") return a.$ === "Prim" && a.op === P.nil ? a : expr(sc, a, env);
   if (kind === "pass") {

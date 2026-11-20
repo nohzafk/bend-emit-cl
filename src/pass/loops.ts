@@ -102,10 +102,16 @@ function buffered(u: Unit, d: Def, body: Node, ops: Ops): { body: Node; steps: n
   const READ = "the result of its call of itself is read other than at the end of a value it returns";
   const unread = (v: Var): string => `on some path a value it returns does not end in ${ops.name(v)}, the call of itself bound to it`;
   // e as pieces in front of a call of the def (args) or of the pending variable (args null)
-  const step = (e0: Node, env: Env): { pieces: Piece[]; args: Node[] | null } | null => {
+  // binds: what is bound around the call, outermost first; it is bound around the Jump
+  type Bind = (rest: Node) => Node;
+  const step = (e0: Node, env: Env): { pieces: Piece[]; args: Node[] | null; binds: Bind[] } | null => {
     const e = unthe(e0);
-    if (e.$ === "Var") return e.v === env.pending ? { pieces: [], args: null } : null;
-    if (e.$ === "Call" && e.def === d.id) return e.args.some(mentions) ? null : { pieces: [], args: e.args };
+    if (e.$ === "Var") return e.v === env.pending ? { pieces: [], args: null, binds: [] } : null;
+    if (e.$ === "Call" && e.def === d.id) return e.args.some(mentions) ? null : { pieces: [], args: e.args, binds: [] };
+    if ((e.$ === "BindValues" || e.$ === "Let") && !mentions(e.val)) {
+      const s = step(e.body, env);
+      return s && { ...s, binds: [(rest) => ({ ...e, body: rest, ty: rest.ty }), ...s.binds] };
+    }
     const char = ops.piece(e);
     if (char === null) return null;
     const [p, rest] = children(e) as [Node, Node];
@@ -113,8 +119,11 @@ function buffered(u: Unit, d: Def, body: Node, ops: Ops): { body: Node; steps: n
     let r = unthe(rest);
     if (r.$ === "Prim" && r.op === P.store) r = r.args[0]!;
     const s = step(r, env);
-    return s && { pieces: [{ char, e: p }, ...s.pieces], args: s.args };
+    // the piece is evaluated before what is bound behind it: it has to be able to wait
+    if (s && s.binds.length > 0 && !waits(p)) return null;
+    return s && { pieces: [{ char, e: p }, ...s.pieces], args: s.args, binds: s.binds };
   };
+  const bound = (binds: Bind[], rest: Node): Node => binds.reduceRight((x, b) => b(x), rest);
   let tmp = 0;
   let steps = 0;
   let bases = 0;
@@ -129,7 +138,7 @@ function buffered(u: Unit, d: Def, body: Node, ops: Ops): { body: Node; steps: n
     if (!s) return bail("a value it returns uses its call of itself other than as the string after characters and strings in front of it");
     if (s.args !== null && env.pending) return bail(`a value it returns calls itself again while ${ops.name(env.pending)} holds a call of itself`);
     steps++;
-    if (s.args !== null) return { $: "Jump", to: 0, args: s.args, ty: d.ret, pieces: s.pieces };
+    if (s.args !== null) return bound(s.binds, { $: "Jump", to: 0, args: s.args, ty: d.ret, pieces: s.pieces });
     // Several ends may end in the pending call, and each gets what it left to the Jump: a copy, since a thunk among it
     // binds variables of its own.
     const hole = env.hole!;
@@ -159,10 +168,12 @@ function buffered(u: Unit, d: Def, body: Node, ops: Ops): { body: Node; steps: n
           tmps.push([t, y]);
           return ref(t);
         };
+        // what is bound around the call binds what its arguments read: they wait for the Jump as they are
+        if (s.binds.length > 0 && s.args !== null && !s.args.every(waits)) return bail(`${ops.name(n.v)} is bound to a call of itself whose arguments are computed under a binding`);
         const own = s.pieces.map((p) => ({ char: p.char, e: fix(p.e) }));
-        const args = s.args === null ? env.hole!.args : s.args.map(fix);
+        const args = s.args === null ? env.hole!.args : s.binds.length > 0 ? s.args : s.args.map(fix);
         holeVars.add(n.v);
-        let out = walk(n.body, { pending: n.v, hole: { pieces: [...own, ...(s.args === null ? env.hole!.pieces : [])], args } });
+        let out = bound(s.binds, walk(n.body, { pending: n.v, hole: { pieces: [...own, ...(s.args === null ? env.hole!.pieces : [])], args } }));
         for (let i = tmps.length - 1; i >= 0; i--) out = { $: "Let", v: tmps[i]![0], val: tmps[i]![1], body: out, ty: out.ty, ...(i > 0 || n.more ? { more: true as const } : {}) };
         return out;
       }
@@ -246,7 +257,8 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
     inits = d.params.map((p) => (p.mode === "lazy" ? { $: "Pass", v: p.v, ty: p.v.ty } : ref(p.v)));
   }
   const was = body.$ === "Loop";
-  const buf = buffered(u, d, arm.body, ops);
+  const several = d.ret.k === "values" ? d.ret.of : null;
+  const buf = several ? null : buffered(u, d, arm.body, ops);
   if (buf !== null && typeof buf !== "string") {
     say("fwd", "applied, the pieces in front of its call of itself are written forward into a buffer, in a loop");
     say("frames", "declined: Forward String writes it as a loop over a buffer");
@@ -254,7 +266,9 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
   }
   if (typeof buf === "string" && bufferCandidate(d, arm.body, ops)) say("fwd", `declined: ${buf}`);
   const all = ops.all;
-  const r = fresh(u, "$r", d.ret);
+  const r = fresh(u, "$r", several ? { k: "any" } : d.ret);
+  // a loop that gives several values keeps them in $ra, $rb, ...
+  const rs = several?.map((t, i) => fresh(u, "$r" + "abcdefghijklmnopqrstuvwxyz"[i], t));
   const sites: Frames["sites"] = [];
   const stays = new Set<string>();
   let jumps = 0;
@@ -286,6 +300,42 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
     sites.push({ saved: [...freeVars(h[0])].filter((v) => v !== r), hole: h[0] });
     return { ...jump, frame: sites.length - 1 };
   };
+  // A call of the def under a Let or a BindValues that is an argument, as a twin's call has it when an argument of
+  // its own is bound first: the bindings go round the whole value, after what is before them and computed, which is
+  // bound first to stay first. The call is then an argument, where hole finds it.
+  let floated = 0;
+  const float = (n: Node): Node => {
+    const the = n.$ === "Prim" && n.op === P.the;
+    if (!the && ((n.$ !== "Call" && n.$ !== "Make" && n.$ !== "Prim") || !all(n))) return n;
+    const kids = children(n);
+    for (let i = kids.length - 1; i >= (the ? 1 : 0); i--) {
+      if (selfCalls(kids[i]!, d.id) === 0) continue;
+      const k = float(kids[i]!);
+      if (k.$ !== "Let" && k.$ !== "BindValues") return k === kids[i] ? n : withChildren(n, kids.map((x, j) => (j === i ? k : x)));
+      const wraps: Extract<Node, { $: "Let" | "BindValues" }>[] = [];
+      let inner: Node = k;
+      while (inner.$ === "Let" || inner.$ === "BindValues") {
+        if (selfCalls(inner.val, d.id) > 0) return n;
+        wraps.push(inner);
+        inner = inner.body;
+      }
+      const next = kids.slice();
+      const pre: [Var, Node][] = [];
+      for (let j = the ? 1 : 0; j < i; j++) {
+        const x = kids[j]!;
+        if (x.$ === "Var" || x.$ === "Lit" || x.$ === "Thunk" || x.$ === "Pass" || x.$ === "Lam") continue;
+        const v = fresh(u, `$fl${floated++}`, x.ty);
+        pre.push([v, x]);
+        next[j] = ref(v);
+      }
+      next[i] = inner;
+      let out: Node = withChildren(n, next);
+      for (const w of wraps.reverse()) out = { ...w, body: out, ty: out.ty };
+      for (const [v, x] of pre.reverse()) out = { $: "Let", v, val: x, body: out, ty: out.ty };
+      return out;
+    }
+    return n;
+  };
   // n with each value it ends in, inside `wrap`, as a site
   const ends = (n: Node, wrap: (e: Node) => Node): Node => {
     switch (n.$) {
@@ -293,10 +343,21 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
         return { ...n, body: ends(n.body, wrap) };
       case "Match":
         return { ...n, arms: n.arms.map((a) => ({ pat: a.pat, body: ends(a.body, wrap) })) };
+      case "BindValues": {
+        // the values of a call of the def, bound: what is under the binding is the hole, over $ra, $rb, ...
+        if (!rs || n.val.$ !== "Call" || n.val.def !== d.id || n.vars.length !== rs.length || selfCalls(n.body, d.id) > 0 || n.val.args.some((a) => selfCalls(a, d.id) > 0)) return { ...n, body: ends(n.body, wrap) };
+        jumps++;
+        const jump: Node = { $: "Jump", to: 0, args: n.val.args, ty: d.ret };
+        const h = subst(n.body, new Map(n.vars.map((v, i) => [v, ref(rs[i]!)])));
+        if (h.$ === "Values" && h.vals.every((x, i) => x.$ === "Var" && x.v === rs[i])) return jump;
+        sites.push({ saved: [...freeVars(h)].filter((v) => !rs.includes(v)), hole: h });
+        return { ...jump, frame: sites.length - 1 };
+      }
       case "Fail":
       case "Jump":
         return n;
       case "Prim": {
+        if (rs) return n;
         const [a, b, c] = n.args;
         // a Bool.pick with a call of the def in an end: a Match on the Bool, so that a round can end there
         if (n.op === P.if && selfCalls(b!, d.id) + selfCalls(c!, d.id) > 0) return pick(n, ends(b!, wrap), ends(c!, wrap));
@@ -304,11 +365,14 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
         if (n.op === P.the && branches(b!) && selfCalls(b!, d.id) > 0) return ends(b!, (e) => wrap({ ...n, args: [a!, e] }));
       }
     }
-    return site(wrap(n));
+    if (rs) return n;
+    const whole = wrap(n);
+    const f = float(whole);
+    return f === whole ? site(whole) : ends(f, (e) => e);
   };
   const out = ends(arm.body, (e) => e);
   if (jumps === 0) return say("frames", `declined: ${stays.size > 0 ? [...stays].join("; ") : "no value it returns holds a call of itself: each call's result is bound to a name or tested first"}`), null;
-  const loop: Loop = { $: "Loop", arms: [{ params: arm.params, body: out }], entry: 0, inits, ty: d.ret, ...(sites.length > 0 ? { frames: { r, sites } } : {}) };
+  const loop: Loop = { $: "Loop", arms: [{ params: arm.params, body: out }], entry: 0, inits, ty: d.ret, ...(sites.length > 0 ? { frames: { r, ...(rs ? { rs } : {}), sites } } : {}) };
   return { kind: "frames", loop, jumps, calls: selfCalls(out, d.id), was };
 }
 

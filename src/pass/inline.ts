@@ -86,6 +86,7 @@ export function decide(defs: readonly InlineIn[], manyDefs: boolean, limits: Lim
   const calls = new Map(defs.map((d) => [d.id, callsOf(d.body)]));
   const by = new Map(defs.map((d) => [d.id, d]));
   const single = new Set(manyDefs ? defs.filter((d) => d.refs < 2).map((d) => d.id) : []);
+  const freed = new Set<DefId>(); // left single: expanded in several places with its caller
   for (;;) {
     const exp = new Map<DefId, number>();
     const inline = new Set<DefId>();
@@ -101,8 +102,9 @@ export function decide(defs: readonly InlineIn[], manyDefs: boolean, limits: Lim
     let changed = false;
     for (const k of [...single]) {
       const c = by.get(k)!.caller;
-      if (c !== undefined && (by.get(c)?.refs ?? 0) >= 2 && inline.has(c)) {
+      if (c !== undefined && ((by.get(c)?.refs ?? 0) >= 2 || freed.has(c)) && inline.has(c)) {
         single.delete(k);
+        freed.add(k);
         changed = true;
       }
     }

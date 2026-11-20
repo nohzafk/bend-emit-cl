@@ -90,3 +90,14 @@ four places where it derives `t` (or too wide a type), and the IR now holds what
 
 `freeze-type` and `truly-the` are in the table above (IR/SBCL rows); `truly-the` only where the
 validator's type check holds and under `--debug` never.
+
+## Step 6 note: fixed-width integers (from the user)
+
+- SBCL compiles `(logand #xffffffffffffffff (+ x y))` to one machine instruction, unboxed, when it
+  knows the operands are `(unsigned-byte 64)`: its modular arithmetic. A source integer of a fixed
+  width should be emitted in that form, with the operand types declared.
+- SBCL 2.6.x on x86-64 and ARM64 keeps signed 128-bit integers unboxed in a register pair
+  (not for division).
+- What it bears on here: bend-kit's W64 is a record of two U32 (hi, lo), and the product pass
+  spends twins on keeping it in its parts. A W64 emitted as one `(unsigned-byte 64)` would need
+  no parts. That is a change of a type's representation, to decide with the user at step 6.
