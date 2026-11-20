@@ -7,13 +7,15 @@ export type TypeId = string; // a data type's key in the Bend book
 
 export type Ty =
   | { k: "nat" | "u32" | "f32" | "char" | "bool" | "string" }
+  // what a cursor is made of: bstr, the flat string a String's characters are in; idx, a place in one or its end
+  | { k: "bstr" | "idx" }
   | { k: "list"; e: Ty }
   | { k: "array"; e: Ty }
   | { k: "pair"; a: Ty; b: Ty; lin: boolean } // lin: A & B, which is Type; else Sigma, which is Data
   | { k: "adt"; id: TypeId; args: Ty[] }
   | { k: "fn"; params: Ty[]; ret: Ty }
   | { k: "any" } // erased, polymorphic, or not computed
-  | { k: "values"; of: Ty[] }; // several values at once; the machine phase only
+  | { k: "values"; of: Ty[] }; // several values at once: what a def returns, a Values gives and a BindValues takes
 
 export const ANY: Ty = { k: "any" };
 export const NAT: Ty = { k: "nat" };
@@ -22,6 +24,8 @@ export const F32: Ty = { k: "f32" };
 export const CHAR: Ty = { k: "char" };
 export const BOOL: Ty = { k: "bool" };
 export const STRING: Ty = { k: "string" };
+export const BSTR: Ty = { k: "bstr" };
+export const IDX: Ty = { k: "idx" };
 
 /** The type as the dump prints it: u32, (list u32), (pair nat string), (adt W64), (-> (u32) bool). */
 export function tyShow(t: Ty): string {

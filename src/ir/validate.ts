@@ -47,7 +47,6 @@ export function validate(u: Unit): string[] {
       bind(p.v, cx);
       if (p.mode === "lazy") cx.lazy.add(p.v);
     }
-    if (d.ret.k === "values" && u.phase === "values") err("it returns several values in the value phase");
     if (d.values) {
       if (u.phase === "values") err("it keeps a value-phase body beside its body, which is one");
       check({ ...u, phase: "values" }, d.values, { scope: new Set(cx.scope), lazy: new Set(), loop: group(), tail: true, want: null }, bind, (what) => err(`in the value phase: ${what}`));

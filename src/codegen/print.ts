@@ -138,6 +138,8 @@ function print(n: Node, sub: (n: Node) => string = show): string {
       const body = sub(b);
       return `(let* (${binds.map(([v, e]) => `(${v} ${e})`).join("\n        ")})\n${ignorableBinds(binds, body, "    ")}    ${body})`;
     }
+    case "Values":
+      return `(values ${n.vals.map(show).join(" ")})`;
     case "BindValues":
       return `(multiple-value-bind (${n.vars.map((v) => v.hint).join(" ")}) ${show(n.val)} ${show(n.body)})`;
     case "Force":

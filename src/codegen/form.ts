@@ -105,6 +105,8 @@ function form(n: Node): Sx {
       } while (b.$ === "Let" && b.more);
       return ["let*", binds, formOf(b)];
     }
+    case "Values":
+      return ["values", ...n.vals.map(formOf)];
     case "BindValues":
       return ["multiple-value-bind", n.vars.map((v) => v.hint), formOf(n.val), formOf(n.body)];
     case "Force":

@@ -82,7 +82,7 @@ test("both phases: a variable is bound once and read in its scope; a call has th
   ]);
 });
 
-test("the value phase has no thunk, no loop, no field read, no several values", () => {
+test("the value phase has no thunk, no loop, no field read", () => {
   const u = unit();
   const p = fresh(u, "p", U32);
   def(u, "f", [lazy(p)], U32, { $: "Force", v: p, ty: U32 });
@@ -92,6 +92,14 @@ test("the value phase has no thunk, no loop, no field read, no several values", 
   def(u, "h", [strict(r)], U32, call("g", U32, { $: "Thunk", body: u32(1), ty: U32 }));
   def(u, "i", [], U32, call("g", U32, { $: "Pass", v: r, ty: U32 }));
   expect(validate(u)).toEqual(["f: Force in the value phase", "h: Thunk in the value phase", "i: Pass in the value phase"]);
+  // several values are of both phases: a def gives two, a call of it names them
+  const v = unit();
+  const VV: Ty = { k: "values", of: [U32, U32] };
+  const [a, b, c] = [fresh(v, "a", U32), fresh(v, "b", U32), fresh(v, "c", U32)];
+  def(v, "two", [strict(c)], VV, { $: "Values", vals: [ref(c), u32(1)], ty: VV });
+  def(v, "sum", [], U32, { $: "BindValues", vars: [a, b], val: call("two", VV, u32(2)), body: prim("+", U32, ref(a), ref(b)), ty: U32 });
+  def(v, "bad", [], U32, prim("+", U32, call("two", VV, u32(2)), u32(1)));
+  expect(validate(v)).toEqual(["bad: Call gives several values where one is expected"]);
 });
 
 test("a loop of two defs: each arm has its own parameters, and a Jump has those of the arm it goes to", () => {

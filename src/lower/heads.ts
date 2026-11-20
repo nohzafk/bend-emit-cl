@@ -194,6 +194,10 @@ export function clTy(ty: Ty): string {
       return "single-float";
     case "bool":
       return "boolean";
+    case "bstr":
+      return "bend-str";
+    case "idx":
+      return "fixnum";
     case "list":
       return "list";
     case "string":

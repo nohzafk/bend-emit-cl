@@ -1,6 +1,6 @@
 // ---- IR: Nodes, Defs and the Unit ----
 // docs/ir-rfc.md, sections 3.1, 3.3 and 3.4. A unit is in one of two phases. In the value
-// phase a body is erased Bend: no thunk, no loop, no write. Lowering to the machine phase
+// phase a body is erased Bend, with several values where a pass put them: no thunk, no loop, no write. Lowering to the machine phase
 // reads each parameter's mode and adds thunks and forces, loops, field reads, several values
 // and writes into a record.
 import { tyShow } from "./types.ts";
@@ -74,6 +74,7 @@ type Shape =
   | { $: "Loop"; arms: LoopArm[]; entry: number; inits: Node[]; ty: Ty; frames?: Frames; buffer?: true }
   | { $: "Field"; ctor: CtorId; index: number; of: Node; ty: Ty }
   | { $: "Fill"; into: Node; ctor: CtorId; args: Node[]; ty: Ty } // writes the fields into a record that exists
+  // both phases: several values where a def ends, and their names where a call of such a def is
   | { $: "Values"; vals: Node[]; ty: Ty }
   | { $: "BindValues"; vars: Var[]; val: Node; body: Node; ty: Ty };
 
@@ -102,7 +103,7 @@ export interface LoopArm {
 
 export type Tag = Node["$"];
 export type Of<K extends Tag> = Extract<Node, { $: K }>;
-export const MACHINE_ONLY: ReadonlySet<Tag> = new Set<Tag>(["Thunk", "Pass", "Force", "Loop", "Field", "Fill", "Values", "BindValues"]);
+export const MACHINE_ONLY: ReadonlySet<Tag> = new Set<Tag>(["Thunk", "Pass", "Force", "Loop", "Field", "Fill"]);
 
 export interface Origin {
   def: string; // the Bend def

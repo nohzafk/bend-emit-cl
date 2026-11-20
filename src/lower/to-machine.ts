@@ -265,6 +265,20 @@ function expr(sc: MScope, n: Node, env: Env): Node {
       if (!CL_OPTIMIZED[C.FL.book.ctrs[n.ctor]!.f]) C.FL.usedCtrs.add(n.ctor);
       return out;
     }
+    case "Values":
+      return { ...n, vals: n.vals.map(go) };
+    case "BindValues": {
+      const val = go(n.val);
+      const e = env.sub();
+      const vars = n.vars.map((v) => {
+        const name = name_local(sc.names, v.hint || "t");
+        if (v.hint === "") C.FL.held.add(name);
+        const w = fresh(C.UNIT, name, v.ty);
+        e.set(v, w);
+        return w;
+      });
+      return { ...n, vars, val, body: own(n.body, e) };
+    }
     default:
       return unsupported(`${n.$} in the machine lowering`);
   }
