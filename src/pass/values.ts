@@ -6,6 +6,7 @@
 // is known: it may not ask which parameters are lazy. docs/pass-pipeline-rfc.md, section 3.3.
 import { report, reportLocal } from "../report.ts";
 import type { Def, Node, Unit, Var } from "../ir/node.ts";
+import { normal } from "./normal.ts";
 import { rebuild } from "./rebuild.ts";
 
 export interface PassCx {
@@ -18,7 +19,10 @@ export interface PassCx {
 export type ValuePass = (cx: PassCx, d: Def, body: Node) => Node;
 
 // In the order they run. The name is the pass's in --report.
-export const VALUE_PASSES: [string, ValuePass][] = [["rebuild", rebuild]];
+export const VALUE_PASSES: [string, ValuePass][] = [
+  ["rebuild", rebuild],
+  ["normal", (cx, d, body) => normal(cx.u, d.params.map((p) => p.v), body)],
+];
 
 export type PassNote = { pass: string; text: string };
 
