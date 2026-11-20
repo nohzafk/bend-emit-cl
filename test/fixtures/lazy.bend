@@ -108,3 +108,72 @@ def grade_sum(p: Sigma<&2, &2, U32, _ => U32>) -> U32:
 
 def grade_use(x: U32, y: U32) -> U32:
   grade_sum(grade_same(&2, U32, Tuple{x, y}))
+
+# The same with a record: the make of acc's field is acc's matched value, a value at hand.
+type LR is Data:
+  LR{n: Nat}
+
+def rec_read.boom(r: LR) -> LR:
+  LR{n} = r
+  LR{pow2(Nat.add(200n, n))}
+
+def rec_read.go(n: Nat, stop: Bool, acc: LR) -> Nat:
+  match n:
+    case 0n:
+      0n
+    case 1n+p:
+      match stop:
+        case True{}:
+          0n
+        case False{}:
+          LR{x} = acc
+          rec_read.go(p, True{}, rec_read.boom(LR{x}))
+
+def rec_read(n: Nat, x: Nat) -> Nat:
+  rec_read.go(n, False{}, LR{Nat.add(x, 1n)})
+
+# The matched value passed on as it is to a parameter that never holds a thunk: it is the
+# value, not the parameter the match is on.
+def self_pass.get(x: LR) -> Nat:
+  LR{n} = x
+  n
+
+def self_pass.keep(c: Bool, x: LR) -> Nat:
+  match c:
+    case False{}:
+      0n
+    case True{}:
+      self_pass.get(x)
+
+def self_pass.go(c: Bool, d: Bool, acc: LR) -> Nat:
+  match c:
+    case False{}:
+      0n
+    case True{}:
+      LR{n} = acc
+      self_pass.keep(d, LR{n})
+
+def self_pass(c: Bool, d: Bool, k: Nat) -> Nat:
+  self_pass.go(c, d, LR{Nat.add(k, 1n)})
+
+# Half of an Array is a copy: it is made in the one arm that reads it, after the test of c.
+def late_half.first(a: Array<U32>) -> U32:
+  match a:
+    case ALeaf{x}:
+      x
+    case ANode{l, r}:
+      late_half.first(l)
+
+def late_half.choose(a: Array<U32>, c: Bool) -> U32:
+  match a:
+    case ALeaf{x}:
+      x
+    case ANode{l, r}:
+      match c:
+        case False{}:
+          0
+        case True{}:
+          late_half.first(l)
+
+def late_half(v: U32, c: Bool) -> U32:
+  late_half.choose(Array.new(U32, 2n, v), c)

@@ -249,6 +249,10 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(assert (eq (bend.lazy:drop-x t 3 t) t))",
       "(assert (eq (bend.lazy:drop-x t 9 t) nil))",
       "(assert (= (bend.lazy:grade-use 7 9) 16))",
+      "(assert (= (bend.lazy:rec-read 4 3) 0))",
+      "(assert (= (bend.lazy:self-pass t t 4) 5))",
+      "(assert (= (bend.lazy:late-half 7 t) 7))",
+      "(assert (= (bend.lazy:late-half 7 nil) 0))",
       '(write-line "LAZY_OK")',
     ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [fasl]);
@@ -257,6 +261,9 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const lazy = fs.readFileSync(emitted.lazy.lispPath, "utf8");
     // the argument that reads the matched value stays a thunk at the jump
     expect(lazy.slice(lazy.indexOf("(defun $self_read_go ")).split("\n\n")[0]).toContain("make-bthunk");
+    // half of an Array is copied in the arm that reads it, after the test of c
+    const choose = lazy.slice(lazy.indexOf("(defun $late_half_choose ")).split("\n\n")[0]!;
+    expect(choose.indexOf("subseq")).toBeGreaterThan(choose.indexOf("(not _c_0)"));
     // x is passed a value by its one caller: no thunk to force
     expect(lazy.slice(lazy.indexOf("(defun $drop_x_keep ")).split("\n\n")[0]).not.toContain("bforce");
   });

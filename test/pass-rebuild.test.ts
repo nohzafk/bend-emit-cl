@@ -176,6 +176,15 @@ test("rebuild: a record that is not Data is the matched variable for one make on
   const both = run(u, nested(u, "m/R", (a, b, n) => ({ $: "Prim", op: "both", args: [make("m/R", ref(a), ref(b)), make("m/B", make("m/R", ref(a), ref(b)), ref(n))], ty: T })));
   expect(both.said).toEqual([`declined: the R made from a, b: ${why}`, `declined: the R made from a, b: ${why}`]);
   expect(nodeShow(both.out)).toContain("(prim both (make m/R a#3 b#4) (make m/B (make m/R a#3 b#4) n#2))");
+  // two Matches on p, each with its own name for the matched value: still one record
+  u = unit();
+  {
+    const [p, a, b, c, d, s1, s2] = [fresh(u, "p", T), fresh(u, "a", U32), fresh(u, "b", U32), fresh(u, "c", U32), fresh(u, "d", U32), fresh(u, "", T), fresh(u, "", T)];
+    const inner: Node = { $: "Match", on: ref(p), self: s2, arms: [{ pat: { k: "ctor", ctor: "m/R", fields: [c, d] }, body: { $: "Prim", op: "both", args: [make("m/R", ref(a), ref(b)), make("m/R", ref(c), ref(d))], ty: T } }], ty: T };
+    const body: Node = { $: "Match", on: ref(p), self: s1, arms: [{ pat: { k: "ctor", ctor: "m/R", fields: [a, b] }, body: inner }], ty: T };
+    const two = run(u, body);
+    expect(two.said).toEqual([`declined: the R made from a, b: ${why}`, `declined: the R made from c, d: ${why}`]);
+  }
   // a Data record is the variable as often as it is made (the test above, in a function value too)
 });
 

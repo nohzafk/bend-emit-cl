@@ -68,6 +68,11 @@ function attempt(u: Unit, name: (v: Var) => string, body: Node, refused: Readonl
   let applied = 0;
   // A variable as the report names it: a field the source gave no name (a pattern inside a pattern) is that field of its record.
   const stands = new Map<Var, Var>(); // the matched value under its own name, and the variable matched
+  // the record a matched value is: the variable matched, whichever Match on it gave the value its name
+  const record = (v: Var): Var => {
+    for (let w = stands.get(v); w; w = stands.get(v)) v = w;
+    return v;
+  };
   const shown = (v0: Var): string => {
     const v = stands.get(v0) ?? v0;
     const f = v.hint === "" ? facts.get(v) : undefined;
@@ -101,14 +106,14 @@ function attempt(u: Unit, name: (v: Var) => string, body: Node, refused: Readonl
     const of = ofs[0]!;
     if (fs.some((f, i) => f.at !== i)) said.push(`declined: ${site}: its fields are not in the order they were read in`);
     else if (ofs.length > 1) said.push(`declined: ${site}: its fields are read from more than one record: ${ofs.map(shown).join(", ")}`);
-    else if (refused.has(of)) said.push(`declined: ${site}: ${refused.get(of)}`);
+    else if (refused.has(record(of))) said.push(`declined: ${site}: ${refused.get(record(of))}`);
     else {
       applied++;
       said.push(`applied, ${site} is ${shown(of)} itself`);
       const out: Node = { $: "Var", v: of, ty: of.ty, ...(y.data ? { data: true as const } : {}) };
       // its own record where that is not Data, and the records inside it that other variables stood for
       const gives = new Set(y.args.flatMap((a) => [...(given.get(a) ?? [])]));
-      if (u.types.get(c.type)?.kind !== "data") gives.add(of);
+      if (u.types.get(c.type)?.kind !== "data") gives.add(record(of));
       if (gives.size > 0) given.set(out, gives);
       return out;
     }

@@ -101,3 +101,21 @@ def bt_list(xs: List<&2, U32>) -> List<&2, U32>:
 
 def bt_count(xs: List<&2, U32>) -> U32:
   T.bt_count(xs)
+
+# A record in a record, taken apart together; the inner one made again is the field.
+type Leaf is Data:
+  L{n: U32}
+
+type Outer is Data:
+  O{l: Leaf}
+
+def leaf.of(o: Outer) -> Leaf:
+  O{L{x}} = o
+  L{x}
+
+def leaf.n(l: Leaf) -> U32:
+  L{x} = l
+  x
+
+def leaf(n: U32) -> U32:
+  leaf.n(leaf.of(O{L{n}}))
