@@ -1,6 +1,6 @@
 import Base
 
-# peelCl pass 3 under its cap of CUR_VARIANTS (8) cursor variants per def: out0_0 to
+# At the cap of CUR_TWINS (8) cursor twins per def: out0_0 to
 # out0_7 each take a different variant of to0, which returns a suffix of its first
 # string. out0_8 steps through wr18, which reaches to0 through wr17 ... wr0, and asks
 # for a ninth variant of to0, which the cap refuses. wr0 to wr18 then return a string,

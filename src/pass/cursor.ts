@@ -13,7 +13,7 @@
 // Not a candidate: a parameter that may hold a thunk; a def of a loop of several defs.
 // Which parameters are readers' and which results are a suffix is a greatest fixed point: each
 // string parameter starts as one, and loses it by a use that cannot stay a cursor.
-import { children, clone, fresh, readsVar, withChildren } from "../ir/node.ts";
+import { children, clone, freeVars, fresh, readsVar, subst, withChildren } from "../ir/node.ts";
 import type { DefId, Node, Unit, Var } from "../ir/node.ts";
 import { BOOL, BSTR, IDX, STRING } from "../ir/types.ts";
 import type { Ty } from "../ir/types.ts";
@@ -41,6 +41,8 @@ export interface CurOps {
   curLen: string;
   /** The operation that chooses its second or third argument by its first. */
   pick: string;
+  /** A def of another unit: for each parameter, whether it is lazy. Else null. */
+  extern: (d: DefId) => readonly boolean[] | null;
   /** For the notes: a def's and a twin's name, a variable's. */
   fn: (d: DefId, twin?: Sig) => string;
   local: (v: Var) => string;
@@ -366,16 +368,37 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
         tw.lazy.push(false, false, false);
       });
       const curOf = (a: Node): Cur | undefined => (a.$ === "Var" ? env.get(a.v) : undefined);
+      // A node that may run later, or never (a function value's body, an argument for a lazy parameter): a cursor it
+      // reads is made a slice now, in a variable of its own. What runs later then holds the slice, not the string
+      // the cursor is in, which may be far longer.
+      type Kept = [Var, Cur][];
+      const later = (n: Node, kept: Kept): Node => {
+        const map = new Map<Var, Node>();
+        for (const v of freeVars(n)) {
+          const c = env.get(v);
+          if (!c) continue;
+          const sv = fresh(u, v.hint, STRING);
+          kept.push([sv, c]);
+          map.set(v, rv(sv));
+        }
+        return rw(map.size > 0 ? subst(n, map) : n, false);
+      };
+      const keep = (kept: Kept, node: Node): Node => kept.reduceRight((body, [sv, c]) => bind(sv, slice(c), body), node);
+      const lazyOf = (g: DefId): readonly boolean[] => by.get(g)?.lazy ?? ops.extern(g) ?? [];
+      // an argument where the callee takes no cursor
+      const arg = (a: Node, lazy: boolean | undefined, kept: Kept): Node => (lazy && a.$ !== "Var" ? later(a, kept) : rw(a, false));
       // a call with its cursors; rest: the string the index it gives is in
       const call = (n: Extract<Node, { $: "Call" }>): { node: Node; rest?: Cur } => {
         const pos = callCur(n.def, n.args, (a) => curOf(a) !== undefined);
         const id = pos.size > 0 ? want(n.def, pos) : null;
-        if (id === null) return { node: { ...n, args: n.args.map((a) => rw(a, false)) } };
+        const lz = lazyOf(n.def);
+        const kept: Kept = [];
+        if (id === null) return { node: keep(kept, { ...n, args: n.args.map((a, k) => arg(a, lz[k], kept)) }) };
         const t = twins.get(id)!;
         const spans: [Cur, Node][] = [];
         const curs = new Map<number, Cur>();
         const args = n.args.flatMap((a, k) => {
-          if (!pos.has(k)) return [rw(a, false)];
+          if (!pos.has(k)) return [arg(a, lz[k], kept)];
           let c = curOf(a);
           if (!c) spans.push([(c = spanOf("")), a]);
           curs.set(k, c);
@@ -383,6 +406,7 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
         });
         let node: Node = { $: "Call", def: id, args, ty: t.ret };
         for (const [c, a] of spans.reverse()) node = spanned(c, a, node);
+        node = keep(kept, node);
         return { node, ...(t.sig.ret.k === "suffix" ? { rest: curs.get(t.sig.ret.of)! } : {}) };
       };
       const rw = (n: Node, tail: boolean): Node => {
@@ -431,13 +455,15 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
             const r = call(n);
             if (ix) return r.rest && r.rest.b === base!.b ? r.node : refuse();
             if (!r.rest) return r.node;
-            const ri = fresh(u, "", IDX);
-            return bind(ri, r.node, slice({ b: r.rest.b, i: ri, e: r.rest.e }));
+            // the slice of what the call gives, where the call stands: no binding, which would be evaluated before
+            // the arguments around it
+            return prim(ops.slice, [rv(r.rest.b), r.node, rv(r.rest.e)], STRING);
           }
           case "Jump": {
             const spans: [Cur, Node][] = [];
+            const kept: Kept = [];
             const args = n.args.flatMap((a, k) => {
-              if (!tw.pos.has(k)) return [rw(a, false)];
+              if (!tw.pos.has(k)) return [arg(a, d.lazy[k], kept)];
               let c = curOf(a);
               if (k === sufAt && (!c || c.b !== base!.b)) refuse();
               if (!c) spans.push([(c = spanOf("")), rw(a, false)]);
@@ -445,10 +471,13 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
             });
             let node: Node = { ...n, args };
             for (const [c, a] of spans.reverse()) node = spanned(c, a, node);
-            return node;
+            return keep(kept, node);
           }
-          case "Lam":
-            return { ...n, body: rw(n.body, false) };
+          case "Lam": {
+            const kept: Kept = [];
+            const body = later(n.body, kept);
+            return keep(kept, { ...n, body });
+          }
           default: {
             const pk = pickOf(n);
             if (pk) return { ...pk, args: [rw(pk.args[0]!, false), rw(pk.args[1]!, tail), rw(pk.args[2]!, tail)], ty };
@@ -496,8 +525,7 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
         let body: Node = { $: "Call", def: id, args, ty: t.ret };
         if (t.sig.ret.k === "suffix") {
           const c = curs.get(t.sig.ret.of)!;
-          const ri = fresh(u, "", IDX);
-          body = bind(ri, body, slice({ b: c.b, i: ri, e: c.e }));
+          body = prim(ops.slice, [rv(c.b), body, rv(c.e)], STRING);
         }
         for (const [j, c] of [...curs].reverse()) body = spanned(c, rv(d.params[j]!), body);
         bodies.set(d.id, body);

@@ -37,6 +37,7 @@ import { nodeShow } from "./ir/dump.ts";
 import type { Unit, Var } from "./ir/node.ts";
 import { products } from "./pass/products.ts";
 import { cursors } from "./pass/cursor.ts";
+import { externFn } from "./codegen/naming.ts";
 import { TWINS } from "./lower/heads.ts";
 import { children } from "./ir/node.ts";
 import type { Node } from "./ir/node.ts";
@@ -423,8 +424,8 @@ export async function emitCl(
   // what the value phase saw of Bool.pick: a def's value-phase body is made once, before the first round
   C.PICK_SEEN = new Map();
   const P_IR = process.env.BEND_EMIT_P !== "text";
-  // BEND_EMIT_CUR=ir: strings are made cursors on the value phase (pass/cursor.ts), and the text peel does not run
-  const CUR_IR = P_IR && process.env.BEND_EMIT_CUR === "ir";
+  // Strings are made cursors on the value phase (pass/cursor.ts); BEND_EMIT_CUR=text runs the text peel instead
+  const CUR_IR = P_IR && process.env.BEND_EMIT_CUR !== "text";
   const TWINS_OF = new Map<Name, Name[]>();
   C.PASS_NOTES = new Map();
   // Which parameters are lazy, which of those no call passes a thunk, and which defs are cheap to call: settled on
@@ -491,7 +492,7 @@ export async function emitCl(
             ...ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop, lazy: facts.lazy.get(d.id) ?? [], held: held(d) })),
             ...[...pr.twins.values()].map((t) => ({ id: t.id, params: t.params, ret: t.ret, body: t.body, loop: headOf(t.id).loop, lazy: t.lazy, held: t.lazy.map((lz, i) => lz && heldOf.get(t.of)?.[t.from[i]!] !== false) })),
           ],
-          { span: P.curSpan, end: P.idxEnd, head: P.curHead, next: P.idxNext, slice: P.curSlice, len: "string_length", curLen: P.curLen, pick: P.if, fn: (d, sig) => name_id("$", d) + (sig ? suffix(sig) : ""), local: (v) => reportLocal(v.hint), ...(process.env.BEND_EMIT_CUR_LOG ? { log: (l: string) => appendFileSync(process.env.BEND_EMIT_CUR_LOG!, l + "\n") } : {}) },
+          { span: P.curSpan, end: P.idxEnd, head: P.curHead, next: P.idxNext, slice: P.curSlice, len: "string_length", curLen: P.curLen, pick: P.if, extern: (d) => externFn(d)?.lazy ?? null, fn: (d, sig) => name_id("$", d) + (sig ? suffix(sig) : ""), local: (v) => reportLocal(v.hint), ...(process.env.BEND_EMIT_CUR_LOG ? { log: (l: string) => appendFileSync(process.env.BEND_EMIT_CUR_LOG!, l + "\n") } : {}) },
         );
         if (C.REPORTING) for (const x of cr.notes) report("peel", name_id("$", x.def), x.text);
         const twinInOf = new Map(twinIns.map((t) => [t.id, t]));

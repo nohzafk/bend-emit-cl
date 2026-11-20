@@ -31,7 +31,7 @@ export const CUR_FORMS: Record<string, string> = {
   [P.curHead]: "(char-code (schar (the bend-str $0) (the fixnum $1)))",
   [P.idxNext]: "(the fixnum (1+ (the fixnum $0)))",
   [P.curLen]: "(the fixnum (max 0 (- (the fixnum $1) (the fixnum $0))))",
-  [P.curSlice]: '(if (>= (the fixnum $1) (the fixnum $2)) "" (make-bstr-slice $0 $1 $2))',
+  [P.curSlice]: '(let ((cur-i $1)) (declare (type fixnum cur-i)) (if (>= cur-i (the fixnum $2)) "" (make-bstr-slice $0 cur-i $2)))',
 };
 
 // A constant: a literal, or a constructor or one of the operations a constant is written with, over constants.

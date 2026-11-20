@@ -89,9 +89,11 @@ test("origins: the def, file, line and variant of a function of each kind", () =
   // fills in a given record
   expect(at("reuse", "$C_STORE$R")).toEqual({ def: "c.store", file: "reuse.bend", line: 12, variant: "fills in a given record" });
   expect(src(path.join(FIXTURES, "reuse.bend"), 12)).toStartWith("def c.store(");
-  // a string slice read in place
-  expect(at("build", "$STARTS$PEEL")).toEqual({ def: "starts", file: "build.bend", line: 62, variant: "string slice read in place" });
-  expect(src(path.join(FIXTURES, "build.bend"), 62)).toStartWith("def starts(");
+  // Reader and suffix twins retain their source origins and distinguish their signatures.
+  expect(at("cursor", "$LEAD$CUR0")).toEqual({ def: "lead", file: "cursor.bend", line: 40, variant: "string taken as a cursor" });
+  expect(src(path.join(FIXTURES, "cursor.bend"), 40)).toStartWith("def lead(");
+  expect(at("cursor", "$SKIP_N$CUR1$SUF1")).toEqual({ def: "skip_n", file: "cursor.bend", line: 77, variant: "string taken as a cursor, gives the rest of its string as an index" });
+  expect(src(path.join(FIXTURES, "cursor.bend"), 77)).toStartWith("def skip_n(");
   // the public entries
   expect(at("module_user", "CHAIN-SUM")).toEqual({ def: "chain_sum", file: "module_user.bend", line: 4, variant: "public entry" });
   expect(at("module_user", "CHAIN_SUM")).toEqual({ def: "chain_sum", file: "module_user.bend", line: 4, variant: "public entry" });

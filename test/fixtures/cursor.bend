@@ -1,6 +1,6 @@
 import Base
 
-# Loops whose string also goes to other calls: peelCl's pass 3 carries it as a cursor
+# A walker carries its string as a cursor
 # (base, index, end) through callees that only read it, walk it or return a suffix of it,
 # and makes a slice only where a use needs the string itself.
 

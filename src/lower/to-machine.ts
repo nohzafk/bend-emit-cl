@@ -220,6 +220,7 @@ function expr(sc: MScope, n: Node, env: Env): Node {
         case P.nil:
         case P.eager:
         case P.store:
+        case P.curSlice: // its index may be a call, which stays where it stands among the arguments around
         case P.natAdd:
         case P.f32Bits:
           return { ...n, args: n.args.map(go) };

@@ -153,26 +153,26 @@ test("report: every line of build, fwd, rebuild, frames and pick for report_pass
     "build bd.od.go [$bd_od_go]: declined: parameter acc: its loop runs several defs that call each other in tail position, and they share its parameters",
     "build bd.fwd.go [$bd_fwd_go]: declined: parameter acc: its loop has variables of its own or more than one form: another pass (Heap Frames, Forward String) made it",
     "fwd bd.fwd.go [$bd_fwd_go]: applied, the pieces in front of its call of itself are written forward into a buffer, in a loop",
-    "fwd fw.clean [$fw_clean]: applied, the pieces in front of its call of itself are written forward into a buffer, in a loop",
-    "fwd fw.twice [$fw_twice]: declined: a value it returns uses its call of itself other than as the string after characters and strings in front of it",
-    "fwd fw.test [$fw_test]: declined: the result of its call of itself is read other than at the end of a value it returns",
-    "fwd fw.unread [$fw_unread]: declined: on some path a value it returns does not end in r, the call of itself bound to it",
-    "fwd fw.again [$fw_again]: declined: a value it returns calls itself again while r holds a call of itself",
+    "fwd fw.clean [$fw_clean$cur0]: applied, the pieces in front of its call of itself are written forward into a buffer, in a loop",
+    "fwd fw.twice [$fw_twice$cur0]: declined: a value it returns uses its call of itself other than as the string after characters and strings in front of it",
+    "fwd fw.test [$fw_test$cur0]: declined: the result of its call of itself is read other than at the end of a value it returns",
+    "fwd fw.unread [$fw_unread$cur0]: declined: on some path a value it returns does not end in r, the call of itself bound to it",
+    "fwd fw.again [$fw_again$cur0]: declined: a value it returns calls itself again while r holds a call of itself",
     "fwd fw.tree [$fw_tree]: declined: a value it computes on the way uses its call of itself other than as the string after characters and strings in front of it",
-    "fwd fw.named [$fw_named]: applied, the pieces in front of its call of itself are written forward into a buffer, in a loop",
+    "fwd fw.named [$fw_named$cur0]: applied, the pieces in front of its call of itself are written forward into a buffer, in a loop",
     "fwd fw.inf [$fw_inf]: declined: every value it returns holds a call of itself: none ends the string",
     "rebuild rb.keep [$rb_keep]: applied, the RP made from a, b is o itself",
     "rebuild rb.swap [$rb_swap]: declined: the RP made from b, a: its fields are not in the order they were read in",
     "rebuild rb.mix [$rb_mix]: declined: the RP made from a, d: its fields are read from more than one record: x, y",
     "rebuild rb.flip [$rb_flip]: applied, the RSB made from x, y is s itself",
     "frames bd.fwd.go [$bd_fwd_go]: declined: Forward String writes it as a loop over a buffer",
-    "frames fw.clean [$fw_clean]: declined: Forward String writes it as a loop over a buffer",
-    "frames fw.twice [$fw_twice]: declined: no value it returns holds a call of itself: each call's result is bound to a name or tested first",
-    "frames fw.test [$fw_test]: declined: a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic",
-    "frames fw.unread [$fw_unread]: declined: no value it returns holds a call of itself: each call's result is bound to a name or tested first",
-    "frames fw.again [$fw_again]: declined: a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic",
+    "frames fw.clean [$fw_clean$cur0]: declined: Forward String writes it as a loop over a buffer",
+    "frames fw.twice [$fw_twice$cur0]: declined: no value it returns holds a call of itself: each call's result is bound to a name or tested first",
+    "frames fw.test [$fw_test$cur0]: declined: a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic",
+    "frames fw.unread [$fw_unread$cur0]: declined: no value it returns holds a call of itself: each call's result is bound to a name or tested first",
+    "frames fw.again [$fw_again$cur0]: declined: a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic",
     "frames fw.tree [$fw_tree]: declined: no value it returns holds a call of itself: each call's result is bound to a name or tested first",
-    "frames fw.named [$fw_named]: declined: Forward String writes it as a loop over a buffer",
+    "frames fw.named [$fw_named$cur0]: declined: Forward String writes it as a loop over a buffer",
     "frames fw.inf [$fw_inf]: declined: a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic",
     "frames fr.inc [$fr_inc]: applied, calls of itself: 1 on the heap, 0 on the stack",
     "frames fr.deep [$fr_deep]: declined: no value it returns holds a call of itself: each call's result is bound to a name or tested first",
@@ -187,34 +187,29 @@ test("report: every line of build, fwd, rebuild, frames and pick for report_pass
   ]);
 });
 
-test("report: peel, a string read in place, carried as a cursor, or declined", async () => {
+test("report: peel reports cursor walkers and string uses, not unchanged defs", async () => {
   const r = await cli([path.join(FIXTURES, "cursor.bend"), path.join(tmp, "peel"), "--report", "peel"]);
   expect(r.code, r.err).toBe(0);
   const lines = reportOf(r.out);
   expect(lines.every((l) => l.startsWith("peel "))).toBe(true);
-  // pass 2: the loop's string goes nowhere but its own head and tail
-  expect(lines).toContain("peel lead.go [$lead_go]: applied, its string read in place");
-  // pass 3: through callees that only read it, and that return a suffix of it
-  expect(lines).toContain("peel runs.go [$runs_go]: applied, string s carried as a cursor through lead");
-  expect(lines).toContain("peel words.go [$words_go]: applied, string s carried as a cursor through skip_n, skip_eq");
-  expect(lines).toContain(
-    "peel find.go [$find_go]: applied, string s carried as a cursor; a slice made where it is passed to found_at, which takes no cursor there; delayed in a thunk",
-  );
+  // Local matches, reader calls, and suffix calls are all cursor walks.
+  expect(lines).toContain("peel lead.go [$lead_go]: applied, string s carried as a cursor");
+  expect(lines).toContain("peel runs.go [$runs_go]: applied, string s carried as a cursor");
+  expect(lines).toContain("peel words.go [$words_go]: applied, string s carried as a cursor");
+  expect(lines).toContain("peel find.go [$find_go]: applied, string s carried as a cursor; a slice made where s is used as a string");
   const passes = await cli([path.join(FIXTURES, "report_passes.bend"), path.join(tmp, "peel2"), "--report", "peel"]);
   expect(passes.code, passes.err).toBe(0);
-  expect(reportOf(passes.out)).toContain("peel bd.pad.go [$bd_pad_go]: declined: parameter acc: the loop sets acc to a string it did not read from it");
-  // a loop that steps only through a callee that returns a suffix
+  expect(reportOf(passes.out).some((line) => line.startsWith("peel bd.pad.go "))).toBe(false);
+  // A loop that steps only through a callee returning a suffix is also reported.
   const suffix = await cli([path.join(FIXTURES, "cursor_suffix.bend"), path.join(tmp, "peel3"), "--report", "peel"]);
   expect(suffix.code, suffix.err).toBe(0);
-  expect(reportOf(suffix.out)).toContain("peel only_step [$only_step]: applied, string s carried as a cursor through ddrop");
-  // a variant past the cap: the loop that steps through it keeps its string, and says so
+  expect(reportOf(suffix.out)).toContain("peel only_step [$only_step]: applied, string s carried as a cursor");
+  // The cap leaves the ninth caller unchanged, so it has no cursor-walk report.
   const cap = await cli([path.join(FIXTURES, "cursor_cap.bend"), path.join(tmp, "peel4"), "--report", "peel"]);
   expect(cap.code, cap.err).toBe(0);
   const capLines = reportOf(cap.out);
-  expect(capLines).toContain(
-    "peel out0_8 [$out0_8]: declined: a callee it steps through gives back a suffix of its string only through a variant past the cap of 8 cursor variants per def, so it gives back a string; parameter s: the loop sets s to a string it did not read from it",
-  );
-  expect(capLines).toContain("peel out0_7 [$out0_7]: applied, string s carried as a cursor through to0");
+  expect(capLines.some((line) => line.startsWith("peel out0_8 "))).toBe(false);
+  expect(capLines).toContain("peel out0_7 [$out0_7]: applied, string s carried as a cursor");
 }, 60_000);
 
 test("report: a pass list reports those passes only, in the same lines", async () => {

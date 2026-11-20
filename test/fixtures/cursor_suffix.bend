@@ -1,8 +1,8 @@
 import Base
 
-# peelCl pass 3 on a loop that steps its string only through a callee that returns a
-# suffix of it: only_step has no bstr-tail of its own, and still carries its string as
-# a cursor through ddrop's variant.
+# only_step advances only by calling ddrop, which returns a suffix of its string.
+# The worker for only_step passes a cursor to ddrop's suffix twin and uses the
+# returned index for the next round.
 
 def ddrop(n: Nat, +s: String) -> String:
   match n:

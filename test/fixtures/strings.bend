@@ -4,7 +4,7 @@ type SplitResult is Data:
   Split{head: Char, rest: String}
   EmptyStr{}
 
-# Head-only inspection eligible for peelCl Pass 1 ($peel inline helper).
+# Head-only inspection can use a cursor reader twin.
 def starts_with(s: String, ch: Char) -> Bool:
   match s:
     case SNil{}:
@@ -13,7 +13,7 @@ def starts_with(s: String, ch: Char) -> Bool:
       Char.is_eq(c, ch)
 
 # Single-arg head-only reader whose call has no inner s-exp args, triggering
-# peelCl Pass 2 register peeling in tail-walking loops.
+# Tail-walking loops advance a cursor instead of making tail strings.
 def head_is_a(s: String) -> Bool:
   match s:
     case SNil{}:
@@ -28,7 +28,7 @@ def bool_nat(b: Bool) -> Nat:
     case False{}:
       0n
 
-# Tail-walking counter eligible for Pass 2 index/len register peeling.
+# The tail-walking counter advances the cursor index.
 def count_a.go(s: String, acc: Nat) -> Nat:
   match s:
     case SNil{}:
@@ -79,7 +79,7 @@ def is_char(m: Maybe<&2, Char>, ch: Char) -> Bool:
       Char.is_eq(c, ch)
 
 # Reads the next char with String.get at every step, on the tail slice: the
-# peeled String.get reads a slice in place, so this walk stays linear.
+# A cursor reader for String.get avoids copying each suffix, so this walk stays linear.
 def count_pairs.go(s: String, +target: Char, acc: Nat) -> Nat:
   match s:
     case SNil{}:
@@ -101,7 +101,7 @@ def head_in(s: String, +lo: U32, +hi: U32) -> Bool:
       U32.is_le(lo, c) && U32.is_le(c, hi)
 
 # Counts the chars of s before the first one in lo..hi; hit is whether s's head is in it.
-# The walker calls the reader with wrapped arguments and must still be peeled.
+# The walker passes a cursor to the reader alongside the wrapped arguments.
 def skip_range.go(s: String, hit: Bool, +lo: U32, +hi: U32, +n: U32) -> U32:
   match s:
     case SNil{}:
@@ -116,7 +116,7 @@ def skip_range.go(s: String, hit: Bool, +lo: U32, +hi: U32, +n: U32) -> U32:
 def skip_range(+s: String, +lo: U32, +hi: U32) -> U32:
   skip_range.go(s, head_in(s, lo, hi), lo, hi, 0)
 
-# Returns its cursor as it stands after n steps: peeled, it reads the slice in place.
+# The suffix twin returns an index after n steps; its entry makes the slice.
 def drop_n(n: Nat, +s: String) -> String:
   match n:
     case 0n:

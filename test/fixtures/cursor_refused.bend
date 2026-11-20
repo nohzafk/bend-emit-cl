@@ -1,11 +1,9 @@
 import Base
 
-# peelCl pass 3, a variant whose body cannot keep its string a cursor: out0_0 to out0_7
-# take the CUR_VARIANTS (8) variants of to0 the cap allows. top walks its string and
-# passes its tail to middle, a loop that steps its own string through to0 with it at
-# two places, a ninth variant of to0, which the cap refuses. middle$cur1 would then set
-# its index from a string, so there is no such variant: top passes middle the slice,
-# and middle, which cannot step through to0 as a cursor, keeps its string.
+# out0_0 to out0_7 take all CUR_TWINS (8) twins of to0. top passes its
+# cursor to middle, which would need a ninth to0 twin for two cursor
+# arguments. middle instead slices for the string call and spans the
+# returned string to get the next round's cursor.
 
 def ddrop(n: Nat, +s: String) -> String:
   match n:

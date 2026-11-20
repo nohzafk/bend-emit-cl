@@ -1,9 +1,9 @@
 import Base
 
-# peelCl pass 3, a string a closure or a thunk captures: walk's loop carries s as a
-# cursor, and each closure it returns, and the thunk it gives hit, holds the slice made
-# where it is made, as before the pass: "" at the end of the string, never the string's
-# characters with an index into them, which would keep them alive as long as the closure.
+# walk carries s as a cursor. Each function it returns, and the thunk it gives hit,
+# holds the slice made where it is made: "" at the end of the string, never the
+# string's characters with an index into them, which would keep them alive as long
+# as the function.
 
 def head_is(s: String, +c: Char) -> Bool:
   match s:
