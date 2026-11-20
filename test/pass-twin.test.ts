@@ -8,7 +8,7 @@ import { validate } from "../src/ir/validate.ts";
 import { VAL, prod } from "../src/pass/sig.ts";
 import type { Rep } from "../src/pass/sig.ts";
 import { splitTwin } from "../src/pass/twin.ts";
-import type { Apart, Twin } from "../src/pass/twin.ts";
+import type { Give as Apart } from "../src/pass/twin.ts";
 
 // A pair of two U32 and a pair of a U32 and such a pair; R{hi, lo}, a Data record.
 const PP: Ty = { k: "pair", a: U32, b: U32, lin: false };
@@ -36,7 +36,7 @@ function twin(u: Unit, id: string, params: Var[], ret: Ty, body: Node, reps: Rep
   const def = (k: string, ps: Var[], b: Node, loop: string[]): Def => ({ id: k, module: "m", params: ps.map((v) => ({ v, mode: "strict" })), ret, body: b, loop, inline: "no", open: false, origin: { def: k, file: "m.bend", line: 1, variant: null } });
   const loop = more.loop ? [id] : (more.others ?? []);
   u.defs.set(id, def(id, params, body, loop));
-  const t = splitTwin(u, { id, params, body, loop }, reps, more.lazy ?? params.map(() => false), more.apart);
+  const t = splitTwin(u, { id, params, body, loop }, reps, more.lazy ?? params.map(() => false), more.apart ? { give: more.apart } : {});
   if (typeof t === "string") return t;
   u.defs.set(id + "$t", def(id + "$t", t.params, t.body, more.loop ? [id + "$t"] : []));
   expect(validate(u)).toEqual([]);
@@ -103,8 +103,10 @@ test("twin: a loop's Jump gives the parts: of a Make, or of a node that can be s
 test("twin: why there is none", () => {
   const u = unit();
   const [n, r, a, v] = [fresh(u, "n", U32), fresh(u, "r", PP), fresh(u, "a", U32), fresh(u, "v", U32)];
-  const whole = match(r, [arm("Tuple", [a, v], jump(ref(n), { $: "Call", def: "other", args: [], ty: PP }))]);
-  expect(twin(u, "go", [n, r], U32, whole, [VAL, pair(VAL, VAL)], { loop: true })).toBe("the argument for parameter 2 at a call of itself is no product being made");
+  const whole = match(r, [arm("Tuple", [a, v], jump(ref(n), { $: "Prim", op: "other", args: [], ty: PP }))]);
+  // a value that is no product being made is read apart where it is; one for a parameter that may hold a thunk is not
+  expect(twin(u, "go", [n, r], U32, whole, [VAL, pair(VAL, VAL)], { loop: true })).toMatch(/\(let \(#(\d+) \(pair u32 u32\)\) \(prim other\) \(match #\1 \(\(Tuple \(#(\d+) u32\) \(#(\d+) u32\)\) \(jump 0 n#\d+ #\2 #\3\)\)\)\)$/);
+  expect(twin(unit(), "go", [n, r], U32, whole, [VAL, pair(VAL, VAL)], { loop: true, lazy: [false, true] })).toBe("the argument for parameter 2 at a call of itself may be left unevaluated");
   expect(twin(unit(), "go", [n, r], U32, whole, [VAL, pair(VAL, VAL)], { others: ["go", "back"] })).toBe("it is part of a loop that runs several defs");
   expect(twin(unit(), "go", [n, r], U32, lit(0), [pair(VAL, VAL), VAL])).toBe("parameter 1 is no pair");
   expect(twin(unit(), "go", [n, r], U32, lit(0), [VAL, prod("R", VAL, VAL)])).toBe("parameter 2 is no R");

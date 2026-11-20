@@ -32,6 +32,14 @@ import { DEFPARAMS, openAbi, thunkFree } from "./frontend/file.ts";
 import { file_book, loop_of } from "./frontend/reach.ts";
 import { ctr_live, done_live, fun_of, fun_runs, intr_of, isIOType, term_any, tld_of } from "./frontend/terms.ts";
 import { arenaBar, clSlotDefault } from "./lower/arena.ts";
+import { validate } from "./ir/validate.ts";
+import { nodeShow } from "./ir/dump.ts";
+import type { Unit, Var } from "./ir/node.ts";
+import { products } from "./pass/products.ts";
+import { suffix } from "./pass/sig.ts";
+import { CHEAP_MAX, cheap } from "./pass/strict.ts";
+import type { StrictCx } from "./pass/strict.ts";
+import { P } from "./lower/to-values.ts";
 import { CL_LOCKED_SYMBOLS, cl_def, dup_check, f32Entry, f32Work, host_in, host_out, valuesOf } from "./lower/dup-check.ts";
 import { clTypeOf } from "./lower/emit.ts";
 import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "./lower/intrinsics.ts";
@@ -424,6 +432,34 @@ export async function emitCl(
     C.THUNKFREE = new Map([...facts.thunked].map(([k, v]) => [k, v.map((x) => !x)]));
     C.STEPS = facts;
     C.THUNK_FOUND = facts.why;
+    // BEND_EMIT_P_SHADOW=<file>: the product pass runs on the bodies, its twins are checked, the twins it chose are
+    // appended to the file, and all of it is dropped
+    if (process.env.BEND_EMIT_P_SHADOW) {
+      const scx = (thunks: ReadonlySet<Var>): StrictCx => ({ ops: STRICT_OPS, lazy: (d) => facts.lazy.get(d) ?? [], thunk: (v) => thunks.has(v), steps: () => undefined });
+      const PAIR_PRIMS = new Set(["array_get", "array_get_unchecked", "array_swap", "nat_divmod"]);
+      const pr = products(
+        C.UNIT,
+        ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop, lazy: facts.lazy.get(d.id) ?? [] })),
+        { pairPrim: (n) => n.$ === "Prim" && PAIR_PRIMS.has(n.op), pick: (n) => n.$ === "Prim" && n.op === P.if, safe: (a, thunks) => cheap(a, { n: CHEAP_MAX }, scx(thunks)) },
+      );
+      const scratch: Unit = { ...C.UNIT, phase: "values", defs: new Map() };
+      for (const [id, d] of C.UNIT.defs) {
+        const { values: _v, ...head } = d;
+        scratch.defs.set(id, { ...head, body: pr.bodies.get(id) ?? null });
+      }
+      for (const t of pr.twins.values()) {
+        const h = C.UNIT.defs.get(t.of)!;
+        scratch.defs.set(t.id, { id: t.id, module: h.module, params: t.params.map((v, j) => ({ v, mode: t.lazy[j] ? "lazy" : "strict" })), ret: t.ret, body: t.body, loop: h.loop.length > 0 ? [t.id] : [], inline: "no", open: false, origin: { ...h.origin, variant: suffix(t.sig) } });
+      }
+      const errs = validate(scratch).filter((e) => !/a call of \S+, which is not in the unit$/.test(e) || pr.twins.has(/a call of (\S+),/.exec(e)![1]!));
+      appendFileSync(
+        process.env.BEND_EMIT_P_SHADOW,
+        [...pr.twins.values()].map((t) => `twin	${name_id("$", t.of)}	${suffix(t.sig)}
+`).join("") + pr.notes.map((x) => `note	${x}
+`).join("") + errs.map((x) => `invalid	${x}	${nodeShow(scratch.defs.get(x.slice(0, x.indexOf(": ")))?.body ?? { $: "Fail", ty: { k: "any" } })}
+`).join(""),
+      );
+    }
     // which defs are declared inline, on the same bodies
     C.INLINE = decide(
       ins.map((d) => ({ id: d.id, body: d.body, loop: d.loop, refs: refCount.get(d.id) ?? 0, forward: C.NO_INLINE.has(d.id), ...(lastCaller.has(d.id) ? { caller: lastCaller.get(d.id)! } : {}) })),
