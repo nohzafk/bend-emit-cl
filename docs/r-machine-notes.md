@@ -1,9 +1,9 @@
 # R on the machine phase: working notes
 
-Status: notes for step 2 of `pass-pipeline-rfc.md` (frames and fwd as one decision on the
-machine phase). Frames are done as written here (`src/pass/loops.ts`,
-`src/codegen/print-frames.ts`); the buffer kind is not: `fwdCl` is still the text pass, and the IR
-pass leaves the defs it takes.
+Status: step 2 of `pass-pipeline-rfc.md` is done as written here: frames and the buffer are one
+decision, in `src/pass/loops.ts`, and `src/codegen/print-frames.ts` writes both loops. The text
+passes `unwindCl` and `fwdCl` are gone. The sections on what they did are kept as the record of
+the rules that were ported.
 
 ## What Heap Frames does today (`src/opt/frames.ts`, `unwindCl`)
 
@@ -95,3 +95,14 @@ result (rule 6), read through an inlined def's body, which on the IR is that def
   does not pass (its head is `pkg::$name`), as in the text pass.
 - Against the text pass, the image differs in two files: two loops of kit/regex/regex lose
   `$k` and their five returns through `bunwind`, and one `if` of context/prompt is a `cond`.
+
+## What the buffer step did
+
+- A def is tried as a buffer loop first, whole; when it is none, its sites are tail or frame.
+  A def with one buffer-shaped site and one frame site is a frame loop.
+- The buffer loop is `Loop.buffer` and `Jump.pieces`; the buffer's two variables are the
+  printer's, not nodes.
+- Against the text pass: a def whose Lisp name is `$fb` or `$fp` is no longer refused (a
+  function's name and a variable's do not meet); a literal or a thunk in a bound call's pieces or
+  arguments gets no temporary, since making it later changes nothing. The image's 83 modules read
+  as the same forms.

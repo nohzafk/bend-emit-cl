@@ -177,7 +177,7 @@ def fw.tree(n: Nat) -> String:
       +t = fw.tree(p)
       String.append(String.append(t, "("), t)
 
-# A def whose Lisp name is one the pass gives its own variables.
+# A def whose Lisp name, $fb, is the name of the buffer: a function's name and a variable's do not meet.
 def fb(c: Char) -> Char:
   c
 

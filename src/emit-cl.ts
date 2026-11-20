@@ -11,7 +11,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as Bend from "../vendor/bend/bend2/bend.ts";
 import { C } from "./context.ts";
-import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS, forceTypesCl, fwdCl, fwdTakes, loopTypesCl } from "./opt/forward-string.ts";
+import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS, forceTypesCl, loopTypesCl } from "./opt/forward-string.ts";
 import { peelCl } from "./opt/frames.ts";
 import { loopsCl } from "./pass/loops.ts";
 import { pairCl, sh_flat } from "./opt/pairs.ts";
@@ -514,7 +514,7 @@ export async function emitCl(
   unitCheck();
   // Loops are made first (frames, fwd, peel), then records are taken apart and reused (pairs, reuse):
   // fwd and peel do not know the twins Pairs writes.
-  const loops = peelCl(fwdCl(loopsCl(rawDefTexts, rawDefKeys, fwdTakes)));
+  const loops = peelCl(loopsCl(rawDefTexts, rawDefKeys));
   const defTexts = forceTypesCl(loopTypesCl(buildCl(reuseCl(pairCl(loops), reuseTypes(reachableDefs.map(([k]) => k))))));
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.

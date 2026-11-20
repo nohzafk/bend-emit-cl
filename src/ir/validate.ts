@@ -12,6 +12,7 @@ interface Ctx {
   tail: boolean; // the node's value is the value of the def, of the function value or of the loop's round
   want: number | null; // how many values are expected here; null: one, as a single value
   frames?: Frames | null; // the frames of the loop a Jump here would go round
+  buffer?: boolean; // that loop has a buffer
 }
 type Bind = (v: Var, cx: Ctx) => void;
 type Err = (what: string) => void;
@@ -192,13 +193,14 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
       args(n.inits, first?.params, "a Loop's start");
       for (const a of n.arms) {
         // an arm sees its own parameters, not another arm's
-        const cx2: Ctx = { ...inner(), loop: n.arms.map((x) => x.params), tail: true, frames: n.frames ?? null };
+        const cx2: Ctx = { ...inner(), loop: n.arms.map((x) => x.params), tail: true, frames: n.frames ?? null, buffer: n.buffer === true };
         for (const p of a.params) {
           bind(p.v, cx2);
           if (p.mode === "lazy") cx2.lazy.add(p.v);
         }
         check(u, a.body, cx2, bind, err);
       }
+      if (n.buffer && (n.frames || n.arms.length !== 1)) err(n.frames ? "a Loop with a buffer and frames" : `a Loop with a buffer and ${n.arms.length} arms`);
       if (n.frames) {
         if (n.arms.length !== 1) err(`a Loop with frames and ${n.arms.length} arms`);
         const lazy = new Set(n.arms.flatMap((a) => a.params.filter((p) => p.mode === "lazy").map((p) => p.v)));
@@ -220,6 +222,10 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
       else {
         if (!cx.tail) err("a Jump that is not the last thing its Loop's round does");
         if (!to) err(`a Jump to arm ${n.to} of a Loop with ${cx.loop.length}`);
+      }
+      if (n.pieces) {
+        if (!cx.buffer) err("a Jump that writes pieces in a Loop without a buffer");
+        for (const p of n.pieces) go(p.e);
       }
       if (n.frame !== undefined) {
         const site = cx.frames && index(n.frame, cx.frames.sites.length) ? cx.frames.sites[n.frame]! : null;

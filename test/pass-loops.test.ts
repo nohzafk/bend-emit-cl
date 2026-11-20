@@ -7,6 +7,7 @@ import type { Ty } from "../src/ir/types.ts";
 import { validate } from "../src/ir/validate.ts";
 import { P } from "../src/lower/to-values.ts";
 import { toLoop } from "../src/pass/loops.ts";
+import type { Ops } from "../src/pass/loops.ts";
 
 const LIST: Ty = { k: "list", e: U32 };
 function unit(): Unit {
@@ -15,6 +16,7 @@ function unit(): Unit {
   u.modules.set("m", { id: "m", pkg: "bend.m", file: "m.bend" });
   u.ctors.set("Cons", { id: "Cons", type: "List", rep: "native", fields: [{ name: "head", ty: U32 }, { name: "tail", ty: LIST }] });
   u.ctors.set("Nil", { id: "Nil", type: "List", rep: "native", fields: [] });
+  u.ctors.set("SCon", { id: "SCon", type: "String", rep: "native", fields: [{ name: "head", ty: U32 }, { name: "tail", ty: LIST }] });
   u.ctors.set("True", { id: "True", type: "Bool", rep: "native", fields: [] });
   return u;
 }
@@ -24,11 +26,18 @@ const cons = (h: Node, t: Node): Node => ({ $: "Make", ctor: "Cons", args: [h, t
 const nil: Node = { $: "Make", ctor: "Nil", args: [], ty: LIST };
 const field = (i: number, of: Var): Node => ({ $: "Field", ctor: "Cons", index: i, of: ref(of), ty: i === 0 ? U32 : LIST });
 const lets = (v: Var, val: Node, body: Node): Node => ({ $: "Let", v, val, body, ty: body.ty });
-// every call, make and operation of these tests evaluates all its parts; a :beager does not count as one
-const all = (n: Node): boolean => !(n.$ === "Prim" && n.op === P.eager);
+// every call, make and operation of these tests evaluates all its parts; a :beager does not count as one. An SCon
+// puts a character in front of its second part, the operation append a string.
+const ops: Ops = {
+  all: (n) => !(n.$ === "Prim" && n.op === P.eager),
+  piece: (n) => (n.$ === "Make" && n.ctor === "SCon" ? true : n.$ === "Prim" && n.op === "append" ? false : null),
+  name: (v) => v.hint,
+  held: () => false,
+};
+const scon = (c: Node, rest: Node): Node => ({ $: "Make", ctor: "SCon", args: [c, rest], ty: LIST });
 
 // def f(xs, k): match xs: Nil: <end>; Cons: x = head, t = tail; <step(x, t, xs, k)>
-function walk(u: Unit, step: (x: Var, t: Var, xs: Var, k: Var) => Node, end: Node = nil, ret: Ty = LIST): { d: Def; run: () => { said: string[]; res: ReturnType<typeof toLoop> } } {
+function walk(u: Unit, step: (x: Var, t: Var, xs: Var, k: Var) => Node, end: Node = nil, ret: Ty = LIST): { d: Def; run: () => { said: string[]; fwd: string[]; res: ReturnType<typeof toLoop> } } {
   const [xs, k, x, t] = [fresh(u, "xs", LIST), fresh(u, "k", U32), fresh(u, "x", U32), fresh(u, "t", LIST)];
   const body: Node = { $: "Match", on: ref(xs), arms: [{ pat: { k: "ctor", ctor: "Nil", fields: [] }, body: end }, { pat: { k: "default" }, body: lets(x, field(0, xs), lets(t, field(1, xs), step(x, t, xs, k))) }], ty: ret };
   const d: Def = { id: "f", module: "m", params: [{ v: xs, mode: "strict" }, { v: k, mode: "strict" }], ret, body, loop: [], inline: "no", open: false, origin: { def: "f", file: "m.bend", line: 1, variant: null } };
@@ -37,11 +46,13 @@ function walk(u: Unit, step: (x: Var, t: Var, xs: Var, k: Var) => Node, end: Nod
   return {
     d,
     run: () => {
+      // said: what the frames pass says; fwd: the buffer's
       const said: string[] = [];
-      const res = toLoop(u, d, (s) => said.push(s), all);
+      const fwd: string[] = [];
+      const res = toLoop(u, d, (pass, s) => (pass === "fwd" ? fwd : said).push(s), ops);
       if (res) d.body = res.loop;
       expect(validate(u)).toEqual([]);
-      return { said, res };
+      return { said, fwd, res };
     },
   };
 }
@@ -125,7 +136,7 @@ test("loops: a call of itself that is not always evaluated, or whose result is b
   // a def that does not call itself is no candidate: nothing is said
   const u = unit();
   const { run } = walk(u, (x) => cons(ref(x), nil));
-  expect(run()).toEqual({ res: null, said: [] });
+  expect(run()).toEqual({ res: null, said: [], fwd: [] });
 });
 
 test("loops: a loop of one def with a call of itself left takes frames; one of several defs is left", () => {
@@ -187,4 +198,78 @@ test("loops: the validator on frames: what a Jump saves is in scope, its site ex
   const copy = clone(u, loop);
   d.body = lets(fresh(u, "unused", LIST), loop, copy);
   expect(validate(u)).toEqual([]);
+});
+
+test("loops: characters and strings in front of the call are a Jump with pieces, in a loop over a buffer", () => {
+  const u = unit();
+  // SCon{x, "ab" ++ f(t, k)} under a declared type, and the stored call the lowering writes
+  const { run } = walk(u, (x, t, _xs, k) => scon(ref(x), prim(P.store, LIST, prim("append", LIST, { $: "Lit", value: "ab", ty: LIST }, prim(P.the, LIST, { $: "Lit", value: "bend-string", ty: U32 }, call("f", LIST, ref(t), ref(k)))))));
+  const { res, said, fwd } = run();
+  expect(fwd).toEqual(["applied, the pieces in front of its call of itself are written forward into a buffer, in a loop"]);
+  expect(said).toEqual(["declined: Forward String writes it as a loop over a buffer"]);
+  expect([res!.kind, res!.jumps, res!.calls, res!.loop.buffer, res!.loop.frames]).toEqual(["buffer", 1, 0, true, undefined]);
+  const [j] = jumpsOf(res!.loop.arms[0]!.body);
+  expect(nodeShow(j!)).toBe(`(jump 0 (pieces (char x#2) (string (lit list "ab"))) t#3 k#${res!.loop.arms[0]!.params[1]!.v.id})`);
+});
+
+test("loops: a call bound to a name and read at each end behind pieces: the Let is temporaries for what it evaluated", () => {
+  const u = unit();
+  const r = fresh(u, "r", LIST);
+  // r = SCon{x + 1, f(t, k + 1)}; pick(x == k, "&" ++ r, SCon{x, r})
+  const { run } = walk(u, (x, t, _xs, k) =>
+    lets(r, scon(prim("add", U32, ref(x), { $: "Lit", value: 1, ty: U32 }), call("f", LIST, ref(t), prim("add", U32, ref(k), { $: "Lit", value: 1, ty: U32 }))),
+      prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), prim("append", LIST, { $: "Lit", value: "&", ty: LIST }, ref(r)), scon(ref(x), ref(r)))),
+  );
+  const { res } = run();
+  expect([res!.kind, res!.jumps]).toEqual(["buffer", 2]);
+  const text = nodeShow(res!.loop.arms[0]!.body);
+  const kk = res!.loop.arms[0]!.params[1]!.v.id;
+  // the piece and the argument are evaluated where the Let was, in that order; r is gone
+  expect(text).toContain(`(let (fwd$0#`);
+  expect(text).toMatch(new RegExp(`\\(let \\(fwd\\$0#\\d+ u32\\) \\(prim add x#\\d+ 1\\) \\(let \\(fwd\\$1#\\d+ u32\\) \\(prim add k#${kk} 1\\) \\(match`));
+  expect(text).not.toContain("r#");
+  // each end writes its own pieces, then the binding's
+  const js = jumpsOf(res!.loop.arms[0]!.body).map((j) => nodeShow(j).replace(/#\d+/g, ""));
+  expect(js).toEqual(['(jump 0 (pieces (string (lit list "&")) (char fwd$0)) t fwd$1)', "(jump 0 (pieces (char x) (char fwd$0)) t fwd$1)"]);
+});
+
+test("loops: a bound call that an end does not end in, or that is read elsewhere, is no buffer loop", () => {
+  const cases: [string, (x: Var, t: Var, k: Var, r: Var) => Node, string | null][] = [
+    ["an end without it", (x, _t, k, r) => prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), scon(ref(x), ref(r)), nil), "on some path a value it returns does not end in r, the call of itself bound to it"],
+    ["read by a call", (x, _t, _k, r) => scon(ref(x), call("g", LIST, ref(x), ref(r))), null],
+    ["tested", (x, _t, _k, r) => ({ $: "Match", on: ref(r), arms: [{ pat: { k: "ctor", ctor: "Nil", fields: [] }, body: nil }, { pat: { k: "default" }, body: scon(ref(x), ref(r)) }], ty: LIST }), "the result of its call of itself is read other than at the end of a value it returns"],
+  ];
+  for (const [what, step, why] of cases) {
+    const u = unit();
+    const r = fresh(u, "r", LIST);
+    const { d, run } = walk(u, (x, t, _xs, k) => lets(r, call("f", LIST, ref(t), ref(k)), step(x, t, k, r)));
+    const g = u.defs.get("g")!;
+    g.params = g.params.map((p) => ({ v: p.v, mode: "strict" }));
+    const before = d.body;
+    const { res, fwd, said } = run();
+    expect(res, what).toBeNull();
+    expect(d.body, what).toBe(before);
+    // the buffer is said to be declined where a piece is in front of the call or of the name
+    expect(fwd, what).toEqual(why === null ? [] : [`declined: ${why}`]);
+    expect(said, what).toEqual(["declined: no value it returns holds a call of itself: each call's result is bound to a name or tested first"]);
+  }
+  // no end without the call: nothing ends the string, and frames take the def
+  const u = unit();
+  const { run } = walk(u, (x, t, _xs, k) => scon(ref(x), call("f", LIST, ref(t), ref(k))), scon({ $: "Lit", value: 0, ty: U32 }, call("f", LIST, nil, { $: "Lit", value: 0, ty: U32 })));
+  const { res, fwd } = run();
+  expect(fwd).toEqual(["declined: every value it returns holds a call of itself: none ends the string"]);
+  expect(res!.kind).toBe("frames");
+});
+
+test("loops: the validator on a buffer: pieces only in a loop that has one, and no frames beside it", () => {
+  const u = unit();
+  const { d, run } = walk(u, (x, t, _xs, k) => scon(ref(x), call("f", LIST, ref(t), ref(k))));
+  const loop = run().res!.loop;
+  d.body = { ...loop, buffer: undefined };
+  expect(validate(u)).toEqual(["f: a Jump that writes pieces in a Loop without a buffer"]);
+  d.body = { ...loop, frames: { r: fresh(u, "$r", LIST), sites: [{ saved: [], hole: nil }] } };
+  expect(validate(u)).toEqual(["f: a Loop with a buffer and frames"]);
+  // a piece is a part of the Jump: a copy of the loop keeps it
+  d.body = loop;
+  expect(nodeShow(clone(u, loop))).toContain("(pieces (char x#");
 });

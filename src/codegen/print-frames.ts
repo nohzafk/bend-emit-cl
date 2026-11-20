@@ -1,4 +1,5 @@
 import type { Node } from "../ir/node.ts";
+import { FWD_PROG } from "../opt/forward-string.ts";
 import { sx_expand_r, sx_pair_into, sx_r_apart, sx_show } from "../opt/frames.ts";
 import type { FrameInline } from "../opt/frames.ts";
 import { sx_parse } from "../opt/strictness.ts";
@@ -86,4 +87,30 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>, pairRet: boole
   const vars: Sx[] = pair ? [["$k", "nil"], ["$ra", "nil"], ["$rb", "nil"]] : [["$k", "nil"], ["$r", "nil"]];
   const result: Sx = pair ? ["make-tuple", "$ra", "$rb"] : "$r";
   return { text: sx_show(["cl:prog", vars, ":loop", out, ":unwind", ["cl:when", ["cl:null", "$k"], ["cl:return", result]], unwind, ["cl:go", ":unwind"]], 2), pair };
+}
+
+// ---- A Loop with a Buffer ----
+// The buffer is $fb, written below $fp. A Jump writes its pieces (bfwd-con a character, bfwd-append a string), sets
+// the slots and goes to :loop; a round that ends in a value returns the buffer joined in front of it (bfwd-done).
+// The String Peel Pass reads a loop in this shape, FWD_PROG and the declaration under it to the letter.
+export function showBufferLoop(loop: Extract<Node, { $: "Loop" }>): string {
+  const arm = loop.arms[0];
+  if (!loop.buffer || !arm || loop.arms.length !== 1) throw new Error("bend-emit-cl: showBufferLoop takes a loop of one arm with a buffer");
+  const tail = (x: Node): string => {
+    switch (x.$) {
+      case "Let":
+      case "Match":
+        return showSub(x, tail);
+      case "Fail":
+        return show(x);
+      case "Jump": {
+        const writes = (x.pieces ?? []).map((p) => `(multiple-value-setq ($fb $fp) (${p.char ? "bfwd-con" : "bfwd-append"} $fb $fp ${show(p.e)}))`);
+        return `(cl:progn ${[...writes, `(cl:psetq ${x.args.map((a, i) => `$${i} ${show(a)}`).join(" ")})`, "(cl:go :loop)"].join(" ")})`;
+      }
+      default:
+        return `(cl:return (bfwd-done $fb $fp ${show(x)}))`;
+    }
+  };
+  const out = one(showArm(arm.params.map((p) => p.v.hint), arm.body, 1, tail));
+  return `${FWD_PROG}   (declare (type bend-str $fb) (type fixnum $fp))\n   :loop\n    ${sx_show(out, 4)})`;
 }

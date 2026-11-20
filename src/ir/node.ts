@@ -60,17 +60,27 @@ type Shape =
   // machine phase: the next round of the enclosing Loop, at arms[to]. One argument for each parameter there.
   // frame: in a Loop with frames, the site whose frame this Jump leaves behind: the round it starts is a call, and its
   // value goes to that site's hole. Without it the Jump is the round's last step, as in any Loop.
-  | { $: "Jump"; to: number; args: Node[]; ty: Ty; frame?: number }
+  // pieces: in a Loop with a buffer, the characters and strings this Jump writes to the buffer, in order, before the
+  // round it starts: they are in front of that round's value.
+  | { $: "Jump"; to: number; args: Node[]; ty: Ty; frame?: number; pieces?: Piece[] }
   // the machine phase only
   | { $: "Thunk"; body: Node; ty: Ty } // an argument for a lazy parameter, evaluated when first read
   | { $: "Pass"; v: Var; ty: Ty } // an argument for a lazy parameter: v as it is, thunk or value
   | { $: "Force"; v: Var; ty: Ty } // the value of a lazy parameter
   // one arm for each def of the loop; starts at arms[entry] with inits
-  | { $: "Loop"; arms: LoopArm[]; entry: number; inits: Node[]; ty: Ty; frames?: Frames }
+  // buffer: the loop's value is a string, and the loop has a buffer the Jumps with pieces write forward into; a
+  // round that ends in a value ends the loop with what was written in front of that value.
+  | { $: "Loop"; arms: LoopArm[]; entry: number; inits: Node[]; ty: Ty; frames?: Frames; buffer?: true }
   | { $: "Field"; ctor: CtorId; index: number; of: Node; ty: Ty }
   | { $: "Fill"; into: Node; ctor: CtorId; args: Node[]; ty: Ty } // writes the fields into a record that exists
   | { $: "Values"; vals: Node[]; ty: Ty }
   | { $: "BindValues"; vars: Var[]; val: Node; body: Node; ty: Ty };
+
+/** A piece a Jump writes: a character (char) or a string. */
+export interface Piece {
+  char: boolean;
+  e: Node;
+}
 
 /**
  * A loop that calls itself and goes on with the answer keeps what is left to do on a stack of its own, not on the
@@ -185,8 +195,9 @@ export function children(n: Node): Node[] {
     case "Prim":
     case "Call":
     case "Make":
-    case "Jump":
       return n.args;
+    case "Jump":
+      return [...(n.pieces?.map((p) => p.e) ?? []), ...n.args];
     case "Apply":
       return [n.f, ...n.args];
     case "Lam":
@@ -221,8 +232,11 @@ export function withChildren(n: Node, kids: Node[]): Node {
     case "Prim":
     case "Call":
     case "Make":
-    case "Jump":
       return { ...n, args: kids };
+    case "Jump": {
+      const k = n.pieces?.length ?? 0;
+      return { ...n, args: kids.slice(k), ...(n.pieces ? { pieces: n.pieces.map((p, i) => ({ char: p.char, e: kids[i]! })) } : {}) };
+    }
     case "Apply":
       return { ...n, f: kids[0]!, args: kids.slice(1) };
     case "Lam":
