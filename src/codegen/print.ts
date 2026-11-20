@@ -22,6 +22,7 @@ export function showTail(n: Node, arms: number): string {
   switch (n.$) {
     case "Let":
     case "Match":
+    case "BindValues":
       return print(n, (x) => showTail(x, arms));
     case "Fail":
       return show(n);
@@ -141,7 +142,7 @@ function print(n: Node, sub: (n: Node) => string = show): string {
     case "Values":
       return `(values ${n.vals.map(show).join(" ")})`;
     case "BindValues":
-      return `(multiple-value-bind (${n.vars.map((v) => v.hint).join(" ")}) ${show(n.val)} ${show(n.body)})`;
+      return `(multiple-value-bind (${n.vars.map((v) => v.hint).join(" ")}) ${show(n.val)} ${sub(n.body)})`;
     case "Force":
       return `(bforce ${n.v.hint})`;
     case "Pass":

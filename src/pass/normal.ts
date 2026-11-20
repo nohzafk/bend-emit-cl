@@ -1,34 +1,41 @@
 // ---- The Normal Form of a Value-Phase Body ----
-// Three rewrites, repeated until none applies. Each gives the same value on every input and
-// evaluates nothing more, nothing sooner, and no parameter less:
-//   known constructor   a Match on a Make, or on a variable a Let binds to a Make, whose
-//                       arguments are variables and constants, is the arm of that
-//                       constructor, each field the argument it is. An arm that reads the
-//                       matched value reads the variable, or the Make under the value's name.
-//   alias               a Let of a variable to a variable that is no parameter is its body
-//                       over that variable. A parameter may hold a thunk, and the Let is
-//                       where the source reads it: that Let stays.
-//   dead binding        a Let nothing reads, whose value is cheap, total and reads no
-//                       parameter, is its body.
+// Three rewrites. Each gives the same value on every input, evaluates nothing more and nothing
+// sooner, and leaves out no evaluation that may fail, not end, or force a parameter:
+//   known constructor   a Match on a Make, or on a variable a Let binds to a Make, is the
+//                       first arm that takes that constructor (its own, or a default), each
+//                       field the argument it is: an argument that is a variable in its
+//                       place, a constant under the field's name. Only where every argument
+//                       is at hand: a constant, or a variable that is no parameter that may
+//                       hold a thunk. The Make evaluates such a parameter, and the field is
+//                       the value where the parameter is the thunk. A Make that is the
+//                       scrutinee itself goes with the Match, so its constructor has to be
+//                       total. An arm that reads the matched value reads the variable, or
+//                       the Make under the value's name.
+//   alias               a Let of a variable to a variable at hand is its body over that
+//                       variable. A Let to a parameter that may hold a thunk is where the
+//                       source reads it: it stays.
+//   dead binding        a Let nothing reads goes when its value is at hand, a function
+//                       value, or a Make of such values by a total constructor.
 // A pass that puts a Make where a parameter was (a twin that takes the parameter apart) runs
-// this to take the Matches on it away. It may run any number of times.
+// this to take the Matches on it away. Running it again changes nothing.
 import { children, readsVar, subst, withChildren } from "../ir/node.ts";
 import type { Node, Unit, Var } from "../ir/node.ts";
-import { CHEAP_MAX, cheap } from "./strict.ts";
-import type { StrictCx, StrictOps } from "./strict.ts";
+import type { StrictOps } from "./strict.ts";
 import { STRICT_OPS } from "./strict-ops.ts";
 
 type Make = Extract<Node, { $: "Make" }>;
 
-/** The body in normal form. params: the def's parameters that may hold a thunk; when that is not known, all of them. */
-export function normal(u: Unit, params: readonly Var[], body: Node, ops: StrictOps = STRICT_OPS): Node {
-  const own = new Set(params);
-  // cheap and total, with every parameter taken to hold a thunk and no def known to be cheap
-  const cx: StrictCx = { ops, lazy: () => [], thunk: (v) => own.has(v), steps: () => undefined };
+/** The body in normal form. lazy: the def's parameters that may hold a thunk; when that is not known, all of them. */
+export function normal(u: Unit, lazy: readonly Var[], body: Node, ops: Pick<StrictOps, "steps"> = STRICT_OPS): Node {
+  const own = new Set(lazy);
+  const atHand = (n: Node): boolean => n.$ === "Lit" || (n.$ === "Var" && !own.has(n.v));
+  const total = (m: Make): boolean => typeof ops.steps(m) === "number";
+  // evaluating it or not shows nowhere
+  const idle = (n: Node): boolean => atHand(n) || n.$ === "Lam" || (n.$ === "Make" && total(n) && n.args.every(idle));
   const made = new Map<Var, Make>();
   const known = (n: Node): Make | null => {
-    const m = n.$ === "Make" ? n : n.$ === "Var" ? made.get(n.v) : undefined;
-    return m && m.args.every(ops.bare) && u.ctors.get(m.ctor)?.fields.length === m.args.length ? m : null;
+    const m = n.$ === "Make" ? (total(n) ? n : undefined) : n.$ === "Var" ? made.get(n.v) : undefined;
+    return m && m.args.every(atHand) && u.ctors.get(m.ctor)?.fields.length === m.args.length ? m : null;
   };
   const go = (x: Node): Node => {
     if (x.$ === "Let") {
@@ -36,18 +43,28 @@ export function normal(u: Unit, params: readonly Var[], body: Node, ops: StrictO
       if (val.$ === "Var" && !own.has(val.v)) return go(subst(x.body, new Map([[x.v, val]])));
       if (val.$ === "Make") made.set(x.v, val);
       const rest = go(x.body);
-      if (!readsVar(rest, x.v) && cheap(val, { n: CHEAP_MAX }, cx)) return rest;
+      if (!readsVar(rest, x.v) && idle(val)) return rest;
       return val === x.val && rest === x.body ? x : { ...x, val, body: rest };
     }
     if (x.$ === "Match" && !x.num) {
       const m = known(x.on);
-      const arm = m && (x.arms.find((a) => a.pat.k === "ctor" && a.pat.ctor === m.ctor) ?? x.arms.find((a) => a.pat.k === "default"));
+      const arm = m && x.arms.find((a) => a.pat.k === "default" || (a.pat.k === "ctor" && a.pat.ctor === m.ctor));
       if (m && arm) {
         const map = new Map<Var, Node>();
-        if (arm.pat.k === "ctor") arm.pat.fields.forEach((f, j) => map.set(f, m.args[(arm.pat as Extract<typeof arm.pat, { k: "ctor" }>).at?.[j] ?? j]!));
+        const consts: [Var, Node][] = [];
+        if (arm.pat.k === "ctor") {
+          const at = arm.pat.at;
+          arm.pat.fields.forEach((f, j) => {
+            const a = m.args[at?.[j] ?? j]!;
+            if (a.$ === "Var") map.set(f, a);
+            else consts.push([f, a]);
+          });
+        }
         const named = x.self !== undefined && readsVar(arm.body, x.self);
         if (named && x.on.$ === "Var") map.set(x.self!, x.on);
-        const out = subst(arm.body, map);
+        let out = subst(arm.body, map);
+        // a constant keeps the field's name: a Match in the arm may be on the field
+        for (const [f, a] of consts.reverse()) out = { $: "Let", v: f, val: a, body: out, ty: out.ty };
         return go(named && x.on.$ !== "Var" ? { $: "Let", v: x.self!, val: x.on, body: out, ty: out.ty } : out);
       }
     }
@@ -55,10 +72,5 @@ export function normal(u: Unit, params: readonly Var[], body: Node, ops: StrictO
     const next = kids.map(go);
     return next.every((c, i) => c === kids[i]) ? x : withChildren(x, next);
   };
-  for (;;) {
-    made.clear();
-    const out = go(body);
-    if (out === body) return out;
-    body = out;
-  }
+  return go(body);
 }

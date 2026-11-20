@@ -4,6 +4,7 @@
 // linear value is used once: lowering's dup_check does that on the Bend terms.
 import { MACHINE_ONLY, varShow } from "./node.ts";
 import { tyFits, tyShow } from "./types.ts";
+import type { Ty } from "./types.ts";
 import type { Frames, Node, Param, Unit, Var } from "./node.ts";
 
 interface Ctx {
@@ -47,9 +48,15 @@ export function validate(u: Unit): string[] {
       bind(p.v, cx);
       if (p.mode === "lazy") cx.lazy.add(p.v);
     }
+    // a Jump gives what the def it goes to gives: the defs of a loop give as many values each
+    const count = (t: Ty): number => (t.k === "values" ? t.of.length : 1);
+    for (const k of d.loop) {
+      const o = u.defs.get(k);
+      if (o && count(o.ret) !== count(d.ret)) err(`it gives ${count(d.ret)} value(s) and ${k}, of its loop, ${count(o.ret)}`);
+    }
     if (d.values) {
       if (u.phase === "values") err("it keeps a value-phase body beside its body, which is one");
-      check({ ...u, phase: "values" }, d.values, { scope: new Set(cx.scope), lazy: new Set(), loop: group(), tail: true, want: null }, bind, (what) => err(`in the value phase: ${what}`));
+      check({ ...u, phase: "values" }, d.values, { scope: new Set(cx.scope), lazy: new Set(), loop: group(), tail: true, want: cx.want }, bind, (what) => err(`in the value phase: ${what}`));
     }
     if (d.body) check(u, d.body, cx, bind, err);
   }

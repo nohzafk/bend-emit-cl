@@ -99,7 +99,17 @@ test("the value phase has no thunk, no loop, no field read", () => {
   def(v, "two", [strict(c)], VV, { $: "Values", vals: [ref(c), u32(1)], ty: VV });
   def(v, "sum", [], U32, { $: "BindValues", vars: [a, b], val: call("two", VV, u32(2)), body: prim("+", U32, ref(a), ref(b)), ty: U32 });
   def(v, "bad", [], U32, prim("+", U32, call("two", VV, u32(2)), u32(1)));
-  expect(validate(v)).toEqual(["bad: Call gives several values where one is expected"]);
+  // the defs of a loop give as many values each
+  const [m, n] = [fresh(v, "m", U32), fresh(v, "n", U32)];
+  def(v, "l1", [strict(m)], VV, { $: "Jump", to: 1, args: [ref(m)], ty: VV }, { loop: ["l1", "l2"] });
+  def(v, "l2", [strict(n)], U32, ref(n), { loop: ["l1", "l2"] });
+  expect(validate(v)).toEqual(["bad: Call gives several values where one is expected", "l1: it gives 2 value(s) and l2, of its loop, 1", "l2: it gives 1 value(s) and l1, of its loop, 2"]);
+  // a machine-phase unit keeps a value-phase body of two values
+  const w = unit();
+  w.phase = "machine";
+  const two: Node = { $: "Values", vals: [u32(1), u32(2)], ty: VV };
+  def(w, "two", [], VV, two, { values: two });
+  expect(validate(w)).toEqual([]);
 });
 
 test("a loop of two defs: each arm has its own parameters, and a Jump has those of the arm it goes to", () => {

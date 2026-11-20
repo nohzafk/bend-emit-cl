@@ -135,7 +135,10 @@ export function cheap(n: Node, b: Budget, cx: StrictCx): boolean {
     case "Fail":
       return no(b, "it may stop the program");
     case "Let":
+    case "BindValues":
       return go(n.val) && go(n.body);
+    case "Values":
+      return n.vals.every(go);
     case "Match": {
       if (!go(n.on)) return false;
       if (n.num === "F32") return no(b, "it matches on an F32");
