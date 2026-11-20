@@ -1126,6 +1126,9 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       expect(d, f).not.toContain("bunwind");
       expect(d.split(`(${f} `).length, `${f} calls itself`).toBe(1);
     }
+    // a declaration of a parameter the body does not read names the slot the defun has now
+    expect(defOf(lispSrc, "$spare")).toContain(":unwind");
+    expect(defOf(lispSrc, "$spare")).toContain("(declare (ignorable $1))");
     // one site, one value: one cons a frame
     expect(defOf(lispSrc, "$inc").match(/\(cl:push /g)?.length).toBe(1);
     expect(defOf(lispSrc, "$zeros")).toContain("(cl:push nil $k)");
@@ -1180,6 +1183,120 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("FRAMES_OK");
   }, 60_000);
+
+  test("rebuild: a record made from its own fields, in order, is the record; any other record is made", async () => {
+    const src = fs.readFileSync(emitted.rebuild.lispPath, "utf8");
+    // a Data record rebuilt as it was: o, and only the other arm makes one
+    expect(defText(src, "$p_keep")).toContain("(if (= _x_0 _b_0) _o_0 (make-p (logand");
+    // fields in another order, a field changed, fields of two records: made
+    expect(defText(src, "$p_swap")).toContain("(make-p _b_0 _a_0)");
+    expect(defText(src, "$p_inc")).toContain("(make-p _a_0 (logand #xffffffff (+ _b_0 1)))");
+    expect(defText(src, "$p_mix")).toContain("(make-p _a_0 _d_0)");
+    // SA's fields made into an SB: made; SB's made into an SB: the record
+    expect(defText(src, "$s_flip")).toContain("(make-sb _x_0 _y_0)");
+    expect(defText(src, "$s_flip")).toMatch(/\(t\s+_s_0\)/);
+    // a record in a record, both made again as they were: the outer one; the other arm makes both
+    const box = defText(src, "$box_keep");
+    expect(box).toContain("(if (= _k_0 _n_0) _o_0 (make-box (make-p _b_0 _a_0) _n_0))");
+    expect(defText(src, "$box_same")).toMatch(/\(defun \$box_same \(_o_0\)\s+_o_0\)/);
+    // a Type-kinded record made twice on a path: two records, one of which r.inc fills in
+    expect(defText(src, "$rebuild_type_r_twice").match(/\(make-r _n_0 _w_0\)/g)?.length).toBe(2);
+    expect(defText(src, "$rebuild_type_r_inc")).toContain("(setf (r-n _o_0)");
+    // a Type-kinded record rebuilt in one arm: o; the reuse pass fills in o in the other
+    const step = defText(src, "$rebuild_type_r_step");
+    expect(step).toContain("(_c_0 _o_0)");
+    expect(step).toContain("(setf (r-n _o_0) $u0 (r-w _o_0) $u1)");
+    expect(step).not.toContain("make-r");
+    // a frame holds the record, one value, and no record is made when it is unwound
+    const bt = defText(src, "$rebuild_type_bt");
+    expect(bt.match(/\(cl:push /g)?.length).toBe(1);
+    expect(bt).toContain("(cl:push _t_0 $k)");
+    expect(bt).not.toContain("make-b");
+    expect(bt).not.toContain("(b-xs ");
+
+    const script = [
+      "(defun u32 (x) (logand x #xffffffff))",
+      "(defun ref-keep (a b k) (if (= (u32 (+ a k)) b) (u32 (+ a (* b 1000))) (u32 (+ (u32 (+ a k)) (* b 1000)))))",
+      "(defun ref-rrun (k a)",
+      "  (let ((n a) (w 1) (b a))",
+      "    (dotimes (i k)",
+      "      (setf n (u32 (+ n b)))",
+      "      (unless (oddp b) (setf w (u32 (+ w n)) n (u32 (1+ n))))",
+      "      (setf b (u32 (1+ b))))",
+      "    (u32 (+ n (* w 7)))))",
+      "(dolist (c '((0 0 0) (1 2 1) (1 5 1) (7 7 0) (4294967295 0 1) (3 9 2)))",
+      "  (destructuring-bind (a b k) c",
+      "    (assert (= (bend.rebuild:keep a b k) (ref-keep a b k)) () \"keep ~a\" c)",
+      "    (assert (= (bend.rebuild:swap a b) (u32 (+ b (* a 1000)))) () \"swap ~a\" c)",
+      "    (assert (= (bend.rebuild:inc a b) (u32 (+ a (* (1+ b) 1000)))) () \"inc ~a\" c)",
+      "    (assert (= (bend.rebuild:mix a b k a) (u32 (+ a (* a 1000)))) () \"mix ~a\" c)",
+      "    (assert (= (bend.rebuild:rtwice a) (u32 (+ (* 8 a) 1 (* 8000 a)))) () \"rtwice ~a\" c)",
+      "    (assert (= (bend.rebuild:boxed a b k k) (u32 (+ a (* b 1000) (* k 1000000)))) () \"boxed kept ~a\" c)",
+      "    (assert (= (bend.rebuild:boxed a b k (u32 (1+ k))) (u32 (+ b (* a 1000) (* k 1000000)))) () \"boxed swapped ~a\" c)",
+      "    (dolist (sa '(t nil))",
+      "      (assert (= (bend.rebuild:flip sa a b) (u32 (+ a (* b 10) 200000))) () \"flip ~a ~a\" sa c))))",
+      "(dolist (k '(0 1 2 3 10 101))",
+      "  (dolist (a '(0 1 4 4294967295))",
+      "    (assert (= (bend.rebuild:rrun k a) (ref-rrun k a)) () \"rrun ~a ~a: ~a /= ~a\" k a (bend.rebuild:rrun k a) (ref-rrun k a))))",
+      "(dolist (xs (list nil '(5) '(1 2 3) '(4294967295 0 7) (loop for i below 100000 collect (u32 (* i 2654435761)))))",
+      "  (assert (equal (bend.rebuild:bt_list xs) (loop for x in xs collect x collect (u32 (+ x x 1)))) () \"bt_list ~a\" (length xs))",
+      "  (assert (= (bend.rebuild:bt_count xs) (u32 (reduce #'+ xs))) () \"bt_count ~a\" (length xs)))",
+      '(write-line "REBUILD_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [emitted.rebuild.faslPath]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("REBUILD_OK");
+  }, 60_000);
+
+  test("pipe: a | in a string or a character leaves a def to every pass; a | or \\ in a symbol or a #| comment keeps it as it is", async () => {
+    // pipe.bend: each def holds "|" in a string literal, and each pass rewrites one of them
+    const dir = path.join(tmpDir, "pipe-reports");
+    fs.mkdirSync(dir, { recursive: true });
+    const res = await emitCl(path.join(FIXTURES, "pipe.bend"), dir, undefined, { report: ["build", "fwd", "rebuild"] });
+    expect(res.report.filter((l) => l.includes(": applied"))).toEqual([
+      "build fence.go [$fence_go]: applied, parameter acc: the characters go into a buffer",
+      "fwd bars [$bars]: applied, the pieces in front of its call of itself are written forward into a buffer, in a loop",
+      "rebuild q.keep [$q_keep]: applied, the Q made from a, b is o itself",
+    ]);
+    expect([...C.PAIRS_REPORT].sort()).toEqual(["$cut_go$mv", "$cut_of$s0", "$q_keep$s0$mv", "$q_out$s0"]);
+    expect(C.REUSE_REPORT).toEqual(["$r_bump _o_0"]);
+    const src = fs.readFileSync(res.lispPath, "utf8");
+    for (const f of ["$bars", "$fence_go", "$q_keep", "$cut_go$mv", "$cut_of$s0", "$r_bump"]) expect(defText(src, f), f).toContain('"|"');
+    expect(defText(src, "$bars")).toContain("(bfwd-done ");
+    expect(defText(src, "$fence_go")).toContain("(bsb-con ");
+    expect(defText(src, "$q_keep")).toContain(" _o_0 (make-q ");
+    expect(defText(src, "$r_bump")).not.toContain("make-r");
+    // bend's answers (bend run on the same calls)
+    const cases: [string, string][] = [
+      ['(bend.pipe:bars (list "a" "bc"))', '"a|bc||"'],
+      ["(bend.pipe:bars nil)", '"|"'],
+      ["(bend.pipe:fence 0)", '"|"'],
+      ["(bend.pipe:fence 3)", '"|xxx"'],
+      ["(bend.pipe:fence 40)", JSON.stringify("|" + "x".repeat(40))],
+      ['(bend.pipe:keep 1 2 "|")', "2001"],
+      ['(bend.pipe:keep 1 2 "x")', "1002"],
+      ['(bend.pipe:cut 0 "a")', '"a|"'],
+      ['(bend.pipe:cut 3 "a")', '"a||"'],
+      ["(bend.pipe:rrun 0)", '""'],
+      ["(bend.pipe:rrun 5)", '"|||||"'],
+    ];
+    const script = [
+      ...cases.map(([call, want]) => `(let ((r ${call})) (assert (equal r ${want}) () "~a: ~s" '${call} r))`),
+      '(write-line "PIPE_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [emitted.pipe.faslPath]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("PIPE_OK");
+
+    // the reader the passes share reads a | in a string or a character as Lisp does
+    const def = (x: string) => `(defun $f (v w)\n  (cons ${x} v))\n`;
+    for (const x of ['"|"', '"a (b|"', '"\\"|"', "#\\|", "#\\\\"]) {
+      expect(sx_unreadable(def(x)), x).toBe(false);
+      expect(sx_parse(def(x)), x).toEqual([["defun", "$f", ["v", "w"], ["cons", x, "v"]]]);
+    }
+    // a | or \ in a symbol, and a #| comment, it does not: a pass leaves the def as it is
+    for (const x of ["'|a (b|", "'a\\ b", "'a|b|", "#|(make-x a b)|# w"]) expect(sx_unreadable(def(x)), x).toBe(true);
+  });
 
   test("arena: an eligible public function runs in an arena and hands back the same result on the heap", async () => {
     const lispSrc = fs.readFileSync(emitted.arena.lispPath, "utf8");

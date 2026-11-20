@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { nodeShow } from "../src/ir/dump.ts";
-import { clone, fresh, ref, unitNew } from "../src/ir/node.ts";
+import { clone, freeVars, fresh, ref, unitNew, uses } from "../src/ir/node.ts";
 import type { Def, Node, Unit, Var } from "../src/ir/node.ts";
 import { BOOL, U32 } from "../src/ir/types.ts";
 import type { Ty } from "../src/ir/types.ts";
@@ -83,6 +83,13 @@ test("loops: a call that is the whole value is a Jump without a frame; with no f
   expect(nodeShow(res!.loop.arms[0]!.body)).toContain("(match (prim eq x#2 k#");
 });
 
+test("loops: a call in the other end of a Bool.pick is found as well", () => {
+  const u = unit();
+  const { run } = walk(u, (x, t, _xs, k) => prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), cons(ref(x), nil), cons(ref(x), call("f", LIST, ref(t), ref(k)))));
+  const { res } = run();
+  expect([res!.jumps, res!.calls, res!.loop.frames!.sites.length]).toEqual([1, 0, 1]);
+});
+
 test("loops: two sites have a frame each; a site with two calls takes the last, and the other stays a call", () => {
   const u = unit();
   const { run } = walk(u, (x, t, xs, k) => prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), cons(ref(x), call("f", LIST, ref(t), ref(k))), call("g", LIST, call("f", LIST, ref(xs), ref(x)), call("f", LIST, ref(t), ref(x)))));
@@ -162,7 +169,20 @@ test("loops: the validator on frames: what a Jump saves is in scope, its site ex
   const stray = fresh(u, "stray", U32);
   expect(errs({ r: fr.r, sites: [{ saved: [...fr.sites[0]!.saved, stray], hole: fr.sites[0]!.hole }] })).toEqual([`f: a Jump that saves stray#${stray.id}, which is not in scope there`]);
   // a Jump to a site the loop does not have
-  expect(errs({ r: fr.r, sites: [] })).toEqual(["f: a Jump that leaves frame 0 in a Loop with 0"]);
+  expect(errs({ r: fr.r, sites: [] })).toEqual(["f: a Jump that leaves frame 0 in a Loop with 0", "f: a Loop with frames and no site"]);
+  // no site at all, and frames in a loop of two arms
+  d.body = { ...loop, arms: [{ params: loop.arms[0]!.params, body: nil }], frames: { r: fr.r, sites: [] } };
+  expect(validate(u)).toEqual(["f: a Loop with frames and no site"]);
+  const other = loop.arms[0]!.params.map((p) => ({ v: fresh(u, p.v.hint, p.v.ty), mode: p.mode }));
+  d.body = { ...loop, arms: [...loop.arms, { params: other, body: nil }] };
+  expect(validate(u)).toEqual(["f: a Loop with frames and 2 arms"]);
+  // a hole is outside the round: it does not read a parameter of the def either
+  const [xs0] = d.params.map((p) => p.v);
+  expect(errs({ r: fr.r, sites: [{ saved: fr.sites[0]!.saved, hole: cons(prim("len", U32, ref(xs0!)), fr.sites[0]!.hole) }] })).toEqual([`f: xs#${xs0!.id} is read outside its scope`]);
+  // the loop binds r, and its holes are parts of it
+  d.body = loop;
+  expect(freeVars(loop).has(fr.r)).toBe(false);
+  expect(uses(loop, fr.r)).toBe(1);
   // a copy of the loop has its own r, and its frames save the copy's variables
   const copy = clone(u, loop);
   d.body = lets(fresh(u, "unused", LIST), loop, copy);

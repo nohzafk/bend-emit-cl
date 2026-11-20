@@ -52,7 +52,6 @@ export const C = {
   // Heap Frames Pass: [function, self-calls whose frame went to the heap, self-calls
   // left on the stack, heap frames that hold a closure, whether a pair result goes
   // through the frames as two values]
-  FRAMES_REPORT: [] as [string, number, number, number, boolean][],
   IFACE_DIR: null as string | null,
   IFACE_EMIT: null as { emitter: string; imports: Map<string, string>; uses: Map<string, Set<string>> } | null,
   // The directory of the core being emitted: module keys are relative to it.

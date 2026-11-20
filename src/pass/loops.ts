@@ -131,7 +131,6 @@ export function toLoop(u: Unit, d: Def, say: (text: string) => void, all: (n: No
  * defun takes the loop's slots. keys[i] is the def of defTexts[i]; `leave` says which texts another pass takes.
  */
 export function loopsCl(defTexts: string[], keys: string[], leave: (def: string) => boolean): string[] {
-  C.FRAMES_REPORT = [];
   const inl = frameInlines(defTexts);
   const out = defTexts.map((def, i) => {
     const d = headOf(keys[i]!);
@@ -167,7 +166,6 @@ export function loopsCl(defTexts: string[], keys: string[], leave: (def: string)
     const pairRet = ftype !== null && ftype[3] === fn && (ftype[1] === "tuple" || ftype[2] === "tuple");
     const { text, pair } = res.loop.frames ? showFrameLoop(res.loop, pairRet, inl) : { text: showLoop(res.loop), pair: false };
     d.body = res.loop;
-    C.FRAMES_REPORT.push([fn, res.jumps, res.calls, 0, pair]);
     say(`applied, calls of itself: ${res.jumps} on the heap, ${res.calls} on the stack${pair ? ", the pair result carried as two values" : ""}`);
     return `${def.slice(0, at)}(defun ${fn} (${params.map((_, j) => `$${j}`).join(" ")})\n${decls.map((x) => `  ${sx_flat(x)}\n`).join("")}  ${text})\n`;
   });

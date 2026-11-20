@@ -202,11 +202,13 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
       if (n.frames) {
         if (n.arms.length !== 1) err(`a Loop with frames and ${n.arms.length} arms`);
         const lazy = new Set(n.arms.flatMap((a) => a.params.filter((p) => p.mode === "lazy").map((p) => p.v)));
-        const base: Ctx = { ...inner(), loop: null, tail: false, want: null, frames: null };
+        if (n.frames.sites.length === 0) err("a Loop with frames and no site");
+        const base: Ctx = { scope: new Set(), lazy: new Set(), loop: null, tail: false, want: null, frames: null };
         bind(n.frames.r, base);
         for (const s of n.frames.sites) {
-          // a hole reads r and what its frame saved, and nothing else of the round that made the frame
-          const cx3: Ctx = { ...base, scope: new Set([...base.scope, ...s.saved]), lazy: new Set([...base.lazy, ...s.saved.filter((v) => lazy.has(v))]) };
+          // a hole is evaluated after the round that made its frame, and outside the arm: it reads r and what the
+          // frame saved, and nothing else, not even what is in scope where the Loop is
+          const cx3: Ctx = { ...base, scope: new Set([...base.scope, ...s.saved]), lazy: new Set(s.saved.filter((v) => lazy.has(v))) };
           check(u, s.hole, cx3, bind, err);
         }
       }

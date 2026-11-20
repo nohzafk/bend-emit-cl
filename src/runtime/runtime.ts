@@ -129,16 +129,6 @@ export const CL_RUNTIME = `
 (defun f32-gt (a b) (declare (type single-float a b)) (and (not (f32-nan-p a)) (not (f32-nan-p b)) (> a b)))
 (defun f32-ge (a b) (declare (type single-float a b)) (and (not (f32-nan-p a)) (not (f32-nan-p b)) (>= a b)))
 
-;; The frames of a function that calls itself and then goes on (see the Heap
-;; Frames Pass in the emitter): K holds one closure for each call that waits,
-;; the newest first; each takes the value of the call it waited for.
-(declaim (inline bunwind))
-(defun bunwind (k v)
-  (cl:loop
-    (cl:when (cl:null k) (cl:return v))
-    (cl:setq v (cl:funcall (cl:the cl:function (cl:car k)) v)
-             k (cl:cdr k))))
-
 (declaim (inline f32-round f32-div f32-bits f32-from-bits))
 (defun f32-round (x)
   (coerce x 'single-float))

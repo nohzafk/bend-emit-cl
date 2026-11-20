@@ -110,3 +110,11 @@ def cons_c(xs: List<&2, U32>) -> List<&2, U32>:
       []
     case x <> t:
       c(x, cons_c(t))
+
+# A parameter the body does not read: the loop's declaration of it names the loop's slot.
+def spare(xs: List<&2, U32>, u: U32) -> List<&2, U32>:
+  match xs:
+    case []:
+      []
+    case x <> t:
+      x <> spare(t, 0)

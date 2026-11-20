@@ -93,5 +93,5 @@ result (rule 6), read through an inlined def's body, which on the IR is that def
 - "Always evaluated" is asked of the node's form: a Call, Make or Prim passes when its form is a
   head `sx_call_head` accepts over exactly its children's forms. A call of another module's def
   does not pass (its head is `pkg::$name`), as in the text pass.
-- Against the text pass, the image differs in two files: five loops of kit/regex/regex lose
-  `$k` and `bunwind`, and one `if` of context/prompt is a `cond`.
+- Against the text pass, the image differs in two files: two loops of kit/regex/regex lose
+  `$k` and their five returns through `bunwind`, and one `if` of context/prompt is a `cond`.
