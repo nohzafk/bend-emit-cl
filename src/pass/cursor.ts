@@ -268,7 +268,8 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
     W = new Map();
     const all = (): Set<string> => new Set(defs.flatMap((d) => d.params.flatMap((_, j) => (cand(d, j) ? [key(d.id, j)] : []))));
     for (let outer = 0; ; outer++) {
-      if (outer > 20) throw new Error("bend-emit-cl: the cursor parameters did not settle");
+      // each round but the last finds a walker more, or one fewer
+      if (outer > 2 * defs.length + 20) throw new Error("bend-emit-cl: the cursor parameters did not settle");
       suf = new Map(defs.map((d) => [d.id, new Set(d.ret.k === "string" ? d.params.flatMap((_, j) => (cand(d, j) ? [j] : [])) : [])]));
       let scans = new Map<DefId, Scan>();
       for (let round = 0; ; round++) {
@@ -351,11 +352,13 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
       };
       const env = new Map<Var, Cur>();
       const ren = new Map<Var, Var>();
+      const held = new Set<Var>(); // the twin's parameters that may hold a thunk
       const sufAt = tw.sig.ret.k === "suffix" ? tw.sig.ret.of : null;
       let base: Cur | null = null;
       d.params.forEach((p, j) => {
         const q = fresh(u, p.hint, p.ty);
         ren.set(p, q);
+        if (d.held[j]) held.add(q);
         if (!tw.pos.has(j)) {
           tw.params.push(q);
           tw.lazy.push(d.lazy[j] ?? false);
@@ -387,6 +390,17 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
       const lazyOf = (g: DefId): readonly boolean[] => by.get(g)?.lazy ?? ops.extern(g) ?? [];
       // an argument where the callee takes no cursor
       const arg = (a: Node, lazy: boolean | undefined, kept: Kept): Node => (lazy && a.$ !== "Var" ? later(a, kept) : rw(a, false));
+      // A string that is taken apart for a call or a Jump is evaluated where it is taken apart, around the call. What
+      // the call evaluates before it is bound before it, in the order of the arguments: an argument for a parameter
+      // that is not lazy, when it is no constant and no variable that holds a value.
+      type Pre = ((body: Node) => Node)[];
+      const lastSpan = (args: readonly Node[], pos: ReadonlySet<number>): number => args.reduce((m, a, k) => (pos.has(k) && !curOf(a) ? k : m), -1);
+      const early = (x: Node, lazy: boolean | undefined, pre: Pre): Node => {
+        if (lazy || x.$ === "Lit" || (x.$ === "Var" && !held.has(x.v))) return x;
+        const v = fresh(u, "", x.ty);
+        pre.push((body) => bind(v, x, body));
+        return rv(v);
+      };
       // a call with its cursors; rest: the string the index it gives is in
       const call = (n: Extract<Node, { $: "Call" }>): { node: Node; rest?: Cur } => {
         const pos = callCur(n.def, n.args, (a) => curOf(a) !== undefined);
@@ -395,19 +409,30 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
         const kept: Kept = [];
         if (id === null) return { node: keep(kept, { ...n, args: n.args.map((a, k) => arg(a, lz[k], kept)) }) };
         const t = twins.get(id)!;
-        const spans: [Cur, Node][] = [];
+        const pre: Pre = [];
+        const last = lastSpan(n.args, pos);
+        const here = new Set<number>(); // the strings taken apart for this call
         const curs = new Map<number, Cur>();
         const args = n.args.flatMap((a, k) => {
-          if (!pos.has(k)) return [arg(a, lz[k], kept)];
+          if (!pos.has(k)) return [k < last ? early(arg(a, lz[k], kept), lz[k], pre) : arg(a, lz[k], kept)];
           let c = curOf(a);
-          if (!c) spans.push([(c = spanOf("")), a]);
+          if (!c) {
+            const made = (c = spanOf(""));
+            here.add(k);
+            pre.push((body) => spanned(made, a, body));
+          }
           curs.set(k, c);
           return [rv(c.b), rv(c.i), rv(c.e)];
         });
         let node: Node = { $: "Call", def: id, args, ty: t.ret };
-        for (const [c, a] of spans.reverse()) node = spanned(c, a, node);
-        node = keep(kept, node);
-        return { node, ...(t.sig.ret.k === "suffix" ? { rest: curs.get(t.sig.ret.of)! } : {}) };
+        let rest = t.sig.ret.k === "suffix" ? curs.get(t.sig.ret.of)! : undefined;
+        if (rest && t.sig.ret.k === "suffix" && here.has(t.sig.ret.of)) {
+          // the index is into a string taken apart here: the slice is made here, where that string is in scope
+          node = prim(ops.slice, [rv(rest.b), node, rv(rest.e)], STRING);
+          rest = undefined;
+        }
+        node = keep(kept, pre.reduceRight((body, w) => w(body), node));
+        return { node, ...(rest ? { rest } : {}) };
       };
       const rw = (n: Node, tail: boolean): Node => {
         const ix = tail && sufAt !== null; // an end of a twin that gives an index
@@ -460,18 +485,21 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
             return prim(ops.slice, [rv(r.rest.b), r.node, rv(r.rest.e)], STRING);
           }
           case "Jump": {
-            const spans: [Cur, Node][] = [];
+            const pre: Pre = [];
             const kept: Kept = [];
+            const last = lastSpan(n.args, tw.pos);
             const args = n.args.flatMap((a, k) => {
-              if (!tw.pos.has(k)) return [arg(a, d.lazy[k], kept)];
+              if (!tw.pos.has(k)) return [k < last ? early(arg(a, d.lazy[k], kept), d.lazy[k], pre) : arg(a, d.lazy[k], kept)];
               let c = curOf(a);
               if (k === sufAt && (!c || c.b !== base!.b)) refuse();
-              if (!c) spans.push([(c = spanOf("")), rw(a, false)]);
+              if (!c) {
+                const made = (c = spanOf(""));
+                const of = rw(a, false);
+                pre.push((body) => spanned(made, of, body));
+              }
               return [rv(c.b), rv(c.i), rv(c.e)];
             });
-            let node: Node = { ...n, args };
-            for (const [c, a] of spans.reverse()) node = spanned(c, a, node);
-            return keep(kept, node);
+            return keep(kept, pre.reduceRight((body, w) => w(body), { ...n, args } as Node));
           }
           case "Lam": {
             const kept: Kept = [];

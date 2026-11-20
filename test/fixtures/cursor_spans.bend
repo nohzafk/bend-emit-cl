@@ -1,0 +1,88 @@
+import Base
+
+# Strings taken apart where a call or a Jump needs a cursor of them.
+
+# skip walks two strings and gives a rest of the second. esc_walk holds a cursor of a only:
+# b is taken apart for the call, and the slice of what skip gives is made there.
+def skip(n: Nat, +a: String, +b: String) -> String:
+  match n:
+    case 0n:
+      b
+    case 1n+k:
+      match a b:
+        case SCon{x, t} SCon{y, u}:
+          skip(k, t, u)
+        case _ _:
+          b
+
+def esc_walk(n: Nat, +a: String, +b: String) -> Nat:
+  match n:
+    case 0n:
+      String.length(a)
+    case 1n+k:
+      match a:
+        case SNil{}:
+          0n
+        case SCon{x, t}:
+          +s = skip(1n, t, b)
+          (String.length(s) + esc_walk(k, t, b) : Nat)
+
+def esc_direct(n: Nat, +a: String, +b: String) -> Nat:
+  match n:
+    case 0n:
+      0n
+    case 1n+k:
+      match a:
+        case SNil{}:
+          0n
+        case SCon{x, t}:
+          (String.length(skip(2n, t, b)) + esc_direct(k, t, b) : Nat)
+
+def sq(+n: Nat) -> Nat:
+  (n * n : Nat)
+
+def text.of(+n: Nat) -> String:
+  match n:
+    case 0n:
+      ""
+    case 1n+k:
+      "xyz"
+
+def text(+n: Nat) -> String:
+  text.of((n * n : Nat))
+
+# The Jump of the SNil arm gives the loop a new string: sq(m) is evaluated before text(m)
+# is taken apart.
+def jump_walk(n: Nat, +m: Nat, s: String) -> Nat:
+  match n:
+    case 0n:
+      (m + String.length(s) : Nat)
+    case 1n+k:
+      match s:
+        case SNil{}:
+          jump_walk(k, sq(m), text(m))
+        case SCon{x, t}:
+          jump_walk(k, m, t)
+
+def both(+m: Nat, +a: String, +b: String) -> Nat:
+  match a b:
+    case SCon{x, t} SCon{y, u}:
+      both(m, t, u)
+    case _ _:
+      (m + String.length(b) : Nat)
+
+# The call of both holds a cursor of a and takes b apart: sq(m) is evaluated before that.
+def call_walk(n: Nat, +a: String, +b: String, +m: Nat) -> Nat:
+  match n:
+    case 0n:
+      0n
+    case 1n+k:
+      match a:
+        case SNil{}:
+          0n
+        case SCon{x, t}:
+          +v = both(sq(m), t, b)
+          (v + call_walk(k, t, b, m) : Nat)
+
+def main() -> Nat:
+  (esc_walk(2n, "abc", "wxyz") + esc_direct(2n, "ab", "wxyz") + jump_walk(3n, 2n, "a") + call_walk(2n, "abc", "wx", 3n) : Nat)
