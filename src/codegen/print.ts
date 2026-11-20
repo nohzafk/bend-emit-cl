@@ -49,6 +49,19 @@ export function showArm(params: string[], body: Node, n: number): string {
   return binds.length === 0 ? inner : `(let* (${binds.map(([v, e]) => `(${v} ${e})`).join("\n          ")})\n${ignorableBinds(binds, inner, "        ")}        ${inner})`;
 }
 
+/** A loop: each arm's parameters take the loop's slots $0, $1, …; with more than one arm, $pc says which arm runs.
+ *  The slots up to the entry arm's arity are the parameters of the defun the loop is the body of. */
+export function showLoop(loop: Extract<Node, { $: "Loop" }>): string {
+  const n = loop.arms.length;
+  const forms = loop.arms.map((a) => showArm(a.params.map((q) => q.v.hint), a.body, n));
+  if (n === 1) return `(cl:prog ()\n   :loop\n    ${forms[0]})`;
+  const mine = loop.arms[loop.entry]!.params.length;
+  const most = Math.max(...loop.arms.map((a) => a.params.length));
+  const vars = [`($pc ${loop.entry})`];
+  for (let j = mine; j < most; j++) vars.push(`($${j} nil)`);
+  return `(let (${vars.join(" ")})\n    (cl:prog ()\n     :loop\n      (cl:ecase $pc\n${forms.map((f, i) => `      (${i}\n       ${f})`).join("\n")})))`;
+}
+
 function print(n: Node, sub: (n: Node) => string = show): string {
   switch (n.$) {
     case "Var":
