@@ -1,11 +1,11 @@
-import { hugeDecl, ifaceOf, isExtern, name_id, name_local } from "../codegen/naming.ts";
+import { ifaceOf, isExtern, name_id, name_local } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import type { HTerm, Name, Of, Scope } from "../emit-cl.ts";
 import { DEFPARAMS, thunkFree } from "../frontend/file.ts";
 import { ctr_flds, fun_of, intr_of, op_name, term_any, term_force, term_spine, term_strip, tld_of, ty_adt, ty_ann } from "../frontend/terms.ts";
-import { inlineCallsIn } from "./arena.ts";
-import { TWINS, clTy, headOf, headParams } from "./heads.ts";
-import { show, showArm, showLoop } from "../codegen/print.ts";
+import { TWINS, headOf, headParams } from "./heads.ts";
+import { show, showArm } from "../codegen/print.ts";
+import { showDef } from "../codegen/print-def.ts";
 import { formOf, formRead, formSame } from "../codegen/form.ts";
 import { sx_parse, sx_strict } from "../opt/strictness.ts";
 import { bodyMachine } from "./to-machine.ts";
@@ -13,13 +13,12 @@ import { Unsupported, bodyValues } from "./to-values.ts";
 import { valuePasses } from "../pass/values.ts";
 import type { PassNote } from "../pass/values.ts";
 import type { Def, Mode, Node, Param } from "../ir/node.ts";
-import { LIMITS } from "../pass/inline.ts";
 import { fresh, ref, varShow } from "../ir/node.ts";
 import { nodeShow } from "../ir/dump.ts";
 import { tyShow } from "../ir/types.ts";
 import { appendFileSync } from "node:fs";
 import { die } from "../emit-cl.ts";
-import { clQuoteString, clTypeOf, identSet, scope_new, ty_data } from "./emit.ts";
+import { scope_new, ty_data } from "./emit.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
 // ---- @unsafe Duplication Check ----
 // Bend lets an @unsafe def use a value of any kind more than once: its +
@@ -239,59 +238,32 @@ export function formCheck(k: Name, node: Node, text: string): void {
 
 export function cl_def(k: Name): string {
   // a twin has a head and a value-phase body, and nothing in Bend's book
-  const hd = TWINS.has(k) ? headOf(k) : null;
-  if (!hd && intr_of(k)) return "";
+  if (!TWINS.has(k) && intr_of(k)) return "";
+  const head = headOf(k);
   const sc = scope_new(k);
   const srcNames = (d: Name): string[] => (TWINS.has(d) ? headOf(d).params.map((p) => p.v.hint) : fun_of(d).live.map(([, x]) => x));
   const live = srcNames(k);
   // the head's loop: a def that became an entry of a twin is no loop any more
-  const loop = headOf(k).loop;
-  const fname = name_id("$", k);
-  const lzk = C.LAZY.get(k) ?? [];
-  const paramTypes = live.map((_, i) => (lzk[i] && !thunkFree(k, i) ? "t" : hd ? clTy(hd.params[i]!.v.ty) : clTypeOf(fun_of(k).live[i]![2], false)));
-  const retType = hd ? (hd.ret.k === "values" ? hd.ret.of.map(clTy).join(" ") : clTy(hd.ret)) : clTypeOf(fun_of(k).ret, false);
-  const ftypeDecl = `(declaim (ftype (function (${paramTypes.join(" ")}) (values ${retType} &optional)) ${fname}))\n`;
+  const loop = head.loop;
   const modes = (d: Name): Mode[] => {
     const lz = C.LAZY.get(d) ?? [];
     return srcNames(d).map((_, i) => (!lz[i] ? "strict" : thunkFree(d, i) ? "value" : "lazy"));
   };
 
-  const stub = C.DUP_STUBS.get(k);
-  if (stub !== undefined) {
-    const params = live.map((x) => name_local(sc, x));
-    DEFPARAMS.set(k, params);
-    const ig = params.length > 0 ? `(declare (ignore ${params.join(" ")}))\n  ` : "";
-    return `${ftypeDecl}(defun ${fname} (${params.join(" ")})\n  ${ig}(error ${clQuoteString("bend: " + stub)}))\n`;
-  }
-
-  if (loop.length === 0) {
+  const stub = C.DUP_STUBS.has(k);
+  if (stub || loop.length === 0) {
     const params = live.map((x) => name_local(sc, x));
     headParams(k, params, modes(k));
     DEFPARAMS.set(k, params);
+    if (stub) return showDef(head);
+
     const node = bodyOf(k, sc);
-    const body = show(node);
-    headOf(k).body = node;
-    if (process.env.BEND_EMIT_IR_CHECK) formCheck(k, node, body);
-    // Whether the def is declared inline was decided on its value-phase body (pass/inline.ts).
-    const callees = inlineCallsIn(body);
-    const doInline = C.INLINE.inline.has(k);
-    if (doInline) C.INLINE_FNS.add(fname);
-    const over = (C.INLINE.exp.get(k) ?? 0) > LIMITS.caller;
-    const inlineDecl = doInline ? `(declaim (inline ${fname}))\n` : "";
-    const suppressInline = over && callees.length > 0;
-    const huge = over || (C.INLINE.size.get(k) ?? 0) > LIMITS.huge;
-
-    const optDecl = huge ? hugeDecl() : "";
-    const noInlineDecl = suppressInline ? `(declare (notinline ${callees.join(" ")}))\n  ` : "";
-    const used = identSet(body);
-    const unused = params.filter((p) => !used.has(p));
-    const ig = unused.length > 0 ? `(declare (ignorable ${unused.join(" ")}))\n  ` : "";
-    return `${ftypeDecl}${inlineDecl}(defun ${fname} (${params.join(" ")})\n  ${optDecl}${noInlineDecl}${ig}${body})\n`;
+    head.body = node;
+    if (process.env.BEND_EMIT_IR_CHECK) formCheck(k, node, show(node));
+    const text = showDef(head);
+    if (C.INLINE.inline.has(k)) C.INLINE_FNS.add(name_id("$", k));
+    return text;
   }
-
-  const myArity = live.length;
-  const entryParams = [...Array(myArity).keys()].map((i) => `$${i}`);
-  const pc = loop.length > 1;
 
   // Each def of a loop holds the whole loop, so an arm's parameters are variables of this def's copy of it.
   const armParams: Param[][] = [];
@@ -313,18 +285,10 @@ export function cl_def(k: Name): string {
   });
 
   // the def's body: the loop entered at its own arm with its own parameters
-  const head = headOf(k);
   const whole: Extract<Node, { $: "Loop" }> = { $: "Loop", arms: loop.map((_, i) => ({ params: armParams[i]!, body: bodies[i]! })), entry: loop.indexOf(k), inits: head.params.map((p) => (p.mode === "lazy" ? { $: "Pass", v: p.v, ty: p.v.ty } : ref(p.v))), ty: head.ret };
 
   head.body = whole;
-  const loopBody = showLoop(whole);
-
-  const callees = inlineCallsIn(loopBody);
-  // A loop keeps the file's policy whatever it weighs (pass/inline.ts); past the caller's limit it inlines nothing.
-  const suppressInline = (C.INLINE.exp.get(k) ?? 0) > LIMITS.caller && callees.length > 0;
-  const noInlineDecl = suppressInline ? `(declare (notinline ${callees.join(" ")}))\n  ` : "";
-
-  return `${pc ? "" : ftypeDecl}(defun ${fname} (${entryParams.join(" ")})\n  ${noInlineDecl}${loopBody})\n`;
+  return showDef(head);
 }
 
 // ANSI Common Lisp external symbols (package-locked in SBCL)
