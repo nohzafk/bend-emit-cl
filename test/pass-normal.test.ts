@@ -5,10 +5,9 @@ import type { Arm, Node, Unit, Var } from "../src/ir/node.ts";
 import { U32 } from "../src/ir/types.ts";
 import type { Ty } from "../src/ir/types.ts";
 import { normal } from "../src/pass/normal.ts";
-import type { StrictOps } from "../src/pass/strict.ts";
 
-// The constructor Y may fail; every other is total.
-const ops: Pick<StrictOps, "steps"> = { steps: (n) => (n.$ === "Make" && n.ctor === "Y" ? "it may fail" : 1) };
+// Y makes no product (a field read may not give back the argument); X and Z do.
+const ops = (c: string): boolean => c !== "Y";
 const t2 = (v: (hint: string, ty?: Ty) => Var): Var => v("u", T);
 const T: Ty = { k: "adt", id: "T", args: [] };
 // X{a, b}, Y{a, b} and Z{a, b, c} of one type
@@ -54,6 +53,8 @@ test("normal: a Match on a Make whose arguments are at hand is the first arm tha
   // no arm of that constructor: the default arm; a default arm before the constructor's: that one
   expect(run(in_(match(make("Z", ref(k), lit(1), ref(l)), [arm("X", [a, b], ref(a)), other(lit(7))])))).toBe(out("7"));
   expect(run(in_(match(make("X", ref(k), lit(1)), [other(lit(7)), arm("X", [a, b], ref(a))])))).toBe(out("7"));
+  // a scrutinee that is a known constructor only once its own Let is gone: one walk does both
+  expect(run(in_(match(make("X", lets(c, lit(0), ref(k)), ref(l)), [arm("X", [a, b], prim("+", ref(a), ref(b)))])))).toBe(out("(prim + k#7 l#8)"));
   // a variable a Let binds to such a Make; the Let goes when nothing else reads it
   expect(run(in_(lets(t2(v), make("X", ref(k), ref(l)), lit(0))))).toBe(out("0"));
   const r = v("r", T);
@@ -76,8 +77,16 @@ test("normal: what is no known constructor stays", () => {
   same(match(make("X", ref(p), ref(q)), [arm("X", [a, b], lit(7))]));
   const r = v("r", T);
   same(lets(r, make("X", ref(p), ref(q)), match(ref(r), [arm("X", [a, b], prim("+", ref(a), ref(b)))])));
-  // a Make that is the scrutinee, of a constructor that may fail
-  same(in_(match(make("Y", ref(k), ref(l)), [arm("Y", [a, b], lit(7))])));
+  // a constructor that makes no product: as the scrutinee, and under a Let
+  same(in_(match(make("Y", ref(k), ref(l)), [arm("Y", [a, b], ref(a))])));
+  same(in_(lets(r, make("Y", ref(k), ref(l)), match(ref(r), [arm("Y", [a, b], ref(a))]))));
+  // what would be left is just a parameter that may hold a thunk
+  same(in_(prim("div", match(make("X", ref(k), ref(l)), [arm("X", [a, b], ref(p))]), lit(0))));
+  same(in_(prim("div", lets(r, make("X", ref(k), ref(l)), ref(p)), lit(0))));
+  same(in_(prim("div", lets(a, ref(k), ref(p)), lit(0))));
+  // an alias of another type: the read keeps its own
+  const anyV = v("w", { k: "any" });
+  same(in_(lets(anyV, ref(k), prim("+", ref(anyV), lit(1)))));
   // a Make with fewer arguments than its constructor has fields
   same(in_(match(make("Z", ref(k), ref(l)), [arm("Z", [a, b], ref(a))])));
   // a Match on a parameter; a Match on a number
@@ -103,7 +112,7 @@ test("normal: a Let nothing reads goes when its value is at hand, a function val
   for (const val of [lit(1), make("X", ref(a), make("X", ref(b), lit(1))), { $: "Lam", params: [v("x")], body: prim("slow", ref(p)), ty: U32 } as Node]) {
     expect(run(in_(lets(c, val, ref(b))))).toBe(nodeShow(in_(ref(b))));
   }
-  // an operation; a call; a read of a parameter; a Fail; a Make that may fail; a Make of something computed
+  // an operation; a call; a read of a parameter; a Fail; a Make of no product; a Make of something computed
   for (const val of [prim("+", ref(a), lit(1)), { $: "Call", def: "f", args: [], ty: U32 } as Node, make("X", ref(p), lit(1)), { $: "Fail", ty: U32 } as Node, make("Y", ref(a), ref(b)), make("X", prim("+", ref(a), lit(1)), ref(b))]) {
     const n = in_(lets(c, val, ref(b)));
     expect(run(n)).toBe(nodeShow(n));

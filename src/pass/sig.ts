@@ -3,7 +3,8 @@
 // representation. Its signature says which: one representation for each parameter and one for
 // the result. A twin's DefId and Lisp name are the def's with the signature's suffix, and two
 // signatures have one suffix only when they are equal: two requests for one signature are one
-// twin, whichever pass asks and in whatever order.
+// twin, whichever pass asks and in whatever order. That holds among the signatures of one def:
+// its parameter and result types say which product each `prod` is, and the suffix does not.
 //
 // The suffix, in the manner of the names the text passes gave (parameters are counted as the
 // def has them, not as Lisp slots, so the two do not always agree):

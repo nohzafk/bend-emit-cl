@@ -177,6 +177,8 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
     case "BindValues": {
       check(u, n.val, { ...cx, tail: false, want: n.vars.length }, bind, err);
       const cx2 = inner();
+      // a loop with frames or a buffer is written by a printer that does not go round from under a BindValues
+      if (cx.frames || cx.buffer) cx2.tail = false;
       for (const v of n.vars) bind(v, cx2);
       return check(u, n.body, cx2, bind, err);
     }
@@ -221,6 +223,7 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
         }
         check(u, a.body, cx2, bind, err);
       }
+      if ((n.frames || n.buffer) && n.ty.k === "values") err(`a Loop with ${n.frames ? "frames" : "a buffer"} that gives several values`);
       if (n.buffer && (n.frames || n.arms.length !== 1)) err(n.frames ? "a Loop with a buffer and frames" : `a Loop with a buffer and ${n.arms.length} arms`);
       if (n.frames) {
         if (n.arms.length !== 1) err(`a Loop with frames and ${n.arms.length} arms`);
