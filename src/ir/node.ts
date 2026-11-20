@@ -12,7 +12,7 @@ export type CtorId = string; // a constructor's key in the Bend book
 /** A variable. Each binding makes one; a reference holds the object, so no name shadows another. */
 export interface Var {
   readonly id: number; // unique in the unit
-  readonly hint: string; // what the printer makes the Lisp name from
+  readonly hint: string; // what the printer makes the Lisp name from; "": the source has no name for it
   readonly ty: Ty;
 }
 
@@ -48,10 +48,7 @@ type Shape =
   | { $: "Apply"; f: Node; args: Node[]; ty: Ty } // a call of a function value
   | { $: "Lam"; params: Var[]; body: Node; ty: Ty }
   // val is evaluated at once. more: in the machine phase, it goes on with the let* of the Let it is the body of.
-  // role, in the value phase: matched, v names the value the Match in its body takes apart, and val is the
-  // variable matched; field, v is the name an arm gives a field its pattern bound, and val is that field;
-  // field-unread, such a name that the arm does not read.
-  | { $: "Let"; v: Var; val: Node; body: Node; ty: Ty; more?: boolean; role?: "matched" | "field" | "field-unread" }
+  | { $: "Let"; v: Var; val: Node; body: Node; ty: Ty; more?: boolean }
   | { $: "Make"; ctor: CtorId; args: Node[]; ty: Ty } // the fields are evaluated at once
   // num: a match on a number of that type (U32, F32, Nat). Its arms are Bend's rows, in order: a lit pattern takes the
   // numbers whose low `bits` bits are `value` (all of them from 32 bits on), and the last row takes the rest.
@@ -274,6 +271,14 @@ export function uses(n: Node, v: Var): number {
   let k = reads(n) === v ? 1 : 0;
   for (const c of children(n)) k += uses(c, v);
   return k;
+}
+
+const READ = new WeakMap<Node, Set<Var>>();
+/** The tree reads the variable, which it does not bind. Kept by the tree: a node is not changed once made. */
+export function readsVar(n: Node, v: Var): boolean {
+  let s = READ.get(n);
+  if (!s) READ.set(n, (s = freeVars(n)));
+  return s.has(v);
 }
 
 /** The variables the tree reads and does not bind. */

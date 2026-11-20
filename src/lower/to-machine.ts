@@ -6,7 +6,7 @@ import { markThunked } from "../frontend/file.ts";
 import { fun_of } from "../frontend/terms.ts";
 import { formCheck } from "./dup-check.ts";
 import { reportLocal, reportRef } from "../report.ts";
-import { fresh, ref } from "../ir/node.ts";
+import { fresh, readsVar, ref } from "../ir/node.ts";
 import type { Def, Node, Var } from "../ir/node.ts";
 import { CHEAP_MAX, argKind, stepsSeen } from "../pass/strict.ts";
 import { STRICT_OPS } from "../pass/strict-ops.ts";
@@ -33,14 +33,21 @@ interface DefCx {
   lazy: Set<Var>;
   loop: Name[];
 }
-// A variable of the value phase: another name for a bound one, or a field of a matched value that no binding holds yet.
-type Env = Map<Var, Var | Node>;
-const isNode = (x: Var | Node | undefined): x is Node => x !== undefined && "$" in x;
+// A variable of the value phase is a variable here: the one that holds it. forced: a parameter that may hold a thunk,
+// inside an arm of a Match on it, is the variable that holds its value.
+class Env extends Map<Var, Var> {
+  forced = new Map<Var, Var>();
+  sub(): Env {
+    const e = new Env(this);
+    e.forced = new Map(this.forced);
+    return e;
+  }
+}
 
 /** The machine-phase body of the def over head's parameters, from its value-phase body over `over`. `names`: the def's scope after its parameters were named. */
 export function bodyMachine(k: Name, head: Def, body: Node, over: Var[], names: Scope): Node {
   const d: DefCx = { self: k, over, params: head.params.map((p) => p.v), lazy: new Set(head.params.filter((p) => p.mode === "lazy").map((p) => p.v)), loop: head.loop };
-  const env: Env = new Map(over.flatMap((v, i): [Var, Var][] => (v === d.params[i] ? [] : [[v, d.params[i]!]])));
+  const env = new Env(over.flatMap((v, i): [Var, Var][] => (v === d.params[i] ? [] : [[v, d.params[i]!]])));
   return scoped({ names, binds: [], d }, (sc) => expr(sc, body, env));
 }
 
@@ -53,10 +60,8 @@ function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number,
   const cx: StrictCx = {
     ops: STRICT_OPS,
     lazy: (d) => C.LAZY.get(d) ?? [],
-    thunk: (v) => {
-      const to = env.get(v) ?? v;
-      return !isNode(to) && sc.d.lazy.has(to);
-    },
+    thunk: (v) => sc.d.lazy.has(env.get(v) ?? v),
+    forced: new Set(env.forced.keys()),
     steps: stepsSeen(C.STEPS, sc.d.self),
   };
   const budget: { n: number; why?: string } = { n: CHEAP_MAX };
@@ -66,11 +71,10 @@ function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number,
   if (kind === "const") return a.$ === "Prim" && a.op === P.nil ? a : expr(sc, a, env);
   if (kind === "pass") {
     const to = env.get((a as Extract<Node, { $: "Var" }>).v) ?? (a as Extract<Node, { $: "Var" }>).v;
-    if (isNode(to)) return unsupported("a matched field passed on before it is named");
     if (sc.d.lazy.has(to)) markThunked(callee, at, () => `${site()} is ${reportLocal(to.hint)}, which may hold a thunk`);
     return { $: "Pass", v: to, ty: a.ty };
   }
-  const body = scoped(sc, (inner) => expr(inner, a, new Map(env)));
+  const body = scoped(sc, (inner) => expr(inner, a, env.sub()));
   if (process.env.BEND_EMIT_IR_CHECK) formCheck(sc.names.def, body, show(body));
   if (kind === "now") return { $: "Prim", op: P.eager, args: [body], ty: body.ty };
   markThunked(callee, at, () => `${site()} is not cheap: ${budget.why ?? "it is not cheap and total"}`);
@@ -105,7 +109,25 @@ function typed(src: Node, out: Node): Node {
 
 // A match on a number: the rows in order as a chain of tests. A masked row whose arm is the last row's
 // leaves (lits_spare), and the literals 0 to n-1 with constant arms are read from a table (lits_table).
-function matchNumber(sc: MScope, n: Extract<Node, { $: "Match" }>, s: Var, env: Env): Node {
+// An arm's body in a scope of its own: each field the body reads is bound first, under the name the source gives it.
+// They are bound where the arm begins, also a field only one arm of a Match inside reads: the text passes that run
+// after this find a record taken apart by its reads at the head of a body.
+function arm(sc: MScope, body: Node, fields: readonly Var[], given: readonly Node[], env: Env, forced: readonly [Var, Var] | null): Node {
+  const e = env.sub();
+  if (forced) e.forced.set(forced[0], forced[1]);
+  return scoped(sc, (inner) => {
+    fields.forEach((f, j) => {
+      const name = name_local(inner.names, f.hint || "t");
+      if (f.hint === "") C.FL.held.add(name);
+      const v = fresh(C.UNIT, name, f.ty);
+      if (readsVar(body, f)) inner.binds.push({ v, val: given[j]!, text: show(given[j]!) });
+      e.set(f, v);
+    });
+    return expr(inner, body, e);
+  });
+}
+
+function matchNumber(sc: MScope, n: Extract<Node, { $: "Match" }>, s: Var, env: Env, forced: readonly [Var, Var] | null): Node {
   const kind = n.num!;
   const any = { k: "any" } as const;
   const prim = (op: string, ...args: Node[]): Node => ({ $: "Prim", op, args, ty: any });
@@ -117,9 +139,7 @@ function matchNumber(sc: MScope, n: Extract<Node, { $: "Match" }>, s: Var, env: 
     const { value, fields = [] } = rows[i]!;
     const b = rows[i]!.bits!;
     const given = kind === "Nat" ? [prim(P.natSub, ref(s), num(value))] : fields.length === 1 ? [word(b)] : [prim(P.wordHead, word(b)), word(b + 1)];
-    const e: Env = new Map(env);
-    fields.forEach((f, j) => e.set(f, given[j]!));
-    return { pat: { k: "lit" as const, value, bits: b }, body: scoped(sc, (inner) => expr(inner, a.body, e)) };
+    return { pat: { k: "lit" as const, value, bits: b }, body: arm(sc, a.body, fields, given, env, forced) };
   });
   const text = (i: number): string => (sc.d.loop.length > 0 ? showTail(arms[i]!.body, sc.d.loop.length) : show(arms[i]!.body));
   const bare = (i: number): boolean => (rows[i]!.fields ?? []).length === 0;
@@ -145,46 +165,36 @@ function matchNumber(sc: MScope, n: Extract<Node, { $: "Match" }>, s: Var, env: 
 function expr(sc: MScope, n: Node, env: Env): Node {
   const go = (x: Node) => expr(sc, x, env);
   // a scope of its own: what it binds and names is not there for what comes after it
-  const own = (x: Node, e: Env = new Map(env)) => scoped(sc, (inner) => expr(inner, x, e));
+  const own = (x: Node, e: Env = env.sub()) => scoped(sc, (inner) => expr(inner, x, e));
   switch (n.$) {
     case "Var": {
+      const held = env.forced.get(n.v);
+      if (held) return ref(held);
       const to = env.get(n.v) ?? n.v;
-      if (isNode(to)) return unsupported("a matched field read before it is named");
       return sc.d.lazy.has(to) ? { $: "Force", v: to, ty: to.ty } : ref(to);
     }
     case "Lit":
     case "Fail":
       return n;
     case "Match": {
-      const s = env.get((n.on as Extract<Node, { $: "Var" }>).v) as Var;
-      if (n.num) return matchNumber(sc, n, s, env);
+      // the matched value: a variable's own, or of a parameter that may hold a thunk, forced into a binding made here
+      const on = (n.on as Extract<Node, { $: "Var" }>).v;
+      const cur = env.get(on) ?? on;
+      const lazy = !env.forced.has(on) && sc.d.lazy.has(cur);
+      const s = env.forced.get(on) ?? (lazy ? hold(sc, { $: "Force", v: cur, ty: cur.ty }, "t", false, false) : cur);
+      const forced = lazy ? ([on, s] as const) : null;
+      if (n.num) return matchNumber(sc, n, s, env, forced);
       const struct = (k: string) => !CL_OPTIMIZED[C.FL.book.ctrs[k]!.f];
       for (const a of n.arms) if (a.pat.k === "ctor" && struct(a.pat.ctor)) C.FL.usedCtrs.add(a.pat.ctor);
       const arms = n.arms.map((a) => {
         const pat = a.pat;
-        const e: Env = new Map(env);
-        if (pat.k === "ctor") pat.fields.forEach((f, j) => e.set(f, { $: "Field", ctor: pat.ctor, index: pat.at?.[j] ?? j, of: ref(s), ty: f.ty }));
-        return { pat: pat.k === "ctor" ? { k: "ctor" as const, ctor: pat.ctor, fields: [] } : pat, body: own(a.body, e) };
+        if (pat.k !== "ctor") return { pat, body: arm(sc, a.body, [], [], env, forced) };
+        const given = pat.fields.map((f, j): Node => ({ $: "Field", ctor: pat.ctor, index: pat.at?.[j] ?? j, of: ref(s), ty: f.ty }));
+        return { pat: { k: "ctor" as const, ctor: pat.ctor, fields: [] }, body: arm(sc, a.body, pat.fields, given, env, forced) };
       });
       return { $: "Match", on: ref(s), arms, ty: n.ty };
     }
     case "Let": {
-      if (n.role === "matched") {
-        // the matched value under a name: its own, or a binding made here for a field or for a forced parameter
-        const cur = env.get((n.val as Extract<Node, { $: "Var" }>).v) ?? (n.val as Extract<Node, { $: "Var" }>).v;
-        const s = isNode(cur) ? hold(sc, cur, "t", false, false) : sc.d.lazy.has(cur) ? hold(sc, { $: "Force", v: cur, ty: cur.ty }, "t", false, false) : cur;
-        env.set(n.v, s);
-        return go(n.body);
-      }
-      if (n.role) {
-        // a matched field under the name the arm's function gives it; bound only where the arm reads it
-        const src = env.get((n.val as Extract<Node, { $: "Var" }>).v);
-        if (!isNode(src)) return unsupported("a named field under a second name");
-        const v = fresh(C.UNIT, name_local(sc.names, n.v.hint), n.v.ty);
-        if (n.role === "field") sc.binds.push({ v, val: src, text: show(src) });
-        env.set(n.v, v);
-        return go(n.body);
-      }
       const v = hold(sc, go(n.val), n.v.hint, n.val.data === true, true);
       env.set(n.v, v);
       return go(n.body);
@@ -233,7 +243,7 @@ function expr(sc: MScope, n: Node, env: Env): Node {
     }
     case "Lam": {
       const v = fresh(C.UNIT, name_local(sc.names, "x"), n.params[0]!.ty);
-      const e: Env = new Map(env);
+      const e = env.sub();
       e.set(n.params[0]!, v);
       return { ...n, params: [v], body: own(n.body, e) };
     }

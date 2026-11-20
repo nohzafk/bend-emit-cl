@@ -18,8 +18,10 @@
 // def whose one caller is inline and referred to from several places is expanded wherever
 // that caller is, so it is single no more; that can free the next one, so the decision is
 // repeated until no def leaves single.
-import { children } from "../ir/node.ts";
-import type { DefId, Node } from "../ir/node.ts";
+import { children, readsVar } from "../ir/node.ts";
+import type { DefId, Node, Pat, Var } from "../ir/node.ts";
+
+const fieldsOf = (p: Pat): readonly Var[] => (p.k === "default" ? [] : (p.fields ?? []));
 
 export interface Limits {
   size: number; // the most weight of a body that is declared inline
@@ -32,8 +34,8 @@ export interface Limits {
 export const LIMITS: Limits = { size: 24, exp: 96, caller: 1800, huge: 480 };
 
 /** The weight of a body: about what SBCL has to compile where it expands the def. A variable or a constant weighs
- *  nothing, nor does a binding; an operation, a constructor, a field read under a name, a function value 1; a call 2;
- *  a match 1 for each arm that computes something, and 1 at least. A field nobody reads and a matched value under a name are names only. */
+ *  nothing, nor does a binding; an operation, a constructor, a function value 1; a call 2; a match 1 for each arm
+ *  that computes something, and 1 at least, and 1 for each field an arm reads. */
 export function size(n: Node): number {
   const rest = (): number => children(n).reduce((t, c) => t + size(c), 0);
   switch (n.$) {
@@ -41,7 +43,6 @@ export function size(n: Node): number {
     case "Lit":
       return 0;
     case "Let":
-      return n.role ? (n.role === "field" ? 1 : 0) + size(n.body) : rest();
     case "BindValues":
     case "Values":
       return rest();
@@ -51,7 +52,7 @@ export function size(n: Node): number {
       return 2 + rest();
     case "Match":
       // an arm that only gives a constant or a variable is a row of a table
-      return Math.max(1, n.arms.filter((a) => a.body.$ !== "Lit" && a.body.$ !== "Var").length) + rest();
+      return Math.max(1, n.arms.filter((a) => a.body.$ !== "Lit" && a.body.$ !== "Var").length) + n.arms.reduce((t, a) => t + fieldsOf(a.pat).filter((f) => readsVar(a.body, f)).length, 0) + rest();
     default:
       return 1 + rest();
   }

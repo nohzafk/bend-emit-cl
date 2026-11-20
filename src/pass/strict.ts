@@ -20,6 +20,8 @@
 //     not count it as a read of anything;
 //   and, or evaluate their first argument; if its test; a Match what it is on, then one arm,
 //     also a Match of one arm whose fields nothing reads;
+//   a pattern's field is a value: reading one evaluates nothing, and where an arm reads one it is read out of the
+//     matched value, which costs steps;
 //   another operation evaluates each argument that is no variable and no constant (the
 //     lowering binds it first), and a variable or constant where the operation's form always
 //     evaluates it (a division reads its divisor first and may not read the dividend);
@@ -27,7 +29,7 @@
 //
 // What an operation or a constructor does alone is not known here: StrictOps answers it
 // (pass/strict-ops.ts, from the printer's tables).
-import { children } from "../ir/node.ts";
+import { children, readsVar } from "../ir/node.ts";
 import type { CtorId, DefId, Node, Var } from "../ir/node.ts";
 
 /** The most steps a cheap value takes: computing one that is not needed costs about as much as the thunk. */
@@ -57,6 +59,8 @@ export interface StrictCx {
   lazy: (d: DefId) => readonly boolean[];
   /** The variable may hold a thunk: a lazy parameter of the def at hand that some call passes one. */
   thunk: (v: Var) => boolean;
+  /** The variables whose value is at hand though they may hold a thunk: cheap is asked inside an arm of a Match on each. */
+  forced?: ReadonlySet<Var>;
   /** The steps of the def's body when a call of it is cheap, else undefined. */
   steps: (d: DefId) => number | undefined;
   /** The def at hand, when it is in a loop: the loop's defs and the def's own parameters. */
@@ -80,8 +84,7 @@ export function always(n: Node, p: Var, cx: StrictCx): boolean {
     case "Var":
       return n.v === p;
     case "Let":
-      // a field under a name is no read of anything; a matched value under a name is a read of it
-      return n.role === "field" || n.role === "field-unread" ? go(n.body) : go(n.val) || go(n.body);
+      return go(n.val) || go(n.body);
     case "BindValues":
       return go(n.val) || go(n.body);
     case "Match":
@@ -121,38 +124,36 @@ export interface Budget {
 const no = (b: Budget, why: string): false => ((b.why ??= why), false);
 const take = (b: Budget, n: number): boolean => (b.n -= n) >= 0 || no(b, `it takes more than ${CHEAP_MAX} operations, counting the bodies of the defs it calls`);
 
-// What a pattern's variable names: a field of a constructor, or what a number's row gives.
-const FIELD = new WeakMap<Var, { ctor: CtorId; at: number } | { num: string; bits: number; of: number }>();
-
 /** Evaluating n is cheap and total. */
 export function cheap(n: Node, b: Budget, cx: StrictCx): boolean {
   const go = (x: Node): boolean => cheap(x, b, cx);
   switch (n.$) {
     case "Var":
-      return cx.thunk(n.v) ? no(b, "it forces a value that may be a thunk") : take(b, 1);
+      return cx.thunk(n.v) && !cx.forced?.has(n.v) ? no(b, "it forces a value that may be a thunk") : take(b, 1);
     case "Lit":
     case "Lam":
       return take(b, 1);
     case "Fail":
       return no(b, "it may stop the program");
-    case "Let": {
-      if (n.role === "field-unread") return go(n.body);
-      if (n.role !== "field") return go(n.val) && go(n.body);
-      // a field of a matched value under a name: this is where it is read out
-      const f = n.val.$ === "Var" ? FIELD.get(n.val.v) : undefined;
-      // a row of a Nat gives its predecessor; of a word, cheaply, only the whole word
-      const ok = f === undefined || ("ctor" in f ? cx.ops.field(f.ctor, f.at) : f.num === "Nat" || (f.of === 1 && f.bits === 0));
-      return ok ? take(b, 2) && go(n.body) : no(b, "it reads a field that is not cheap to read");
-    }
+    case "Let":
+      return go(n.val) && go(n.body);
     case "Match": {
       if (!go(n.on)) return false;
       if (n.num === "F32") return no(b, "it matches on an F32");
+      // in an arm the matched value is at hand
+      const on = n.on.$ === "Var" && cx.thunk(n.on.v) && !cx.forced?.has(n.on.v) ? n.on.v : null;
+      const inner: StrictCx = on ? { ...cx, forced: new Set([...(cx.forced ?? []), on]) } : cx;
       for (const { pat, body } of n.arms) {
-        if (pat.k === "ctor") {
-          if (n.arms.length > 1 && !cx.ops.test(pat.ctor)) return no(b, "it matches on a value that is not cheap to test");
-          pat.fields.forEach((v, j) => FIELD.set(v, { ctor: pat.ctor, at: pat.at?.[j] ?? j }));
-        } else if (pat.k === "lit") (pat.fields ?? []).forEach((v) => FIELD.set(v, { num: n.num ?? "", bits: pat.bits ?? 0, of: pat.fields!.length }));
-        if (!take(b, 2) || !go(body)) return false;
+        if (pat.k === "ctor" && n.arms.length > 1 && !cx.ops.test(pat.ctor)) return no(b, "it matches on a value that is not cheap to test");
+        // each field the arm reads is read out here; a row of a Nat gives its predecessor, of a word, cheaply, only the whole word
+        const fields = pat.k === "default" ? [] : (pat.fields ?? []);
+        for (const [j, f] of fields.entries()) {
+          if (!readsVar(body, f)) continue;
+          const ok = pat.k === "ctor" ? cx.ops.field(pat.ctor, pat.at?.[j] ?? j) : n.num === "Nat" || (fields.length === 1 && (pat.k === "lit" ? (pat.bits ?? 0) : 0) === 0);
+          if (!ok) return no(b, "it reads a field that is not cheap to read");
+          if (!take(b, 2)) return false;
+        }
+        if (!take(b, 2) || !cheap(body, b, inner)) return false;
       }
       return true;
     }

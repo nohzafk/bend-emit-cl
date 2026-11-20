@@ -320,8 +320,8 @@ test("the value phase: an arm binds fields of its constructor, each once; a row 
 test("a machine-phase unit keeps a def's value-phase body, which is checked as one", () => {
   const u = unit();
   u.phase = "machine";
-  const [p, f0, s] = [fresh(u, "p", W64), fresh(u, "f0", U32), fresh(u, "s", W64)];
-  const values: Node = { $: "Let", v: s, val: ref(p), body: { $: "Match", on: ref(s), arms: [{ pat: { k: "ctor", ctor: "W64", fields: [f0] }, body: ref(f0) }], ty: U32 }, ty: U32, role: "matched" };
+  const [p, x] = [fresh(u, "p", W64), fresh(u, "x", U32)];
+  const values: Node = { $: "Match", on: ref(p), arms: [{ pat: { k: "ctor", ctor: "W64", fields: [x] }, body: ref(x) }], ty: U32 };
   const machine: Node = { $: "Match", on: { $: "Force", v: p, ty: W64 }, arms: [{ pat: { k: "ctor", ctor: "W64", fields: [] }, body: { $: "Field", ctor: "W64", index: 0, of: { $: "Force", v: p, ty: W64 }, ty: U32 } }], ty: U32 };
   const d = def(u, "f", [lazy(p)], U32, machine, { values });
   expect(validate(u)).toEqual([]);
@@ -329,8 +329,8 @@ test("a machine-phase unit keeps a def's value-phase body, which is checked as o
   expect(validate(u)).toEqual(["f: in the value phase: Force in the value phase"]);
   // the two bodies share the def's parameters and nothing else
   d.values = values;
-  d.body = { $: "Let", v: s, val: { $: "Force", v: p, ty: W64 }, body: u32(0), ty: U32 };
-  expect(validate(u)).toEqual(["f: s#2 is bound twice"]);
+  d.body = { $: "Let", v: x, val: u32(0), body: ref(x), ty: U32 };
+  expect(validate(u)).toEqual(["f: x#1 is bound twice"]);
   u.phase = "values";
   d.body = u32(0);
   expect(validate(u)).toEqual(["f: it keeps a value-phase body beside its body, which is one"]);
@@ -343,6 +343,7 @@ test("withChildren and subst keep what a node says beside its parts", () => {
   const out = subst(get, new Map([[x, ref(y)]])) as Extract<Node, { $: "Prim" }>;
   expect(out).not.toBe(get);
   expect([out.elem, out.data, nodeShow(out)]).toEqual(["bend-u32", true, "(prim array_get y#1 0)"]);
-  const lets: Node = { $: "Let", v: fresh(u, "t", U32), val: ref(x), body: u32(0), ty: U32, role: "field-unread" };
-  expect((subst(lets, new Map([[x, ref(y)]])) as Extract<Node, { $: "Let" }>).role).toBe("field-unread");
+  const lets: Node = { $: "Let", v: fresh(u, "t", U32), val: ref(x), body: u32(0), ty: U32, more: true };
+  const changed = subst(lets, new Map([[x, ref(y)]]));
+  expect(changed).toMatchObject({ $: "Let", val: ref(y), more: true });
 });

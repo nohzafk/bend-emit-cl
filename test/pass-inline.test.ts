@@ -24,19 +24,17 @@ test("size: operations, calls and arms weigh; variables, constants, bindings and
   expect(size(call("f", prim("add", ref(p), lit(1))))).toBe(3);
   expect(size({ $: "Let", v: q, val: prim("add", ref(p), lit(1)), body: ref(q), ty: U32 })).toBe(1);
   expect(size({ $: "Lam", params: [q], body: prim("add", ref(q), lit(1)), ty: U32 })).toBe(2);
-  // match p: Nil: 0; Cons{h, t}: x = h (read), t under a name nobody reads
-  const [t, h, tl, x, y] = [v("t"), v("h"), v("tl"), v("x"), v("y")];
-  const arm: Node = { $: "Let", v: x, val: ref(h), role: "field", body: { $: "Let", v: y, val: ref(tl), role: "field-unread", body: ref(x), ty: U32 }, ty: U32 };
-  const match: Node = {
-    $: "Let",
-    v: t,
-    val: ref(p),
-    role: "matched",
-    body: { $: "Match", on: ref(t), arms: [{ pat: { k: "ctor", ctor: "Nil", fields: [] }, body: lit(0) }, { pat: { k: "ctor", ctor: "Cons", fields: [h, tl] }, body: arm }], ty: U32 },
+  // Both arms are bare: the match weighs one, plus one for h. The unread tail costs nothing.
+  const [h, tl] = [v("h"), v("tl")];
+  const match: Extract<Node, { $: "Match" }> = {
+    $: "Match",
+    on: ref(p),
+    arms: [{ pat: { k: "ctor", ctor: "Nil", fields: [] }, body: lit(0) }, { pat: { k: "ctor", ctor: "Cons", fields: [h, tl] }, body: ref(h) }],
     ty: U32,
   };
-  // the arm that reads a field, and the read; the arm that gives a constant is a row of a table
   expect(size(match)).toBe(2);
+  // Two non-bare arms, two operations, one read field.
+  expect(size({ ...match, arms: [{ ...match.arms[0]!, body: prim("add", ref(p), lit(1)) }, { ...match.arms[1]!, body: prim("add", ref(h), lit(1)) }] })).toBe(5);
   const row = (value: number): { pat: { k: "lit"; value: number }; body: Node } => ({ pat: { k: "lit", value }, body: lit(value * 7) });
   expect(size({ $: "Match", on: ref(p), arms: [row(0), row(1), row(2), row(3)], ty: U32 })).toBe(1);
 });

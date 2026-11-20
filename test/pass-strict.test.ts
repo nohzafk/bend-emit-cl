@@ -26,14 +26,9 @@ const prim = (op: string, ...args: Node[]): Node => ({ $: "Prim", op, args, ty: 
 const call = (def: string, ...args: Node[]): Node => ({ $: "Call", def, args, ty: U32 });
 const jump = (to: number, ...args: Node[]): Node => ({ $: "Jump", to, args, ty: U32 });
 const lam = (body: Node): Node => ({ $: "Lam", params: [v("x")], body, ty: U32 });
-// match p: the matched value under a name, then the arms
-const match = (p: Var, arms: Arm[], num?: string): Node => {
-  const t = v("t");
-  return { $: "Let", v: t, val: ref(p), role: "matched", body: { $: "Match", on: ref(t), arms, ty: U32, ...(num ? { num } : {}) }, ty: U32 };
-};
+const match = (p: Var, arms: Arm[], num?: string): Node => ({ $: "Match", on: ref(p), arms, ty: U32, ...(num ? { num } : {}) });
 const ctor = (c: string, fields: Var[], body: Node): Arm => ({ pat: { k: "ctor", ctor: c, fields }, body });
 const row = (value: number, body: Node, fields: Var[] = [], bits = 32): Arm => ({ pat: { k: "lit", value, bits, fields }, body });
-const named = (name: Var, field: Var, body: Node): Node => ({ $: "Let", v: name, val: ref(field), role: "field", body, ty: U32 });
 
 interface World {
   lazy?: Record<string, boolean[]>;
@@ -75,9 +70,11 @@ test("always: a match reads what it is on, also with one arm that reads no field
   expect(always(match(p, [ctor("Unit", [], lit(0))]), p, cx)).toBe(true);
   expect(always(match(c, [ctor("Nil", [], ref(p)), ctor("Cons", [h, t], prim("add", ref(p), lit(1)))]), p, cx)).toBe(true);
   expect(always(match(c, [ctor("Nil", [], lit(0)), ctor("Cons", [h, t], ref(p))]), p, cx)).toBe(false);
-  // a field under a name is no read of the matched value's fields, and none of p
-  expect(always(match(c, [ctor("Cons", [h, t], named(x, h, ref(x)))]), p, cx)).toBe(false);
+  // A pattern binding is not a read; reading a field does not read unrelated p.
+  expect(always(match(c, [ctor("Cons", [h, t], lit(0))]), h, cx)).toBe(false);
+  expect(always(match(c, [ctor("Cons", [h, t], ref(h))]), p, cx)).toBe(false);
   expect(always({ $: "Let", v: x, val: ref(p), body: lit(0), ty: U32 }, p, cx)).toBe(true);
+  expect(always({ $: "Let", v: x, val: lit(0), body: ref(p), ty: U32 }, p, cx)).toBe(true);
 });
 
 test("always: an operation reads an argument it binds first, and a variable only where its form always does", () => {
@@ -117,6 +114,8 @@ test("argKind: a constant, a variable, a cheap value, a thunk and why", () => {
   const b: Budget = { n: CHEAP_MAX };
   expect(argKind(prim("add", ref(q), lit(1)), cx, undefined, b)).toBe("thunk");
   expect(b.why).toBe("it forces a value that may be a thunk");
+  // An arm can use the value its match has already forced.
+  expect(argKind(prim("add", ref(q), lit(1)), { ...cx, forced: new Set([q]) })).toBe("now");
 });
 
 test("cheap: what is not, and the first reason", () => {
@@ -153,18 +152,18 @@ test("cheap: the steps of a value, a called def's body among them, are at most C
 
 test("cheap: a match by what its tests and the fields it reads cost", () => {
   const ok = (n: Node): boolean => cheap(n, { n: CHEAP_MAX }, cxOf());
-  const [h, t, x] = [v("h"), v("t"), v("x")];
-  expect(ok(match(p, [ctor("Nil", [], lit(0)), ctor("Cons", [h, t], named(x, h, ref(x)))]))).toBe(true);
+  const [h, t] = [v("h"), v("t")];
+  expect(ok(match(p, [ctor("Nil", [], lit(0)), ctor("Cons", [h, t], ref(h))]))).toBe(true);
   expect(ok(match(p, [ctor("SNil", [], lit(0)), ctor("SCon", [h, t], lit(1))]))).toBe(false);
-  // one arm: no test; its field is read only where it gets a name
+  // One arm: no test; the field is read only if the body uses it.
   expect(ok(match(p, [ctor("SCon", [h, t], lit(1))]))).toBe(true);
-  expect(ok(match(p, [ctor("SCon", [h, t], named(x, h, ref(x)))]))).toBe(false);
+  expect(ok(match(p, [ctor("SCon", [h, t], ref(h))]))).toBe(false);
   expect(ok(match(p, [row(0, lit(1)), row(1, lit(2))], "U32"))).toBe(true);
   expect(ok(match(p, [row(0, lit(1)), row(1, lit(2))], "F32"))).toBe(false);
   // a Nat's row gives its predecessor; a word's row its head and tail, which are not cheap; the whole word is
-  expect(ok(match(p, [row(0, lit(1)), row(1, named(x, h, ref(x)), [h])], "Nat"))).toBe(true);
-  expect(ok(match(p, [row(0, lit(1), [], 1), row(1, named(x, h, ref(x)), [h, t], 1)], "U32"))).toBe(false);
-  expect(ok(match(p, [row(0, named(x, h, ref(x)), [h], 0)], "U32"))).toBe(true);
+  expect(ok(match(p, [row(0, lit(1)), row(1, ref(h), [h])], "Nat"))).toBe(true);
+  expect(ok(match(p, [row(0, lit(1), [], 1), row(1, ref(h), [h, t], 1)], "U32"))).toBe(false);
+  expect(ok(match(p, [row(0, ref(h), [h], 0)], "U32"))).toBe(true);
 });
 
 // f(a, b) = if a then b else 0: b is lazy.
@@ -238,24 +237,23 @@ test("settle: a loop's accumulator that a caller passes a thunk is computed each
   expect(alone.thunked.get("go")).toEqual([false, false]);
 });
 
-test("cheap: a field nothing reads costs nothing; a field read under a name costs its read", () => {
+test("cheap: an unread pattern field costs nothing; each field the arm reads costs two steps", () => {
   const left = (n: Node): number => {
     const b: Budget = { n: CHEAP_MAX };
-    cheap(n, b, cxOf());
+    expect(cheap(n, b, cxOf())).toBe(true);
     return b.n;
   };
-  const [h, t, x] = [v("h"), v("t"), v("x")];
-  const unread: Node = { $: "Let", v: x, val: ref(h), role: "field-unread", body: lit(1), ty: U32 };
-  // the matched value under its name and where the match is on it, the arm, the literal
-  expect(left(match(p, [ctor("Cons", [h, t], unread)]))).toBe(CHEAP_MAX - 2 - 2 - 1);
-  expect(left(match(p, [ctor("Cons", [h, t], named(x, h, lit(1)))]))).toBe(CHEAP_MAX - 2 - 2 - 2 - 1);
+  const [h, t] = [v("h"), v("t")];
+  // The scrutinee costs one, the arm two, and its bare body one; only a read field costs two more.
+  expect(left(match(p, [ctor("Cons", [h, t], lit(1))]))).toBe(CHEAP_MAX - 1 - 2 - 1);
+  expect(left(match(p, [ctor("Cons", [h, t], ref(h))]))).toBe(CHEAP_MAX - 1 - 2 - 2 - 1);
 });
 
 test("settle: a def that calls itself settles; the call that goes round is a thunk, never computed early", () => {
   // discard(x) = 7; again(n) = match n: 0: 0; else discard(again(n - 1))
-  const [x, n, pr, pn] = [v("x"), v("n"), v("pr"), v("pn")];
+  const [x, n, pn] = [v("x"), v("n"), v("pn")];
   const inner = call("again", ref(pn));
-  const again = def("again", [n], match(n, [row(0, lit(0)), row(1, named(pn, pr, call("discard", inner)), [pr])], "Nat"));
+  const again = def("again", [n], match(n, [row(0, lit(0)), row(1, call("discard", inner), [pn])], "Nat"));
   const r = settle([def("discard", [x], lit(7)), again], ops, 10);
   expect(r.lazy.get("discard")).toEqual([true]);
   expect(r.thunked.get("discard")).toEqual([true]);

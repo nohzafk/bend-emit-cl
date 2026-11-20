@@ -71,13 +71,8 @@ function func(tm: HTerm, ty0: HTerm | null, args: Var[], env: Env): Node {
       return func(o.b, all.B(o.ps[0]!), args, env);
     }
     const a = args[0]!;
-    if (PENDING.has(a)) {
-      const v = fresh(C.UNIT, x.k, a.ty);
-      env.set(o.ps[0]!.i, v);
-      const used = rest_use([o.b], o.ps[0]!) > 0;
-      const body = func(o.b, all.B(o.ps[0]!), args.slice(1), env);
-      return { $: "Let", v, val: ref(a), body, ty: body.ty, role: used ? "field" : "field-unread" };
-    }
+    // a field its pattern bound takes the name the arm's function gives it
+    if (PENDING.delete(a)) (a as { hint: string }).hint = x.k;
     env.set(o.ps[0]!.i, a);
     return func(o.b, all.B(o.ps[0]!), args.slice(1), env);
   }
@@ -92,26 +87,27 @@ function func(tm: HTerm, ty0: HTerm | null, args: Var[], env: Env): Node {
 }
 
 // The match x of the first of args; each arm's function takes the fields it binds and the rest of args.
+// A field is a variable of the pattern, with no name until the arm's function names it: a pattern in a pattern leaves it so.
 function match(x: HTerm, ty: HTerm | null, args: Var[], env: Env): Node {
   if (x.$ === "Efq") return { $: "Fail", ty: ANY };
-  // the matched value has a variable of its own: where the match is on a lazy parameter, it is the forced value
-  const s = fresh(C.UNIT, "t", args[0]!.ty);
+  const on = args[0]!;
   const { adt, rows, self } = memo(C.FL.rows, x, () => {
     const selfVar = probe("~self");
     const r = mat_rows(x, ty, selfVar);
     return { adt: r.adt, rows: r.rows, self: selfVar };
   });
-  env.set(self.i, s);
+  // the matched value read in an arm is the variable matched
+  env.set(self.i, on);
   if (rows !== null) {
     const arms = rows.map(([h, bits, value, f]) => {
       const fields = Array.from({ length: f }, (_, i) => {
-        const v = fresh(C.UNIT, `f${i}`, ANY);
+        const v = fresh(C.UNIT, "", ANY);
         PENDING.add(v);
         return v;
       });
       return { pat: { k: "lit" as const, value, bits, fields }, body: func(h, null, [...fields, ...args.slice(1)], env) };
     });
-    return { $: "Let", v: s, val: ref(args[0]!), body: { $: "Match", on: ref(s), arms, ty: ANY, num: adt.k }, ty: ANY, role: "matched" };
+    return { $: "Match", on: ref(on), arms, ty: ANY, num: adt.k };
   }
   const native = CL_OPTIMIZED[adt.k];
   const rest = args.slice(1);
@@ -122,13 +118,13 @@ function match(x: HTerm, ty: HTerm | null, args: Var[], env: Env): Node {
     return [k, arm, (native[k]!.elim ?? []).slice(0, n).length];
   });
   const arms = lv.map(([k, h, n]) => {
-    if (k === "") return { pat: { k: "default" as const }, body: func(h, null, [s, ...rest], env) };
+    if (k === "") return { pat: { k: "default" as const }, body: func(h, null, [on, ...rest], env) };
     // a field that is the matched value itself (a Char is its code) is that variable; the others are the arm's own
     const fields: Var[] = [];
     const at: number[] = [];
     const given = Array.from({ length: n }, (_, i) => {
-      if (native && native[k]!.elim![i] === "$0") return s;
-      const v = fresh(C.UNIT, `f${i}`, ANY);
+      if (native && native[k]!.elim![i] === "$0") return on;
+      const v = fresh(C.UNIT, "", ANY);
       PENDING.add(v);
       fields.push(v);
       at.push(i);
@@ -137,7 +133,7 @@ function match(x: HTerm, ty: HTerm | null, args: Var[], env: Env): Node {
     const pat: Pat = at.every((i, j) => i === j) ? { k: "ctor", ctor: k, fields } : { k: "ctor", ctor: k, fields, at };
     return { pat, body: func(h, null, [...given, ...rest], env) };
   });
-  return { $: "Let", v: s, val: ref(args[0]!), body: { $: "Match", on: ref(s), arms, ty: ANY }, ty: ANY, role: "matched" };
+  return { $: "Match", on: ref(on), arms, ty: ANY };
 }
 
 // The let's live variables bound around what `body` makes of its body.

@@ -17,11 +17,10 @@
 // its x may be read again: that is safe while the Cell Reuse Pass writes only into types that are
 // `is Type` and have no parameter (reuseTypes), and a pass that writes into more must keep it so.
 //
-// A field's name that only the replaced Makes read is read no more (its Let's role says so), and
-// a Match on a field, of a type with one constructor, whose arm reads nothing it binds is its
-// arm: nothing reads the fields out.
+// A Match on a field, of a type with one constructor, whose arm reads no field it binds is its
+// arm: the field is a value, and nothing reads its fields out.
 // Not a native type (List, String, a word, a runtime struct), nor a constructor without fields.
-import { children, uses, withChildren } from "../ir/node.ts";
+import { children, readsVar, withChildren } from "../ir/node.ts";
 import type { CtorId, Node, Unit, Var } from "../ir/node.ts";
 import type { ValuePass } from "./values.ts";
 
@@ -63,30 +62,24 @@ export const rebuild: ValuePass = (cx, _d, body) => {
 
 function attempt(u: Unit, name: (v: Var) => string, body: Node, refused: ReadonlyMap<Var, string>) {
   const facts = new Map<Var, Fact>();
-  const stands = new Map<Var, Var>(); // the variable a Match is on, and the one it names
-  const unnamed = new Set<Var>(); // the fields as the patterns bind them: the source's name for one is a Let's
   // each variable put in place of a make of a record that is not Data: the matched variables whose records it gives out
   const given = new Map<Node, Set<Var>>();
   const said: string[] = [];
   let applied = 0;
-  // A variable as the report names it: a matched value is the variable matched, and a field the source gave no name
-  // (a pattern inside a pattern) is that field of its record.
+  // A variable as the report names it: a field the source gave no name (a pattern inside a pattern) is that field of its record.
   const shown = (v: Var): string => {
-    const w = stands.get(v) ?? v;
-    if (!unnamed.has(w)) return name(w);
-    const f = facts.get(w)!;
-    return `field ${u.ctors.get(f.ctor)?.fields[f.at]?.name ?? f.at + 1} of ${shown(f.of)}`;
+    const f = v.hint === "" ? facts.get(v) : undefined;
+    return f ? `field ${u.ctors.get(f.ctor)?.fields[f.at]?.name ?? f.at + 1} of ${shown(f.of)}` : name(v);
   };
   const go = (x: Node): Node => {
     if (x.$ === "Match" && x.on.$ === "Var") {
       const of = x.on.v;
-      for (const { pat } of x.arms) if (pat.k === "ctor") pat.fields.forEach((f, j) => (unnamed.add(f), facts.set(f, { of, ctor: pat.ctor, at: pat.at?.[j] ?? j })));
+      for (const { pat } of x.arms) if (pat.k === "ctor") pat.fields.forEach((f, j) => facts.set(f, { of, ctor: pat.ctor, at: pat.at?.[j] ?? j }));
     }
     if (x.$ === "Let" && x.val.$ === "Var") {
-      // another name for a field; the name of a matched value
+      // another name for a field
       const f = facts.get(x.val.v);
       if (f) facts.set(x.v, f);
-      if (x.role === "matched") stands.set(x.v, x.val.v);
     }
     const kids = children(x);
     const next = kids.map(go);
@@ -119,34 +112,18 @@ function attempt(u: Unit, name: (v: Var) => string, body: Node, refused: Readonl
   return { out, said, applied, given, facts };
 }
 
-// What nothing reads once the makes are gone, until nothing changes.
+// The matches nothing reads the fields of once the makes are gone, until nothing changes.
 function tidy(u: Unit, body: Node, facts: ReadonlyMap<Var, Fact>): Node {
   for (;;) {
-    // a name the arm does not read still names its field: that is no read of the field
-    const read = new Set<Var>();
-    const reads = (x: Node): void => {
-      if (x.$ === "Var") read.add(x.v);
-      if (x.$ === "Let" && x.role === "field-unread") reads(x.body);
-      else children(x).forEach(reads);
-    };
-    reads(body);
     let changed = false;
-    const out = map(body, (y) => {
-      if (y.$ !== "Let") return y;
-      if (y.role === "field" && !read.has(y.v)) {
-        changed = true;
-        return { ...y, role: "field-unread" };
-      }
-      // A Match on a field (a value, so nothing is left unevaluated) of a type with one constructor: its arm, when
-      // the arm reads neither the matched value nor a field. The names the arm gave the fields go with it.
-      const m = y.body;
-      if (y.role !== "matched" || y.val.$ !== "Var" || !facts.has(y.val.v) || m.$ !== "Match" || m.on.$ !== "Var" || m.on.v !== y.v || m.arms.length !== 1) return y;
+    const out = map(body, (m) => {
+      // A Match on a field (a value, so nothing is left unevaluated) of a type with one constructor.
+      if (m.$ !== "Match" || m.on.$ !== "Var" || !facts.has(m.on.v) || m.arms.length !== 1) return m;
       const { pat, body: arm } = m.arms[0]!;
-      if (pat.k !== "ctor" || u.types.get(u.ctors.get(pat.ctor)?.type ?? "")?.ctors.length !== 1) return y;
-      if (uses(arm, y.v) > 0 || pat.fields.some((f) => read.has(f))) return y;
+      if (pat.k !== "ctor" || u.types.get(u.ctors.get(pat.ctor)?.type ?? "")?.ctors.length !== 1) return m;
+      if (pat.fields.some((f) => readsVar(arm, f))) return m;
       changed = true;
-      const mine = new Set(pat.fields);
-      return map(arm, (z) => (z.$ === "Let" && z.role === "field-unread" && z.val.$ === "Var" && mine.has(z.val.v) ? z.body : z));
+      return arm;
     });
     if (!changed) return out;
     body = out;
