@@ -9,10 +9,11 @@
 //                       the field's name. Only for a product (a record emitted as a struct,
 //                       a pair): making one cannot fail, and a field read gives back the
 //                       argument, which a String's or an Array's constructor does not. And
-//                       only where every argument is at hand: a constant, or a variable that
-//                       is no parameter that may hold a thunk; the Make evaluates such a
+//                       only where every argument is at hand: a constant, a variable that
+//                       is no parameter that may hold a thunk (the Make evaluates such a
 //                       parameter, and the field is its value where the parameter is the
-//                       thunk. An arm that reads the matched value reads the variable, or
+//                       thunk), a function value, or a product of such, which is then made
+//                       under the field's name where the arm reads the field whole. An arm that reads the matched value reads the variable, or
 //                       the Make under the value's name.
 //   alias               a Let of a variable to a variable at hand, of the same type, is its
 //                       body over that variable. A Let to a parameter that may hold a thunk
@@ -43,7 +44,7 @@ export function normal(u: Unit, lazy: readonly Var[], body: Node, product: (c: C
   const made = new Map<Var, Make>();
   const known = (n: Node): Make | null => {
     const m = n.$ === "Make" ? n : n.$ === "Var" ? made.get(n.v) : undefined;
-    return m && product(m.ctor) && m.args.every(atHand) && u.ctors.get(m.ctor)?.fields.length === m.args.length ? m : null;
+    return m && product(m.ctor) && m.args.every(idle) && u.ctors.get(m.ctor)?.fields.length === m.args.length ? m : null;
   };
   // the rewrite's result, unless that is just a parameter that may hold a thunk
   const or = (was: Node, now: Node): Node => (now.$ === "Var" && own.has(now.v) ? was : now);
@@ -74,7 +75,7 @@ export function normal(u: Unit, lazy: readonly Var[], body: Node, product: (c: C
         const named = x.self !== undefined && readsVar(arm.body, x.self);
         if (named && on.$ === "Var") map.set(x.self!, on);
         let out = subst(arm.body, map);
-        // a constant keeps the field's name: a Match in the arm may be on the field
+        // what is no variable keeps the field's name: a Match in the arm may be on the field
         for (const [f, a] of consts.reverse()) out = { $: "Let", v: f, val: a, body: out, ty: out.ty };
         if (named && on.$ !== "Var") out = { $: "Let", v: x.self!, val: on, body: out, ty: out.ty };
         const now = go(out);
