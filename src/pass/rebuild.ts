@@ -12,7 +12,10 @@
 // are two records, and one written into must not show in the other. So x stands for at most one
 // make on any path through the def, and for none in a function value, which may run again. A
 // make that x stands for with a record inside that another variable stood for counts for both.
-// With one make, x has no other holder: the Match was its one use.
+// With one make, an `is Type` x has no other holder: the Match was its one use. A type whose kind
+// does not show (it follows a type parameter) is held to the same limit, though at a Data instance
+// its x may be read again: that is safe while the Cell Reuse Pass writes only into types that are
+// `is Type` and have no parameter (reuseTypes), and a pass that writes into more must keep it so.
 //
 // A field's name that only the replaced Makes read is read no more (its Let's role says so), and
 // a Match on a field, of a type with one constructor, whose arm reads nothing it binds is its

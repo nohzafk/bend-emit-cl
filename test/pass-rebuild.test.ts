@@ -185,3 +185,40 @@ test("rebuild: a native constructor made from its own fields is made", () => {
   expect(run().said).toEqual([]);
   expect(d.body).toBe(before);
 });
+
+// R{a, b} = p; R{c, d} = q; <body(a, b, c, d)>: two records of a type that is not Data, each taken apart; the def reads a and b only if `readsP`.
+function two(u: Unit, readsP: boolean, body: (a: Var, b: Var, c: Var, d: Var) => Node) {
+  const [t2, g0, g1, c, dd] = ["t", "f0", "f1", "c", "d"].map((h) => fresh(u, h, U32)) as [Var, Var, Var, Var, Var];
+  return taken(
+    u,
+    "m/R",
+    (a, b, _t, _p, q) => lets(t2, ref(q), { $: "Match", on: ref(t2), arms: [{ pat: { k: "ctor", ctor: "m/R", fields: [g0, g1] }, body: lets(c, ref(g0), lets(dd, ref(g1), body(a, b, c, dd), "field"), "field") }], ty: T }, "matched"),
+    [readsP, readsP],
+  );
+}
+
+test("rebuild: a Match stays while its arm reads the matched value, and a Match on a parameter stays whatever its arm reads", () => {
+  // B{R{a, b}, n} = o; both(R{a, b}, n): the inner record is given out, so the Match that names it stays
+  const u = unit();
+  const { out, said } = run(u, nested(u, "m/R", (a, b, n) => ({ $: "Prim", op: "both", args: [make("m/R", ref(a), ref(b)), ref(n)], ty: T })));
+  expect(said).toEqual(["applied, the R made from a, b is field p of o itself"]);
+  expect(nodeShow(out)).toContain("(let (t#4 u32) f0#2 (match t#4 ((m/R (f0#5 u32) (f1#6 u32))");
+  expect(nodeShow(out)).toContain("(prim both t#4 n#9)");
+  // R{a, b} = p; R{c, d} = q; R{c, d}: nothing reads p's fields, but the Match on p is what evaluates p
+  const u2 = unit();
+  const t = two(u2, false, (_a, _b, c, d) => make("m/R", ref(c), ref(d)));
+  const r = t.run();
+  expect(r.said).toEqual(["applied, the R made from c, d is q itself"]);
+  expect(r.out).toStartWith("(let (t#7 (adt T)) p#5 (match t#7 ((m/R (f0#8 u32) (f1#9 u32)) ");
+  expect(r.out).toEndWith("(let (c#3 u32) f0#1 (let (d#4 u32) f1#2 t#0))))))))))");
+});
+
+test("rebuild: a variable over the limit is refused, and another of the same def stands for its make", () => {
+  // R{a, b} = p; R{c, d} = q; both(R{a, b}, R{a, b}, R{c, d})
+  const u = unit();
+  const t = two(u, true, (a, b, c, d) => ({ $: "Prim", op: "both", args: [make("m/R", ref(a), ref(b)), make("m/R", ref(a), ref(b)), make("m/R", ref(c), ref(d))], ty: T }));
+  const why = "a path of the def makes it more than once, and a record that is not Data may be written into";
+  const r = t.run();
+  expect(r.said).toEqual([`declined: the R made from a, b: ${why}`, `declined: the R made from a, b: ${why}`, "applied, the R made from c, d is q itself"]);
+  expect(r.out).toContain("(prim both (make m/R a#10 b#11) (make m/R a#10 b#11) t#0)");
+});
