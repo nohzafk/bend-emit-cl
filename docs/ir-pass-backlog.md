@@ -110,7 +110,3 @@ host-app's tools/score/defs-keep.tsv says `some:tail=0 tail<=1 self<=1` for them
 passes when the twin that runs the rounds starts to make a slice a step, as long as another
 variant makes none. To catch it, a condition has to name the variant by its suffix, or the
 entry must stop being printed as a loop.
-
-## 整程序发射缺类型定义
-
-整程序发射（不带 `--iface`）只定义代码用到的类型。公开函数的输入里嵌着一个别的模块的记录、而本 core 既不构造也不读它时，发出的 Lisp 没有它的构造函数，宿主（和一致性测试）造不出这个输入。`context/project`（`Line`）和 `turn/foldrun`（`Route`）是这样。改法的设想：公开函数的参数和结果类型里能到达的类型都算用到。

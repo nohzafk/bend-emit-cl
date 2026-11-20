@@ -264,11 +264,10 @@ Common Lisp's reader defaults to case-insensitive symbol interning and SBCL lock
 Measured with bend 2.0.40, SBCL 2.6.10 and Bun 1.4.5 on an Apple M3 Max.
 
 - **Corpus:** 78 cores: the 73 `core.bend` files of host-app's packages, bend-csv's, and the four of a schema-migration experiment. Each is emitted alone, as a whole program.
-- **Conformance** (`bun test/conformance.ts <core> --no-record`, the default cases and seed, 100 s for a core): 37,624 cases give the same output in bend and in SBCL.
-  - 69 cores are equal on every case.
-  - 6 cores are equal on every case bend ran; on 2 to 29 cases of each, bend's own run overflows its stack.
+- **Conformance** (`bun test/conformance.ts <core> --no-record`, the default cases and seed, 100 s for a core): 37,663 cases give the same output in bend and in SBCL.
+  - 70 cores are equal on every case.
+  - 7 cores are equal on every case bend ran; on 2 to 29 cases of each, bend's own run overflows its stack.
   - 1 core (`turn/cover`) is not finished by bend in 100 s.
-  - 2 cores (`context/project`, `turn/foldrun`) have cases the Lisp lane cannot run, 39 in all: the input holds a record of a type from another module that the core neither makes nor reads, and a whole-program emission defines only the types its code uses, so the harness has no constructor to build the input with. An emission with `--iface` defines every type of every module.
 - **Throughput** (ms, the median of 3 runs; the native lane is the wall time of the process, the other two the time inside `main`; the three lanes give the same digest):
 
 | workload | size | bend native | bend JavaScript | emitted Lisp |

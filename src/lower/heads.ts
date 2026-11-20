@@ -84,6 +84,7 @@ export function unitCheck(): void {
 /** A new unit for the file being emitted: every data type and constructor of the book, in the book's order. */
 export function unitReset(): void {
   TWINS.clear();
+  REACHED.clear();
   const u = unitNew();
   DEFS.clear();
   INST_DEPTH.clear();
@@ -188,6 +189,22 @@ export function headParams(k: Name, names: string[], modes: Mode[]): void {
 }
 
 /** The Lisp type of a value of the type. A data type the file emits is marked as used. */
+// A host that calls a public function builds its arguments and reads its result: it needs the
+// definition of every data type in them, also of one the code itself neither makes nor reads
+// (a record of another module that the core only carries along).
+const REACHED = new Set<string>();
+/** Marks for emission the data types under the type: through lists, arrays, pairs, type arguments and the fields of constructors. */
+export function reachTy(ty: Ty): void {
+  if (ty.k === "list" || ty.k === "array") return reachTy(ty.e);
+  if (ty.k === "pair") return void (reachTy(ty.a), reachTy(ty.b));
+  if (ty.k !== "adt") return;
+  ty.args.forEach(reachTy);
+  if (REACHED.has(ty.id)) return;
+  REACHED.add(ty.id);
+  clTy(ty);
+  for (const c of C.UNIT.types.get(ty.id)?.ctors ?? []) for (const f of C.UNIT.ctors.get(c)?.fields ?? []) reachTy(f.ty);
+}
+
 export function clTy(ty: Ty): string {
   switch (ty.k) {
     case "nat":

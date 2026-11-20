@@ -18,7 +18,7 @@ import { reuseCl, reuseTypes } from "./opt/reuse.ts";
 import { bodyLowered, settle } from "./pass/strict.ts";
 import { decide } from "./pass/inline.ts";
 import { STRICT_OPS } from "./pass/strict-ops.ts";
-import { headOf } from "./lower/heads.ts";
+import { headOf, reachTy } from "./lower/heads.ts";
 import { buildCl } from "./opt/string-builder.ts";
 import { BEND_VERSION_FILE, CL_RUNTIME_SYMBOLS, DEBUG_MARK, HUGE_UNIT_DEFS, IFACE_SCHEMA, POLICY, POLICY_DEBUG, baseData, clCtorSym, clExactSym, clPublicSym, clRuntime, clSlotSym, ctorName, emitterHash, ifaceDir, ifaceLoad, ifaceOptions, isBuiltinCtr, isExtern, js_tag, name_id, runtimeFile, sourceHash, symtab, typeName } from "./codegen/naming.ts";
 import type { Iface } from "./codegen/naming.ts";
@@ -613,6 +613,13 @@ export async function emitCl(
       usedAdts.add(ctr.f);
     }
   }
+  // The types a host needs for the arguments and results of the public functions, after those the code uses.
+  for (const k of rootOuts) {
+    const h = headOf(k);
+    for (const p of h.params) reachTy(p.v.ty);
+    reachTy(h.ret);
+  }
+  for (const k of C.FL.usedAdts) usedAdts.add(k);
   for (const adtName of usedAdts) {
     const adt = tld_of(adtName);
     if (adt?.$ === "ADT") {
