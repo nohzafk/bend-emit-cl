@@ -50,9 +50,10 @@ export function nodeShow(n: Node): string {
         "loop",
         list("start", String(n.entry), ...all(n.inits)),
         ...n.arms.map((a) => `((${a.params.map((p) => `(${varShow(p.v)} ${tyShow(p.v.ty)} ${p.mode})`).join(" ")}) ${nodeShow(a.body)})`),
+        ...(n.frames ? [list("frames", varShow(n.frames.r), ...n.frames.sites.map((s) => `((${s.saved.map(varShow).join(" ")}) ${nodeShow(s.hole)})`))] : []),
       );
     case "Jump":
-      return list("jump", String(n.to), ...all(n.args));
+      return list("jump", String(n.to), ...(n.frame === undefined ? [] : [`:frame ${n.frame}`]), ...all(n.args));
     case "Field":
       return list("field", n.ctor, String(n.index), nodeShow(n.of));
     case "Fill":

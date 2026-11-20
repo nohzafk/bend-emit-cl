@@ -35,8 +35,13 @@ export function showTail(n: Node, arms: number): string {
   }
 }
 
-/** An arm of a loop of n arms: its parameters, named params, take the loop's slots. */
-export function showArm(params: string[], body: Node, n: number): string {
+/** The node's text with `sub` writing the nodes it ends in: the body of a Let, the arms of a Match. */
+export function showSub(n: Node, sub: (n: Node) => string): string {
+  return print(n, sub);
+}
+
+/** An arm of a loop of n arms: its parameters, named params, take the loop's slots. `tail` writes where it ends. */
+export function showArm(params: string[], body: Node, n: number, tail: (x: Node) => string = (x) => showTail(x, n)): string {
   const binds: [string, string][] = params.map((p, j) => [p, `$${j}`]);
   let b = body;
   if (b.$ === "Let") {
@@ -45,13 +50,14 @@ export function showArm(params: string[], body: Node, n: number): string {
       b = b.body;
     } while (b.$ === "Let" && b.more);
   }
-  const inner = showTail(b, n);
+  const inner = tail(b);
   return binds.length === 0 ? inner : `(let* (${binds.map(([v, e]) => `(${v} ${e})`).join("\n          ")})\n${ignorableBinds(binds, inner, "        ")}        ${inner})`;
 }
 
 /** A loop: each arm's parameters take the loop's slots $0, $1, …; with more than one arm, $pc says which arm runs.
  *  The slots up to the entry arm's arity are the parameters of the defun the loop is the body of. */
 export function showLoop(loop: Extract<Node, { $: "Loop" }>): string {
+  if (loop.frames) throw new Error("bend-emit-cl: a loop with frames is written by showFrameLoop");
   const n = loop.arms.length;
   const forms = loop.arms.map((a) => showArm(a.params.map((q) => q.v.hint), a.body, n));
   if (n === 1) return `(cl:prog ()\n   :loop\n    ${forms[0]})`;

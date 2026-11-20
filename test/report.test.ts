@@ -174,7 +174,7 @@ test("report: every line of build, fwd, rebuild, frames and pick for report_pass
     "frames fw.tree [$fw_tree]: declined: no value it returns holds a call of itself: each call's result is bound to a name or tested first",
     "frames fw.named [$fw_named]: declined: a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic",
     "frames fw.inf [$fw_inf]: declined: a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic",
-    "frames fr.inc [$fr_inc]: applied, calls of itself: 1 on the heap (0 as closures), 0 on the stack",
+    "frames fr.inc [$fr_inc]: applied, calls of itself: 1 on the heap, 0 on the stack",
     "frames fr.deep [$fr_deep]: declined: no value it returns holds a call of itself: each call's result is bound to a name or tested first",
     "frames fr.all [$fr_all]: declined: a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic",
     "pick bd.fwd.go [$bd_fwd_go]: applied, its call of Bool.pick is an if",

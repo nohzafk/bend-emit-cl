@@ -58,16 +58,30 @@ type Shape =
   | { $: "Match"; on: Node; arms: Arm[]; ty: Ty; num?: string }
   // In the value phase, where a def ends: the next round of the loop the def is in, at the def loop[to]. In the
   // machine phase: the next round of the enclosing Loop, at arms[to]. One argument for each parameter there.
-  | { $: "Jump"; to: number; args: Node[]; ty: Ty }
+  // frame: in a Loop with frames, the site whose frame this Jump leaves behind: the round it starts is a call, and its
+  // value goes to that site's hole. Without it the Jump is the round's last step, as in any Loop.
+  | { $: "Jump"; to: number; args: Node[]; ty: Ty; frame?: number }
   // the machine phase only
   | { $: "Thunk"; body: Node; ty: Ty } // an argument for a lazy parameter, evaluated when first read
   | { $: "Pass"; v: Var; ty: Ty } // an argument for a lazy parameter: v as it is, thunk or value
   | { $: "Force"; v: Var; ty: Ty } // the value of a lazy parameter
-  | { $: "Loop"; arms: LoopArm[]; entry: number; inits: Node[]; ty: Ty } // one arm for each def of the loop; starts at arms[entry] with inits
+  // one arm for each def of the loop; starts at arms[entry] with inits
+  | { $: "Loop"; arms: LoopArm[]; entry: number; inits: Node[]; ty: Ty; frames?: Frames }
   | { $: "Field"; ctor: CtorId; index: number; of: Node; ty: Ty }
   | { $: "Fill"; into: Node; ctor: CtorId; args: Node[]; ty: Ty } // writes the fields into a record that exists
   | { $: "Values"; vals: Node[]; ty: Ty }
   | { $: "BindValues"; vars: Var[]; val: Node; body: Node; ty: Ty };
+
+/**
+ * A loop that calls itself and goes on with the answer keeps what is left to do on a stack of its own, not on the
+ * control stack. A Jump with a frame pushes its site's saved variables and starts the round that is the call. Where a
+ * round ends in a value, the value is r, and the newest frame is taken off: its saved variables are what they were at
+ * the Jump, and its site's hole, which reads them and r, is the new r. With no frame left, r is the loop's value.
+ */
+export interface Frames {
+  r: Var;
+  sites: { saved: Var[]; hole: Node }[];
+}
 
 /** One def of a loop: its own parameters and its body. The printer gives the arms shared slots. */
 export interface LoopArm {
@@ -151,7 +165,7 @@ export function binds(n: Node): Var[] {
     case "Match":
       return n.arms.flatMap((a) => (a.pat.k === "ctor" ? a.pat.fields : a.pat.k === "lit" ? (a.pat.fields ?? []) : []));
     case "Loop":
-      return n.arms.flatMap((a) => a.params.map((p) => p.v));
+      return [...n.arms.flatMap((a) => a.params.map((p) => p.v)), ...(n.frames ? [n.frames.r] : [])];
     case "BindValues":
       return n.vars;
     default:
@@ -183,7 +197,7 @@ export function children(n: Node): Node[] {
     case "Match":
       return [n.on, ...n.arms.map((a) => a.body)];
     case "Loop":
-      return [...n.inits, ...n.arms.map((a) => a.body)];
+      return [...n.inits, ...n.arms.map((a) => a.body), ...(n.frames?.sites.map((s) => s.hole) ?? [])];
     case "Field":
       return [n.of];
     case "Fill":
@@ -219,7 +233,12 @@ export function withChildren(n: Node, kids: Node[]): Node {
     case "Match":
       return { ...n, on: kids[0]!, arms: n.arms.map((a, i) => ({ pat: a.pat, body: kids[i + 1]! })) };
     case "Loop":
-      return { ...n, inits: kids.slice(0, n.inits.length), arms: n.arms.map((a, i) => ({ params: a.params, body: kids[n.inits.length + i]! })) };
+      return {
+        ...n,
+        inits: kids.slice(0, n.inits.length),
+        arms: n.arms.map((a, i) => ({ params: a.params, body: kids[n.inits.length + i]! })),
+        ...(n.frames ? { frames: { r: n.frames.r, sites: n.frames.sites.map((s, i) => ({ saved: s.saved, hole: kids[n.inits.length + n.arms.length + i]! })) } } : {}),
+      };
     case "Field":
       return { ...n, of: kids[0]! };
     case "Fill":
@@ -308,7 +327,11 @@ export function clone(u: Unit, n: Node, ren: Map<Var, Var> = new Map()): Node {
       case "Loop": {
         const inits = x.inits.map(go);
         // a Jump of one arm is in scope of no other arm's parameters, so each arm renames its own
-        return { ...x, inits, arms: x.arms.map((a) => ({ params: a.params.map((p) => ({ v: nv(p.v), mode: p.mode })), body: go(a.body) })) };
+        const arms = x.arms.map((a) => ({ params: a.params.map((p) => ({ v: nv(p.v), mode: p.mode })), body: go(a.body) }));
+        if (!x.frames) return { ...x, inits, arms };
+        // the saved variables are bound in the arms, which are renamed by now
+        const r = nv(x.frames.r);
+        return { ...x, inits, arms, frames: { r, sites: x.frames.sites.map((s) => ({ saved: s.saved.map(rv), hole: go(s.hole) })) } };
       }
       case "BindValues": {
         const val = go(x.val);

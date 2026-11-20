@@ -3,7 +3,7 @@
 // phase; a def of a machine-phase unit that keeps its value-phase body has that checked as one. It checks how many values a node gives, not their types. It does not check that a
 // linear value is used once: lowering's dup_check does that on the Bend terms.
 import { MACHINE_ONLY, varShow } from "./node.ts";
-import type { Node, Param, Unit, Var } from "./node.ts";
+import type { Frames, Node, Param, Unit, Var } from "./node.ts";
 
 interface Ctx {
   scope: Set<Var>;
@@ -11,6 +11,7 @@ interface Ctx {
   loop: Param[][] | null; // the parameters of each arm of the loop a Jump here would go round
   tail: boolean; // the node's value is the value of the def, of the function value or of the loop's round
   want: number | null; // how many values are expected here; null: one, as a single value
+  frames?: Frames | null; // the frames of the loop a Jump here would go round
 }
 type Bind = (v: Var, cx: Ctx) => void;
 type Err = (what: string) => void;
@@ -191,12 +192,23 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
       args(n.inits, first?.params, "a Loop's start");
       for (const a of n.arms) {
         // an arm sees its own parameters, not another arm's
-        const cx2: Ctx = { ...inner(), loop: n.arms.map((x) => x.params), tail: true };
+        const cx2: Ctx = { ...inner(), loop: n.arms.map((x) => x.params), tail: true, frames: n.frames ?? null };
         for (const p of a.params) {
           bind(p.v, cx2);
           if (p.mode === "lazy") cx2.lazy.add(p.v);
         }
         check(u, a.body, cx2, bind, err);
+      }
+      if (n.frames) {
+        if (n.arms.length !== 1) err(`a Loop with frames and ${n.arms.length} arms`);
+        const lazy = new Set(n.arms.flatMap((a) => a.params.filter((p) => p.mode === "lazy").map((p) => p.v)));
+        const base: Ctx = { ...inner(), loop: null, tail: false, want: null, frames: null };
+        bind(n.frames.r, base);
+        for (const s of n.frames.sites) {
+          // a hole reads r and what its frame saved, and nothing else of the round that made the frame
+          const cx3: Ctx = { ...base, scope: new Set([...base.scope, ...s.saved]), lazy: new Set([...base.lazy, ...s.saved.filter((v) => lazy.has(v))]) };
+          check(u, s.hole, cx3, bind, err);
+        }
       }
       return;
     }
@@ -206,6 +218,11 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
       else {
         if (!cx.tail) err("a Jump that is not the last thing its Loop's round does");
         if (!to) err(`a Jump to arm ${n.to} of a Loop with ${cx.loop.length}`);
+      }
+      if (n.frame !== undefined) {
+        const site = cx.frames && index(n.frame, cx.frames.sites.length) ? cx.frames.sites[n.frame]! : null;
+        if (!site) err(`a Jump that leaves frame ${n.frame} in a Loop with ${cx.frames ? cx.frames.sites.length : "no frames"}`);
+        for (const v of site?.saved ?? []) if (!cx.scope.has(v)) err(`a Jump that saves ${varShow(v)}, which is not in scope there`);
       }
       return args(n.args, to ?? undefined, `a Jump to arm ${n.to}`);
     }

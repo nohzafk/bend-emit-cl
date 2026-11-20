@@ -1,7 +1,9 @@
 # R on the machine phase: working notes
 
 Status: notes for step 2 of `pass-pipeline-rfc.md` (frames and fwd as one decision on the
-machine phase). Not a design record yet.
+machine phase). Frames are done as written here (`src/pass/loops.ts`,
+`src/codegen/print-frames.ts`); the buffer kind is not: `fwdCl` is still the text pass, and the IR
+pass leaves the defs it takes.
 
 ## What Heap Frames does today (`src/opt/frames.ts`, `unwindCl`)
 
@@ -80,3 +82,16 @@ loop and a buffer loop as the text passes wrote them.
 What the IR pass drops against the text pass: the closure frame (rule 7) and the refusal for a
 hole that reads the pass's own names (variables are objects). What it keeps for now: the pair
 result (rule 6), read through an inlined def's body, which on the IR is that def's `Def.body`.
+
+## What the frames step did differently from these notes
+
+- The pair result is not in the IR. `showFrameLoop` decides it on the text of the holes with the
+  text pass's functions, and says so in its header: it goes when P returns several values.
+- A call of the def in tail position under a Bool.pick (`(if c (f ..) x)`) is a Jump: the pass
+  makes the pick a Match on the Bool so that a round can end in it. The text pass wrote such a
+  def as a loop with an empty frame list and `bunwind`; it is a plain Loop now.
+- "Always evaluated" is asked of the node's form: a Call, Make or Prim passes when its form is a
+  head `sx_call_head` accepts over exactly its children's forms. A call of another module's def
+  does not pass (its head is `pkg::$name`), as in the text pass.
+- Against the text pass, the image differs in two files: five loops of kit/regex/regex lose
+  `$k` and `bunwind`, and one `if` of context/prompt is a `cond`.

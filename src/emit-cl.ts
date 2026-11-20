@@ -12,7 +12,8 @@ import * as path from "node:path";
 import * as Bend from "../vendor/bend/bend2/bend.ts";
 import { C } from "./context.ts";
 import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS, forceTypesCl, fwdCl, fwdTakes, loopTypesCl } from "./opt/forward-string.ts";
-import { peelCl, unwindCl } from "./opt/frames.ts";
+import { peelCl } from "./opt/frames.ts";
+import { loopsCl } from "./pass/loops.ts";
 import { pairCl, sh_flat } from "./opt/pairs.ts";
 import { reportNotes } from "./pass/values.ts";
 import { unitCheck, unitReset } from "./lower/heads.ts";
@@ -33,7 +34,7 @@ import { CHEAP_MAX, cheapSx, clTypeOf } from "./lower/emit.ts";
 import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "./lower/intrinsics.ts";
 import { REPORT_PASSES, REPORT_REF, file_new, report, reportPicks, reportRef } from "./report.ts";
 export { CUR_VARIANTS } from "./opt/cursor.ts";
-export { peelCl, unwindCl } from "./opt/frames.ts";
+export { peelCl } from "./opt/frames.ts";
 
 export { INLINE_CALLER_MAX, INLINE_EXP_MAX, INLINE_MAX, PAIR_FLAT, TUPLE, clSlotSym, ctorName, isBuiltinCtr, isExtern, js_tag, name_id, prodNoun, typeName } from "./codegen/naming.ts";
 export type { PairParts, ProdKind } from "./codegen/naming.ts";
@@ -433,6 +434,7 @@ export async function emitCl(
   C.THUNKFREE = new Map();
   C.CHEAP_DEFS = new Map();
   let rawDefTexts: string[] = [];
+  let rawDefKeys: Name[] = []; // the def of each text
   // what the value phase saw of Bool.pick: a def's value-phase body is made once, in the round that first lowers it
   C.PICK_SEEN = new Map();
   C.PASS_NOTES = new Map();
@@ -452,9 +454,13 @@ export async function emitCl(
     C.CHEAP_DEFS = new Map();
     let changed = false;
     rawDefTexts = [];
+    rawDefKeys = [];
     for (const [k] of reachableDefs) {
       const def = cl_def(k);
-      if (def) rawDefTexts.push(def);
+      if (def) {
+        rawDefTexts.push(def);
+        rawDefKeys.push(k);
+      }
       if (updateLazy()) changed = true;
     }
     if (C.CHEAP_DEFS.size !== lastCheap.size || [...C.CHEAP_DEFS].some(([f, n]) => lastCheap.get(f) !== n)) changed = true;
@@ -508,7 +514,7 @@ export async function emitCl(
   unitCheck();
   // Loops are made first (frames, fwd, peel), then records are taken apart and reused (pairs, reuse):
   // fwd and peel do not know the twins Pairs writes.
-  const loops = peelCl(fwdCl(unwindCl(rawDefTexts, fwdTakes)));
+  const loops = peelCl(fwdCl(loopsCl(rawDefTexts, rawDefKeys, fwdTakes)));
   const defTexts = forceTypesCl(loopTypesCl(buildCl(reuseCl(pairCl(loops), reuseTypes(reachableDefs.map(([k]) => k))))));
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
