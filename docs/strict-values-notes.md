@@ -64,13 +64,13 @@ changed (532 rounds over the image's 164 emits).
 
 ## Not done
 
-- At a Jump to the def's own arm the argument is computed in the round only once the
-  parameter may hold a thunk, and the first thing that makes it one is that same argument,
-  as a thunk, in the round before (test/fixtures/lazy.bend, late_k.go's acc). So such a
-  parameter is read through bforce though only values reach it. As in the text version.
-  Computing it in the round from the start would keep the parameter thunk-free.
-
-- `sx_strict` and `cheapSx` stay: strict-ops.ts asks them of one operation's form, and the
-  text passes use `sx_parse`.
-- The reason the report gives for a thunk is the lowering's (`markThunked`), not the analysis's.
-- A def of a loop is never cheap to call, and a Match's steps count every arm. Both as before.
+- The own-Jump rule is not sound, and was not before: an argument computed in the round is
+  computed whether or not the source needs it, with no check that it is cheap and total, and
+  it reads the parameter, which may hold the caller's thunk. A review's input: go(n, k, acc)
+  with arms `0: k` and `1+p: go(p, 0, Nat.add(acc, k))`, called with a k that overflows;
+  Bend returns 0, the Lisp signals. In the image 57 arguments are computed this way; 39 are
+  cheap and total but for the read of their own parameter, 18 are not (they call a def, do Nat
+  arithmetic, divide). What to do is not decided.
+- The rule starts only once the parameter may hold a thunk, and the first thing that makes
+  it one is that same argument, as a thunk, in the round before (test/fixtures/lazy.bend,
+  late_k.go's acc). So such a parameter is read through bforce though only values reach it.

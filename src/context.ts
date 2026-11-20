@@ -23,7 +23,7 @@ export const C = {
   // of a cheap def given before the def at hand is cheap too (pass/strict.ts, stepsSeen).
   STEPS: { steps: new Map<Name, number>(), order: new Map<Name, number>() },
   // Why a parameter may hold a thunk, as the analysis found it: for the report, where the lowering met no such call.
-  THUNK_FOUND: new Map<Name, ({ from: Name; not?: string; via?: { hint: string } } | undefined)[]>(),
+  THUNK_FOUND: new Map<Name, ({ from: Name } | undefined)[]>(),
   // Why a parameter got a thunk, for the report: the first call site that passed one, as the lowering met it.
   THUNK_WHY: new Map<Name, string[]>(),
   // --exports <file>: the export table, { <interface source>: [<def>, ...] }: the defs of each module

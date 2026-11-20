@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { fresh, ref, unitNew } from "../src/ir/node.ts";
 import type { Arm, Node, Var } from "../src/ir/node.ts";
 import { U32 } from "../src/ir/types.ts";
-import { CHEAP_MAX, always, argKind, cheap, settle, stepsSeen } from "../src/pass/strict.ts";
+import { CHEAP_MAX, always, argKind, bodyLowered, cheap, settle, stepsSeen } from "../src/pass/strict.ts";
+import { STRICT_OPS } from "../src/pass/strict-ops.ts";
 import type { Budget, DefIn, StrictCx, StrictOps } from "../src/pass/strict.ts";
 
 // The operations of these tests: and, or, if, delay as their names say; div reads its second argument first and
@@ -258,7 +259,7 @@ test("settle: a def that calls itself settles; the call that goes round is a thu
   const r = settle([def("discard", [x], lit(7)), again], ops, 10);
   expect(r.lazy.get("discard")).toEqual([true]);
   expect(r.thunked.get("discard")).toEqual([true]);
-  expect(r.why.get("discard")![0]).toEqual({ from: "again", not: "it calls again" });
+  expect(r.why.get("discard")![0]).toEqual({ from: "again" });
   // again is cheap to call from a def given after it: it makes a thunk and calls discard
   expect(r.steps.has("again")).toBe(true);
   const seen = (self: string): StrictCx => ({ ops, lazy: (d) => r.lazy.get(d) ?? [], thunk: () => false, steps: stepsSeen(r, self) });
@@ -291,6 +292,24 @@ test("settle: the witness of a thunk is the first call found that passes one", (
   const [x, y, z] = [v("x"), v("y"), v("z")];
   const all = defs(() => [def("h", [x, y], call("f", ref(x), ref(y))), def("k", [z], call("h", ref(z), prim("slow", ref(z))))]);
   const r = settle(all, ops, 10);
-  expect(r.why.get("h")![1]).toEqual({ from: "k", not: "it is slow" });
-  expect(r.why.get("f")![1]).toEqual({ from: "h", via: y });
+  expect(r.why.get("h")![1]).toEqual({ from: "k" });
+  expect(r.why.get("f")![1]).toEqual({ from: "h" });
+  expect(r.why.get("f")![0]).toBeUndefined();
+});
+
+test("bodyLowered: a def that only signals is lowered as an arm of a def of its loop that does not", () => {
+  const stub = (d: string): boolean => d.startsWith("stub");
+  expect(bodyLowered(stub, "f", [])).toBe(true);
+  expect(bodyLowered(stub, "stub", [])).toBe(false);
+  expect(bodyLowered(stub, "stub", ["stub", "peer"])).toBe(true);
+  expect(bodyLowered(stub, "peer", ["stub", "peer"])).toBe(true);
+  // a loop of signals only: nobody lowers an arm
+  expect(bodyLowered(stub, "stub", ["stub"])).toBe(false);
+  expect(bodyLowered(stub, "stub1", ["stub1", "stub2"])).toBe(false);
+});
+
+test("STRICT_OPS: F32.read reads its string and is not cheap, whatever its entry in the printer's tables", () => {
+  const read = prim("f32_read", ref(p)) as Extract<Node, { $: "Prim" }>;
+  expect(STRICT_OPS.reads(read, 0)).toBe(true);
+  expect(STRICT_OPS.steps(read)).toBe("it reads a number out of a string");
 });

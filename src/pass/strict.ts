@@ -201,12 +201,14 @@ export interface DefIn {
   loop: readonly DefId[];
   open: boolean;
 }
-/** Why a parameter may hold a thunk: the first call found that passes one. not: why its argument is not cheap; via: the variable passed on. */
+/** Where a parameter was first found to be passed a thunk: a call in the def `from`, in some round. The tables of a
+ *  later round may give that argument another kind; the parameter stays one that may hold a thunk all the same. */
 export interface Witness {
   from: DefId;
-  not?: string;
-  via?: Var;
 }
+/** Whether the lowering lowers the def's body. It writes a def that only signals (stub) without its body, but lowers
+ *  that body as an arm of each other def of its loop that it does write in full. */
+export const bodyLowered = (stub: (d: DefId) => boolean, d: DefId, loop: readonly DefId[]): boolean => !stub(d) || loop.some((x) => !stub(x));
 export interface Facts {
   lazy: Map<DefId, boolean[]>; // the parameter is not read on every path of the body
   thunked: Map<DefId, boolean[]>; // some call of this unit passes the parameter a thunk, or a variable that may hold one
@@ -273,12 +275,10 @@ export function settle(defs: readonly DefIn[], ops: StrictOps, maxRounds: number
         const cth = thunked.get(callee);
         n.args.forEach((a, i) => {
           if (!clz[i] || !cth || cth[i]) return;
-          const b: Budget = { n: CHEAP_MAX };
-          const kind = argKind(a, cx, n.$ === "Jump" && callee === d.id ? d.params[i] : undefined, b);
-          const via = kind === "pass" && a.$ === "Var" && cx.thunk(a.v) ? a.v : undefined;
-          if (kind !== "thunk" && !via) return;
+          const kind = argKind(a, cx, n.$ === "Jump" && callee === d.id ? d.params[i] : undefined);
+          if (kind !== "thunk" && !(kind === "pass" && a.$ === "Var" && cx.thunk(a.v))) return;
           cth[i] = changed = true;
-          why.get(callee)![i] = { from: d.id, ...(via ? { via } : { not: b.why ?? "it is not cheap and total" }) };
+          why.get(callee)![i] = { from: d.id };
         });
       };
       walk(d.body);

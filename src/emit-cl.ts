@@ -18,7 +18,7 @@ import { pairCl, sh_flat } from "./opt/pairs.ts";
 import { reportNotes } from "./pass/values.ts";
 import { unitCheck, unitReset } from "./lower/heads.ts";
 import { reuseCl, reuseTypes } from "./opt/reuse.ts";
-import { settle } from "./pass/strict.ts";
+import { bodyLowered, settle } from "./pass/strict.ts";
 import { STRICT_OPS } from "./pass/strict-ops.ts";
 import { headOf } from "./lower/heads.ts";
 import type { Sx } from "./opt/strictness.ts";
@@ -33,7 +33,7 @@ import { arenaBar, clSlotDefault } from "./lower/arena.ts";
 import { CL_LOCKED_SYMBOLS, cl_def, dup_check, f32Entry, f32Work, host_in, host_out, valuesOf } from "./lower/dup-check.ts";
 import { clTypeOf } from "./lower/emit.ts";
 import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "./lower/intrinsics.ts";
-import { REPORT_PASSES, REPORT_REF, file_new, report, reportLocal, reportPicks, reportRef } from "./report.ts";
+import { REPORT_PASSES, REPORT_REF, file_new, report, reportPicks, reportRef } from "./report.ts";
 export { CUR_VARIANTS } from "./opt/cursor.ts";
 export { peelCl } from "./opt/frames.ts";
 
@@ -418,9 +418,8 @@ export async function emitCl(
   const maxRounds = Math.max(100, (reachableDefs.length + 2 * paramCount) * 2 + 20);
   {
     const ins = reachableDefs.flatMap(([k]) => {
-      // a def the file does not emit, or emits as a signal only: its parameters stay strict. A signal that is in a
-      // loop is an arm of the other defs of the loop, lowered with them.
-      if (intr_of(k) || (C.DUP_STUBS.has(k) && loop_of(k).length === 0)) return [];
+      // a def the file does not emit, or whose body it does not lower: its parameters stay strict
+      if (intr_of(k) || !bodyLowered((d) => C.DUP_STUBS.has(d), k, loop_of(k))) return [];
       const h = headOf(k);
       const body = valuesOf(k);
       return [{ id: k, params: h.params.map((q) => q.v), body, loop: h.loop, open: h.open }];
@@ -467,11 +466,11 @@ export async function emitCl(
   }
   reportPicks(reachableDefs.map(([k]) => k));
   reportNotes(reachableDefs.flatMap(([k]) => (C.PASS_NOTES.has(k) ? [[name_id("$", k), C.PASS_NOTES.get(k)]] : [])));
+  // Where the lowering met no call that passes the parameter a thunk, the analysis held it one that may hold a thunk
+  // from a round whose tables were not the last: the report says that, and where.
   const found = (k: Name, i: number): string | undefined => {
     const w = C.THUNK_FOUND.get(k)?.[i];
-    if (!w) return undefined;
-    const site = `argument for ${fun_of(k).live[i]?.[1] ?? `parameter ${i + 1}`} at the call in ${reportRef(name_id("$", w.from))}`;
-    return w.via ? `${site} is ${reportLocal(w.via.hint)}, which may hold a thunk` : `${site} is not cheap: ${w.not}`;
+    return w && `parameter ${fun_of(k).live[i]?.[1] ?? i + 1} is held as one that may hold a thunk: the analysis met a thunk for it at a call in ${reportRef(name_id("$", w.from))} before it settled`;
   };
   // Eager arguments: each lazy parameter, thunk-free or not, and why not.
   for (const [k] of reachableDefs) {
