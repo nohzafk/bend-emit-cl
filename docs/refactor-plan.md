@@ -37,19 +37,15 @@
 
 ```text
 HTerm (Checked Book)
-  │
-  ▼  多轮重发射直到不动点（emit-cl.ts:8030-8075）
-  │  cl_def() 拼 Lisp 文本 -> sx_parse() 读回 -> sx_strict() / THUNKFREE -> 整文件重发
+  │  值阶段：严格性、记录重建，积和游标孪生，内联决定
   ▼
-rawDefTexts: string[]
-  │
-  ├─▶ fwdCl ─▶ peelCl ─▶ rebuildCl ─▶ unwindCl ─▶ pairCl ─▶ reuseCl ─▶ buildCl ─▶ loopTypesCl
-  │   （每个 pass：sx_parse 或正则读文本 -> 改写 -> 再拼成文本；emit-cl.ts:8089）
+机器阶段：循环、反向字符串 builder、就地填写
+  │  打印 IR 函数体，保留 Lisp 外壳
   ▼
-SBCL compile-file -> .fasl
+Lisp：loopTypesCl ─▶ forceTypesCl ─▶ SBCL compile-file -> .fasl
 ```
 
-类型、惰性、所有权这些事实不在树上。它们在约 30 个模块级可变变量里（`FL`、`LAZY`、`THUNKFREE`、`PAIR_PARTS`、`SYMTAB`、`ANALYSIS`、`DEFPARAMS` 等），或者写进文本里的 `declaim`，由后面的 pass 再解析出来。**已核对。**
+变量、调用、记录类型和字段读取都在 IR 树上。机器阶段 pass 改写树，由打印器重新写函数体；循环和强制求值的声明整理仍以 Lisp 文本为输入。
 
 ### 2.2 镜像里实际有什么
 
@@ -161,7 +157,7 @@ SBCL compile-file -> .fasl
 **T1.1b thunk（`bforce`）。** 先回答两个事实，再决定做不做：
 
 1. thunk 只在 `lazy_arg`（`emit-cl.ts:1854`）创建，作为惰性参数的实参。它能否进入记录字段、列表或闭包，并经公共函数的返回值到达宿主？
-2. thunk 的函数体里能否出现 `reuseCl` 的就地写入？不能的话，两个线程重复求值同一个 thunk 无害，只需保证性质 1 和 2；能的话，必须保证至多求值一次。
+2. thunk 的函数体里能否出现 就地填写 pass 生成的写入？不能的话，两个线程重复求值同一个 thunk 无害，只需保证性质 1 和 2；能的话，必须保证至多求值一次。
 
 候选做法：单槽位三态 CAS（未求值、求值中、值）。等待方式和快路径上是否需要读屏障，在任务里定。
 
@@ -312,10 +308,10 @@ src/
 1. **已做。** 函数体走 `HTerm → 甲 → 乙 → 文本`，旧的文本下降已删。
 2. 切点越过的顺序与原计划不同，按 pass-pipeline-rfc.md：
    - **已做**：记录重建（甲）、递归的循环和堆帧与前向字符串（乙）、严格性和内联（甲，不再多轮重发）、积和字符串游标（甲）。对应的文本 pass 都已删。
-   - **未做**：就地填写（`reuseCl`）。反向的 String Builder 已在 `pass/loops.ts`（`toBuilder`）。
+   - 机器阶段的反向 String Builder 在 `pass/loops.ts`（`toBuilder`），就地填写在 `pass/reuse.ts`（`reuseCells`）。
 3. **未做。** `loopTypesCl`、`forceTypesCl` 并进打印器。
 
-校验器每次发射都跑，甲和乙的函数体都查：变量先绑定后使用、实参个数、多值的个数、类型相容。线性检查还没有，随就地填写上 IR 时加。
+校验器每次发射都跑，甲和乙的函数体都查：变量先绑定后使用、实参个数、多值的个数、类型相容。就地填写的目标必须是与构造器同类型的线性变量，且写入不能在闭包或 thunk 内。
 
 ---
 

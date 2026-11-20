@@ -547,7 +547,7 @@ const build: Template = {
 };
 
 // ---- reuse: an `is Type` record (or an Array) taken apart and made again ----
-// The Cell Reuse Pass (reuseCl) fills in the record bump takes apart instead of making a
+// The Cell Reuse Pass fills in the record bump takes apart instead of making a
 // new one; with maker=twin, bump ends in a call of add, a maker, and calls add's twin
 // with its cell. kind=array: an Array updated by Array.set instead. ctor=other: the
 // constructor is named Mk, not R. field=array: the record holds an Array too. bind=two:

@@ -1219,7 +1219,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(defText(src, "$rebuild_type_r_inc")).toContain("(setf (r-n _o_0)");
     // a Type-kinded record rebuilt in one arm: o; the reuse pass fills in o in the other
     const step = defText(src, "$rebuild_type_r_step");
-    expect(step).toMatch(/\(cond\s+\(_c_0 _o_0\)/);
+    expect(step).toMatch(/\(cond\s+\(_c_0\s+_o_0\)/);
     expect(step).toContain("(setf (r-n _o_0) $u0 (r-w _o_0) $u1)");
     expect(step).not.toContain("make-r");
     // a frame holds the record, one value, and no record is made when it is unwound

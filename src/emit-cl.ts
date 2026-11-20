@@ -14,7 +14,7 @@ import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS, forceTypesCl, loopTypesCl } from "
 import { loopsCl } from "./pass/loops.ts";
 import { reportNotes } from "./pass/values.ts";
 import { unitCheck, unitReset } from "./lower/heads.ts";
-import { reuseCl, reuseTypes } from "./opt/reuse.ts";
+import { reuseCells } from "./pass/reuse.ts";
 import { bodyLowered, settle } from "./pass/strict.ts";
 import { decide } from "./pass/inline.ts";
 import { STRICT_OPS } from "./pass/strict-ops.ts";
@@ -570,7 +570,7 @@ export async function emitCl(
   C.UNIT.phase = "machine";
   unitCheck();
   const loops = loopsCl(rawDefTexts, rawDefKeys);
-  const defTexts = forceTypesCl(loopTypesCl(reuseCl(loops, reuseTypes(reachableDefs.map(([k]) => k)))));
+  const defTexts = forceTypesCl(loopTypesCl(reuseCells(loops, rawDefKeys, reachableDefs.map(([k]) => k))));
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
   // (Base has no public functions: a core calls Base's by their own symbols)

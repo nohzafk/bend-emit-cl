@@ -127,7 +127,7 @@ test("report: every line for report.bend, all passes", async () => {
     "pairs p.cap9 [$p_cap9]: declined: parameter s3: no call gives it a product made at the call",
     "reuse w.bump [$w_bump]: applied, fills in o",
     "reuse w.via [$w_via]: applied, fills in o, handing it to $w_mk$r",
-    "reuse w.arm [$w_arm]: declined: parameter o: the body does not start by reading its fields in a let",
+    "reuse w.arm [$w_arm]: applied, fills in o",
     "reuse w.two [$w_two]: applied, fills in o",
     "reuse w.two [$w_two]: declined: parameter q: the def already fills in o",
     "reuse w.toloop [$w_toloop]: declined: parameter o: no end of the body makes a W or calls a def that returns one it makes",

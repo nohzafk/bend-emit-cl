@@ -1,18 +1,13 @@
 # 就地填写、builder 和两处类型声明上 IR：分片方案
 
-这份方案把读打印出的 Lisp 文本的 pass 搬到乙阶段的节点和打印器上，之后发射的文本只由打印器产生。原有四个：就地填写 `reuseCl`、builder、`loopTypesCl`、`forceTypesCl`。builder 已做完（B1），其余三个还在 `src/emit-cl.ts` 的管线里。各 pass 的文本版规则逐条记在本文末尾的“规则清单”里，来源是对源码的一次取证。
-
-## 为什么现在做
-
-- **收益不在速度。** 在 host-app 的镜像上，就地填写应用 7 处、拒绝 3 处，builder 应用 5 处、拒绝 9 处（记分牌 `passes.tsv`）。
-- **收益在打印器。** 这两个文本 pass 靠固定的文本形状认代码：字段读取在函数体开头的 `let*` 里、循环是 `(cl:prog () :loop …)`、累加参数的读取恰好是 `(bforce v)`。只要它们还在，打印器就不能改这些形状。下一步的类型声明（给字段读取、循环变量、`bforce` 加类型）正要改这些形状。
+就地填写和字符串 builder 在乙阶段改写函数体 IR，打印器据此写 Lisp。`loopTypesCl` 和 `forceTypesCl` 仍在 Lisp 文本上加类型声明。
 
 ## 各片
 
 | 片 | 做什么 | 镜像输出 | 怎么判 |
 |---|---|---|---|
 | B1 | builder 上 IR：`src/pass/loops.ts` 认“每轮在累加参数前面放一个字符”的循环，`Loop` 节点带上缓冲和指针，打印器印出今天的形式；删 `buildCl` | 形式相同 | `--report build` 的应用集不少于文本版；`test.sh`；镜像逐文件比形式 |
-| M1 | 就地填写上 IR：新 pass 在乙的函数体上造 `Fill`，`$r` 孪生作为 `Def` 进 `Unit`；打印器和 `form.ts` 认 `Fill`；校验器加检查；删 `reuseCl` 和 `opt/pairs.ts` 里剩下的读回辅助 | 应用集相同处形式相同；多应用的 def 逐个列出 | 同上，另加校验器的新检查在全镜像通过 |
+| M1 | `src/pass/reuse.ts` 在乙阶段生成 `Fill`，按需登记并检查 `$r` 孪生 `Def` | 对照记录复用结果与 `--report reuse` | `test.sh`；镜像逐文件比形式 |
 | T1 | 两处类型声明进打印器：循环参数的 `declare` 由参数类型印出，`(the T (bforce p))` 由 `Force` 节点印出；删 `loopTypesCl`、`forceTypesCl` | 形式相同 | 镜像逐文件比形式；`test.sh` |
 
 三片各自提交。B1 与 M1 互不依赖：就地填写不碰循环，builder 只碰循环。T1 排最后，因为文本版 builder 认的是不带 `the` 的 `(bforce v)`。
@@ -32,18 +27,13 @@
 
 ## M1：就地填写
 
-- **位置**：新文件 `src/pass/reuse.ts`，在循环 pass 之后，对 `Def.body` 的乙节点跑。
-- **可填写的类型**（与文本版相同）：没有类型参数、只有一个构造器、`is Type`（线性）、发成 struct、至少一个字段、不是别的包的类型。
-- **消费者**：参数 `p` 是这种类型，`p` 的每次使用要么是读字段，要么是在结尾整个返回；某个结尾构造同类型的记录，或调用一个“造这种记录”的 def。构造改成 `Fill`，调用改成调 `$r` 孪生并把 `p` 作为目标传入。
-- **制造者和 `$r` 孪生**：返回这种类型、不是循环、某个结尾是构造或对另一个制造者的调用。孪生多一个目标参数，名字和文本版相同（`名字$r`）。
-- **求值顺序**：`Fill` 的实参全部算完才写字段；实参等于“从 `p` 的同一个字段读出的变量”时不写。
-- **整体关闭**（与文本版相同）：`--arena`；核里有 `@unsafe` 的 def。
-- **第一版保持的限制**：每个 def 只填一个参数；循环既不是消费者也不是制造者。
-- **比文本版多认的**：文本版要求字段读取都在函数体开头的 `let*` 里。IR 上改成“读 `p` 的字段不在闭包或 thunk 里”。夹具里因此被拒的 `$w_arm` 预计会变成应用。
-- **校验器新增**：
-  - `Fill` 的目标类型就是构造器所属的类型。
-  - `Fill` 不出现在闭包或 thunk 里。
-  - 目标是线性类型的变量。
+- **位置**：`src/pass/reuse.ts` 在循环 pass 之后改写机器阶段的 `Def.body`，并用打印器替换函数体文本。
+- **可填写的类型**：无类型参数、只有一个构造器、`is Type`、本包 struct，且至少有一个字段。
+- **消费者**：不是 `Loop`；参数 `p` 至少有一次字段读取。所有使用必须是闭包和 thunk 之外对 `p` 的 `Field` 或 `Match`，或者在结尾返回 `p` 本身。只填写参数列表中第一个符合条件的参数。
+- **结尾**：沿 `Let`、`BindValues` 的体、`Match` 的各臂、`Bool.pick` 的两支和 `the` 的值查找。一个结尾必须改成 `Fill` 或把目标传给一个 `$r` 孪生。
+- **制造者和孪生**：返回该类型的非循环 def，其某个结尾构造记录或调用制造者。仅为消费者或其他孪生调用的制造者登记 `$r` `Def`，以原函数体为基础，增加目标参数。FTYPE 和 INLINE 从原函数的 Lisp 外壳导出。
+- **求值顺序**：`Fill` 的实参先求值，再写字段。若实参是由目标的同一字段绑定的变量，则略去写入；没有剩余读取的字段绑定可删除。
+- **限制和检查**：`--arena` 或可达 `@unsafe` def 关闭整个 pass。被填写的 struct 的槽不标 `:read-only`。单元校验检查 `Fill` 的目标是与构造器同类型的线性变量，并且不在闭包或 thunk 内。
 
 ## T1：类型声明
 
@@ -60,22 +50,6 @@
 B1 和 M1 做完后一起送一次评审。简报里写明范围：目标是与文本版行为相同或应用更多，不追究需要 `@unsafe` 或手写 Lisp 才能触发的情况。
 
 ## 规则清单（文本版，取证所得）
-
-### `reuseCl`（`src/opt/reuse.ts`）
-
-- 只读“单独发出的一个 `defun`”：名字以 `$` 开头，参数表没有 `&` 关键字，函数体是一个形式，旁边只有 `declaim`。
-- 候选：`ftype` 的返回类型是可填写的类型；函数体里有 `make-S` 或对返回 `S` 的 def 的调用；有 `S` 类型的参数且读过它的字段。
-- 消费者的函数体必须是 `let*`，开头的绑定里有 `(S-slot p)`；`p` 的其余使用只能是结尾的整个 `p`。
-- 结尾沿 `let`、`let*`、`progn`、`if`、`cond`、`the` 找；`make-S` 改成 `(cl:progn (setf (S-slot C) A) … C)`，非符号的实参先绑到 `$u0`、`$u1`…；对制造者 `g` 的调用改成 `(g$r C …)`。
-- 拒绝原因（报告原文）：
-  - `the body does not start by reading its fields in a let`
-  - `no binding at the head of the body reads one of its fields`
-  - `it is used other than by reading its fields at the head of the body or being returned whole: …`
-  - `the def already fills in PARAM`
-  - `no end of the body makes a TYPE it makes or calls a def that returns one it makes`
-  - `no def of this core that is not a loop returns a TYPE it makes`
-  - 整体关闭的两条（`--arena`、`@unsafe`）
-  - 文本读不回来的六条（多个 `defun`、符号含 `|` 或 `\`、旁边有非声明形式、名字或参数表不认、`&` 关键字、函数体多于一个形式）
 
 ### `buildCl`（`src/opt/string-builder.ts`）
 
