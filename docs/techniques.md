@@ -258,3 +258,25 @@ Common Lisp's reader defaults to case-insensitive symbol interning and SBCL lock
 ### Conformance & Microbenchmarks
 
 - [`test/conformance.ts`](../test/conformance.ts) fuzz-checks emitted CL against Bend's own evaluator on identical seeded random inputs.
+
+### Real Cores
+
+Measured with bend 2.0.40, SBCL 2.6.10 and Bun 1.4.5 on an Apple M3 Max.
+
+- **Corpus:** 78 cores: the 73 `core.bend` files of host-app's packages, bend-csv's, and the four of a schema-migration experiment. Each is emitted alone, as a whole program.
+- **Conformance** (`bun test/conformance.ts <core> --no-record`, the default cases and seed, 100 s for a core): 37,624 cases give the same output in bend and in SBCL.
+  - 69 cores are equal on every case.
+  - 6 cores are equal on every case bend ran; on 2 to 29 cases of each, bend's own run overflows its stack.
+  - 1 core (`turn/cover`) is not finished by bend in 100 s.
+  - 2 cores (`context/project`, `turn/foldrun`) have cases the Lisp lane cannot run, 39 in all: the input holds a record of a type from another module that the core neither makes nor reads, and a whole-program emission defines only the types its code uses, so the harness has no constructor to build the input with. An emission with `--iface` defines every type of every module.
+- **Throughput** (ms, the median of 3 runs; the native lane is the wall time of the process, the other two the time inside `main`; the three lanes give the same digest):
+
+| workload | size | bend native | bend JavaScript | emitted Lisp |
+| :--- | ---: | ---: | ---: | ---: |
+| `ledger` (steps) | 1,000,000 | 270 | 182 | 114 |
+| `ledger` (steps) | 10,000,000 | 2,730 | 1,739 | 1,028 |
+| `plan` (rows) | 1,000 | 560 | 872 | 2 |
+| `plan` (rows) | 3,000 | 18,290 | 28,891 | 20 |
+| `csv-build` (77-byte blocks, built) | 13,000 (1 MB) | 10 | 2 | 0 |
+| `csv` (77-byte blocks, built and parsed) | 13,000 (1 MB) | 20 | 84 | 25 |
+| `csv` (77-byte blocks, built and parsed) | 130,000 (10 MB) | 190 | 649 | 267 |
