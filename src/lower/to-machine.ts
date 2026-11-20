@@ -110,7 +110,7 @@ function typed(src: Node, out: Node): Node {
 // leaves (lits_spare), and the literals 0 to n-1 with constant arms are read from a table (lits_table).
 // An arm's body in a scope of its own: each field the body reads is bound first, under the name the source gives it.
 // A field that is cheap to read is bound where the arm begins, also when only one arm of a Match inside reads it:
-// the text passes that run after this find a record taken apart by its reads at the head of a body. A field that
+// reuseCl checks for a record taken apart by its reads at the head of a body. A field that
 // is not (late: half of an Array is a copy, a String's tail a slice) is bound in the one arm of a Match the body
 // is that reads it. self: the matched value under its own name, and the variable that holds it.
 function arm(sc: MScope, body: Node, fields: readonly Var[], given: readonly Node[], env: Env, self: readonly [Var, Var] | null, late: readonly boolean[] = []): Node {

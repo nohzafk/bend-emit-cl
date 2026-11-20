@@ -75,14 +75,9 @@ export const C = {
   NO_INLINE: new Set<Name>(),
   // Which defs are declared inline, their sizes in nodes, and the defs a unit of very many defs holds back (pass/inline.ts).
   INLINE: { size: new Map<Name, number>(), exp: new Map<Name, number>(), inline: new Set<Name>(), single: new Set<Name>() },
-  // Per emitted function: its expanded cost, as cl_def measured it for the budgets.
-  EXP_COST: new Map<string, number>(),
-  // Functions refused inline by SINGLE_CALL alone: the Pair Values Pass may declare
-  // their twins inline when a twin passes the other checks on its own body.
-  TWIN_INLINE: new Set<string>(),
   // The type table and the def heads of the file being emitted (lower/heads.ts).
   UNIT: undefined! as Unit,
-  // Per twin of the Pair Values Pass, by its name up to and including its $s or $mv
+  // Per product twin, by its name up to and including its $s or $mv
   // piece: whether that piece takes a record apart, and whether a pair.
   PAIR_TWIN_KINDS: new Map<string, { rec: boolean; pair: boolean }>(),
   SYMTAB: null as { fl: unknown; ctor: Map<Name, string>; type: Map<Name, string> } | null,

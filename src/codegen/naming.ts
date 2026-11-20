@@ -9,7 +9,6 @@ import { ctr_live, fun_runs, intr_of, tld_of } from "../frontend/terms.ts";
 import { CL_LOCKED_SYMBOLS } from "../lower/dup-check.ts";
 import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "../lower/intrinsics.ts";
 import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS } from "../opt/forward-string.ts";
-import { sh_flat } from "../opt/pairs.ts";
 import { CL_RUNTIME } from "../runtime/runtime.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
 // ---- Naming Helpers (Case-Insensitive Safe for Common Lisp) ----
@@ -289,29 +288,19 @@ export function isExtern(k: Name, kind: Kind): boolean {
 //     its only constructor, or of another type, becomes <sym>-type;
 //   - a symbol of the COMMON-LISP package or CL_RUNTIME gets bend- in front,
 //     never shadowed, since the runtime in the same package calls the CL function.
-// Largest emitted body, in characters, that is declared inline.
-export const INLINE_MAX = 400;
-
-// Constructors of Base runtime ADTs defined by CL_RUNTIME itself.
-// Largest transitive expanded body size (in characters) to declare inline.
-export const INLINE_EXP_MAX = 1200;
 export const HUGE_BODY_LEN = 8000;
-export const INLINE_CALLER_MAX = 30000;
 // A unit with more reachable definitions than this inlines no function referenced
 // fewer than twice (its single-call lookup-table nodes); SINGLE_CALL holds those.
 export const HUGE_UNIT_DEFS = 3000;
-// A product kind: a pair, or a record the Pair Values Pass takes apart. type: its
+// A product kind: a pair, or a single-constructor Data record. type: its
 // Lisp type; make: its maker; acc: its readers, in the order the maker takes the
 // components; leaf: per component, the piece a leaf's name gets (v$f, v$hi);
 // code: per component, the piece a twin's name gets (f, s; r0, r1, ...).
 export type ProdKind = { type: string; make: string; acc: string[]; leaf: string[]; code: string[] };
 export const TUPLE: ProdKind = { type: "tuple", make: "make-tuple", acc: ["tuple-fst", "tuple-snd"], leaf: ["f", "s"], code: ["f", "s"] };
-export const PAIR_FLAT = sh_flat(TUPLE);
-// For the report: what a product of kind k is called.
-export const prodNoun = (k: ProdKind): string => (k === TUPLE ? "pair" : "record");
 // Per emitted function: the kind and the Lisp types of the components of each
 // parameter and of the result that is a product (null where it is none), for the
-// twins of the Pair Values Pass, which take or return those components apart. A
+// twins of product unboxing, which take or return those components apart. A
 // component that is itself a product has its own components in sub.
 export type PairPart = { t: string; sub: PairParts };
 export type PairParts = { k: ProdKind; parts: PairPart[] } | null;

@@ -12,12 +12,11 @@ import { show, showArm, showSub } from "./print.ts";
 // to :loop. A round that ends in a value sets $r and goes to :unwind, which returns $r when $k is empty, and else
 // pops the newest frame: the site's number, the saved variables under their own names, and sets $r to the hole.
 //
-// The text passes that run after this one read a loop in this shape, laid out by sx_show.
 //
 // Until a pass gives a def a result of several values: when the def is declared to return a pair, and every hole
 // reads $r only through tuple-fst and tuple-snd, never under a lambda or a thunk, and ends in a pair being made (seen
 // through an inlined function that takes $r), the pair goes through the frames in two variables, $ra and $rb, and one
-// tuple is made at the end. That is decided here, on the text of the holes, by the functions the text pass had.
+// tuple is made at the end. The printer checks this on the Lisp forms of the holes.
 
 const one = (text: string): Sx => {
   const read = sx_parse(text);
@@ -120,7 +119,6 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>, pairRet: boole
 // ---- A Loop with a Buffer ----
 // The buffer is $fb, written below $fp. A Jump writes its pieces (bfwd-con a character, bfwd-append a string), sets
 // the slots and goes to :loop; a round that ends in a value returns the buffer joined in front of it (bfwd-done).
-// The String Peel Pass reads a loop in this shape, FWD_PROG and the declaration under it to the letter.
 export function showBufferLoop(loop: Extract<Node, { $: "Loop" }>): string {
   const arm = loop.arms[0];
   if (!loop.buffer || !arm || loop.arms.length !== 1) throw new Error("bend-emit-cl: showBufferLoop takes a loop of one arm with a buffer");

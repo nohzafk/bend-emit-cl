@@ -6,7 +6,7 @@
 // twin, whichever pass asks and in whatever order. That holds among the signatures of one def:
 // its parameter and result types say which product each `prod` is, and the suffix does not.
 //
-// The suffix, in the manner of the names the text passes gave (parameters are counted as the
+// The suffix (parameters are counted as the
 // def has them, not as Lisp slots, so the two do not always agree):
 //   $s<i><paths>_<j><paths>...  parameters i, j, ... are taken apart
 //   $cur<i>_<j>...              parameters i, j, ... are cursors

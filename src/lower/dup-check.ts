@@ -274,14 +274,11 @@ export function cl_def(k: Name): string {
     const body = show(node);
     headOf(k).body = node;
     if (process.env.BEND_EMIT_IR_CHECK) formCheck(k, node, body);
-    // Whether the def is declared inline was decided on its value-phase body (pass/inline.ts). The lengths in
-    // characters are kept for the text passes, which still budget their twins by them.
+    // Whether the def is declared inline was decided on its value-phase body (pass/inline.ts). INLINE_COST holds
+    // the defs declared inline, for inlineCallsIn to find the inline callees a body names.
     const { cost: addedCost, callees } = inlineCallsIn(body);
-    const ruled = !C.NO_INLINE.has(k);
     const doInline = C.INLINE.inline.has(k);
     if (doInline) C.INLINE_COST.set(fname, body.length + addedCost);
-    if (ruled && C.INLINE.single.has(k)) C.TWIN_INLINE.add(fname);
-    C.EXP_COST.set(fname, body.length + addedCost);
     const over = (C.INLINE.exp.get(k) ?? 0) > LIMITS.caller;
     const inlineDecl = doInline ? `(declaim (inline ${fname}))\n` : "";
     const suppressInline = over && callees.length > 0;
@@ -325,8 +322,7 @@ export function cl_def(k: Name): string {
   head.body = whole;
   const loopBody = showLoop(whole);
 
-  const { cost: addedCost, callees } = inlineCallsIn(loopBody);
-  C.EXP_COST.set(fname, loopBody.length + addedCost);
+  const { callees } = inlineCallsIn(loopBody);
   // A loop keeps the file's policy whatever it weighs (pass/inline.ts); past the caller's limit it inlines nothing.
   const suppressInline = (C.INLINE.exp.get(k) ?? 0) > LIMITS.caller && callees.length > 0;
   const noInlineDecl = suppressInline ? `(declare (notinline ${callees.join(" ")}))\n  ` : "";

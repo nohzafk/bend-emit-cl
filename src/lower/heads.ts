@@ -232,7 +232,7 @@ export function clTy(ty: Ty): string {
   }
 }
 
-// The kind of a record type the Pair Values Pass takes apart: an `is Data` type
+// The kind of a record eligible for product unboxing: an `is Data` type
 // with one constructor, emitted as a struct with at least one field. A Data record
 // is never written into and has no identity, so its fields kept in values are the
 // record. An `is Type` record stays whole: the Cell Reuse Pass fills it in place.
@@ -259,10 +259,6 @@ function recordKind(id: string): ProdKind | null {
   }
   KINDS.set(id, out);
   return out;
-}
-/** The record kinds of the Data types that the heads made so far hold. */
-export function recordKinds(): ProdKind[] {
-  return [...KINDS.values()].filter((k): k is ProdKind => k !== null);
 }
 
 // The components of a product type, all of its fields live: for a pair, its two
@@ -293,10 +289,6 @@ function partsOf(ty: Ty, depth = 1): PairParts {
 export function headParts(k: Name): void {
   const d = headOf(k);
   PARTS.set(name_id("$", k), { params: d.params.map((p) => partsOf(p.v.ty)), ret: partsOf(d.ret) });
-}
-/** The components of the product parameters and result of the def whose defun has the name. */
-export function pairPartsOf(fname: string): { params: PairParts[]; ret: PairParts } | undefined {
-  return PARTS.get(fname);
 }
 
 /**

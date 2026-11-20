@@ -1,12 +1,11 @@
 import { C } from "../context.ts";
-import { INLINE_CALLER_MAX, INLINE_EXP_MAX, INLINE_MAX, clSlotSym, ctorName, isBuiltinCtr, isExtern, js_tag, name_id, typeName } from "../codegen/naming.ts";
+import { clSlotSym, ctorName, isBuiltinCtr, isExtern, js_tag, name_id, typeName } from "../codegen/naming.ts";
 import { ctr_live, fun_of, tld_of, ty_adt } from "../frontend/terms.ts";
 import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "../lower/intrinsics.ts";
 import { report, reportDefSyms, reportParam, reportRef } from "../report.ts";
 import type { HTerm, Name } from "../emit-cl.ts";
 import { sx_flat, sx_has, sx_show } from "./frames.ts";
 import { pairUseAt, readBackWhy } from "./pairs.ts";
-import type { PairFn } from "./pairs.ts";
 import { sx_parse, sx_unreadable } from "./strictness.ts";
 import type { Sx } from "./strictness.ts";
 // ---- Cell Reuse Pass ----
@@ -372,55 +371,3 @@ export function reuseCl(defTexts: string[], rt: { types: Map<string, ReuseType>;
   }
   return out.flatMap((t, i) => (extra.has(i) ? [t, extra.get(i)!] : [t]));
 }
-
-export type PairTwin = { name: string; f: PairFn; head: string; def: string; body: Sx };
-
-// The twins declared inline. A twin of an inline function is inline, as its
-// original. A twin of a function refused only as a single-call node of a huge unit
-// (TWIN_INLINE) is inline when its own body is within INLINE_MAX and its expansion
-// within INLINE_EXP_MAX, and each caller's expansion with it stays within the
-// caller's budget: INLINE_EXP_MAX for an inline caller, INLINE_CALLER_MAX for any
-// other. Its original is no self or forward callee (NO_INLINE), and every call of
-// a twin sits in a caller of the original or a twin of one, defined after it.
-// Expansion, as cl_def counts it: the body's characters, plus the cost of each
-// call of an inline function. A caller's growth is not passed on to its own
-// callers, whose budgets cl_def has spent.
-export function pairInline(twins: PairTwin[], fns: Map<string, PairFn>, bodies: Map<string, Sx>): Set<string> {
-  const inline = new Set<string>();
-  const cost = new Map<string, number>(C.INLINE_COST);
-  const added = new Set<string>(); // twins inline beyond cl_def's accounting
-  const known = new Set<string>([...fns.keys(), ...twins.map((t) => t.name)]);
-  const calls = (body: Sx): string[] =>
-    [...sx_flat(body).matchAll(/\((\$[a-z0-9_$]+)(?=[\s)])/g)].map((m) => m[1]).filter((c) => known.has(c));
-  const twinCalls = new Map(twins.map((t) => [t.name, calls(t.body)]));
-  const sum = (cs: string[], from: Map<string, number>, only?: Set<string>): number =>
-    cs.reduce((s, c) => s + (only && !only.has(c) ? 0 : (from.get(c) ?? 0)), 0);
-  const twinExp = (t: PairTwin): number => sx_show(t.body, 2).length + sum(twinCalls.get(t.name)!, cost);
-  const callers: { cs: string[]; exp: () => number; limit: () => number }[] = [
-    ...[...fns.values()].map((f) => {
-      const cs = calls(bodies.get(f.name) ?? f.body);
-      return { cs, exp: () => (C.EXP_COST.get(f.name) ?? 0) + sum(cs, cost, added), limit: () => (C.INLINE_COST.has(f.name) ? INLINE_EXP_MAX : INLINE_CALLER_MAX) };
-    }),
-    ...twins.map((t) => ({ cs: twinCalls.get(t.name)!, exp: () => twinExp(t), limit: () => (t.f.inline ? INLINE_EXP_MAX : INLINE_CALLER_MAX) })),
-  ];
-  const order = twins.map((t, i) => [t, i] as const).sort((a, b) => a[0].f.at - b[0].f.at || a[1] - b[1]);
-  for (const [t] of order) {
-    if (t.f.inline) {
-      inline.add(t.name);
-      cost.set(t.name, twinExp(t));
-      continue;
-    }
-    if (!C.TWIN_INLINE.has(t.f.name)) continue;
-    const exp = twinExp(t);
-    if (sx_show(t.body, 2).length > INLINE_MAX || exp > INLINE_EXP_MAX) continue;
-    cost.set(t.name, exp);
-    added.add(t.name);
-    if (callers.every((c) => !c.cs.includes(t.name) || c.exp() <= c.limit())) inline.add(t.name);
-    else {
-      cost.delete(t.name);
-      added.delete(t.name);
-    }
-  }
-  return inline;
-}
-

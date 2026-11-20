@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe as testSuite, expect, test } from "bun:te
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe as describeBend, emitCl, peelCl } from "../src/emit-cl.ts";
+import { describe as describeBend, emitCl } from "../src/emit-cl.ts";
 import { CUR_TWINS } from "../src/pass/cursor.ts";
 
 const cursorSlices = /\((?:bstr-tail|bstr-slice-tail|make-bstr-slice) /;
@@ -411,68 +411,6 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     );
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("CAPTURE_OK");
-  });
-
-  test("cursor_capture: a pass-1 reader's closure does not retain the base of an empty suffix", async () => {
-    // Pass input: the reader matches pass 1's head-only shape even though the reads are delayed.
-    const defs = peelCl([
-      `(declaim (ftype (function (bend-string-val) (values function &optional)) $delayed))
-(defun $delayed (s)
-  (lambda () (incf *reads*) (if (bstr-empty-p s) 0 (bstr-head s))))
-`,
-      `(defun $direct (s)
-  (if (bstr-empty-p s) 0 (bstr-head s)))
-`,
-      `(declaim (ftype (function (bend-string-val boolean) (values function &optional)) $walk))
-(defun $walk ($0 $1)
-  (cl:prog ()
-   :loop
-   (let* ((s $0))
-     (if (bstr-empty-p s)
-         (cl:return ($delayed s))
-         (let* ((rest (bstr-tail s)))
-           (if (and $1 (= ($direct s) 120))
-               (cl:return ($delayed rest))
-               (cl:progn (cl:psetq $0 rest $1 t) (cl:go :loop))))))))
-`,
-    ]);
-    const lisp = defs.join("\n");
-    expect(lisp).toContain("(defun $delayed$peel ");
-    const walk = defText(lisp, "$walk");
-    expect(walk).toContain("(bstr-span $0)");
-    expect(walk).toContain("($direct$peel $0 s_i $0_len)");
-
-    const runtime = path.join(tmpDir, "reader-runtime");
-    const emittedRuntime = await runCmd(["bun", CLI, "--runtime", runtime, "--runtime-package", "bend.reader-runtime"]);
-    expect(emittedRuntime.code, emittedRuntime.err).toBe(0);
-    const probe = path.join(tmpDir, "reader-capture.lisp");
-    fs.writeFileSync(probe, [
-      "(defpackage #:reader-capture (:use #:cl #:bend.reader-runtime))",
-      "(in-package #:reader-capture)",
-      "(defvar *reads* 0)",
-      lisp,
-      `(defun probe (g hit)
-         (let* ((base (make-string 1000000 :element-type 'character :initial-element #\\x))
-                (last (make-bstr-slice base 999999 1000000)))
-           (values (funcall g last hit) (sb-ext:make-weak-pointer base))))`,
-      // Collect outside the frame that allocated the base, with the closure still live.
-      `(defun check (g hit)
-         (setf *reads* 0)
-         (multiple-value-bind (closure weak) (probe g hit)
-           (assert (zerop *reads*) () "The reader ran before its closure was called")
-           (sb-ext:gc :full t)
-           (assert (zerop (funcall closure)))
-           (assert (= *reads* 1))
-           (assert (null (sb-ext:weak-pointer-value weak)) () "The empty suffix retains its backing string")))`,
-    ].join("\n"));
-    const r = await sbclEvalForms([
-      `(load (compile-file ${JSON.stringify(path.join(runtime, "runtime.lisp"))} :verbose nil))`,
-      `(load (compile-file ${JSON.stringify(probe)} :verbose nil))`,
-      // One call reaches the empty loop round, the other passes the last character's tail.
-      "(reader-capture::check #'reader-capture::$walk nil)",
-      "(reader-capture::check #'reader-capture::$walk t)",
-    ]);
-    expect(r.code, r.err + "\n" + r.out).toBe(0);
   });
 
   test("cursor_suffix: a loop that steps its string only through a callee that returns a suffix carries it as a cursor", () => {

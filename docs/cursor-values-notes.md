@@ -1,9 +1,7 @@
 # Cursors on the value phase: design notes
 
-The second half of P (docs/p-values-plan.md): the text passes String Peel and Cursor
-(src/opt/frames.ts `peelCl`, src/opt/cursor.ts) become src/pass/cursor.ts, on the value phase,
-after src/pass/products.ts and before strictness is settled again. `BEND_EMIT_CUR=ir` turns it
-on while it is compared with the text passes; then it is the default and the text goes.
+The value-phase cursor pass (`src/pass/cursor.ts`) runs after `src/pass/products.ts`
+and before strictness is settled again.
 
 ## What the text passes do (evidence, read from the code)
 
