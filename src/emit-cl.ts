@@ -613,7 +613,8 @@ export async function emitCl(
     }
   }
   // The types a host needs for the arguments and results of the public functions, after those the code uses.
-  for (const k of rootOuts) {
+  // With interfaces each module defines its own types, and a type of another module is not looked up for this.
+  for (const k of C.IFACE_DIR ? [] : rootOuts) {
     const h = headOf(k);
     for (const p of h.params) reachTy(p.v.ty);
     reachTy(h.ret);

@@ -18,7 +18,7 @@ interface Ctx {
   frames?: Frames | null; // the frames of the loop a Jump here would go round
   buffer?: boolean; // that loop has a buffer
   closure?: "Lam" | "Thunk"; // the innermost closure containing this node
-  fill?: { targets: ReadonlySet<Var>; err: Err }; // only for the machine-phase def body
+  fill?: { targets: ReadonlySet<Var>; err: Err; late?: true }; // only for the machine-phase def body; late: something of the def runs after what is a last step here
 }
 type Bind = (v: Var, cx: Ctx) => void;
 type Err = (what: string) => void;
@@ -98,7 +98,9 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
   const operand = (x: Node, allowed: boolean) => check(u, x, { ...cx, tail: false, want: null }, bind, err, allowed);
   const go = (x: Node) => operand(x, false);
   const read = cx.fill && reads(n);
-  if (read) checkFilledRead(read, cx, allowedRead || (n.$ === "Var" && cx.tail));
+  // an end of the def: the last step, with nothing of the def after it
+  const end = cx.tail && !cx.fill?.late;
+  if (read) checkFilledRead(read, cx, allowedRead || (n.$ === "Var" && end));
   const inner = (): Ctx => ({ ...cx, scope: new Set(cx.scope), lazy: new Set(cx.lazy) });
   const thunk = (body: Node, b = bind, e = err) =>
     check(u, body, { ...inner(), loop: null, tail: false, want: null, closure: "Thunk" }, b, e);
@@ -119,7 +121,7 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
   const args = (xs: Node[], ps: Param[] | null | undefined, what: string) => {
     if (ps && xs.length !== ps.length) err(`${what} has ${xs.length} arguments for ${ps.length} parameters`);
     xs.forEach((a, i) => {
-      const allowed = n.$ === "Call" && cx.tail;
+      const allowed = n.$ === "Call" && end;
       if (a.$ !== "Thunk" && a.$ !== "Pass") return operand(a, allowed);
       if (u.phase === "values") return err(`${a.$} in the value phase`);
       if (a.ty.k === "values") err(`${a.$} has several values`);
@@ -190,7 +192,7 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
         if (n.into.$ !== "Var") err("a Fill whose target is not a Var");
         else {
           if (c && n.into.ty.k === "adt" && n.into.ty.id !== c.type) err(`a Fill of ${n.ctor} into ${tyShow(n.into.ty)}, not ${c.type}`);
-          if (cx.fill && !cx.tail) cx.fill.err(`a Fill into ${varShow(n.into.v)} that is not an end`);
+          if (cx.fill && !end) cx.fill.err(`a Fill into ${varShow(n.into.v)} that is not an end`);
         }
         if (c && u.types.get(c.type)?.kind !== "type") err(`a Fill of ${n.ctor} whose type ${c.type} is not linear`);
         if (cx.closure) err(`a Fill inside a ${cx.closure}`);
@@ -276,7 +278,9 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
       args(n.inits, first?.params, "a Loop's start");
       for (const a of n.arms) {
         // an arm sees its own parameters, not another arm's
-        const cx2: Ctx = { ...inner(), loop: n.arms.map((x) => x.params), tail: true, frames: n.frames ?? null, buffer: n.buffer === true };
+        // a round's last step is the def's only when the Loop is, and nothing (a frame's hole, the buffer's end) comes after the rounds
+        const late = cx.fill && (!cx.tail || n.frames || n.buffer) ? { ...cx.fill, late: true as const } : cx.fill;
+        const cx2: Ctx = { ...inner(), loop: n.arms.map((x) => x.params), tail: true, frames: n.frames ?? null, buffer: n.buffer === true, ...(late ? { fill: late } : {}) };
         for (const p of a.params) {
           bind(p.v, cx2);
           if (p.mode === "lazy") cx2.lazy.add(p.v);

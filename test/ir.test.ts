@@ -5,7 +5,7 @@ import { show } from "../src/codegen/print.ts";
 import { C } from "../src/context.ts";
 import { sx_parse } from "../src/opt/strictness.ts";
 import { defShow, nodeShow, unitShow } from "../src/ir/dump.ts";
-import { clone, fresh, freeVars, ref, subst, unitNew, uses } from "../src/ir/node.ts";
+import { clone, fresh, freeVars, ref, subst, unitNew, uses, varShow } from "../src/ir/node.ts";
 import type { Def, Node, Param, Pat, Unit, Var } from "../src/ir/node.ts";
 import { BOOL, NAT, U32, tyFits } from "../src/ir/types.ts";
 import type { Ty } from "../src/ir/types.ts";
@@ -604,4 +604,20 @@ test("the IR dump shows same fields of a Fill and own slots of a Loop", () => {
   expect(nodeShow(body)).toBe("(fill c#0 W64 a#1 (same 2))");
   expect(clone(u, body)).toMatchObject({ same: [false, true] });
   expect(nodeShow({ $: "Loop", entry: 0, inits: [], arms: [], ty: W64, own: 1 })).toBe("(loop (start 0) (own 1))");
+});
+
+test("the validator rejects a Fill at the end of a Loop that is not the def's end", () => {
+  const { u, d, fill } = fillUnit();
+  const c = (fill.into as Extract<Node, { $: "Var" }>).v;
+  const x = fresh(u, "x", W64);
+  const loop: Node = { $: "Loop", arms: [{ params: [], body: fill }], entry: 0, inits: [], ty: W64 };
+  d.ret = U32;
+  d.body = { $: "Let", v: x, val: loop, body: { $: "Field", of: ref(c), ctor: "W64", index: 0, ty: U32 }, ty: U32 };
+  expect(validate(u)).toEqual(["fill: a Fill into " + varShow(c) + " that is not an end"]);
+});
+
+test("the validator accepts a Fill at the end of a Loop that is the def's end", () => {
+  const { u, d, fill } = fillUnit();
+  d.body = { $: "Loop", arms: [{ params: [], body: fill }], entry: 0, inits: [], ty: W64 };
+  expect(validate(u)).toEqual([]);
 });

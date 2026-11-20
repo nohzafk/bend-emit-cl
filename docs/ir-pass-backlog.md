@@ -110,3 +110,21 @@ host-app's tools/score/defs-keep.tsv says `some:tail=0 tail<=1 self<=1` for them
 passes when the twin that runs the rounds starts to make a slice a step, as long as another
 variant makes none. To catch it, a condition has to name the variant by its suffix, or the
 entry must stop being printed as a loop.
+
+## Cell reuse and @unsafe across modules
+
+The Cell Reuse Pass is off for a unit that has an `@unsafe` def among the defs it emits (such
+a def may use a record twice). With `--iface` a unit is one module, and the `@unsafe` defs of
+the other modules are not seen: a module is rewritten although a def of another module, one it
+calls or one that calls it, is `@unsafe`. The text pass had the same rule. A module fills only
+records of its own types, so what it takes is an `@unsafe` def elsewhere that uses a record of
+this module's type twice. To decide when the image is analysed as a whole: the interface can
+say that a module has an `@unsafe` def, but a module emitted earlier cannot know of one
+emitted later.
+
+## Whole-program emission: a type only under a function type
+
+A whole-program emission defines the data types under the argument and result types of the
+public functions (`reachTy`, src/lower/heads.ts). A function type in the IR keeps no domain
+and no result, so a type that a public signature names only there (`f: K.R -> Nat`) is not
+defined when the code neither makes nor reads it.

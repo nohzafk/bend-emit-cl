@@ -183,3 +183,10 @@ test("with --exports only a listed def keeps parameters that may hold a thunk", 
   expect(listed.lisp).not.toBe(closed.lisp);
   expect(eager().lisp).toBe(none.lisp);
 });
+
+test("a type of another module in a public signature needs no interface of that module", () => {
+  fs.writeFileSync(source("r"), "import Base\n\ntype R is Data:\n  R{n: Nat}\n");
+  fs.writeFileSync(source("k"), "import Base\nimport ./r.bend as K\n\ndef keep(xs: List<&2, K.R>) -> List<&2, K.R>:\n  xs\n");
+  accepts(module("k"));
+  expect(read("k").uses).toEqual({});
+});
