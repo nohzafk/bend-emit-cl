@@ -266,6 +266,8 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
   // readers' parameters (ok) go from every candidate down: a parameter is not lost by what suf held for a while.
   function settle(): Map<DefId, Scan> {
     W = new Map();
+    const seen = new Set<string>();
+    const state = (): string => defs.map((d) => [...walker(d.id)].sort().join(",")).join(";");
     const all = (): Set<string> => new Set(defs.flatMap((d) => d.params.flatMap((_, j) => (cand(d, j) ? [key(d.id, j)] : []))));
     for (let outer = 0; ; outer++) {
       // each round but the last finds a walker more, or one fewer
@@ -304,16 +306,25 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
         if (!fewer) break;
       }
       let moved = false;
+      const next = new Map<DefId, ReadonlySet<number>>();
       for (const d of defs) {
         const s = scans.get(d.id)!;
         const w = new Set(d.params.flatMap((_, j) => (cand(d, j) && s.info[j]!.walk ? [j] : [])));
         const was = walker(d.id);
         if (w.size !== was.size || [...w].some((j) => !was.has(j))) {
-          W.set(d.id, w);
+          next.set(d.id, w);
           moved = true;
         }
       }
       if (!moved) return scans;
+      const before = W;
+      W = new Map([...W, ...next]);
+      if (seen.has(state())) {
+        // the walkers come back to where they were: the parameters that come and go are no candidates
+        for (const [g, w] of next) for (const j of new Set([...w, ...(before.get(g) ?? NONE)])) if (w.has(j) !== (before.get(g) ?? NONE).has(j)) banned.add(key(g, j));
+        W = new Map();
+        seen.clear();
+      } else seen.add(state());
     }
   }
 
@@ -352,12 +363,14 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
       };
       const env = new Map<Var, Cur>();
       const ren = new Map<Var, Var>();
+      const qs: Var[] = []; // the twin's variable for each parameter of the def
       const held = new Set<Var>(); // the twin's parameters that may hold a thunk
       const sufAt = tw.sig.ret.k === "suffix" ? tw.sig.ret.of : null;
       let base: Cur | null = null;
       d.params.forEach((p, j) => {
         const q = fresh(u, p.hint, p.ty);
         ren.set(p, q);
+        qs.push(q);
         if (d.held[j]) held.add(q);
         if (!tw.pos.has(j)) {
           tw.params.push(q);
@@ -398,7 +411,8 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
       const early = (x: Node, lazy: boolean | undefined, pre: Pre): Node => {
         if (lazy || x.$ === "Lit" || (x.$ === "Var" && !held.has(x.v))) return x;
         const v = fresh(u, "", x.ty);
-        pre.push((body) => bind(v, x, body));
+        // bound as values: the lowering keeps such a binding where it is, and moves a Let to the scope around
+        pre.push((body) => ({ $: "BindValues", vars: [v], val: { $: "Values", vals: [x], ty: { k: "values", of: [x.ty] } }, body, ty: body.ty }));
         return rv(v);
       };
       // a call with its cursors; rest: the string the index it gives is in
@@ -489,7 +503,11 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
             const kept: Kept = [];
             const last = lastSpan(n.args, tw.pos);
             const args = n.args.flatMap((a, k) => {
-              if (!tw.pos.has(k)) return [k < last ? early(arg(a, d.lazy[k], kept), d.lazy[k], pre) : arg(a, d.lazy[k], kept)];
+              if (!tw.pos.has(k)) {
+                // a lazy parameter that may hold a thunk: the lowering evaluates an argument that reads it in the round
+                if (k < last && d.lazy[k] && d.held[k] && a.$ !== "Var" && readsVar(a, qs[k]!)) refuse();
+                return [k < last ? early(arg(a, d.lazy[k], kept), d.lazy[k], pre) : arg(a, d.lazy[k], kept)];
+              }
               let c = curOf(a);
               if (k === sufAt && (!c || c.b !== base!.b)) refuse();
               if (!c) {

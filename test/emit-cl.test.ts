@@ -536,13 +536,18 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       expect(sq, f).toBeGreaterThanOrEqual(0);
       expect(body.indexOf("(bstr-span "), f).toBeGreaterThan(sq);
     }
+    // the call that takes a string apart is an argument: what stands before it in the call around comes first
+    const nest = defText(lispSrc, "$nest_walk$cur1");
+    expect(nest.indexOf("($sq ")).toBeGreaterThanOrEqual(0);
+    expect(nest.indexOf("($sq2 ")).toBeGreaterThan(nest.indexOf("($sq "));
+    expect(nest.indexOf("(bstr-span ")).toBeGreaterThan(nest.indexOf("($sq2 "));
     // the rest skip gives is of a string taken apart for the call: its slice is made inside that
     for (const f of ["$esc_walk$cur1", "$esc_direct$cur1"]) {
       expect(defText(lispSrc, f), f).toMatch(/\(bstr-span \S+\) \(let \(\(cur-i \(\$skip\$cur1_2\$suf2 /);
     }
     const r = await sbclEvalForms(['(format t "SPANS=~a~%" (bend.cursor_spans::$main))'], [emitted.cursor_spans.faslPath]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
-    expect(r.out).toContain("SPANS=39"); // what bend gives
+    expect(r.out).toContain("SPANS=81"); // what bend gives
   });
 
   test("strings: cursor loops and reader twins, bstr-store copy-out, and >=64 rope flatten", async () => {

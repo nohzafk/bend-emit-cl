@@ -84,5 +84,36 @@ def call_walk(n: Nat, +a: String, +b: String, +m: Nat) -> Nat:
           +v = both(sq(m), t, b)
           (v + call_walk(k, t, b, m) : Nat)
 
+def sq2(+n: Nat) -> Nat:
+  (n * n + 1n : Nat)
+
+def combine(+a: Nat, +b: Nat) -> Nat:
+  (a + b : Nat)
+
+# The call that takes b apart is itself an argument: sq(m), before it in the call around,
+# is evaluated before its own first argument sq2(m).
+def nest_walk(n: Nat, +a: String, +b: String, +m: Nat) -> Nat:
+  match n:
+    case 0n:
+      0n
+    case 1n+k:
+      match a:
+        case SNil{}:
+          0n
+        case SCon{x, t}:
+          +v = combine(sq(m), both(sq2(m), t, b))
+          (v + nest_walk(k, t, b, m) : Nat)
+
+# Read as a reader, osc gives a rest of b, which makes b a walker's string; read as a
+# walker of b, the call no longer gives that rest. b is carried as a string.
+def osc(n: Nat, +a: String, +b: String) -> String:
+  match n:
+    case 0n:
+      a
+    case 1n+k:
+      +j = k
+      +r = osc(j, b, b)
+      osc(j, a, r)
+
 def main() -> Nat:
-  (esc_walk(2n, "abc", "wxyz") + esc_direct(2n, "ab", "wxyz") + jump_walk(3n, 2n, "a") + call_walk(2n, "abc", "wx", 3n) : Nat)
+  (esc_walk(2n, "abc", "wxyz") + esc_direct(2n, "ab", "wxyz") + jump_walk(3n, 2n, "a") + call_walk(2n, "abc", "wx", 3n) + nest_walk(2n, "abc", "wx", 3n) + String.length(osc(2n, "abc", "abcde")) : Nat)
