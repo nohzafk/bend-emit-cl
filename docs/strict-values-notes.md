@@ -18,18 +18,27 @@ changed (532 rounds over the image's 164 emits).
 - `cheap(n, budget, cx)`: n is cheap and total, in at most 64 steps. A step is a node, not a
   Lisp form.
 - `argKind(a, cx, acc)`: how an argument for a lazy parameter is passed.
-- `settle(defs, ops, maxRounds)`: the three tables (lazy, thunked, steps) where they stop
-  changing. `emitCl` makes every def's value-phase body first (`valuesOf`), settles, and
+- `settle(defs, ops, maxRounds)`: first which parameters are lazy, which depends on nothing
+  else; then, in rounds, each def's steps (anew each round) and which parameters are passed a
+  thunk (kept). `emitCl` makes every def's value-phase body first (`valuesOf`), settles, and
   only then lowers; the lowering's `lazyArg` asks `argKind` of the settled tables. The defs
-  are still emitted in rounds, now only until `SINGLE_CALL` stops changing (it is decided by
-  the length of the printed body).
+  are still emitted in rounds, now only until `SINGLE_CALL` stops changing.
+- A def sees the steps only of defs given before it (`stepsSeen`), in the analysis and in the
+  lowering: a def never counts its own steps, and a call that would go round is never
+  computed early. Without this a def that calls itself in an argument nobody reads made the
+  rounds go on for ever.
+- An argument computed in the round (the own-Jump rule) is not a read: the source does not
+  make it.
 - What an operation or constructor does alone (which arguments its form always evaluates,
   whether it is cheap, its steps; whether a constructor's test and field reads are cheap) is
   asked through `StrictOps`. The real one reads the printer's tables: the operation's Lisp
   form over placeholders, asked with `sx_strict` and `cheapSx`. So the list of cheap Lisp
   operations stays in lower/emit.ts, and the tests give their own.
-- A def the file emits as a signal only (`DUP_STUBS`) or not at all (an intrinsic) is not
-  analysed: its parameters stay strict, as before.
+- A def the file emits as a signal only (`DUP_STUBS`) and that is in no loop, or that is not
+  emitted at all (an intrinsic), is not analysed: its parameters stay strict. A signal in a
+  loop is lowered as an arm of the loop's other defs, so it is analysed.
+- F32.read is no form of the printer's tables; strict-ops.ts says it reads its string and is
+  not cheap.
 
 ## Shadow run over the image (BEND_EMIT_STRICT_SHADOW=<file>, both versions asked, each answer logged)
 
@@ -54,6 +63,12 @@ changed (532 rounds over the image's 164 emits).
   ones known), and which arguments changed kind because a step is now a node.
 
 ## Not done
+
+- At a Jump to the def's own arm the argument is computed in the round only once the
+  parameter may hold a thunk, and the first thing that makes it one is that same argument,
+  as a thunk, in the round before (test/fixtures/lazy.bend, late_k.go's acc). So such a
+  parameter is read through bforce though only values reach it. As in the text version.
+  Computing it in the round from the start would keep the parameter thunk-free.
 
 - `sx_strict` and `cheapSx` stay: strict-ops.ts asks them of one operation's form, and the
   text passes use `sx_parse`.

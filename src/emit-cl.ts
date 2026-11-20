@@ -33,7 +33,7 @@ import { arenaBar, clSlotDefault } from "./lower/arena.ts";
 import { CL_LOCKED_SYMBOLS, cl_def, dup_check, f32Entry, f32Work, host_in, host_out, valuesOf } from "./lower/dup-check.ts";
 import { clTypeOf } from "./lower/emit.ts";
 import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "./lower/intrinsics.ts";
-import { REPORT_PASSES, REPORT_REF, file_new, report, reportPicks, reportRef } from "./report.ts";
+import { REPORT_PASSES, REPORT_REF, file_new, report, reportLocal, reportPicks, reportRef } from "./report.ts";
 export { CUR_VARIANTS } from "./opt/cursor.ts";
 export { peelCl } from "./opt/frames.ts";
 
@@ -418,8 +418,9 @@ export async function emitCl(
   const maxRounds = Math.max(100, (reachableDefs.length + 2 * paramCount) * 2 + 20);
   {
     const ins = reachableDefs.flatMap(([k]) => {
-      // a def the file does not emit, or emits as a signal only: its parameters stay strict
-      if (intr_of(k) || C.DUP_STUBS.has(k)) return [];
+      // a def the file does not emit, or emits as a signal only: its parameters stay strict. A signal that is in a
+      // loop is an arm of the other defs of the loop, lowered with them.
+      if (intr_of(k) || (C.DUP_STUBS.has(k) && loop_of(k).length === 0)) return [];
       const h = headOf(k);
       const body = valuesOf(k);
       return [{ id: k, params: h.params.map((q) => q.v), body, loop: h.loop, open: h.open }];
@@ -427,7 +428,8 @@ export async function emitCl(
     const facts = settle(ins, STRICT_OPS, maxRounds);
     C.LAZY = facts.lazy;
     C.THUNKFREE = new Map([...facts.thunked].map(([k, v]) => [k, v.map((x) => !x)]));
-    C.STEPS = facts.steps;
+    C.STEPS = facts;
+    C.THUNK_FOUND = facts.why;
   }
   let rawDefTexts: string[] = [];
   let rawDefKeys: Name[] = []; // the def of each text
@@ -465,6 +467,12 @@ export async function emitCl(
   }
   reportPicks(reachableDefs.map(([k]) => k));
   reportNotes(reachableDefs.flatMap(([k]) => (C.PASS_NOTES.has(k) ? [[name_id("$", k), C.PASS_NOTES.get(k)]] : [])));
+  const found = (k: Name, i: number): string | undefined => {
+    const w = C.THUNK_FOUND.get(k)?.[i];
+    if (!w) return undefined;
+    const site = `argument for ${fun_of(k).live[i]?.[1] ?? `parameter ${i + 1}`} at the call in ${reportRef(name_id("$", w.from))}`;
+    return w.via ? `${site} is ${reportLocal(w.via.hint)}, which may hold a thunk` : `${site} is not cheap: ${w.not}`;
+  };
   // Eager arguments: each lazy parameter, thunk-free or not, and why not.
   for (const [k] of reachableDefs) {
     const lz = C.LAZY.get(k) ?? [];
@@ -475,7 +483,7 @@ export async function emitCl(
       const why =
         openAbi(k)
           ? `parameter ${p} may hold a thunk: with --iface a core of another module may call ${reportRef(fn)} and pass one`
-          : (C.THUNK_WHY.get(k)?.[i] ?? `parameter ${p} may hold a thunk: a call passed one`);
+          : (C.THUNK_WHY.get(k)?.[i] ?? found(k, i) ?? `parameter ${p} may hold a thunk: a call passed one`);
       report("eager", fn, `declined: ${why}`);
     });
   }

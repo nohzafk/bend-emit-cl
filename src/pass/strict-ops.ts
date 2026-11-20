@@ -43,8 +43,9 @@ const native = (c: string) => CL_OPTIMIZED[C.FL.book.ctrs[c]!.f]?.[c];
 export const STRICT_OPS: StrictOps = {
   bare,
   shape: (n) => (n.op === P.and || n.op === P.or ? "and" : n.op === P.if ? "pick" : n.op === P.eager ? "delay" : null),
-  reads: (n, i) => sx_strict(alone(n).form, `$${i}`),
-  steps: (n) => alone(n).steps,
+  // F32.read is no form of the tables: the lowering writes a call that reads the whole string
+  reads: (n, i) => (n.$ === "Prim" && n.op === "f32_read") || sx_strict(alone(n).form, `$${i}`),
+  steps: (n) => (n.$ === "Prim" && n.op === "f32_read" ? "it reads a number out of a string" : alone(n).steps),
   extern: (d) => externFn(d)?.lazy ?? null,
   // a struct's test is its predicate, a field its accessor
   test: (c) => template(native(c)?.cond),

@@ -8,7 +8,7 @@ import { formCheck } from "./dup-check.ts";
 import { reportLocal, reportRef } from "../report.ts";
 import { fresh, ref } from "../ir/node.ts";
 import type { Def, Node, Var } from "../ir/node.ts";
-import { CHEAP_MAX, argKind } from "../pass/strict.ts";
+import { CHEAP_MAX, argKind, stepsSeen } from "../pass/strict.ts";
 import { STRICT_OPS } from "../pass/strict-ops.ts";
 import type { StrictCx } from "../pass/strict.ts";
 import { headExtern } from "./heads.ts";
@@ -57,7 +57,7 @@ function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number,
       const to = env.get(v) ?? v;
       return !isNode(to) && sc.d.lazy.has(to);
     },
-    steps: (d) => C.STEPS.get(d),
+    steps: stepsSeen(C.STEPS, sc.d.self),
   };
   const budget: { n: number; why?: string } = { n: CHEAP_MAX };
   const kind = argKind(a, cx, acc, budget);

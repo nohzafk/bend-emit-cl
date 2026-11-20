@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { fresh, ref, unitNew } from "../src/ir/node.ts";
 import type { Arm, Node, Var } from "../src/ir/node.ts";
 import { U32 } from "../src/ir/types.ts";
-import { CHEAP_MAX, always, argKind, cheap, settle } from "../src/pass/strict.ts";
+import { CHEAP_MAX, always, argKind, cheap, settle, stepsSeen } from "../src/pass/strict.ts";
 import type { Budget, DefIn, StrictCx, StrictOps } from "../src/pass/strict.ts";
 
 // The operations of these tests: and, or, if, delay as their names say; div reads its second argument first and
@@ -86,13 +86,17 @@ test("always: an operation reads an argument it binds first, and a variable only
   expect(always(prim("div", prim("add", ref(p), lit(1)), ref(q)), p, cx)).toBe(true);
 });
 
-test("always, argKind: at a Jump to the def's own arm, an argument that reads the lazy parameter it is for is computed in that round", () => {
+test("argKind: at a Jump to the def's own arm, an argument that reads the lazy parameter it is for is computed in that round; always counts no read there", () => {
   const [n, acc] = [v("n"), v("acc")];
   const self = { def: "go", loop: ["go", "other"], params: [n, acc] };
   const next = prim("add", ref(acc), lit(1));
   const may = cxOf({ lazy: { go: [false, true], other: [false, true] }, thunk: [acc], self });
   expect(argKind(next, may, acc)).toBe("round");
-  expect(always(jump(0, ref(n), next), acc, may)).toBe(true);
+  // computed in the round by the emitter: the source reads neither acc nor what else the argument reads there
+  expect(always(jump(0, ref(n), next), acc, may)).toBe(false);
+  expect(always(jump(0, ref(n), prim("add", ref(acc), ref(p))), p, may)).toBe(false);
+  // an argument for a parameter that is not lazy is read
+  expect(always(jump(0, prim("add", ref(n), ref(p)), ref(acc)), p, may)).toBe(true);
   // the variable itself is passed on; an argument that does not read it is cheap or a thunk; another def's arm is no round
   expect(argKind(ref(acc), may, acc)).toBe("pass");
   expect(always(jump(0, ref(n), ref(acc)), acc, may)).toBe(false);
@@ -231,4 +235,62 @@ test("settle: a loop's accumulator that a caller passes a thunk is computed each
   const alone = settle([go], ops, 10);
   expect(alone.lazy.get("go")).toEqual([false, true]);
   expect(alone.thunked.get("go")).toEqual([false, false]);
+});
+
+test("cheap: a field nothing reads costs nothing; a field read under a name costs its read", () => {
+  const left = (n: Node): number => {
+    const b: Budget = { n: CHEAP_MAX };
+    cheap(n, b, cxOf());
+    return b.n;
+  };
+  const [h, t, x] = [v("h"), v("t"), v("x")];
+  const unread: Node = { $: "Let", v: x, val: ref(h), role: "field-unread", body: lit(1), ty: U32 };
+  // the matched value under its name and where the match is on it, the arm, the literal
+  expect(left(match(p, [ctor("Cons", [h, t], unread)]))).toBe(CHEAP_MAX - 2 - 2 - 1);
+  expect(left(match(p, [ctor("Cons", [h, t], named(x, h, lit(1)))]))).toBe(CHEAP_MAX - 2 - 2 - 2 - 1);
+});
+
+test("settle: a def that calls itself settles; the call that goes round is a thunk, never computed early", () => {
+  // discard(x) = 7; again(n) = match n: 0: 0; else discard(again(n - 1))
+  const [x, n, pr, pn] = [v("x"), v("n"), v("pr"), v("pn")];
+  const inner = call("again", ref(pn));
+  const again = def("again", [n], match(n, [row(0, lit(0)), row(1, named(pn, pr, call("discard", inner)), [pr])], "Nat"));
+  const r = settle([def("discard", [x], lit(7)), again], ops, 10);
+  expect(r.lazy.get("discard")).toEqual([true]);
+  expect(r.thunked.get("discard")).toEqual([true]);
+  expect(r.why.get("discard")![0]).toEqual({ from: "again", not: "it calls again" });
+  // again is cheap to call from a def given after it: it makes a thunk and calls discard
+  expect(r.steps.has("again")).toBe(true);
+  const seen = (self: string): StrictCx => ({ ops, lazy: (d) => r.lazy.get(d) ?? [], thunk: () => false, steps: stepsSeen(r, self) });
+  expect(argKind(inner, seen("again"))).toBe("thunk");
+  expect(argKind(inner, seen("later"))).toBe("thunk");
+  const all = settle([def("discard", [x], lit(7)), again, def("later", [v("m")], call("discard", call("again", lit(3))))], ops, 10);
+  expect(argKind(call("again", lit(3)), { ...seen("later"), steps: stepsSeen(all, "later") })).toBe("now");
+});
+
+test("settle: a def given after its caller is not cheap for that caller, in the analysis and for the lowering alike", () => {
+  const x = v("x");
+  const arg = call("source");
+  const late = settle([def("discard", [x], lit(7)), def("start", [], call("discard", arg)), def("source", [], lit(7))], ops, 10);
+  expect(late.thunked.get("discard")).toEqual([true]);
+  expect(argKind(arg, { ops, lazy: () => [], thunk: () => false, steps: stepsSeen(late, "start") })).toBe("thunk");
+  const early = settle([def("discard", [x], lit(7)), def("source", [], lit(7)), def("start", [], call("discard", arg))], ops, 10);
+  expect(early.thunked.get("discard")).toEqual([false]);
+  expect(argKind(arg, { ops, lazy: () => [], thunk: () => false, steps: stepsSeen(early, "start") })).toBe("now");
+});
+
+test("settle: a parameter read only by an argument that is computed in the round stays lazy", () => {
+  // go(n, k, acc) = match n: 0: k; else go(n - 1, 0, acc + k): the source needs k only when n is 0
+  const [n, k, acc, x] = [v("n"), v("k"), v("acc"), v("x")];
+  const go = def("go", [n, k, acc], match(n, [row(0, ref(k)), row(1, jump(0, prim("sub", ref(n), lit(1)), lit(0), prim("add", ref(acc), ref(k))))], "U32"), { loop: ["go"] });
+  const r = settle([go, def("start", [x], call("go", ref(x), prim("slow", ref(x)), prim("slow", ref(x))))], ops, 10);
+  expect(r.lazy.get("go")).toEqual([false, true, true]);
+});
+
+test("settle: the witness of a thunk is the first call found that passes one", () => {
+  const [x, y, z] = [v("x"), v("y"), v("z")];
+  const all = defs(() => [def("h", [x, y], call("f", ref(x), ref(y))), def("k", [z], call("h", ref(z), prim("slow", ref(z))))]);
+  const r = settle(all, ops, 10);
+  expect(r.why.get("h")![1]).toEqual({ from: "k", not: "it is slow" });
+  expect(r.why.get("f")![1]).toEqual({ from: "h", via: y });
 });

@@ -32,3 +32,27 @@ def tail_acc(reject: Bool, n: Nat, acc: Nat) -> Nat:
           acc
         case 1n+p:
           tail_acc(False{}, p, (acc + 1n : Nat))
+
+# A def that calls itself in an argument its callee never reads. The call that goes round
+# is delayed, and the analysis settles: again's own cost is not part of again's cost.
+def unread_arg(x: U32) -> U32:
+  7
+
+def again(n: Nat) -> U32:
+  match n:
+    case 0n:
+      0
+    case 1n+p:
+      unread_arg(again(p))
+
+# k is needed only when n is 0: the other arm adds it to an accumulator the result never
+# reads, so k stays lazy.
+def late_k.go(n: Nat, k: Nat, acc: Nat) -> Nat:
+  match n:
+    case 0n:
+      k
+    case 1n+p:
+      late_k.go(p, 0n, Nat.add(acc, k))
+
+def late_k(n: Nat, k: Nat) -> Nat:
+  late_k.go(n, k, 0n)

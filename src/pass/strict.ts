@@ -15,8 +15,9 @@
 //   an argument for a lazy parameter is evaluated by nobody here, cheap or not: always must
 //     not depend on what is cheap, or the two questions would wait on each other;
 //   a Jump to the def's own arm, for a lazy parameter that may hold a thunk and that the
-//     argument reads: evaluated in this round (kept lazy, each round would wrap the last
-//     round's thunk);
+//     argument reads, is computed in that round (argKind: round; kept lazy, each round would
+//     wrap the last round's thunk). That is the emitter's doing, not the source's: always does
+//     not count it as a read of anything;
 //   and, or evaluate their first argument; if its test; a Match what it is on, then one arm,
 //     also a Match of one arm whose fields nothing reads;
 //   another operation evaluates each argument that is no variable and no constant (the
@@ -104,9 +105,8 @@ export function always(n: Node, p: Var, cx: StrictCx): boolean {
     }
     case "Jump": {
       if (!cx.self) return n.args.some(go);
-      const d = cx.self.loop[n.to]!;
-      const lz = cx.lazy(d);
-      return n.args.some((a, i) => (lz[i] ? argKind(a, cx, d === cx.self!.def ? cx.self!.params[i] : undefined, null) === "round" && go(a) : go(a)));
+      const lz = cx.lazy(cx.self.loop[n.to]!);
+      return n.args.some((a, i) => !lz[i] && go(a));
     }
     default:
       return false;
@@ -186,12 +186,11 @@ export function cheap(n: Node, b: Budget, cx: StrictCx): boolean {
 /** How an argument for a lazy parameter is passed: a constant as it is; a variable as it is, thunk or value;
  *  computed where the Jump is (round); computed before the call (now); as a thunk. */
 export type ArgKind = "const" | "pass" | "round" | "now" | "thunk";
-/** acc: at a Jump to the def's own arm, the parameter the argument is for. b: for the steps, and why the argument is
- *  a thunk; null: only whether the kind is round is asked, and "thunk" stands for the other two. */
-export function argKind(a: Node, cx: StrictCx, acc?: Var, b: Budget | null = { n: CHEAP_MAX }): ArgKind {
+/** acc: at a Jump to the def's own arm, the parameter the argument is for. b.why: when a thunk, why it is not cheap. */
+export function argKind(a: Node, cx: StrictCx, acc?: Var, b: Budget = { n: CHEAP_MAX }): ArgKind {
   if (cx.ops.bare(a)) return a.$ === "Var" ? "pass" : "const";
   if (acc && cx.thunk(acc) && reads(a, acc, cx)) return "round";
-  return b && cheap(a, b, cx) ? "now" : "thunk";
+  return cheap(a, b, cx) ? "now" : "thunk";
 }
 
 /** A def of the unit for the analysis: its value-phase body over its parameters. open: another unit may call it. */
@@ -202,20 +201,56 @@ export interface DefIn {
   loop: readonly DefId[];
   open: boolean;
 }
+/** Why a parameter may hold a thunk: the first call found that passes one. not: why its argument is not cheap; via: the variable passed on. */
+export interface Witness {
+  from: DefId;
+  not?: string;
+  via?: Var;
+}
 export interface Facts {
   lazy: Map<DefId, boolean[]>; // the parameter is not read on every path of the body
   thunked: Map<DefId, boolean[]>; // some call of this unit passes the parameter a thunk, or a variable that may hold one
-  steps: Map<DefId, number>; // the defs whose body is cheap, and what it costs; no def of a loop, no def that calls itself
+  why: Map<DefId, (Witness | undefined)[]>;
+  steps: Map<DefId, number>; // the defs whose body is cheap, and what it costs; no def of a loop
+  order: Map<DefId, number>; // where each def is among the defs given
 }
 
-/** The facts where they stop changing. A parameter only turns lazy and only turns thunked. */
+/** The steps of a def as the def `self` sees them: only of a def given before it. So no def counts its own steps or
+ *  those of a def that calls it back, and a call that would go round is never computed early. */
+export const stepsSeen =
+  (f: Pick<Facts, "steps" | "order">, self: DefId) =>
+  (x: DefId): number | undefined => {
+    const [mine, its] = [f.order.get(self), f.order.get(x)];
+    return mine !== undefined && its !== undefined && its < mine ? f.steps.get(x) : undefined;
+  };
+
+/** The facts where they stop changing. First which parameters are lazy: that depends on nothing else, and a parameter
+ *  only turns lazy. Then, in rounds, the steps of each def (anew each round, the defs in order) and which parameters
+ *  are passed a thunk (kept from round to round); the last round changes nothing, so every argument has, under the
+ *  tables returned, the kind the round gave it. */
 export function settle(defs: readonly DefIn[], ops: StrictOps, maxRounds: number): Facts {
   const lazy = new Map<DefId, boolean[]>(defs.map((d) => [d.id, d.params.map(() => false)]));
   const thunked = new Map<DefId, boolean[]>(defs.map((d) => [d.id, d.params.map(() => false)]));
-  const steps = new Map<DefId, number>();
+  const why = new Map<DefId, (Witness | undefined)[]>(defs.map((d) => [d.id, []]));
+  const order = new Map<DefId, number>(defs.map((d, i) => [d.id, i]));
   const none: readonly boolean[] = [];
+  const selfOf = (d: DefIn) => (d.loop.length > 0 ? { self: { def: d.id, loop: d.loop, params: d.params } } : {});
   for (let round = 0; ; round++) {
     let changed = false;
+    for (const d of defs) {
+      const lz = lazy.get(d.id)!;
+      const cx: StrictCx = { ops, lazy: (x) => lazy.get(x) ?? none, thunk: () => false, steps: () => undefined, ...selfOf(d) };
+      d.params.forEach((p, i) => {
+        if (lz[i] || always(d.body, p, cx)) return;
+        lz[i] = changed = true;
+      });
+    }
+    if (!changed) break;
+    if (round > maxRounds) throw new Error(`bend-emit-cl: lazy parameters did not settle in ${maxRounds} rounds`);
+  }
+  for (let round = 0; ; round++) {
+    let changed = false;
+    const steps = new Map<DefId, number>();
     for (const d of defs) {
       const lz = lazy.get(d.id)!;
       const th = thunked.get(d.id)!;
@@ -226,13 +261,9 @@ export function settle(defs: readonly DefIn[], ops: StrictOps, maxRounds: number
           const i = d.params.indexOf(v);
           return i >= 0 && lz[i]! && (d.open || th[i]!);
         },
-        steps: (x) => steps.get(x),
-        ...(d.loop.length > 0 ? { self: { def: d.id, loop: d.loop, params: d.params } } : {}),
+        steps: stepsSeen({ steps, order }, d.id),
+        ...selfOf(d),
       };
-      d.params.forEach((p, i) => {
-        if (lz[i] || always(d.body, p, cx)) return;
-        lz[i] = changed = true;
-      });
       // every call, also inside an argument or a function value: the lowering lowers them all
       const walk = (n: Node): void => {
         children(n).forEach(walk);
@@ -242,22 +273,21 @@ export function settle(defs: readonly DefIn[], ops: StrictOps, maxRounds: number
         const cth = thunked.get(callee);
         n.args.forEach((a, i) => {
           if (!clz[i] || !cth || cth[i]) return;
-          const kind = argKind(a, cx, n.$ === "Jump" && callee === d.id ? d.params[i] : undefined);
-          if (kind === "thunk" || (kind === "pass" && a.$ === "Var" && cx.thunk(a.v))) cth[i] = changed = true;
+          const b: Budget = { n: CHEAP_MAX };
+          const kind = argKind(a, cx, n.$ === "Jump" && callee === d.id ? d.params[i] : undefined, b);
+          const via = kind === "pass" && a.$ === "Var" && cx.thunk(a.v) ? a.v : undefined;
+          if (kind !== "thunk" && !via) return;
+          cth[i] = changed = true;
+          why.get(callee)![i] = { from: d.id, ...(via ? { via } : { not: b.why ?? "it is not cheap and total" }) };
         });
       };
       walk(d.body);
       if (d.loop.length === 0) {
         const b: Budget = { n: CHEAP_MAX };
-        const now = cheap(d.body, b, cx) ? CHEAP_MAX - b.n : undefined;
-        if (now !== steps.get(d.id)) {
-          changed = true;
-          if (now === undefined) steps.delete(d.id);
-          else steps.set(d.id, now);
-        }
+        if (cheap(d.body, b, cx)) steps.set(d.id, CHEAP_MAX - b.n);
       }
     }
-    if (!changed) return { lazy, thunked, steps };
-    if (round > maxRounds) throw new Error(`bend-emit-cl: lazy parameters did not settle in ${maxRounds} rounds`);
+    if (!changed) return { lazy, thunked, why, steps, order };
+    if (round > maxRounds) throw new Error(`bend-emit-cl: thunk-free parameters did not settle in ${maxRounds} rounds`);
   }
 }

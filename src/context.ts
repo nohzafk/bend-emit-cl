@@ -19,8 +19,11 @@ export const C = {
   // unit passes a thunk or a variable that may hold one. Only where every call
   // site is in this unit: with an interface, a core of another module may call any def.
   THUNKFREE: new Map<Name, boolean[]>(),
-  // The defs whose body is cheap and total, with what it costs: a call of one is cheap too.
-  STEPS: new Map<Name, number>(),
+  // The defs whose body is cheap and total, with what it costs, and the order the analysis had the defs in: a call
+  // of a cheap def given before the def at hand is cheap too (pass/strict.ts, stepsSeen).
+  STEPS: { steps: new Map<Name, number>(), order: new Map<Name, number>() },
+  // Why a parameter may hold a thunk, as the analysis found it: for the report, where the lowering met no such call.
+  THUNK_FOUND: new Map<Name, ({ from: Name; not?: string; via?: { hint: string } } | undefined)[]>(),
   // Why a parameter got a thunk, for the report: the first call site that passed one, as the lowering met it.
   THUNK_WHY: new Map<Name, string[]>(),
   // --exports <file>: the export table, { <interface source>: [<def>, ...] }: the defs of each module
