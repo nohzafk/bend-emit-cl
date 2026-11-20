@@ -1,0 +1,43 @@
+# P on the value phase: the slices
+
+P is the family that changes how a def takes its parameters and gives its result: a product
+taken apart (text pass `src/opt/pairs.ts`), a string as a cursor (`src/opt/cursor.ts`, the
+peel in `src/opt/frames.ts`, `src/opt/string-peel.ts`), a result as several values. The
+design is docs/pass-pipeline-rfc.md with docs/pass-pipeline-review.md; the worked examples are
+docs/pass-pipeline-walkthrough.md. This file says in what order the work is done and how each
+slice is judged.
+
+Order of the pipeline after the cutover: values → rebuild → strictness → **P** → strictness
+again for the twins → inline → lower → loops (R) → text reuse → text build → print.
+
+## Slices
+
+| # | What | Output of the image | Judged by |
+|---|---|---|---|
+| P0 | What the IR lacks: `Values`/`BindValues` in the value phase and their lowering; `Ty` for a backing string and an index; the cursor operations as Prims; a signature type (per parameter: value, product of leaves, cursor; result: value, several values, suffix of parameter j) with the twin's DefId and Lisp name a function of it; a loop group copied whole for a twin; `Frames.r` as several variables | Same | gate (same forms), unit tests of each addition |
+| P1 | The normalizer: a Match on a Make of a known constructor is its arm; an alias Let is its variable; a binding nothing reads, cheap and total, goes. Reentrant | Same or smaller; listed per def | tests; scoreboard |
+| P2 | The engine and the product analysis, in shadow: P runs, its twins are validated, the signatures it chose are written to the report, and the defs are thrown away. Text pairs still makes the output | Same | per def: every signature text pairs chose ($sN, $mv names) is chosen, or the difference has a line of why |
+| P3 | The cursor analysis on the same engine, in shadow | Same | the same against the $cur twins and tools/score/defs-keep.tsv (46 defs) |
+| P4 | Cutover: P's defs are lowered; loops takes results of several values; the printer writes the cursor operations and loop variable types from `Ty`; pairs.ts, cursor.ts, string-peel.ts and the peel of frames.ts are deleted | Changes | test.sh; defs-keep; scoreboard (answers, allocation, time); pass counts of text reuse and build not lower; review |
+| P5 | After: twins go through the inline decision by weight; "entry takes apart, worker runs" for a strict product parameter, so the original body is not kept twice | Changes | scoreboard, fasl size |
+
+## Decided here
+
+- **Shadow before cutover** (P2, P3): pairs and the peel cannot be replaced one at a time, since
+  the one left as text would have to read the other's output. So both analyses are finished and
+  compared with the text passes' decisions before either text pass goes.
+- **The cutover keeps the original def's body** as text pairs does; "entry and worker" is P5.
+  One thing changes at a time, and P4 stays comparable with the text passes def by def.
+- **Strictness, P, strictness once each**, no iteration (walkthrough).
+- **Text reuse and build stay** after P4 and read printed IR: P4 must print several values and
+  the writes of a loop's slots in the shapes they recognise today. Their applied counts are
+  part of P4's gate.
+- **Reviews**: P1 (it changes output), the engine at the end of P2, and P4.
+
+## Risks
+
+- P4 is one large change by construction. The shadow reports are what keeps it small in risk:
+  by then every decision has been compared.
+- A signature text pairs reaches by running after the loops pass (a loop's slots written by
+  psetf) may have no counterpart before lowering. P2's comparison is where that shows; the
+  fallback is the review's: both families in the machine phase, R first.
