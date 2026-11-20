@@ -35,7 +35,6 @@ export function rng(seed: number): () => number {
 }
 const below = (rnd: () => number, n: number) => Math.floor(rnd() * n);
 const lines = (...xs: (string | false | null | undefined)[]) => xs.filter((x): x is string => typeof x === "string").join("\n");
-const indent = (s: string, n: number) => s.split("\n").map((l) => (l ? " ".repeat(n) + l : l)).join("\n");
 
 // ---- untaken: a branch whose untaken arm holds work that must not run ----
 // sel(c, x, n) branches on c; one arm is fast, the other is work(n, x), which loops n

@@ -2,10 +2,9 @@ import { hugeDecl, ifaceOf, isExtern, name_id, name_local } from "../codegen/nam
 import { C } from "../context.ts";
 import type { HTerm, Name, Of, Scope } from "../emit-cl.ts";
 import { DEFPARAMS, thunkFree } from "../frontend/file.ts";
-import { loop_of } from "../frontend/reach.ts";
 import { ctr_flds, fun_of, intr_of, op_name, term_any, term_force, term_spine, term_strip, tld_of, ty_adt, ty_ann } from "../frontend/terms.ts";
 import { inlineCallsIn } from "./arena.ts";
-import { TWINS, clTy, headOf, headParams, headParts } from "./heads.ts";
+import { TWINS, clTy, headOf, headParams } from "./heads.ts";
 import { show, showArm, showLoop } from "../codegen/print.ts";
 import { formOf, formRead, formSame } from "../codegen/form.ts";
 import { sx_parse, sx_strict } from "../opt/strictness.ts";
@@ -252,7 +251,6 @@ export function cl_def(k: Name): string {
   const paramTypes = live.map((_, i) => (lzk[i] && !thunkFree(k, i) ? "t" : hd ? clTy(hd.params[i]!.v.ty) : clTypeOf(fun_of(k).live[i]![2], false)));
   const retType = hd ? (hd.ret.k === "values" ? hd.ret.of.map(clTy).join(" ") : clTy(hd.ret)) : clTypeOf(fun_of(k).ret, false);
   const ftypeDecl = `(declaim (ftype (function (${paramTypes.join(" ")}) (values ${retType} &optional)) ${fname}))\n`;
-  if (!hd) headParts(k);
   const modes = (d: Name): Mode[] => {
     const lz = C.LAZY.get(d) ?? [];
     return srcNames(d).map((_, i) => (!lz[i] ? "strict" : thunkFree(d, i) ? "value" : "lazy"));
@@ -274,11 +272,10 @@ export function cl_def(k: Name): string {
     const body = show(node);
     headOf(k).body = node;
     if (process.env.BEND_EMIT_IR_CHECK) formCheck(k, node, body);
-    // Whether the def is declared inline was decided on its value-phase body (pass/inline.ts). INLINE_COST holds
-    // the defs declared inline, for inlineCallsIn to find the inline callees a body names.
-    const { cost: addedCost, callees } = inlineCallsIn(body);
+    // Whether the def is declared inline was decided on its value-phase body (pass/inline.ts).
+    const callees = inlineCallsIn(body);
     const doInline = C.INLINE.inline.has(k);
-    if (doInline) C.INLINE_COST.set(fname, body.length + addedCost);
+    if (doInline) C.INLINE_FNS.add(fname);
     const over = (C.INLINE.exp.get(k) ?? 0) > LIMITS.caller;
     const inlineDecl = doInline ? `(declaim (inline ${fname}))\n` : "";
     const suppressInline = over && callees.length > 0;
@@ -322,7 +319,7 @@ export function cl_def(k: Name): string {
   head.body = whole;
   const loopBody = showLoop(whole);
 
-  const { callees } = inlineCallsIn(loopBody);
+  const callees = inlineCallsIn(loopBody);
   // A loop keeps the file's policy whatever it weighs (pass/inline.ts); past the caller's limit it inlines nothing.
   const suppressInline = (C.INLINE.exp.get(k) ?? 0) > LIMITS.caller && callees.length > 0;
   const noInlineDecl = suppressInline ? `(declare (notinline ${callees.join(" ")}))\n  ` : "";

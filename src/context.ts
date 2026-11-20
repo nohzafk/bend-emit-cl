@@ -1,5 +1,4 @@
 import type { Unit } from "./ir/node.ts";
-import type { Node } from "./ir/node.ts";
 import type { Name } from "./emit-cl.ts";
 import type { PassNote } from "./pass/values.ts";
 import type { ReportRec, file_new } from "./report.ts";
@@ -71,7 +70,7 @@ export const C = {
   // Each public function of the last emitCl run with the arena on, and why it
   // stays on the heap, or null when it runs in an arena.
   ARENA_REPORT: [] as [Name, string | null][],
-  INLINE_COST: new Map<string, number>(),
+  INLINE_FNS: new Set<string>(), // the Lisp names of the defs declared inline so far
   NO_INLINE: new Set<Name>(),
   // Which defs are declared inline, their sizes in nodes, and the defs a unit of very many defs holds back (pass/inline.ts).
   INLINE: { size: new Map<Name, number>(), exp: new Map<Name, number>(), inline: new Set<Name>(), single: new Set<Name>() },

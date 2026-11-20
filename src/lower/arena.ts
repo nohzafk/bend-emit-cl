@@ -1,10 +1,6 @@
-import { TUPLE, clSlotSym, ctorName, isBuiltinCtr, typeName } from "../codegen/naming.ts";
-import type { PairPart, PairParts, ProdKind } from "../codegen/naming.ts";
 import { C } from "../context.ts";
-import type { HTerm, Name } from "../emit-cl.ts";
-import { ctr_doms, ctr_live, tld_of, ty_adt, ty_erased_wnf } from "../frontend/terms.ts";
-import { clTypeOf, ty_data } from "./emit.ts";
-import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "./intrinsics.ts";
+import type { HTerm } from "../emit-cl.ts";
+import { ctr_live, tld_of, ty_adt, ty_erased_wnf } from "../frontend/terms.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
 // ---- Arena ----
 // With --arena a public function runs in an arena (see Arena in the runtime):
@@ -51,21 +47,11 @@ export function arenaBar(A: HTerm | null, param: boolean, seen = new Set<string>
   return null;
 }
 
-export function inlineCallsIn(body: string): { cost: number; callees: string[] } {
-  let cost = 0;
-  const seen = new Set<string>();
-  const callees: string[] = [];
-  for (const m of body.matchAll(/\((\$[a-z0-9_]+)(?=[\s)])/g)) {
-    const c = C.INLINE_COST.get(m[1]);
-    if (c !== undefined) {
-      cost += c;
-      if (!seen.has(m[1])) {
-        seen.add(m[1]);
-        callees.push(m[1]);
-      }
-    }
-  }
-  return { cost, callees };
+/** The defs declared inline that the body's text calls, each once, in the order it names them. */
+export function inlineCallsIn(body: string): string[] {
+  const callees = new Set<string>();
+  for (const m of body.matchAll(/\((\$[a-z0-9_]+)(?=[\s)])/g)) if (C.INLINE_FNS.has(m[1]!)) callees.add(m[1]!);
+  return [...callees];
 }
 
 export function clSlotDefault(ty: string): string {

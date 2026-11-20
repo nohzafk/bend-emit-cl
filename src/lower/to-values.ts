@@ -1,7 +1,7 @@
 import { C } from "../context.ts";
 import { CLO_APPLY, DUMMY, die, memo, probe } from "../emit-cl.ts";
 import type { HTerm, Name, Of } from "../emit-cl.ts";
-import { call_eta, ctr_adt, ctr_doms, ctr_flds, ctr_live, def_foreign, fun_live, fun_of, fun_runs, intr_of, let_live, mat_head, nat_peel, op_name, rest_use, tele_fill, term_const, term_eta, term_open, term_spine, tld_of, ty_adt, ty_all, ty_peel } from "../frontend/terms.ts";
+import { call_eta, ctr_adt, ctr_doms, ctr_flds, ctr_live, def_foreign, fun_live, fun_of, fun_runs, intr_of, let_live, mat_head, nat_peel, op_name, tele_fill, term_const, term_eta, term_open, term_spine, tld_of, ty_adt, ty_all, ty_peel } from "../frontend/terms.ts";
 import { pickSeen } from "../report.ts";
 import { fresh, ref } from "../ir/node.ts";
 import type { Def, Node, Pat, Var } from "../ir/node.ts";

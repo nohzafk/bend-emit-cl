@@ -44,7 +44,6 @@ export function repEq(a: RetRep, b: RetRep): boolean {
   const p = b as typeof a;
   return a.kind === p.kind && a.parts.length === p.parts.length && a.parts.every((x, i) => repEq(x, p.parts[i]!));
 }
-export const sigEq = (a: Sig, b: Sig): boolean => a.params.length === b.params.length && a.params.every((r, i) => repEq(r, b.params[i]!)) && repEq(a.ret, b.ret);
 
 /** How many values a Rep is passed as. */
 export function width(r: RetRep): number {

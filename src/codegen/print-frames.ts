@@ -1,8 +1,7 @@
 import { children } from "../ir/node.ts";
 import type { Node, Var } from "../ir/node.ts";
 import { FWD_PROG } from "../opt/forward-string.ts";
-import { sx_expand_r, sx_pair_into, sx_r_apart, sx_show } from "../opt/frames.ts";
-import type { FrameInline } from "../opt/frames.ts";
+import { sx_show } from "../opt/frames.ts";
 import { sx_parse } from "../opt/strictness.ts";
 import type { Sx } from "../opt/strictness.ts";
 import { show, showArm, showSub } from "./print.ts";
@@ -11,12 +10,7 @@ import { show, showArm, showSub } from "./print.ts";
 // none and the loop has one site), then the site's number when the loop has more than one, sets the slots and goes
 // to :loop. A round that ends in a value sets $r and goes to :unwind, which returns $r when $k is empty, and else
 // pops the newest frame: the site's number, the saved variables under their own names, and sets $r to the hole.
-//
-//
-// Until a pass gives a def a result of several values: when the def is declared to return a pair, and every hole
-// reads $r only through tuple-fst and tuple-snd, never under a lambda or a thunk, and ends in a pair being made (seen
-// through an inlined function that takes $r), the pair goes through the frames in two variables, $ra and $rb, and one
-// tuple is made at the end. The printer checks this on the Lisp forms of the holes.
+// A loop that gives several values keeps them in the frames' result variables, and sets them together.
 
 const one = (text: string): Sx => {
   const read = sx_parse(text);
@@ -24,8 +18,8 @@ const one = (text: string): Sx => {
   return read[0]!;
 };
 
-/** The loop's text; pair: its result goes through the frames as two values. */
-export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>, pairRet: boolean, inl: (f: string) => FrameInline | null): { text: string; pair: boolean } {
+/** The loop's text. */
+export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
   const fr = loop.frames;
   const arm = loop.arms[0];
   if (!fr || !arm || loop.arms.length !== 1 || fr.r.hint !== "$r") throw new Error("bend-emit-cl: showFrameLoop takes a loop of one arm with frames, its result variable named $r");
@@ -56,7 +50,7 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>, pairRet: boole
         return `(cl:progn ${rs ? setAll(x) : `(cl:setq $r ${show(x)})`} (cl:go :unwind))`;
     }
   };
-  let out = one(showArm(arm.params.map((p) => p.v.hint), arm.body, 1, tail));
+  const out = one(showArm(arm.params.map((p) => p.v.hint), arm.body, 1, tail));
   // A function value or a thunk made in a hole that reads the result: it reads this frame's result, so it
   // gets a binding of its own; the loop's variable is set again by the next frame.
   const held = (h: Node): string[] => {
@@ -82,38 +76,16 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>, pairRet: boole
     return one(rs ? (o ? `(cl:multiple-value-setq (${rs.join(" ")}) ${o})` : setAll(s.hole)) : (o ?? show(s.hole)));
   });
 
-  const apart = (h: Sx): Sx | null => {
-    const into = sx_pair_into(h, false);
-    return into && sx_r_apart(into);
-  };
-  const holes: Sx[] = [];
-  if (pairRet && !rs) {
-    for (const h of texts) {
-      const expanded = sx_expand_r(h, inl);
-      const a = apart(h) ?? (expanded && apart(expanded));
-      if (a === null) break;
-      holes.push(a);
-    }
-  }
-  const pair = !rs && pairRet && holes.length === sites.length;
-  // a value the loop ends in, handed to $ra and $rb
-  const ret = (x: Sx): Sx => {
-    if (typeof x === "string") return x;
-    const [h, s, g] = x;
-    if (h === "cl:progn" && x.length === 3 && typeof s !== "string" && s![0] === "cl:setq" && s![1] === "$r" && typeof g !== "string" && g![1] === ":unwind") return ["cl:progn", sx_pair_into(s![2]!, true)!, g!];
-    return x.map(ret);
-  };
-  if (pair) out = ret(out);
   const step = (i: number): Sx => {
-    const fill: Sx = pair ? holes[i]! : rs ? texts[i]! : ["cl:setq", "$r", texts[i]!];
+    const fill: Sx = rs ? texts[i]! : ["cl:setq", "$r", texts[i]!];
     const names = sites[i]!.saved.map((v) => v.hint);
     if (names.length === 0) return many ? fill : ["cl:progn", ["cl:pop", "$k"], fill];
     return ["let*", [...names].reverse().map((v) => [v, ["cl:pop", "$k"]]), fill];
   };
   const unwind: Sx = many ? ["cl:case", ["cl:pop", "$k"], ...sites.map((_, i) => [i === sites.length - 1 ? "cl:t" : String(i), step(i)])] : step(0);
-  const vars: Sx[] = rs ? [["$k", "nil"], ...rs.map((v): Sx => [v, "nil"])] : pair ? [["$k", "nil"], ["$ra", "nil"], ["$rb", "nil"]] : [["$k", "nil"], ["$r", "nil"]];
-  const result: Sx = rs ? ["values", ...rs] : pair ? ["make-tuple", "$ra", "$rb"] : "$r";
-  return { text: sx_show(["cl:prog", vars, ":loop", out, ":unwind", ["cl:when", ["cl:null", "$k"], ["cl:return", result]], unwind, ["cl:go", ":unwind"]], 2), pair };
+  const vars: Sx[] = [["$k", "nil"], ...(rs ?? ["$r"]).map((v): Sx => [v, "nil"])];
+  const result: Sx = rs ? ["values", ...rs] : "$r";
+  return sx_show(["cl:prog", vars, ":loop", out, ":unwind", ["cl:when", ["cl:null", "$k"], ["cl:return", result]], unwind, ["cl:go", ":unwind"]], 2);
 }
 
 // ---- A Loop with a Buffer ----

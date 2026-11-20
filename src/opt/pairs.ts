@@ -1,11 +1,4 @@
 import { reportRef } from "../report.ts";
-import type { Sx } from "./strictness.ts";
-
-// The names a binding list or lambda list binds.
-export function sx_bound(list: Sx): string[] {
-  if (typeof list === "string") return [];
-  return list.flatMap((b) => (typeof b === "string" ? [b] : typeof b[0] === "string" ? [b[0]] : []));
-}
 
 // For the report: where a pair is used whole, by the head of the form around it, in words.
 export function pairUseAt(h: string | undefined): string {

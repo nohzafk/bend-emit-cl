@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { CUR, VAL, plain, prod, repEq, sigEq, suffix, twinId, width } from "../src/pass/sig.ts";
+import { CUR, VAL, plain, prod, repEq, suffix, twinId, width } from "../src/pass/sig.ts";
 import type { Sig } from "../src/pass/sig.ts";
 
 const pair = (...parts: Parameters<typeof prod>[1][]) => prod("pair", ...parts);
@@ -32,7 +32,6 @@ test("sig: the suffix, one for each signature", () => {
     [[CUR], VAL], [[CUR], CUR], [[CUR], { k: "suffix", of: 0 }], [[CUR], pair(VAL, VAL)], [[CUR], pair(VAL, CUR)], [[VAL], pair(VAL, VAL)], [[VAL], pair(pair(VAL, VAL), VAL)],
   ].map(([params, ret]) => ({ params, ret }) as Sig);
   expect(new Set(all.map(suffix)).size).toBe(all.length);
-  for (const a of all) for (const b of all) expect(sigEq(a, b)).toBe(a === b);
 });
 
 test("sig: equal signatures, and how many values a representation is", () => {

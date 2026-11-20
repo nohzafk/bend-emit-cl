@@ -288,7 +288,6 @@ export function isExtern(k: Name, kind: Kind): boolean {
 //     its only constructor, or of another type, becomes <sym>-type;
 //   - a symbol of the COMMON-LISP package or CL_RUNTIME gets bend- in front,
 //     never shadowed, since the runtime in the same package calls the CL function.
-export const HUGE_BODY_LEN = 8000;
 // A unit with more reachable definitions than this inlines no function referenced
 // fewer than twice (its single-call lookup-table nodes); SINGLE_CALL holds those.
 export const HUGE_UNIT_DEFS = 3000;

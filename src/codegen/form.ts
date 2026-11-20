@@ -1,6 +1,5 @@
 import { C } from "../context.ts";
 import type { Node } from "../ir/node.ts";
-import { children } from "../ir/node.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
 import { CUR_FORMS, P, PAIR_VALUES } from "../lower/to-values.ts";
 import { sx_parse } from "../opt/strictness.ts";

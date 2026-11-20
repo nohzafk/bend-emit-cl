@@ -5,8 +5,6 @@
 // Pipeline: .bend -> Bend.book_load / Bend.book_valid (vendor/bend/bend2/bend.ts) -> HTerm -> .lisp
 
 import { appendFileSync } from "node:fs";
-import * as crypto from "node:crypto";
-import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -21,18 +19,14 @@ import { bodyLowered, settle } from "./pass/strict.ts";
 import { decide } from "./pass/inline.ts";
 import { STRICT_OPS } from "./pass/strict-ops.ts";
 import { headOf } from "./lower/heads.ts";
-import type { Sx } from "./opt/strictness.ts";
 import { buildCl } from "./opt/string-builder.ts";
-import { CL_RUNTIME } from "./runtime/runtime.ts";
 import { BEND_VERSION_FILE, CL_RUNTIME_SYMBOLS, DEBUG_MARK, HUGE_UNIT_DEFS, IFACE_SCHEMA, POLICY, POLICY_DEBUG, baseData, clCtorSym, clExactSym, clPublicSym, clRuntime, clSlotSym, ctorName, emitterHash, ifaceDir, ifaceLoad, ifaceOptions, isBuiltinCtr, isExtern, js_tag, name_id, runtimeFile, sourceHash, symtab, typeName } from "./codegen/naming.ts";
 import type { Iface } from "./codegen/naming.ts";
 import { DEFPARAMS, openAbi, thunkFree } from "./frontend/file.ts";
 import { file_book, loop_of } from "./frontend/reach.ts";
 import { ctr_live, done_live, fun_of, fun_runs, intr_of, isIOType, term_any, tld_of } from "./frontend/terms.ts";
 import { arenaBar, clSlotDefault } from "./lower/arena.ts";
-import { validate } from "./ir/validate.ts";
-import { nodeShow } from "./ir/dump.ts";
-import type { Unit, Var } from "./ir/node.ts";
+import type { Var } from "./ir/node.ts";
 import { products } from "./pass/products.ts";
 import { cursors } from "./pass/cursor.ts";
 import { externFn } from "./codegen/naming.ts";
@@ -120,13 +114,6 @@ export function memo<K, V>(
     m.set(k, (v = f(k)));
   }
   return v;
-}
-
-function graph_close<K>(set: Set<K>, edges: K[][]): Set<K> {
-  const out = new Map<K, K[]>();
-  edges.forEach(([a, b]) => memo(out, a, () => []).push(b));
-  set.forEach((k) => out.get(k)?.forEach((b) => set.add(b)));
-  return set;
 }
 
 export function tpl(t: string, xs: string[]): string {
@@ -544,7 +531,7 @@ export async function emitCl(
       appendFileSync(process.env.BEND_EMIT_INLINE_LOG, ins.map((d) => [name_id("$", d.id), C.INLINE.size.get(d.id), C.INLINE.exp.get(d.id), C.INLINE.inline.has(d.id), C.INLINE.single.has(d.id), C.NO_INLINE.has(d.id), d.loop.length].join("\t") + "\n").join(""));
   }
   // every def is lowered and printed once
-  C.INLINE_COST = new Map();
+  C.INLINE_FNS = new Set();
   C.LITS_TABLES = new Map();
   C.THUNK_WHY = new Map();
   const rawDefTexts: string[] = [];

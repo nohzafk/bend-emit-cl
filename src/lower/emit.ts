@@ -1,7 +1,7 @@
 import { clSlotSym, ctorName, isBuiltinCtr, isExtern, typeName } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import type { HTerm, Scope } from "../emit-cl.ts";
-import { ctr_live, tele_fill, tele_unbind, term_const, term_force, term_spine, term_strip, tld_of, ty_adt, ty_erased_wnf, ty_wnf } from "../frontend/terms.ts";
+import { ctr_live, tele_fill, tele_unbind, term_force, term_spine, tld_of, ty_adt, ty_erased_wnf, ty_wnf } from "../frontend/terms.ts";
 import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "./intrinsics.ts";
 import type { Sx } from "../opt/strictness.ts";
 import { reportRef } from "../report.ts";
@@ -63,11 +63,6 @@ export function ty_data(A: HTerm | "data" | null): boolean {
   } catch {
     return false;
   }
-}
-
-export function op_bare(t: HTerm): boolean {
-  const s = term_strip(t);
-  return s.$ === "Var" || term_const(s);
 }
 
 function char_new_str(c: number): string {

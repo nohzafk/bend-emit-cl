@@ -1,5 +1,4 @@
-import { TUPLE, clSlotSym, ctorName, isExtern, name_id, typeName } from "../codegen/naming.ts";
-import type { PairPart, PairParts, ProdKind } from "../codegen/naming.ts";
+import { isExtern, name_id, typeName } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import { DUMMY, die } from "../emit-cl.ts";
 import type { HTerm, Name } from "../emit-cl.ts";
@@ -20,8 +19,6 @@ import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "./intrinsics.ts";
 // A head's inline rule, its origin and its module are not filled in yet.
 
 const DEFS = new Map<string, Def>(); // by the Lisp name of the defun
-const KINDS = new Map<string, ProdKind | null>(); // the record kind of each Data type asked for
-const PARTS = new Map<string, { params: PairParts[]; ret: PairParts }>(); // by the Lisp name of the defun
 const INST_DEPTH = new Map<string, number>(); // the least depth each of Unit.insts was filled at
 const INST_MIXED = new Set<string>(); // the keys two instances with different fields share
 
@@ -89,8 +86,6 @@ export function unitReset(): void {
   TWINS.clear();
   const u = unitNew();
   DEFS.clear();
-  KINDS.clear();
-  PARTS.clear();
   INST_DEPTH.clear();
   INST_MIXED.clear();
   C.UNIT = u;
@@ -107,8 +102,8 @@ export function unitReset(): void {
   }
 }
 
-const PAIR_PART_DEPTH = 8;
-// The instances of the product types under A, to the depth partsOf reads them at.
+// The instances of the product types under A, to this depth.
+const INST_MAX_DEPTH = 8;
 function instances(A: HTerm | null, depth: number): void {
   const adt = ty_adt(A);
   if (!adt) return;
@@ -125,7 +120,7 @@ function instances(A: HTerm | null, depth: number): void {
     C.UNIT.insts.set(key, fields);
     INST_DEPTH.set(key, depth);
   }
-  if (depth < PAIR_PART_DEPTH) for (const T of doms) instances(T, depth + 1);
+  if (depth < INST_MAX_DEPTH) for (const T of doms) instances(T, depth + 1);
 }
 
 /** The twins: defs a pass made, which Bend's book does not hold. */
@@ -230,65 +225,6 @@ export function clTy(ty: Ty): string {
       return typeName(ty.id);
     }
   }
-}
-
-// The kind of a record eligible for product unboxing: an `is Data` type
-// with one constructor, emitted as a struct with at least one field. A Data record
-// is never written into and has no identity, so its fields kept in values are the
-// record. An `is Type` record stays whole: the Cell Reuse Pass fills it in place.
-function recordKind(id: string): ProdKind | null {
-  const t = C.UNIT.types.get(id);
-  if (!t || t.kind !== "data") return null;
-  const hit = KINDS.get(id);
-  if (hit !== undefined) return hit;
-  let out: ProdKind | null = null;
-  const c = t.ctors.length === 1 ? C.UNIT.ctors.get(t.ctors[0]!) : undefined;
-  if (c && c.rep === "struct" && c.fields.length > 0) {
-    try {
-      // the names the printer makes it with and reads it with
-      out = {
-        type: typeName(id),
-        make: ctorName(c.id, (s) => `make-${s}`),
-        acc: c.fields.map((f) => ctorName(c.id, (s) => `${s}-${clSlotSym(f.name)}`)),
-        leaf: c.fields.map((f) => clSlotSym(f.name)),
-        code: c.fields.map((_, i) => `r${i}`),
-      };
-    } catch {
-      // a type of another package that does not emit it: never made here
-    }
-  }
-  KINDS.set(id, out);
-  return out;
-}
-
-// The components of a product type, all of its fields live: for a pair, its two
-// types; for a record, the types of its constructor's fields at the type's
-// arguments. A snd type that depends on fst is any, so it stays t. A component's
-// Lisp type is one the emitter declares without emitting a definition for it,
-// else t. A component that is a product has its components too, to a depth of
-// PAIR_PART_DEPTH.
-const PAIR_PART_TYPES = new Set(["bend-u32", "bend-nat", "single-float", "boolean", "simple-vector", "list", "tuple"]);
-function partsOf(ty: Ty, depth = 1): PairParts {
-  let k: ProdKind | null;
-  let fields: Ty[] | undefined;
-  if (ty.k === "pair") [k, fields] = [TUPLE, [ty.a, ty.b]];
-  else if (ty.k === "adt" && C.UNIT.types.get(ty.id)?.ctors.length === 1) {
-    k = recordKind(ty.id);
-    const key = tyShow(ty);
-    fields = INST_MIXED.has(key) ? undefined : C.UNIT.insts.get(key);
-  } else return null;
-  if (!k || !fields || fields.length !== k.acc.length) return null;
-  const part = (T: Ty): PairPart => {
-    const t = clTy(T);
-    return { t: PAIR_PART_TYPES.has(t) ? t : "t", sub: depth < PAIR_PART_DEPTH ? partsOf(T, depth + 1) : null };
-  };
-  return { k, parts: fields.map(part) };
-}
-
-/** Computes the components of the def's product parameters and result; cl_def calls it each time it emits the def. */
-export function headParts(k: Name): void {
-  const d = headOf(k);
-  PARTS.set(name_id("$", k), { params: d.params.map((p) => partsOf(p.v.ty)), ret: partsOf(d.ret) });
 }
 
 /**

@@ -32,7 +32,7 @@ import { children, clone, freeVars, fresh, ref, subst, uses, withChildren } from
 import type { Def, Frames, LoopArm, Node, Piece, Unit, Var } from "../ir/node.ts";
 import { headOf, unitCheck } from "../lower/heads.ts";
 import { P } from "../lower/to-values.ts";
-import { frameInlines, sx_call_head, sx_flat } from "../opt/frames.ts";
+import { sx_call_head, sx_flat } from "../opt/frames.ts";
 import { readBackWhy } from "../opt/pairs.ts";
 import { sx_parse } from "../opt/strictness.ts";
 import type { Sx } from "../opt/strictness.ts";
@@ -391,7 +391,6 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
  */
 export function loopsCl(defTexts: string[], keys: string[]): string[] {
   C.FWD_USED = false;
-  const inl = frameInlines(defTexts);
   const out = defTexts.map((def, i) => {
     const d = headOf(keys[i]!);
     if (!d.body || selfCalls(d.body, d.id) === 0) return def;
@@ -421,12 +420,10 @@ export function loopsCl(defTexts: string[], keys: string[]): string[] {
       const rename = (x: Sx): Sx => (typeof x === "string" ? (slot.get(x) ?? x) : x.map(rename));
       decls = decls.map(rename);
     }
-    const ftype = def.slice(0, at).match(/^\(declaim \(ftype \(function \(.*\) (\S+|\(values (\S+) &optional\))\) (\S+)\)\)$/m);
-    const pairRet = ftype !== null && ftype[3] === fn && (ftype[1] === "tuple" || ftype[2] === "tuple");
-    const { text, pair } = res.loop.buffer ? { text: showBufferLoop(res.loop), pair: false } : res.loop.frames ? showFrameLoop(res.loop, pairRet, inl) : { text: showLoop(res.loop), pair: false };
+    const text = res.loop.buffer ? showBufferLoop(res.loop) : res.loop.frames ? showFrameLoop(res.loop) : showLoop(res.loop);
     d.body = res.loop;
     if (res.kind === "buffer") C.FWD_USED = true;
-    else say("frames", `applied, calls of itself: ${res.jumps} on the heap, ${res.calls} on the stack${pair ? ", the pair result carried as two values" : ""}`);
+    else say("frames", `applied, calls of itself: ${res.jumps} on the heap, ${res.calls} on the stack`);
     return `${def.slice(0, at)}(defun ${fn} (${params.map((_, j) => `$${j}`).join(" ")})\n${decls.map((x) => `  ${sx_flat(x)}\n`).join("")}  ${text})\n`;
   });
   unitCheck();
