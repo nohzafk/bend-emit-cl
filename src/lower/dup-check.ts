@@ -198,19 +198,28 @@ export function dup_check(k: Name): string | null {
   return null;
 }
 
+/** The def's value-phase body, over the parameters of its head, after the value passes: made once. */
+export function valuesOf(k: Name): Node {
+  const own = headOf(k);
+  if (own.values) return own.values;
+  try {
+    const lowered = bodyValues(k, own);
+    const notes: PassNote[] = [];
+    own.values = valuePasses(C.UNIT, own, lowered, notes);
+    if (notes.length > 0) C.PASS_NOTES.set(k, notes);
+    if (process.env.BEND_EMIT_IR_DUMP && own.values !== lowered) appendFileSync(process.env.BEND_EMIT_IR_DUMP, `(lowered ${JSON.stringify(Bend.name_key(k))} ${nodeShow(lowered)})\n`);
+    return own.values;
+  } catch (e) {
+    if (!(e instanceof Unsupported)) throw e;
+    return die(`${Bend.name_key(k)}: the lowering does not take ${e.message}`);
+  }
+}
+
 // The def's body through the IR: Bend terms, the value phase, the machine phase. names: the def's scope after its parameters were named.
 function bodyOf(k: Name, names: Scope, head: Def = headOf(k)): Node {
   try {
-    // the value-phase body is over the def's own parameters and is made once: it does not depend on the round
     const own = headOf(k);
-    let values = own.values;
-    if (!values) {
-      const lowered = bodyValues(k, own);
-      const notes: PassNote[] = [];
-      values = own.values = valuePasses(C.UNIT, own, lowered, notes);
-      if (notes.length > 0) C.PASS_NOTES.set(k, notes);
-      if (process.env.BEND_EMIT_IR_DUMP && values !== lowered) appendFileSync(process.env.BEND_EMIT_IR_DUMP, `(lowered ${JSON.stringify(Bend.name_key(k))} ${nodeShow(lowered)})\n`);
-    }
+    const values = valuesOf(k);
     const machine = bodyMachine(k, head, values, own.params.map((p) => p.v), names);
     // BEND_EMIT_IR_DUMP=<file>: each body in both phases, appended each time it is lowered; before that, once, the
     // value-phase body as it was before the passes, where they changed it
@@ -258,7 +267,6 @@ export function cl_def(k: Name): string {
     DEFPARAMS.set(k, params);
     const node = bodyOf(k, sc);
     const body = show(node);
-    C.ANALYSIS.set(k, { params, body: node });
     headOf(k).body = node;
     if (process.env.BEND_EMIT_IR_CHECK) formCheck(k, node, body);
     const { cost: addedCost, callees } = inlineCallsIn(body);
@@ -298,7 +306,6 @@ export function cl_def(k: Name): string {
     const mine: Def = { ...headOf(d), params: headOf(d).params.map((p, j) => ({ ...p, v: fresh(C.UNIT, ps[j]!, p.v.ty) })) };
     armParams.push(mine.params);
     const node = bodyOf(d, fx, mine);
-    C.ANALYSIS.set(d, { params: ps, body: node });
     bodies.push(node);
     if (process.env.BEND_EMIT_IR_CHECK) {
       // the arm's text also binds the parameters to the loop's slots, so the answers are compared

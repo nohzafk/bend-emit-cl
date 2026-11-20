@@ -7,29 +7,22 @@ import type { ReportRec, file_new } from "./report.ts";
 export const C = {
   FL: undefined! as ReturnType<typeof file_new>,
   // Laziness. bend computes an argument only when the callee needs it; the
-  // emitted Lisp evaluates arguments before the call. A parameter that is not
-  // forced on every path through its function's body (by the strictness pass
-  // over the emitted body) is lazy: a caller passes a thunk for a non-trivial
-  // argument there, and the body reads it through bforce. LAZY holds, per def,
-  // one flag per live parameter; ANALYSIS each def's parameters and its
-  // machine-phase body, for the next round of the strictness pass.
+  // emitted Lisp evaluates arguments before the call. A parameter that its def's
+  // body does not read on every path is lazy: a caller passes a thunk for an
+  // argument that is not cheap, and the body reads it through bforce. The three
+  // tables are settled on the value-phase bodies before any def is lowered to
+  // the machine phase (pass/strict.ts). LAZY: per def, one flag per live parameter.
   LAZY: new Map<Name, boolean[]>(),
-  ANALYSIS: new Map<Name, { params: string[]; body: Node }>(),
   // Thunk-free lazy parameters. A lazy parameter whose every caller passes a
-  // value, never a thunk, is read without bforce and typed like a strict one:
-  // an argument that is cheap and total is computed before the call (see
-  // lazyArg), so whether the callee needs it no longer matters. THUNKFREE holds
-  // one flag per live parameter, true until some call site passes a thunk there
-  // (THUNKED, filled in one round of emission); it only turns false, so the
-  // rounds settle. Only where every call site is in this unit: with an
-  // interface, a core of another module may call any def.
+  // value, never a thunk, is read without bforce and typed like a strict one.
+  // THUNKFREE holds one flag per live parameter, false where some call of this
+  // unit passes a thunk or a variable that may hold one. Only where every call
+  // site is in this unit: with an interface, a core of another module may call any def.
   THUNKFREE: new Map<Name, boolean[]>(),
-  THUNKED: new Map<Name, boolean[]>(),
-  // Why a parameter got a thunk, for the report: the first call site that passed one in the
-  // round at hand (THUNK_WHY, filled anew each round as THUNKED is), and in the round where
-  // the parameter stopped being thunk-free (THUNK_WHY_FIRST, kept over the rounds).
+  // The defs whose body is cheap and total, with what it costs: a call of one is cheap too.
+  STEPS: new Map<Name, number>(),
+  // Why a parameter got a thunk, for the report: the first call site that passed one, as the lowering met it.
   THUNK_WHY: new Map<Name, string[]>(),
-  THUNK_WHY_FIRST: new Map<Name, (string | undefined)[]>(),
   // --exports <file>: the export table, { <interface source>: [<def>, ...] }: the defs of each module
   // that another module refers to (an interface lists its module's own references under `uses`).
   // With it a module keeps its other defs to itself: the interface marks them closed, a module that
@@ -91,13 +84,6 @@ export const C = {
   SYMTAB: null as { fl: unknown; ctor: Map<Name, string>; type: Map<Name, string> } | null,
   // the globals of the round of emission under way: name -> its forms
   LITS_TABLES: new Map<string, string>(),
-  // Defs whose whole body is cheap, by Lisp name, with the size of the body: a
-  // call of one is cheap too and costs its body. Not a loop, and its body calls
-  // only defs already here, so a recursive def never joins. Filled anew in each
-  // round of emission from each emitted body (updateLazy), callees first; a def
-  // whose lazy parameter stops being thunk-free reads it through bforce and
-  // drops out. A change from the last round runs another.
-  CHEAP_DEFS: new Map<string, number>(),
   ACCESSORS: null as { book: unknown; set: Set<string> } | null,
   DUP_STUBS: new Map<Name, string>(),
   // ---- F32 Traps ----

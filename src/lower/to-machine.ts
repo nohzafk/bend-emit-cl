@@ -4,12 +4,13 @@ import { C } from "../context.ts";
 import type { Name, Scope } from "../emit-cl.ts";
 import { markThunked } from "../frontend/file.ts";
 import { fun_of } from "../frontend/terms.ts";
-import { forces, formOf } from "../codegen/form.ts";
 import { formCheck } from "./dup-check.ts";
 import { reportLocal, reportRef } from "../report.ts";
 import { fresh, ref } from "../ir/node.ts";
 import type { Def, Node, Var } from "../ir/node.ts";
-import { CHEAP_MAX, cheapSx } from "./emit.ts";
+import { CHEAP_MAX, argKind } from "../pass/strict.ts";
+import { STRICT_OPS } from "../pass/strict-ops.ts";
+import type { StrictCx } from "../pass/strict.ts";
 import { headExtern } from "./heads.ts";
 import { CL_OPTIMIZED } from "./intrinsics.ts";
 import { LITS_TABLE_MIN, lits_const, lits_spare, lits_table } from "./match.ts";
@@ -27,6 +28,7 @@ interface MScope {
 // The def being lowered: its parameters, those of them that may hold a thunk, and the defs of the loop it is in.
 interface DefCx {
   self: Name;
+  over: Var[]; // the parameters as the value-phase body names them
   params: Var[];
   lazy: Set<Var>;
   loop: Name[];
@@ -37,7 +39,7 @@ const isNode = (x: Var | Node | undefined): x is Node => x !== undefined && "$" 
 
 /** The machine-phase body of the def over head's parameters, from its value-phase body over `over`. `names`: the def's scope after its parameters were named. */
 export function bodyMachine(k: Name, head: Def, body: Node, over: Var[], names: Scope): Node {
-  const d: DefCx = { self: k, params: head.params.map((p) => p.v), lazy: new Set(head.params.filter((p) => p.mode === "lazy").map((p) => p.v)), loop: head.loop };
+  const d: DefCx = { self: k, over, params: head.params.map((p) => p.v), lazy: new Set(head.params.filter((p) => p.mode === "lazy").map((p) => p.v)), loop: head.loop };
   const env: Env = new Map(over.flatMap((v, i): [Var, Var][] => (v === d.params[i] ? [] : [[v, d.params[i]!]])));
   return scoped({ names, binds: [], d }, (sc) => expr(sc, body, env));
 }
@@ -47,25 +49,30 @@ export function bodyMachine(k: Name, head: Def, body: Node, over: Var[], names: 
 // and total computed before the call; anything else a thunk, its body in a scope of its own.
 // At a round of the def's own loop, an argument that reads the parameter it is for (acc) is
 // computed now: kept lazy, each round would wrap the last round's thunk.
-function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number, acc: Var | null = null): Node {
-  if (acc && !bare(a)) {
-    if (forces(scoped(sc, (inner) => expr(inner, a, new Map(env))), acc)) return expr(sc, a, env);
-  }
+function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number, acc?: Var): Node {
+  const cx: StrictCx = {
+    ops: STRICT_OPS,
+    lazy: (d) => C.LAZY.get(d) ?? [],
+    thunk: (v) => {
+      const to = env.get(v) ?? v;
+      return !isNode(to) && sc.d.lazy.has(to);
+    },
+    steps: (d) => C.STEPS.get(d),
+  };
+  const budget: { n: number; why?: string } = { n: CHEAP_MAX };
+  const kind = argKind(a, cx, acc, budget);
   const site = (): string => `argument for ${fun_of(callee!).live[at]?.[1] ?? `parameter ${at + 1}`} at the call in ${reportRef(name_id("$", sc.names.def))}`;
-  if (bare(a)) {
-    if (a.$ === "Prim" && a.op === P.nil) return a;
-    if (a.$ === "Var") {
-      const to = env.get(a.v) ?? a.v;
-      if (isNode(to)) return unsupported("a matched field passed on before it is named");
-      if (sc.d.lazy.has(to)) markThunked(callee, at, () => `${site()} is ${reportLocal(to.hint)}, which may hold a thunk`);
-      return { $: "Pass", v: to, ty: a.ty };
-    }
-    return expr(sc, a, env);
+  if (kind === "round") return expr(sc, a, env);
+  if (kind === "const") return a.$ === "Prim" && a.op === P.nil ? a : expr(sc, a, env);
+  if (kind === "pass") {
+    const to = env.get((a as Extract<Node, { $: "Var" }>).v) ?? (a as Extract<Node, { $: "Var" }>).v;
+    if (isNode(to)) return unsupported("a matched field passed on before it is named");
+    if (sc.d.lazy.has(to)) markThunked(callee, at, () => `${site()} is ${reportLocal(to.hint)}, which may hold a thunk`);
+    return { $: "Pass", v: to, ty: a.ty };
   }
   const body = scoped(sc, (inner) => expr(inner, a, new Map(env)));
-  const budget: { n: number; why?: string } = { n: CHEAP_MAX };
   if (process.env.BEND_EMIT_IR_CHECK) formCheck(sc.names.def, body, show(body));
-  if (cheapSx(formOf(body), budget)) return { $: "Prim", op: P.eager, args: [body], ty: body.ty };
+  if (kind === "now") return { $: "Prim", op: P.eager, args: [body], ty: body.ty };
   markThunked(callee, at, () => `${site()} is not cheap: ${budget.why ?? "it is not cheap and total"}`);
   return { $: "Thunk", body, ty: body.ty };
 }
@@ -222,7 +229,7 @@ function expr(sc: MScope, n: Node, env: Env): Node {
     case "Jump": {
       const d = sc.d.loop[n.to]!;
       const lz = C.LAZY.get(d) ?? [];
-      return { ...n, args: n.args.map((a, i) => (lz[i] ? lazyArg(sc, a, env, d, i, d === sc.d.self ? (sc.d.params[i] ?? null) : null) : go(a))) };
+      return { ...n, args: n.args.map((a, i) => (lz[i] ? lazyArg(sc, a, env, d, i, d === sc.d.self ? sc.d.over[i] : undefined) : go(a))) };
     }
     case "Lam": {
       const v = fresh(C.UNIT, name_local(sc.names, "x"), n.params[0]!.ty);

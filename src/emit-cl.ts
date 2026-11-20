@@ -18,8 +18,9 @@ import { pairCl, sh_flat } from "./opt/pairs.ts";
 import { reportNotes } from "./pass/values.ts";
 import { unitCheck, unitReset } from "./lower/heads.ts";
 import { reuseCl, reuseTypes } from "./opt/reuse.ts";
-import { sx_parse, sx_strict } from "./opt/strictness.ts";
-import { formOf } from "./codegen/form.ts";
+import { settle } from "./pass/strict.ts";
+import { STRICT_OPS } from "./pass/strict-ops.ts";
+import { headOf } from "./lower/heads.ts";
 import type { Sx } from "./opt/strictness.ts";
 import { buildCl } from "./opt/string-builder.ts";
 import { CL_RUNTIME } from "./runtime/runtime.ts";
@@ -29,8 +30,8 @@ import { DEFPARAMS, openAbi, thunkFree } from "./frontend/file.ts";
 import { file_book, loop_of } from "./frontend/reach.ts";
 import { ctr_live, done_live, fun_of, fun_runs, intr_of, isIOType, term_any, tld_of } from "./frontend/terms.ts";
 import { arenaBar, clSlotDefault } from "./lower/arena.ts";
-import { CL_LOCKED_SYMBOLS, cl_def, dup_check, f32Entry, f32Work, host_in, host_out } from "./lower/dup-check.ts";
-import { CHEAP_MAX, cheapSx, clTypeOf } from "./lower/emit.ts";
+import { CL_LOCKED_SYMBOLS, cl_def, dup_check, f32Entry, f32Work, host_in, host_out, valuesOf } from "./lower/dup-check.ts";
+import { clTypeOf } from "./lower/emit.ts";
 import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "./lower/intrinsics.ts";
 import { REPORT_PASSES, REPORT_REF, file_new, report, reportPicks, reportRef } from "./report.ts";
 export { CUR_VARIANTS } from "./opt/cursor.ts";
@@ -278,7 +279,6 @@ export async function emitCl(
   C.REPORT = [];
   C.REPORTING = wanted.length > 0;
   C.THUNK_WHY = new Map();
-  C.THUNK_WHY_FIRST = new Map();
   const fullPath = path.resolve(corePath);
   const ifaceSource = C.BASE_SELF ? "Base" : fullPath;
   C.EXPORTED = C.EXPORTS ? new Set(C.EXPORTS[ifaceSource] ?? []) : null;
@@ -409,49 +409,35 @@ export async function emitCl(
     }
   }
 
-  const updateLazy = (): boolean => {
-    let changed = false;
-    for (const [d, { params, body }] of C.ANALYSIS) {
-      const old = C.LAZY.get(d) ?? params.map(() => false);
-      const tree = formOf(body);
-      const now = params.map((q, j) => old[j] || !sx_strict(tree, q));
-      if (now.some((v, j) => v !== old[j])) changed = true;
-      C.LAZY.set(d, now);
-      const fname = name_id("$", d);
-      if (loop_of(d).length === 0) {
-        const budget = { n: CHEAP_MAX };
-        if (cheapSx(tree, budget)) C.CHEAP_DEFS.set(fname, CHEAP_MAX - budget.n);
-      }
-    }
-    C.ANALYSIS.clear();
-    return changed;
-  };
-
-  // Emit until the lazy parameters stop changing. A parameter only ever
-  // turns lazy, so this ends. Updating after each def lets callees' laziness
-  // propagate up topological order in the same round.
-  C.LAZY = new Map();
-  C.THUNKFREE = new Map();
-  C.CHEAP_DEFS = new Map();
-  let rawDefTexts: string[] = [];
-  let rawDefKeys: Name[] = []; // the def of each text
-  // what the value phase saw of Bool.pick: a def's value-phase body is made once, in the round that first lowers it
+  // what the value phase saw of Bool.pick: a def's value-phase body is made once, before the first round
   C.PICK_SEEN = new Map();
   C.PASS_NOTES = new Map();
-  // Each round that changes something turns a parameter lazy, turns one not
-  // thunk-free, or drops a def from SINGLE_CALL; CHEAP_DEFS follows from those.
+  // Which parameters are lazy, which of those no call passes a thunk, and which defs are cheap to call: settled on
+  // the value-phase bodies, before any def is lowered to the machine phase (pass/strict.ts).
   const paramCount = reachableDefs.reduce((n, [k]) => n + fun_of(k).live.length, 0);
   const maxRounds = Math.max(100, (reachableDefs.length + 2 * paramCount) * 2 + 20);
+  {
+    const ins = reachableDefs.flatMap(([k]) => {
+      // a def the file does not emit, or emits as a signal only: its parameters stay strict
+      if (intr_of(k) || C.DUP_STUBS.has(k)) return [];
+      const h = headOf(k);
+      const body = valuesOf(k);
+      return [{ id: k, params: h.params.map((q) => q.v), body, loop: h.loop, open: h.open }];
+    });
+    const facts = settle(ins, STRICT_OPS, maxRounds);
+    C.LAZY = facts.lazy;
+    C.THUNKFREE = new Map([...facts.thunked].map(([k, v]) => [k, v.map((x) => !x)]));
+    C.STEPS = facts.steps;
+  }
+  let rawDefTexts: string[] = [];
+  let rawDefKeys: Name[] = []; // the def of each text
+  // The defs are emitted until SINGLE_CALL stops changing: a round can only drop a def from it.
   for (let round = 0; ; round++) {
     C.INLINE_COST = new Map();
     C.EXP_COST = new Map();
     C.TWIN_INLINE = new Set();
     C.LITS_TABLES = new Map();
-    C.ANALYSIS = new Map();
-    C.THUNKED = new Map();
     C.THUNK_WHY = new Map();
-    const lastCheap = C.CHEAP_DEFS;
-    C.CHEAP_DEFS = new Map();
     let changed = false;
     rawDefTexts = [];
     rawDefKeys = [];
@@ -461,22 +447,6 @@ export async function emitCl(
         rawDefTexts.push(def);
         rawDefKeys.push(k);
       }
-      if (updateLazy()) changed = true;
-    }
-    if (C.CHEAP_DEFS.size !== lastCheap.size || [...C.CHEAP_DEFS].some(([f, n]) => lastCheap.get(f) !== n)) changed = true;
-    // A parameter some call site passed a thunk is no longer thunk-free.
-    for (const [k, v] of C.THUNKED) {
-      const tf = C.THUNKFREE.get(k) ?? [];
-      v.forEach((got, i) => {
-        if (got && tf[i] !== false) {
-          tf[i] = false;
-          const first = C.THUNK_WHY_FIRST.get(k) ?? [];
-          first[i] = C.THUNK_WHY.get(k)?.[i];
-          C.THUNK_WHY_FIRST.set(k, first);
-          if (C.LAZY.get(k)?.[i]) changed = true;
-        }
-      });
-      C.THUNKFREE.set(k, tf);
     }
     // A single-call helper whose caller is inlined and called from several
     // places is expanded wherever the caller is: it has as many call sites, so
@@ -491,7 +461,7 @@ export async function emitCl(
       }
     }
     if (!changed) break;
-    if (round > maxRounds) die(`lazy parameters did not settle in ${maxRounds} rounds`);
+    if (round > maxRounds) die(`the defs called once did not settle in ${maxRounds} rounds`);
   }
   reportPicks(reachableDefs.map(([k]) => k));
   reportNotes(reachableDefs.flatMap(([k]) => (C.PASS_NOTES.has(k) ? [[name_id("$", k), C.PASS_NOTES.get(k)]] : [])));
@@ -505,7 +475,7 @@ export async function emitCl(
       const why =
         openAbi(k)
           ? `parameter ${p} may hold a thunk: with --iface a core of another module may call ${reportRef(fn)} and pass one`
-          : (C.THUNK_WHY.get(k)?.[i] ?? C.THUNK_WHY_FIRST.get(k)?.[i] ?? `parameter ${p} may hold a thunk: a call passed one`);
+          : (C.THUNK_WHY.get(k)?.[i] ?? `parameter ${p} may hold a thunk: a call passed one`);
       report("eager", fn, `declined: ${why}`);
     });
   }

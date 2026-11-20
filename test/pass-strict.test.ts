@@ -1,0 +1,234 @@
+import { expect, test } from "bun:test";
+import { fresh, ref, unitNew } from "../src/ir/node.ts";
+import type { Arm, Node, Var } from "../src/ir/node.ts";
+import { U32 } from "../src/ir/types.ts";
+import { CHEAP_MAX, always, argKind, cheap, settle } from "../src/pass/strict.ts";
+import type { Budget, DefIn, StrictCx, StrictOps } from "../src/pass/strict.ts";
+
+// The operations of these tests: and, or, if, delay as their names say; div reads its second argument first and
+// may not read its first; slow is not cheap; every other operation reads all its arguments and takes one step.
+// A value is tested for SCon, and an SCon's fields are read, at a cost; ext is a def of another unit, its
+// parameter lazy.
+const ops: StrictOps = {
+  bare: (n) => n.$ === "Var" || n.$ === "Lit",
+  shape: (n) => (n.op === "and" || n.op === "or" ? "and" : n.op === "if" ? "pick" : n.op === "delay" ? "delay" : null),
+  reads: (n, i) => !(n.$ === "Prim" && n.op === "div" && i === 0),
+  steps: (n) => (n.$ === "Prim" && n.op === "slow" ? "it is slow" : 1),
+  extern: (d) => (d === "ext" ? [true] : null),
+  test: (c) => c !== "SCon",
+  field: (c) => c !== "SCon",
+};
+const u = unitNew();
+const v = (hint: string): Var => fresh(u, hint, U32);
+const lit = (value: number): Node => ({ $: "Lit", value, ty: U32 });
+const prim = (op: string, ...args: Node[]): Node => ({ $: "Prim", op, args, ty: U32 });
+const call = (def: string, ...args: Node[]): Node => ({ $: "Call", def, args, ty: U32 });
+const jump = (to: number, ...args: Node[]): Node => ({ $: "Jump", to, args, ty: U32 });
+const lam = (body: Node): Node => ({ $: "Lam", params: [v("x")], body, ty: U32 });
+// match p: the matched value under a name, then the arms
+const match = (p: Var, arms: Arm[], num?: string): Node => {
+  const t = v("t");
+  return { $: "Let", v: t, val: ref(p), role: "matched", body: { $: "Match", on: ref(t), arms, ty: U32, ...(num ? { num } : {}) }, ty: U32 };
+};
+const ctor = (c: string, fields: Var[], body: Node): Arm => ({ pat: { k: "ctor", ctor: c, fields }, body });
+const row = (value: number, body: Node, fields: Var[] = [], bits = 32): Arm => ({ pat: { k: "lit", value, bits, fields }, body });
+const named = (name: Var, field: Var, body: Node): Node => ({ $: "Let", v: name, val: ref(field), role: "field", body, ty: U32 });
+
+interface World {
+  lazy?: Record<string, boolean[]>;
+  thunk?: Var[];
+  steps?: Record<string, number>;
+  self?: StrictCx["self"];
+}
+const cxOf = (w: World = {}): StrictCx => ({ ops, lazy: (d) => w.lazy?.[d] ?? [], thunk: (x) => (w.thunk ?? []).includes(x), steps: (d) => w.steps?.[d], ...(w.self ? { self: w.self } : {}) });
+const [p, q, c] = [v("p"), v("q"), v("c")];
+
+test("always: a variable, a call's arguments for the parameters that are not lazy", () => {
+  const cx = cxOf({ lazy: { g: [false, true] } });
+  expect(always(ref(p), p, cx)).toBe(true);
+  expect(always(ref(q), p, cx)).toBe(false);
+  expect(always(lit(1), p, cx)).toBe(false);
+  expect(always(call("g", ref(p), lit(0)), p, cx)).toBe(true);
+  expect(always(call("g", lit(0), ref(p)), p, cx)).toBe(false);
+  // not a thunk for a lazy parameter either: what is cheap does not decide what is read
+  expect(always(call("g", lit(0), prim("add", ref(p), lit(1))), p, cx)).toBe(false);
+  expect(always(call("ext", prim("add", ref(p), lit(1))), p, cx)).toBe(false);
+  expect(always({ $: "Make", ctor: "Pair", args: [lit(0), ref(p)], ty: U32 }, p, cx)).toBe(true);
+  expect(always({ $: "Apply", f: ref(q), args: [ref(p)], ty: U32 }, p, cx)).toBe(true);
+});
+
+test("always: and, or read their first argument; if its test, or both arms; a function value and a delay nothing", () => {
+  const cx = cxOf();
+  expect(always(prim("and", ref(p), ref(q)), p, cx)).toBe(true);
+  expect(always(prim("or", ref(q), ref(p)), p, cx)).toBe(false);
+  expect(always(prim("if", ref(p), lit(0), lit(1)), p, cx)).toBe(true);
+  expect(always(prim("if", ref(c), ref(p), lit(1)), p, cx)).toBe(false);
+  expect(always(prim("if", ref(c), ref(p), prim("add", ref(p), lit(1))), p, cx)).toBe(true);
+  expect(always(lam(ref(p)), p, cx)).toBe(false);
+  expect(always(prim("delay", ref(p)), p, cx)).toBe(false);
+});
+
+test("always: a match reads what it is on, also with one arm that reads no field; else every arm must read", () => {
+  const cx = cxOf();
+  const [h, t, x] = [v("h"), v("t"), v("x")];
+  expect(always(match(p, [ctor("Unit", [], lit(0))]), p, cx)).toBe(true);
+  expect(always(match(c, [ctor("Nil", [], ref(p)), ctor("Cons", [h, t], prim("add", ref(p), lit(1)))]), p, cx)).toBe(true);
+  expect(always(match(c, [ctor("Nil", [], lit(0)), ctor("Cons", [h, t], ref(p))]), p, cx)).toBe(false);
+  // a field under a name is no read of the matched value's fields, and none of p
+  expect(always(match(c, [ctor("Cons", [h, t], named(x, h, ref(x)))]), p, cx)).toBe(false);
+  expect(always({ $: "Let", v: x, val: ref(p), body: lit(0), ty: U32 }, p, cx)).toBe(true);
+});
+
+test("always: an operation reads an argument it binds first, and a variable only where its form always does", () => {
+  const cx = cxOf();
+  expect(always(prim("div", ref(p), ref(q)), q, cx)).toBe(true);
+  expect(always(prim("div", ref(p), ref(q)), p, cx)).toBe(false);
+  expect(always(prim("div", prim("add", ref(p), lit(1)), ref(q)), p, cx)).toBe(true);
+});
+
+test("always, argKind: at a Jump to the def's own arm, an argument that reads the lazy parameter it is for is computed in that round", () => {
+  const [n, acc] = [v("n"), v("acc")];
+  const self = { def: "go", loop: ["go", "other"], params: [n, acc] };
+  const next = prim("add", ref(acc), lit(1));
+  const may = cxOf({ lazy: { go: [false, true], other: [false, true] }, thunk: [acc], self });
+  expect(argKind(next, may, acc)).toBe("round");
+  expect(always(jump(0, ref(n), next), acc, may)).toBe(true);
+  // the variable itself is passed on; an argument that does not read it is cheap or a thunk; another def's arm is no round
+  expect(argKind(ref(acc), may, acc)).toBe("pass");
+  expect(always(jump(0, ref(n), ref(acc)), acc, may)).toBe(false);
+  expect(argKind(prim("add", ref(n), lit(1)), may, acc)).toBe("now");
+  expect(always(jump(1, ref(n), next), acc, may)).toBe(false);
+  // a lazy parameter that never holds a thunk is a value: nothing to wrap
+  const value = cxOf({ lazy: { go: [false, true] }, self });
+  expect(argKind(next, value, acc)).toBe("now");
+  expect(always(jump(0, ref(n), next), acc, value)).toBe(false);
+});
+
+test("argKind: a constant, a variable, a cheap value, a thunk and why", () => {
+  const cx = cxOf({ thunk: [q] });
+  expect(argKind(lit(3), cx)).toBe("const");
+  expect(argKind(ref(q), cx)).toBe("pass");
+  expect(argKind(prim("add", ref(p), lit(1)), cx)).toBe("now");
+  const b: Budget = { n: CHEAP_MAX };
+  expect(argKind(prim("add", ref(q), lit(1)), cx, undefined, b)).toBe("thunk");
+  expect(b.why).toBe("it forces a value that may be a thunk");
+});
+
+test("cheap: what is not, and the first reason", () => {
+  const why = (n: Node, w: World = {}): string | undefined => {
+    const b: Budget = { n: CHEAP_MAX };
+    return cheap(n, b, cxOf(w)) ? undefined : b.why;
+  };
+  expect(why(prim("add", ref(p), lam(prim("slow", ref(p)))))).toBeUndefined();
+  expect(why(prim("slow", ref(p)))).toBe("it is slow");
+  expect(why({ $: "Fail", ty: U32 })).toBe("it may stop the program");
+  expect(why({ $: "Apply", f: ref(p), args: [], ty: U32 })).toBe("it calls a closure");
+  expect(why(call("g", ref(p)))).toBe("it calls g");
+  expect(why(call("ext", ref(p)))).toBe("it calls a def of another module");
+  expect(why(call("g", ref(p)), { steps: { g: 5 } })).toBeUndefined();
+  // an argument for a lazy parameter that is not cheap is a thunk, and a thunk is cheap to make
+  expect(why(call("g", prim("slow", ref(p))), { steps: { g: 5 }, lazy: { g: [true] } })).toBeUndefined();
+  expect(why(call("g", prim("slow", ref(p))), { steps: { g: 5 } })).toBe("it is slow");
+});
+
+test("cheap: the steps of a value, a called def's body among them, are at most CHEAP_MAX", () => {
+  const left = (n: Node, w: World = {}): number => {
+    const b: Budget = { n: CHEAP_MAX };
+    cheap(n, b, cxOf(w));
+    return b.n;
+  };
+  expect(left(prim("add", ref(p), lit(1)))).toBe(CHEAP_MAX - 3);
+  expect(left(call("g", ref(p)), { steps: { g: 5 } })).toBe(CHEAP_MAX - 7);
+  const chain = (k: number): Node => (k === 0 ? ref(p) : prim("add", chain(k - 1), lit(1)));
+  const b: Budget = { n: CHEAP_MAX };
+  expect(cheap(chain(31), { n: CHEAP_MAX }, cxOf())).toBe(true);
+  expect(cheap(chain(32), b, cxOf())).toBe(false);
+  expect(b.why).toContain(`more than ${CHEAP_MAX} operations`);
+});
+
+test("cheap: a match by what its tests and the fields it reads cost", () => {
+  const ok = (n: Node): boolean => cheap(n, { n: CHEAP_MAX }, cxOf());
+  const [h, t, x] = [v("h"), v("t"), v("x")];
+  expect(ok(match(p, [ctor("Nil", [], lit(0)), ctor("Cons", [h, t], named(x, h, ref(x)))]))).toBe(true);
+  expect(ok(match(p, [ctor("SNil", [], lit(0)), ctor("SCon", [h, t], lit(1))]))).toBe(false);
+  // one arm: no test; its field is read only where it gets a name
+  expect(ok(match(p, [ctor("SCon", [h, t], lit(1))]))).toBe(true);
+  expect(ok(match(p, [ctor("SCon", [h, t], named(x, h, ref(x)))]))).toBe(false);
+  expect(ok(match(p, [row(0, lit(1)), row(1, lit(2))], "U32"))).toBe(true);
+  expect(ok(match(p, [row(0, lit(1)), row(1, lit(2))], "F32"))).toBe(false);
+  // a Nat's row gives its predecessor; a word's row its head and tail, which are not cheap; the whole word is
+  expect(ok(match(p, [row(0, lit(1)), row(1, named(x, h, ref(x)), [h])], "Nat"))).toBe(true);
+  expect(ok(match(p, [row(0, lit(1), [], 1), row(1, named(x, h, ref(x)), [h, t], 1)], "U32"))).toBe(false);
+  expect(ok(match(p, [row(0, named(x, h, ref(x)), [h], 0)], "U32"))).toBe(true);
+});
+
+// f(a, b) = if a then b else 0: b is lazy.
+function defs(more: (f: DefIn) => DefIn[]): DefIn[] {
+  const [a, b] = [v("a"), v("b")];
+  const f: DefIn = { id: "f", params: [a, b], body: prim("if", ref(a), ref(b), lit(0)), loop: [], open: false };
+  return [f, ...more(f)];
+}
+const def = (id: string, params: Var[], body: Node, rest: Partial<DefIn> = {}): DefIn => ({ id, params, body, loop: [], open: false, ...rest });
+
+test("settle: a parameter not always read is lazy; thunked only where a call passes a thunk", () => {
+  const x = v("x");
+  const cheapCall = settle(defs(() => [def("g", [x], call("f", ref(x), prim("add", ref(x), lit(1))))]), ops, 10);
+  expect(cheapCall.lazy.get("f")).toEqual([false, true]);
+  expect(cheapCall.thunked.get("f")).toEqual([false, false]);
+  expect(cheapCall.lazy.get("g")).toEqual([false]);
+  const slowCall = settle(defs(() => [def("g", [x], call("f", ref(x), prim("slow", ref(x))))]), ops, 10);
+  expect(slowCall.thunked.get("f")).toEqual([false, true]);
+  // a call inside a function value counts too
+  const inLam = settle(defs(() => [def("g", [x], lam(call("f", ref(x), prim("slow", ref(x)))))]), ops, 10);
+  expect(inLam.thunked.get("f")).toEqual([false, true]);
+});
+
+test("settle: a variable that may hold a thunk, passed on, makes the next parameter one that may", () => {
+  const [x, y, z] = [v("x"), v("y"), v("z")];
+  // h(x, y) = f(x, y): y is lazy in h; k passes h a thunk, so h passes f one
+  const all = defs(() => [def("h", [x, y], call("f", ref(x), ref(y))), def("k", [z], call("h", ref(z), prim("slow", ref(z))))]);
+  const r = settle(all, ops, 10);
+  expect(r.lazy.get("h")).toEqual([false, true]);
+  expect(r.thunked.get("h")).toEqual([false, true]);
+  expect(r.thunked.get("f")).toEqual([false, true]);
+  // without k nobody passes a thunk; when another unit may call h, its lazy parameter may hold one
+  expect(settle(all.slice(0, 2), ops, 10).thunked.get("f")).toEqual([false, false]);
+  const open = settle([all[0]!, { ...all[1]!, open: true }], ops, 10);
+  expect(open.thunked.get("f")).toEqual([false, true]);
+});
+
+test("settle: the defs that are cheap to call: no loop, no def that calls itself, none that reads what may be a thunk", () => {
+  const [x, y, n, acc] = [v("x"), v("y"), v("n"), v("acc")];
+  const r = settle(
+    defs(() => [
+      def("inc", [x], prim("add", ref(x), lit(1))),
+      def("twice", [y], call("inc", call("inc", ref(y)))),
+      def("rec", [n], prim("if", ref(n), call("rec", ref(n)), lit(0))),
+      def("go", [n, acc], prim("if", ref(n), jump(0, ref(n), ref(acc)), ref(acc)), { loop: ["go"] }),
+      def("user", [x], call("f", ref(x), prim("slow", ref(x)))),
+    ]),
+    ops,
+    10,
+  );
+  expect(r.steps.get("inc")).toBe(3);
+  // each call: its def's steps and one; and y
+  expect(r.steps.get("twice")).toBe(4 + 4 + 1);
+  expect(r.steps.has("rec")).toBe(false);
+  expect(r.steps.has("go")).toBe(false);
+  // f reads b, which user passes a thunk
+  expect(r.steps.has("f")).toBe(false);
+  expect(r.steps.has("user")).toBe(false);
+});
+
+test("settle: a loop's accumulator that a caller passes a thunk is computed each round, and stays lazy", () => {
+  const [n, acc, x] = [v("n"), v("acc"), v("x")];
+  // go(n, acc) = match n: 0: 0; else go(n - 1, acc + 1): the first arm does not read acc
+  const go = def("go", [n, acc], match(n, [row(0, lit(0)), row(1, jump(0, prim("sub", ref(n), lit(1)), prim("add", ref(acc), lit(1))))], "U32"), { loop: ["go"] });
+  const r = settle([go, def("start", [x], call("go", ref(x), prim("slow", ref(x))))], ops, 10);
+  expect(r.lazy.get("go")).toEqual([false, true]);
+  expect(r.thunked.get("go")).toEqual([false, true]);
+  // the Jump's own argument is no thunk: only start's is
+  const alone = settle([go], ops, 10);
+  expect(alone.lazy.get("go")).toEqual([false, true]);
+  expect(alone.thunked.get("go")).toEqual([false, false]);
+});

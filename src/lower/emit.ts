@@ -134,9 +134,8 @@ export function arrayElemType(all: HTerm[] | undefined, live: boolean[] | undefi
 // constructor, a field read or a test of a data type; a closure, which is made
 // and not run. No call of a def, no Nat arithmetic (it fails on overflow), no
 // division, no F32 work (a comparison with a NaN signals), no string work,
-// nothing that forces a thunk. At most CHEAP_MAX
-// forms, so computing one that is not needed costs about as much as the thunk.
-export const CHEAP_MAX = 64;
+// nothing that forces a thunk. budget.n is the forms the caller allows; pass/strict.ts asks this of an
+// operation or constructor alone and counts what it takes.
 const CHEAP_OPS = new Set([
   "+", "-", "*", "logand", "logior", "logxor", "lognot", "ash", "<", "<=", ">", ">=", "=", "/=",
   "eql", "eq", "not", "null", "and", "or", "if", "when", "unless", "cond", "progn", "values",
@@ -168,7 +167,7 @@ function cheapNo(budget: CheapBudget, why: string): false {
   return false;
 }
 export function cheapSx(e: Sx, budget: CheapBudget): boolean {
-  if (--budget.n < 0) return cheapNo(budget, `it takes more than ${CHEAP_MAX} operations, counting the bodies of the defs it calls`);
+  if (--budget.n < 0) return cheapNo(budget, "it takes more forms than the caller allows");
   if (typeof e === "string") return true;
   if (e.length === 0) return true;
   const [h0, ...xs] = e;
@@ -192,12 +191,7 @@ export function cheapSx(e: Sx, budget: CheapBudget): boolean {
   }
   // a read of a literal match's table: the if around it tests the index against its length
   if (h === "aref" && typeof xs[0] === "string" && xs[0].startsWith("**lits-")) return cheapSx(xs[1] ?? "nil", budget);
-  const callCost = C.CHEAP_DEFS.get(h0);
-  if (callCost !== undefined) {
-    budget.n -= callCost;
-    if (budget.n < 0) return cheapNo(budget, `it takes more than ${CHEAP_MAX} operations, counting the bodies of the defs it calls`);
-  }
-  const ok = callCost !== undefined || CHEAP_OPS.has(h) || (h.startsWith("make-") && !NOT_CHEAP_MAKERS.has(h)) || accessorSyms().has(h0);
+  const ok = CHEAP_OPS.has(h) || (h.startsWith("make-") && !NOT_CHEAP_MAKERS.has(h)) || accessorSyms().has(h0);
   if (!ok) return cheapNo(budget, cheapWhy(h0));
   return xs.every((y) => cheapSx(y, budget));
 }

@@ -1,0 +1,263 @@
+// ---- Strictness on the Value Phase ----
+// Three questions about a value-phase node, answered from the node:
+//   always(n, p)   evaluating n reads the value of the variable p, whatever path it takes
+//   cheap(n)       evaluating n ends, without an error, in at most CHEAP_MAX steps, and reads
+//                  no variable that may hold a thunk
+//   argKind(a)     how an argument for a lazy parameter is passed
+// and settle, which answers them for every def of a unit until nothing changes: a parameter
+// that its def's body does not always read is lazy; an argument for a lazy parameter that is
+// cheap is evaluated before the call, any other is a thunk; a lazy parameter that no call
+// passes a thunk never holds one. The lowering to the machine phase asks argKind again, of
+// the settled facts, so both give each argument the same kind.
+//
+// What is evaluated where, in the value phase:
+//   a Call evaluates its arguments for the parameters that are not lazy; a Make all of them;
+//   an argument for a lazy parameter is evaluated by nobody here, cheap or not: always must
+//     not depend on what is cheap, or the two questions would wait on each other;
+//   a Jump to the def's own arm, for a lazy parameter that may hold a thunk and that the
+//     argument reads: evaluated in this round (kept lazy, each round would wrap the last
+//     round's thunk);
+//   and, or evaluate their first argument; if its test; a Match what it is on, then one arm,
+//     also a Match of one arm whose fields nothing reads;
+//   another operation evaluates each argument that is no variable and no constant (the
+//     lowering binds it first), and a variable or constant where the operation's form always
+//     evaluates it (a division reads its divisor first and may not read the dividend);
+//   a function value evaluates nothing.
+//
+// What an operation or a constructor does alone is not known here: StrictOps answers it
+// (pass/strict-ops.ts, from the printer's tables).
+import { children } from "../ir/node.ts";
+import type { CtorId, DefId, Node, Var } from "../ir/node.ts";
+
+/** The most steps a cheap value takes: computing one that is not needed costs about as much as the thunk. */
+export const CHEAP_MAX = 64;
+
+type Op = Extract<Node, { $: "Prim" | "Make" }>;
+export interface StrictOps {
+  /** The node is a variable or a constant: an argument that is one is evaluated nowhere. */
+  bare: (n: Node) => boolean;
+  /** and, or: the second argument is evaluated only after the first. pick: if. delay: evaluates nothing. */
+  shape: (n: Extract<Node, { $: "Prim" }>) => "and" | "pick" | "delay" | null;
+  /** The operation always evaluates its argument i, when that is a variable or a constant. */
+  reads: (n: Op, i: number) => boolean;
+  /** The steps of the operation or constructor alone, when it is cheap and total; else why it is not. */
+  steps: (n: Op) => number | string;
+  /** A def of another unit: for each parameter, whether it is lazy. Else null. */
+  extern: (d: DefId) => readonly boolean[] | null;
+  /** Testing a value for the constructor is cheap and total. */
+  test: (c: CtorId) => boolean;
+  /** Reading field `at` of a value of the constructor is cheap and total. */
+  field: (c: CtorId, at: number) => boolean;
+}
+
+export interface StrictCx {
+  ops: StrictOps;
+  /** For each parameter of a def of this unit: whether it is lazy. */
+  lazy: (d: DefId) => readonly boolean[];
+  /** The variable may hold a thunk: a lazy parameter of the def at hand that some call passes one. */
+  thunk: (v: Var) => boolean;
+  /** The steps of the def's body when a call of it is cheap, else undefined. */
+  steps: (d: DefId) => number | undefined;
+  /** The def at hand, when it is in a loop: the loop's defs and the def's own parameters. */
+  self?: { def: DefId; loop: readonly DefId[]; params: readonly Var[] };
+}
+
+const lazyOf = (n: Extract<Node, { $: "Call" }>, cx: StrictCx): readonly boolean[] => cx.ops.extern(n.def) ?? cx.lazy(n.def);
+
+/** The node reads v somewhere, other than to pass it on as it is to a lazy parameter. */
+export function reads(n: Node, v: Var, cx: StrictCx): boolean {
+  if (n.$ === "Var") return n.v === v;
+  const lz = n.$ === "Call" ? lazyOf(n, cx) : n.$ === "Jump" && cx.self ? cx.lazy(cx.self.loop[n.to]!) : null;
+  if (lz && (n.$ === "Call" || n.$ === "Jump")) return n.args.some((a, i) => !(lz[i] && a.$ === "Var") && reads(a, v, cx));
+  return children(n).some((c) => reads(c, v, cx));
+}
+
+/** Evaluating n reads the value of p on every path. */
+export function always(n: Node, p: Var, cx: StrictCx): boolean {
+  const go = (x: Node): boolean => always(x, p, cx);
+  switch (n.$) {
+    case "Var":
+      return n.v === p;
+    case "Let":
+      // a field under a name is no read of anything; a matched value under a name is a read of it
+      return n.role === "field" || n.role === "field-unread" ? go(n.body) : go(n.val) || go(n.body);
+    case "BindValues":
+      return go(n.val) || go(n.body);
+    case "Match":
+      return go(n.on) || (n.arms.length > 0 && n.arms.every((a) => go(a.body)));
+    case "Prim": {
+      const shape = cx.ops.shape(n);
+      if (shape === "delay") return false;
+      if (shape === "and") return go(n.args[0]!);
+      if (shape === "pick") return go(n.args[0]!) || (go(n.args[1]!) && go(n.args[2]!));
+      return n.args.some((a, i) => (!cx.ops.bare(a) || cx.ops.reads(n, i)) && go(a));
+    }
+    case "Make":
+      return n.args.some(go);
+    case "Values":
+      return n.vals.some(go);
+    case "Apply":
+      return go(n.f) || n.args.some(go);
+    case "Call": {
+      const lz = lazyOf(n, cx);
+      return n.args.some((a, i) => !lz[i] && go(a));
+    }
+    case "Jump": {
+      if (!cx.self) return n.args.some(go);
+      const d = cx.self.loop[n.to]!;
+      const lz = cx.lazy(d);
+      return n.args.some((a, i) => (lz[i] ? argKind(a, cx, d === cx.self!.def ? cx.self!.params[i] : undefined, null) === "round" && go(a) : go(a)));
+    }
+    default:
+      return false;
+  }
+}
+
+/** n: what is left of the steps. why: the first reason the value is not cheap. */
+export interface Budget {
+  n: number;
+  why?: string;
+}
+const no = (b: Budget, why: string): false => ((b.why ??= why), false);
+const take = (b: Budget, n: number): boolean => (b.n -= n) >= 0 || no(b, `it takes more than ${CHEAP_MAX} operations, counting the bodies of the defs it calls`);
+
+// What a pattern's variable names: a field of a constructor, or what a number's row gives.
+const FIELD = new WeakMap<Var, { ctor: CtorId; at: number } | { num: string; bits: number; of: number }>();
+
+/** Evaluating n is cheap and total. */
+export function cheap(n: Node, b: Budget, cx: StrictCx): boolean {
+  const go = (x: Node): boolean => cheap(x, b, cx);
+  switch (n.$) {
+    case "Var":
+      return cx.thunk(n.v) ? no(b, "it forces a value that may be a thunk") : take(b, 1);
+    case "Lit":
+    case "Lam":
+      return take(b, 1);
+    case "Fail":
+      return no(b, "it may stop the program");
+    case "Let": {
+      if (n.role === "field-unread") return go(n.body);
+      if (n.role !== "field") return go(n.val) && go(n.body);
+      // a field of a matched value under a name: this is where it is read out
+      const f = n.val.$ === "Var" ? FIELD.get(n.val.v) : undefined;
+      // a row of a Nat gives its predecessor; of a word, cheaply, only the whole word
+      const ok = f === undefined || ("ctor" in f ? cx.ops.field(f.ctor, f.at) : f.num === "Nat" || (f.of === 1 && f.bits === 0));
+      return ok ? take(b, 2) && go(n.body) : no(b, "it reads a field that is not cheap to read");
+    }
+    case "Match": {
+      if (!go(n.on)) return false;
+      if (n.num === "F32") return no(b, "it matches on an F32");
+      for (const { pat, body } of n.arms) {
+        if (pat.k === "ctor") {
+          if (n.arms.length > 1 && !cx.ops.test(pat.ctor)) return no(b, "it matches on a value that is not cheap to test");
+          pat.fields.forEach((v, j) => FIELD.set(v, { ctor: pat.ctor, at: pat.at?.[j] ?? j }));
+        } else if (pat.k === "lit") (pat.fields ?? []).forEach((v) => FIELD.set(v, { num: n.num ?? "", bits: pat.bits ?? 0, of: pat.fields!.length }));
+        if (!take(b, 2) || !go(body)) return false;
+      }
+      return true;
+    }
+    case "Prim":
+    case "Make": {
+      if (n.$ === "Prim" && cx.ops.shape(n) === "delay") return take(b, 1);
+      const steps = n.$ === "Prim" && cx.ops.shape(n) ? 1 : cx.ops.steps(n);
+      return typeof steps === "string" ? no(b, steps) : take(b, steps) && n.args.every(go);
+    }
+    case "Apply":
+      return no(b, "it calls a closure");
+    case "Call": {
+      if (cx.ops.extern(n.def)) return no(b, "it calls a def of another module");
+      const steps = cx.steps(n.def);
+      if (steps === undefined) return no(b, `it calls ${n.def}`);
+      if (!take(b, steps + 1)) return false;
+      const lz = cx.lazy(n.def);
+      return n.args.every((a, i) => {
+        if (!lz[i]) return go(a);
+        // for a lazy parameter: as it is, or computed here when that is cheap, or a thunk, which is cheap to make
+        if (cx.ops.bare(a)) return take(b, 1);
+        const own: Budget = { n: CHEAP_MAX };
+        return take(b, cheap(a, own, cx) ? CHEAP_MAX - own.n + 1 : 3);
+      });
+    }
+    default:
+      return no(b, `it is a ${n.$}`);
+  }
+}
+
+/** How an argument for a lazy parameter is passed: a constant as it is; a variable as it is, thunk or value;
+ *  computed where the Jump is (round); computed before the call (now); as a thunk. */
+export type ArgKind = "const" | "pass" | "round" | "now" | "thunk";
+/** acc: at a Jump to the def's own arm, the parameter the argument is for. b: for the steps, and why the argument is
+ *  a thunk; null: only whether the kind is round is asked, and "thunk" stands for the other two. */
+export function argKind(a: Node, cx: StrictCx, acc?: Var, b: Budget | null = { n: CHEAP_MAX }): ArgKind {
+  if (cx.ops.bare(a)) return a.$ === "Var" ? "pass" : "const";
+  if (acc && cx.thunk(acc) && reads(a, acc, cx)) return "round";
+  return b && cheap(a, b, cx) ? "now" : "thunk";
+}
+
+/** A def of the unit for the analysis: its value-phase body over its parameters. open: another unit may call it. */
+export interface DefIn {
+  id: DefId;
+  params: readonly Var[];
+  body: Node;
+  loop: readonly DefId[];
+  open: boolean;
+}
+export interface Facts {
+  lazy: Map<DefId, boolean[]>; // the parameter is not read on every path of the body
+  thunked: Map<DefId, boolean[]>; // some call of this unit passes the parameter a thunk, or a variable that may hold one
+  steps: Map<DefId, number>; // the defs whose body is cheap, and what it costs; no def of a loop, no def that calls itself
+}
+
+/** The facts where they stop changing. A parameter only turns lazy and only turns thunked. */
+export function settle(defs: readonly DefIn[], ops: StrictOps, maxRounds: number): Facts {
+  const lazy = new Map<DefId, boolean[]>(defs.map((d) => [d.id, d.params.map(() => false)]));
+  const thunked = new Map<DefId, boolean[]>(defs.map((d) => [d.id, d.params.map(() => false)]));
+  const steps = new Map<DefId, number>();
+  const none: readonly boolean[] = [];
+  for (let round = 0; ; round++) {
+    let changed = false;
+    for (const d of defs) {
+      const lz = lazy.get(d.id)!;
+      const th = thunked.get(d.id)!;
+      const cx: StrictCx = {
+        ops,
+        lazy: (x) => lazy.get(x) ?? none,
+        thunk: (v) => {
+          const i = d.params.indexOf(v);
+          return i >= 0 && lz[i]! && (d.open || th[i]!);
+        },
+        steps: (x) => steps.get(x),
+        ...(d.loop.length > 0 ? { self: { def: d.id, loop: d.loop, params: d.params } } : {}),
+      };
+      d.params.forEach((p, i) => {
+        if (lz[i] || always(d.body, p, cx)) return;
+        lz[i] = changed = true;
+      });
+      // every call, also inside an argument or a function value: the lowering lowers them all
+      const walk = (n: Node): void => {
+        children(n).forEach(walk);
+        const callee = n.$ === "Call" ? (ops.extern(n.def) ? null : n.def) : n.$ === "Jump" ? d.loop[n.to]! : null;
+        if (callee === null || (n.$ !== "Call" && n.$ !== "Jump")) return;
+        const clz = lazy.get(callee) ?? none;
+        const cth = thunked.get(callee);
+        n.args.forEach((a, i) => {
+          if (!clz[i] || !cth || cth[i]) return;
+          const kind = argKind(a, cx, n.$ === "Jump" && callee === d.id ? d.params[i] : undefined);
+          if (kind === "thunk" || (kind === "pass" && a.$ === "Var" && cx.thunk(a.v))) cth[i] = changed = true;
+        });
+      };
+      walk(d.body);
+      if (d.loop.length === 0) {
+        const b: Budget = { n: CHEAP_MAX };
+        const now = cheap(d.body, b, cx) ? CHEAP_MAX - b.n : undefined;
+        if (now !== steps.get(d.id)) {
+          changed = true;
+          if (now === undefined) steps.delete(d.id);
+          else steps.set(d.id, now);
+        }
+      }
+    }
+    if (!changed) return { lazy, thunked, steps };
+    if (round > maxRounds) throw new Error(`bend-emit-cl: lazy parameters did not settle in ${maxRounds} rounds`);
+  }
+}

@@ -13,9 +13,6 @@ export function thunkFree(k: Name, i: number): boolean {
 }
 export function markThunked(k: Name | null, i: number, why: () => string): void {
   if (k === null) return;
-  const v = C.THUNKED.get(k) ?? [];
-  v[i] = true;
-  C.THUNKED.set(k, v);
   const w = C.THUNK_WHY.get(k) ?? [];
   w[i] ??= why();
   C.THUNK_WHY.set(k, w);

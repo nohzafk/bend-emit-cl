@@ -140,11 +140,6 @@ function form(n: Node): Sx {
   }
 }
 
-/** Whether the node, or a node under it, reads the lazy parameter v. */
-export function forces(n: Node, v: unknown): boolean {
-  return (n.$ === "Force" && n.v === v) || children(n).some((c) => forces(c, v));
-}
-
 /** A form sx_parse read, less each (declare ...) and with a loop's exits taken off: what formOf gives for the node it was printed from. */
 export function formRead(f: Sx): Sx {
   if (typeof f === "string") return f;
