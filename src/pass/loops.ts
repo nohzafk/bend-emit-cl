@@ -28,7 +28,7 @@ import { name_id } from "../codegen/naming.ts";
 import { showBufferLoop, showFrameLoop } from "../codegen/print-frames.ts";
 import { showLoop } from "../codegen/print.ts";
 import { C } from "../context.ts";
-import { children, freeVars, fresh, ref, subst, uses, withChildren } from "../ir/node.ts";
+import { children, clone, freeVars, fresh, ref, subst, uses, withChildren } from "../ir/node.ts";
 import type { Def, Frames, LoopArm, Node, Piece, Unit, Var } from "../ir/node.ts";
 import { headOf, unitCheck } from "../lower/heads.ts";
 import { P } from "../lower/to-values.ts";
@@ -129,7 +129,11 @@ function buffered(u: Unit, d: Def, body: Node, ops: Ops): { body: Node; steps: n
     if (!s) return bail("a value it returns uses its call of itself other than as the string after characters and strings in front of it");
     if (s.args !== null && env.pending) return bail(`a value it returns calls itself again while ${ops.name(env.pending)} holds a call of itself`);
     steps++;
-    return { $: "Jump", to: 0, args: s.args ?? env.hole!.args, ty: d.ret, pieces: [...s.pieces, ...(s.args === null ? env.hole!.pieces : [])] };
+    if (s.args !== null) return { $: "Jump", to: 0, args: s.args, ty: d.ret, pieces: s.pieces };
+    // Several ends may end in the pending call, and each gets what it left to the Jump: a copy, since a thunk among it
+    // binds variables of its own.
+    const hole = env.hole!;
+    return { $: "Jump", to: 0, args: hole.args.map((a) => clone(u, a)), ty: d.ret, pieces: [...s.pieces, ...hole.pieces.map((p) => ({ char: p.char, e: clone(u, p.e) }))] };
   };
   // a declared type over a value that branches is that type over each end
   const typed = (t: Extract<Node, { $: "Prim" }>, x: Node): Node => {
@@ -163,7 +167,8 @@ function buffered(u: Unit, d: Def, body: Node, ops: Ops): { body: Node; steps: n
         return out;
       }
       case "Match":
-        if (mentions(n.on)) return bail(READ);
+        // a Match of one arm tests nothing, and the printer writes its arm alone: with the call in what it is on, so does this
+        if (mentions(n.on)) return n.arms.length === 1 ? walk(n.arms[0]!.body, env) : bail(READ);
         return { ...n, arms: n.arms.map((a) => ({ pat: a.pat, body: walk(a.body, env) })) };
       case "Prim":
         if (n.op === P.if && (env.pending || mentions(n))) {
@@ -178,7 +183,9 @@ function buffered(u: Unit, d: Def, body: Node, ops: Ops): { body: Node; steps: n
         if (n.args.some(mentions)) return bail(READ);
         return n;
       case "Fail":
+        // the program stops there: an end without the call
         if (env.pending) return bail(unread(env.pending));
+        bases++;
         return n;
       default:
         return end(n, env);
@@ -222,7 +229,10 @@ function bufferCandidate(d: Def, body: Node, ops: Ops): boolean {
 export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: string) => void, ops: Ops = FORMS): Looped | null {
   const body = d.body;
   if (!body || selfCalls(body, d.id) === 0) return null;
-  if (body.$ === "Loop" && body.arms.length !== 1) return say("frames", "declined: it is part of a loop that runs several defs"), null;
+  if (body.$ === "Loop" && body.arms.length !== 1) {
+    if (bufferCandidate(d, body.arms[body.entry]!.body, ops)) say("fwd", "declined: it is part of a loop that runs several defs");
+    return say("frames", "declined: it is part of a loop that runs several defs"), null;
+  }
   if (body.$ === "Loop" && (body.frames || body.buffer)) return null;
   let arm: LoopArm;
   let inits: Node[];

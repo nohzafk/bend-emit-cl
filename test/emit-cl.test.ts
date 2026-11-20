@@ -1031,7 +1031,13 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       const j = lispSrc.indexOf("\n(defun ", i + 1);
       return lispSrc.slice(i, j < 0 ? undefined : j);
     };
-    for (const f of ["$clean", "$esc", "$upto", "$pad", "$joinl", "$codes", "$copies"]) {
+    // the String Peel Pass reads the loop where it stands: the string parameter is its characters and an index, in this defun
+    for (const f of ["$clean", "$esc"]) {
+      expect(defOf(f), f).toContain("(bstr-span $0)");
+      expect(defOf(f), f).toContain("(schar $0 ");
+      expect(lispSrc, f).not.toContain(`(defun ${f}$`);
+    }
+    for (const f of ["$clean", "$esc", "$upto", "$pad", "$joinl", "$codes", "$copies", "$bound"]) {
       expect(defOf(f), f).toContain("(bfwd-done ");
       expect(defOf(f).split(`(${f} `).length, `${f} calls itself`).toBe(1);
     }
@@ -1057,6 +1063,9 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(assert (string= (bend.fwd:upto \"abc\") \"abc\"))",
       "(assert (string= (bend.fwd:upto \"|rest\") \"rest\"))",
       "(assert (string= (bend.fwd:upto \"\") \"\"))",
+      "(assert (string= (bend.fwd:bound 3 \"seed\" t) \"azero!\"))",
+      "(assert (string= (bend.fwd:bound 3 \"seed\" nil) \"bzero!\"))",
+      "(assert (string= (bend.fwd:bound 1 \"seed\" t) \"seed\"))",
       // a record parameter: 500000 rounds would not fit the stack
       "(assert (string= (bend.fwd:copies-ab 5) \"ababa\"))",
       "(assert (= (length (bend.fwd:copies-ab 500000)) 500000))",

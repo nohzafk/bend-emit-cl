@@ -273,3 +273,67 @@ test("loops: the validator on a buffer: pieces only in a loop that has one, and 
   d.body = loop;
   expect(nodeShow(clone(u, loop))).toContain("(pieces (char x#");
 });
+
+test("loops: what a bound call left to the Jump is a copy at each end: a thunk among it binds its own variables", () => {
+  const u = unit();
+  const [r, z] = [fresh(u, "r", LIST), fresh(u, "z", U32)];
+  const { d, run } = walk(u, (x, t, _xs, _k) =>
+    lets(r, call("f", LIST, ref(t), { $: "Thunk", body: lets(z, prim("add", U32, ref(x), { $: "Lit", value: 1, ty: U32 }), ref(z)), ty: U32 }),
+      prim(P.if, LIST, prim("eq", BOOL, ref(x), { $: "Lit", value: 1, ty: U32 }), scon(ref(x), ref(r)), scon({ $: "Lit", value: 98, ty: U32 }, ref(r)))),
+  );
+  d.params[1]!.mode = "lazy";
+  // run() checks that the unit is well formed: no variable bound twice
+  const { res } = run();
+  expect([res!.kind, res!.jumps]).toEqual(["buffer", 2]);
+  const thunks = jumpsOf(res!.loop.arms[0]!.body).map((j) => nodeShow(j.args[1]!));
+  expect(thunks.map((t) => t.replace(/#\d+/g, ""))).toEqual(["(thunk (let (z u32) (prim add x 1) z))", "(thunk (let (z u32) (prim add x 1) z))"]);
+  expect(thunks[0]).not.toBe(thunks[1]);
+});
+
+test("loops: a Match of one arm on the bound call tests nothing; a Fail is an end without the call", () => {
+  const u = unit();
+  const r = fresh(u, "r", LIST);
+  const { run } = walk(u, (x, t, _xs, k) => lets(r, call("f", LIST, ref(t), ref(k)), { $: "Match", on: ref(r), arms: [{ pat: { k: "default" }, body: scon(ref(x), ref(r)) }], ty: LIST }), { $: "Fail", ty: LIST });
+  const { res, fwd } = run();
+  expect(fwd).toEqual(["applied, the pieces in front of its call of itself are written forward into a buffer, in a loop"]);
+  expect(nodeShow(res!.loop.arms[0]!.body)).not.toContain("r#");
+});
+
+test("loops: no buffer when the call is in its own arguments or in a piece, when a second call is bound, or when an end fails with one bound", () => {
+  const cases: [string, (x: Var, t: Var, k: Var, u: Unit) => Node, string][] = [
+    ["in its own arguments", (x, t, k) => scon(ref(x), call("f", LIST, call("f", LIST, ref(t), ref(k)), ref(k))), "a value it returns uses its call of itself other than as the string after characters and strings in front of it"],
+    ["in a piece", (_x, t, k) => prim("append", LIST, call("f", LIST, ref(t), ref(k)), call("f", LIST, ref(t), ref(k))), "a value it returns uses its call of itself other than as the string after characters and strings in front of it"],
+    ["a second bound call", (x, t, k, u) => ((r, q) => lets(r, call("f", LIST, ref(t), ref(k)), lets(q, scon(ref(x), call("f", LIST, ref(t), ref(k))), scon(ref(x), ref(r)))))(fresh(u, "r", LIST), fresh(u, "q", LIST)), "q is bound to a call of itself while r holds another"],
+    ["a second call at an end", (x, t, k, u) => ((r) => lets(r, call("f", LIST, ref(t), ref(k)), scon(ref(x), call("f", LIST, ref(t), ref(k)))))(fresh(u, "r", LIST)), "a value it returns calls itself again while r holds a call of itself"],
+    ["an end that fails", (x, t, k, u) => ((r) => lets(r, call("f", LIST, ref(t), ref(k)), prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), scon(ref(x), ref(r)), { $: "Fail", ty: LIST })))(fresh(u, "r", LIST)), "on some path a value it returns does not end in r, the call of itself bound to it"],
+  ];
+  for (const [what, step, why] of cases) {
+    const u = unit();
+    const { run } = walk(u, (x, t, _xs, k) => step(x, t, k, u));
+    const { res, fwd } = run();
+    expect(fwd, what).toEqual([`declined: ${why}`]);
+    expect(res?.kind, what).not.toBe("buffer");
+  }
+});
+
+test("loops: a def that was a loop keeps its own Jump, which writes nothing; a loop of several defs is told of both passes", () => {
+  const u = unit();
+  const { d, run } = walk(u, (x, t, _xs, k) => prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), scon(ref(x), call("f", LIST, ref(t), ref(k))), nil));
+  const params = d.params.map((p) => ({ v: fresh(u, p.v.hint, p.v.ty), mode: p.mode }));
+  const first = clone(u, d.body!, new Map(d.params.map((p, i) => [p.v, params[i]!.v])));
+  // its first end is the loop's next round already
+  const own: Node = { $: "Jump", to: 0, args: params.map((p) => ref(p.v)), ty: LIST };
+  const body = first.$ === "Match" ? { ...first, arms: [{ pat: first.arms[0]!.pat, body: own }, first.arms[1]!] } : first;
+  d.body = { $: "Loop", arms: [{ params, body }], entry: 0, inits: d.params.map((p) => ref(p.v)), ty: LIST };
+  const { res } = run();
+  expect([res!.kind, res!.was]).toEqual(["buffer", true]);
+  expect(jumpsOf(res!.loop.arms[0]!.body).map((j) => j.pieces?.length)).toEqual([undefined, 1]);
+
+  const v = unit();
+  const w = walk(v, (x, t, _xs, k) => scon(ref(x), call("f", LIST, ref(t), ref(k))));
+  const ps = w.d.params.map((p) => ({ v: fresh(v, p.v.hint, p.v.ty), mode: p.mode }));
+  const qs = w.d.params.map((p) => ({ v: fresh(v, p.v.hint, p.v.ty), mode: p.mode }));
+  w.d.body = { $: "Loop", arms: [{ params: ps, body: clone(v, w.d.body!, new Map(w.d.params.map((p, i) => [p.v, ps[i]!.v]))) }, { params: qs, body: nil }], entry: 0, inits: w.d.params.map((p) => ref(p.v)), ty: LIST };
+  const r = w.run();
+  expect([r.res, r.fwd, r.said]).toEqual([null, ["declined: it is part of a loop that runs several defs"], ["declined: it is part of a loop that runs several defs"]]);
+});

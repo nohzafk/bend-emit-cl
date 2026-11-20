@@ -88,6 +88,27 @@ def copies_ab(n: Nat) -> String:
   copies(n, ('a', 'b'))
 
 
+# The call bound with a thunk among its arguments (fill is lazy) and read in two ends: each end's
+# Jump has the thunk, with variables of its own.
+def source(n: Nat) -> String:
+  match n:
+    case 0n:
+      "zero"
+    case 1n+p:
+      "some"
+
+def bound(n: Nat, +fill: String, +c: Bool) -> String:
+  match n:
+    case 0n:
+      ""
+    case 1n+p:
+      match p:
+        case 0n:
+          fill
+        case 1n+q:
+          +r = bound(q, source(0n) ++ "!", c)
+          Bool.pick(String, c, SCon{'a', r}, SCon{'b', r})
+
 # The call read twice: left as it is.
 def twice(s: String) -> String:
   match s:
