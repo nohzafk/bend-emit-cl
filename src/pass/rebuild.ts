@@ -20,7 +20,7 @@
 // A Match on a field, of a type with one constructor, whose arm reads no field it binds is its
 // arm: the field is a value, and nothing reads its fields out.
 // Not a native type (List, String, a word, a runtime struct), nor a constructor without fields.
-import { children, readsVar, withChildren } from "../ir/node.ts";
+import { children, readsVar, subst, withChildren } from "../ir/node.ts";
 import type { CtorId, Node, Unit, Var } from "../ir/node.ts";
 import type { ValuePass } from "./values.ts";
 
@@ -67,14 +67,20 @@ function attempt(u: Unit, name: (v: Var) => string, body: Node, refused: Readonl
   const said: string[] = [];
   let applied = 0;
   // A variable as the report names it: a field the source gave no name (a pattern inside a pattern) is that field of its record.
-  const shown = (v: Var): string => {
+  const stands = new Map<Var, Var>(); // the matched value under its own name, and the variable matched
+  const shown = (v0: Var): string => {
+    const v = stands.get(v0) ?? v0;
     const f = v.hint === "" ? facts.get(v) : undefined;
     return f ? `field ${u.ctors.get(f.ctor)?.fields[f.at]?.name ?? f.at + 1} of ${shown(f.of)}` : name(v);
   };
   const go = (x: Node): Node => {
     if (x.$ === "Match" && x.on.$ === "Var") {
       const of = x.on.v;
-      for (const { pat } of x.arms) if (pat.k === "ctor") pat.fields.forEach((f, j) => facts.set(f, { of, ctor: pat.ctor, at: pat.at?.[j] ?? j }));
+      // the record a make of the fields is: the matched value under its own name, a value at hand
+      if (x.self) stands.set(x.self, x.on.v);
+      const f0 = facts.get(x.on.v);
+      if (x.self && f0) facts.set(x.self, f0);
+      for (const { pat } of x.arms) if (pat.k === "ctor") pat.fields.forEach((f, j) => facts.set(f, { of: x.self ?? of, ctor: pat.ctor, at: pat.at?.[j] ?? j }));
     }
     if (x.$ === "Let" && x.val.$ === "Var") {
       // another name for a field
@@ -123,7 +129,8 @@ function tidy(u: Unit, body: Node, facts: ReadonlyMap<Var, Fact>): Node {
       if (pat.k !== "ctor" || u.types.get(u.ctors.get(pat.ctor)?.type ?? "")?.ctors.length !== 1) return m;
       if (pat.fields.some((f) => readsVar(arm, f))) return m;
       changed = true;
-      return arm;
+      // the matched value under its own name is the field: a value
+      return m.self && readsVar(arm, m.self) ? subst(arm, new Map([[m.self, m.on]])) : arm;
     });
     if (!changed) return out;
     body = out;

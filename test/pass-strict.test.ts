@@ -114,8 +114,12 @@ test("argKind: a constant, a variable, a cheap value, a thunk and why", () => {
   const b: Budget = { n: CHEAP_MAX };
   expect(argKind(prim("add", ref(q), lit(1)), cx, undefined, b)).toBe("thunk");
   expect(b.why).toBe("it forces a value that may be a thunk");
-  // An arm can use the value its match has already forced.
-  expect(argKind(prim("add", ref(q), lit(1)), { ...cx, forced: new Set([q]) })).toBe("now");
+  // the matched value under its own name is a value at hand, though the Match is on a variable that may hold a thunk
+  const t = fresh(u, "", U32);
+  expect(argKind(prim("add", ref(t), lit(1)), cx)).toBe("now");
+  // and a read of it is no read of that variable: at a Jump it is not computed in the round
+  expect(argKind(prim("mul", ref(t), ref(t)), cx, q)).not.toBe("round");
+  expect(argKind(prim("add", ref(q), lit(1)), cx, q)).toBe("round");
 });
 
 test("cheap: what is not, and the first reason", () => {

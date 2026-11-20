@@ -58,7 +58,8 @@ export function tyFits(a: Ty, b: Ty): boolean {
     case "array":
       return tyFits(a.e, (b as typeof a).e);
     case "pair":
-      return a.lin === (b as typeof a).lin && tyFits(a.a, (b as typeof a).a) && tyFits(a.b, (b as typeof a).b);
+      // lin is the pair's grade, which a def that takes the grade as a parameter does not show: no bar to a fit
+      return tyFits(a.a, (b as typeof a).a) && tyFits(a.b, (b as typeof a).b);
     case "adt":
       return a.id === (b as typeof a).id && a.args.every((x, i) => tyFits(x, (b as typeof a).args[i] ?? ANY));
     case "fn":

@@ -359,7 +359,9 @@ test("types: a value stands only where its type fits, as far as both show", () =
   expect(tyFits(LIST(U32), LIST(ANYT))).toBe(true);
   expect(tyFits(LIST(U32), LIST(NAT))).toBe(false);
   expect(tyFits(W64, { k: "adt", id: "Other", args: [] })).toBe(false);
-  expect(tyFits({ k: "pair", a: U32, b: NAT, lin: false }, { k: "pair", a: U32, b: NAT, lin: true })).toBe(false);
+  // a pair's grade does not show in a def that takes it as a parameter
+  expect(tyFits({ k: "pair", a: U32, b: NAT, lin: false }, { k: "pair", a: U32, b: NAT, lin: true })).toBe(true);
+  expect(tyFits({ k: "pair", a: U32, b: NAT, lin: false }, { k: "pair", a: NAT, b: NAT, lin: false })).toBe(false);
 
   const u = unit();
   const [a, n, x] = [fresh(u, "a", W64), fresh(u, "n", NAT), fresh(u, "x", U32)];

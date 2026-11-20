@@ -92,13 +92,14 @@ function func(tm: HTerm, ty0: HTerm | null, args: Var[], env: Env): Node {
 function match(x: HTerm, ty: HTerm | null, args: Var[], env: Env): Node {
   if (x.$ === "Efq") return { $: "Fail", ty: ANY };
   const on = args[0]!;
+  // the matched value has a variable of its own: where the Match is on a parameter that may hold a thunk, it is the value
+  const self0 = fresh(C.UNIT, "", on.ty);
   const { adt, rows, self } = memo(C.FL.rows, x, () => {
     const selfVar = probe("~self");
     const r = mat_rows(x, ty, selfVar);
     return { adt: r.adt, rows: r.rows, self: selfVar };
   });
-  // the matched value read in an arm is the variable matched
-  env.set(self.i, on);
+  env.set(self.i, self0);
   if (rows !== null) {
     const arms = rows.map(([h, bits, value, f]) => {
       const fields = Array.from({ length: f }, () => {
@@ -109,7 +110,7 @@ function match(x: HTerm, ty: HTerm | null, args: Var[], env: Env): Node {
       });
       return { pat: { k: "lit" as const, value, bits, fields }, body: func(h, null, [...fields, ...args.slice(1)], env) };
     });
-    return { $: "Match", on: ref(on), arms, ty: armsTy(arms), num: adt.k };
+    return { $: "Match", on: ref(on), arms, ty: armsTy(arms), num: adt.k, self: self0 };
   }
   const native = CL_OPTIMIZED[adt.k];
   const rest = args.slice(1);
@@ -120,13 +121,13 @@ function match(x: HTerm, ty: HTerm | null, args: Var[], env: Env): Node {
     return [k, arm, (native[k]!.elim ?? []).slice(0, n).length];
   });
   const arms = lv.map(([k, h, n]) => {
-    if (k === "") return { pat: { k: "default" as const }, body: func(h, null, [on, ...rest], env) };
+    if (k === "") return { pat: { k: "default" as const }, body: func(h, null, [self0, ...rest], env) };
     // a field that is the matched value itself (a Char is its code) is that variable; the others are the arm's own
     const fields: Var[] = [];
     const at: number[] = [];
     const doms = tyDoms(k, adt);
     const given = Array.from({ length: n }, (_, i) => {
-      if (native && native[k]!.elim![i] === "$0") return on;
+      if (native && native[k]!.elim![i] === "$0") return self0;
       const v = fresh(C.UNIT, "", doms[i] ?? ANY);
       PENDING.add(v);
       fields.push(v);
@@ -136,7 +137,7 @@ function match(x: HTerm, ty: HTerm | null, args: Var[], env: Env): Node {
     const pat: Pat = at.every((i, j) => i === j) ? { k: "ctor", ctor: k, fields } : { k: "ctor", ctor: k, fields, at };
     return { pat, body: func(h, null, [...given, ...rest], env) };
   });
-  return { $: "Match", on: ref(on), arms, ty: armsTy(arms) };
+  return { $: "Match", on: ref(on), arms, ty: armsTy(arms), self: self0 };
 }
 
 // The types of the live fields of the constructor k of the type adt, in order; none where they cannot be computed.

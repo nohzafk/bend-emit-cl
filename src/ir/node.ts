@@ -54,7 +54,9 @@ type Shape =
   | { $: "Make"; ctor: CtorId; args: Node[]; ty: Ty } // the fields are evaluated at once
   // num: a match on a number of that type (U32, F32, Nat). Its arms are Bend's rows, in order: a lit pattern takes the
   // numbers whose low `bits` bits are `value` (all of them from 32 bits on), and the last row takes the rest.
-  | { $: "Match"; on: Node; arms: Arm[]; ty: Ty; num?: string }
+  // self, in the value phase: the matched value under a variable of its own, bound in every arm. A read of it is a
+  // read of a value at hand, where a read of what the Match is on may be a read of a parameter that holds a thunk.
+  | { $: "Match"; on: Node; arms: Arm[]; ty: Ty; num?: string; self?: Var }
   // In the value phase, where a def ends: the next round of the loop the def is in, at the def loop[to]. In the
   // machine phase: the next round of the enclosing Loop, at arms[to]. One argument for each parameter there.
   // frame: in a Loop with frames, the site whose frame this Jump leaves behind: the round it starts is a call, and its
@@ -172,7 +174,7 @@ export function binds(n: Node): Var[] {
     case "Let":
       return [n.v];
     case "Match":
-      return n.arms.flatMap((a) => (a.pat.k === "ctor" ? a.pat.fields : a.pat.k === "lit" ? (a.pat.fields ?? []) : []));
+      return [...(n.self ? [n.self] : []), ...n.arms.flatMap((a) => (a.pat.k === "ctor" ? a.pat.fields : a.pat.k === "lit" ? (a.pat.fields ?? []) : []))];
     case "Loop":
       return [...n.arms.flatMap((a) => a.params.map((p) => p.v)), ...(n.frames ? [n.frames.r] : [])];
     case "BindValues":
@@ -343,7 +345,7 @@ export function clone(u: Unit, n: Node, ren: Map<Var, Var> = new Map()): Node {
       case "Match": {
         const on = go(x.on);
         const pat = (p: Pat): Pat => (p.k === "ctor" ? { ...p, fields: p.fields.map(nv) } : p.k === "lit" && p.fields ? { ...p, fields: p.fields.map(nv) } : p);
-        return { ...x, on, arms: x.arms.map((a) => ({ pat: pat(a.pat), body: go(a.body) })) };
+        return { ...x, on, ...(x.self ? { self: nv(x.self) } : {}), arms: x.arms.map((a) => ({ pat: pat(a.pat), body: go(a.body) })) };
       }
       case "Loop": {
         const inits = x.inits.map(go);

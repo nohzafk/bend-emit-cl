@@ -21,7 +21,8 @@
 //   and, or evaluate their first argument; if its test; a Match what it is on, then one arm,
 //     also a Match of one arm whose fields nothing reads;
 //   a pattern's field is a value: reading one evaluates nothing, and where an arm reads one it is read out of the
-//     matched value, which costs steps;
+//     matched value, which costs steps; so is the matched value under its own name (Match.self): a read of it is
+//     no read of the parameter the Match is on, which may hold a thunk and is forced again where it is read;
 //   another operation evaluates each argument that is no variable and no constant (the
 //     lowering binds it first), and a variable or constant where the operation's form always
 //     evaluates it (a division reads its divisor first and may not read the dividend);
@@ -59,8 +60,6 @@ export interface StrictCx {
   lazy: (d: DefId) => readonly boolean[];
   /** The variable may hold a thunk: a lazy parameter of the def at hand that some call passes one. */
   thunk: (v: Var) => boolean;
-  /** The variables whose value is at hand though they may hold a thunk: cheap is asked inside an arm of a Match on each. */
-  forced?: ReadonlySet<Var>;
   /** The steps of the def's body when a call of it is cheap, else undefined. */
   steps: (d: DefId) => number | undefined;
   /** The def at hand, when it is in a loop: the loop's defs and the def's own parameters. */
@@ -129,7 +128,7 @@ export function cheap(n: Node, b: Budget, cx: StrictCx): boolean {
   const go = (x: Node): boolean => cheap(x, b, cx);
   switch (n.$) {
     case "Var":
-      return cx.thunk(n.v) && !cx.forced?.has(n.v) ? no(b, "it forces a value that may be a thunk") : take(b, 1);
+      return cx.thunk(n.v) ? no(b, "it forces a value that may be a thunk") : take(b, 1);
     case "Lit":
     case "Lam":
       return take(b, 1);
@@ -140,9 +139,6 @@ export function cheap(n: Node, b: Budget, cx: StrictCx): boolean {
     case "Match": {
       if (!go(n.on)) return false;
       if (n.num === "F32") return no(b, "it matches on an F32");
-      // in an arm the matched value is at hand
-      const on = n.on.$ === "Var" && cx.thunk(n.on.v) && !cx.forced?.has(n.on.v) ? n.on.v : null;
-      const inner: StrictCx = on ? { ...cx, forced: new Set([...(cx.forced ?? []), on]) } : cx;
       for (const { pat, body } of n.arms) {
         if (pat.k === "ctor" && n.arms.length > 1 && !cx.ops.test(pat.ctor)) return no(b, "it matches on a value that is not cheap to test");
         // each field the arm reads is read out here; a row of a Nat gives its predecessor, of a word, cheaply, only the whole word
@@ -153,7 +149,7 @@ export function cheap(n: Node, b: Budget, cx: StrictCx): boolean {
           if (!ok) return no(b, "it reads a field that is not cheap to read");
           if (!take(b, 2)) return false;
         }
-        if (!take(b, 2) || !cheap(body, b, inner)) return false;
+        if (!take(b, 2) || !go(body)) return false;
       }
       return true;
     }

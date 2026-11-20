@@ -56,3 +56,55 @@ def late_k.go(n: Nat, k: Nat, acc: Nat) -> Nat:
 
 def late_k(n: Nat, k: Nat) -> Nat:
   late_k.go(n, k, 0n)
+
+# The matched value read in an arm of a match on a lazy accumulator (Succ{q} is acc again) is
+# a value at hand, not a read of the last round's thunk: the argument stays a thunk, and the
+# next round, which stops, never computes 2^(200+acc).
+def self_read.go(n: Nat, stop: Bool, acc: Nat) -> Nat:
+  match n:
+    case 0n:
+      0n
+    case 1n+p:
+      match stop:
+        case True{}:
+          0n
+        case False{}:
+          match acc:
+            case 0n:
+              self_read.go(p, True{}, 0n)
+            case 1n+q:
+              self_read.go(p, True{}, pow2(Nat.add(200n, Succ{q})))
+
+def self_read(n: Nat, k: Nat) -> Nat:
+  self_read.go(n, False{}, Nat.add(k, 1n))
+
+# drop_x.keep reads x only when c is true, so x is lazy; its one caller passes a value that
+# is cheap inside the arm of the match on p, so x never holds a thunk.
+def drop_x.keep(c: Bool, x: Bool) -> Bool:
+  match c:
+    case True{}:
+      x
+    case False{}:
+      False{}
+
+def drop_x(c: Bool, p: Nat, d: Bool) -> Bool:
+  match c:
+    case False{}:
+      False{}
+    case True{}:
+      match p:
+        case 0n:
+          False{}
+        case 1n+q:
+          drop_x.keep(d, Nat.is_lt(Succ{q}, 8n))
+
+# A def that takes a pair's grade as a parameter, called at a grade: the pair fits.
+def grade_same(a, -A: Kind(a), p: Sigma<a, a, A, _ => A>) -> Sigma<a, a, A, _ => A>:
+  p
+
+def grade_sum(p: Sigma<&2, &2, U32, _ => U32>) -> U32:
+  Tuple{a, b} = p
+  (a + b : U32)
+
+def grade_use(x: U32, y: U32) -> U32:
+  grade_sum(grade_same(&2, U32, Tuple{x, y}))

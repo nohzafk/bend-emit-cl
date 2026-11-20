@@ -33,13 +33,13 @@ interface DefCx {
   lazy: Set<Var>;
   loop: Name[];
 }
-// A variable of the value phase is a variable here: the one that holds it. forced: a parameter that may hold a thunk,
-// inside an arm of a Match on it, is the variable that holds its value.
+// A variable of the value phase is a variable here: the one that holds it. late: the fields to bind where the lowering
+// comes to an arm's body, of a Match around it.
 class Env extends Map<Var, Var> {
-  forced = new Map<Var, Var>();
+  late = new Map<Node, { f: Var; val: Node }[]>();
   sub(): Env {
     const e = new Env(this);
-    e.forced = new Map(this.forced);
+    e.late = this.late;
     return e;
   }
 }
@@ -61,7 +61,6 @@ function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number,
     ops: STRICT_OPS,
     lazy: (d) => C.LAZY.get(d) ?? [],
     thunk: (v) => sc.d.lazy.has(env.get(v) ?? v),
-    forced: new Set(env.forced.keys()),
     steps: stepsSeen(C.STEPS, sc.d.self),
   };
   const budget: { n: number; why?: string } = { n: CHEAP_MAX };
@@ -110,24 +109,38 @@ function typed(src: Node, out: Node): Node {
 // A match on a number: the rows in order as a chain of tests. A masked row whose arm is the last row's
 // leaves (lits_spare), and the literals 0 to n-1 with constant arms are read from a table (lits_table).
 // An arm's body in a scope of its own: each field the body reads is bound first, under the name the source gives it.
-// They are bound where the arm begins, also a field only one arm of a Match inside reads: the text passes that run
-// after this find a record taken apart by its reads at the head of a body.
-function arm(sc: MScope, body: Node, fields: readonly Var[], given: readonly Node[], env: Env, forced: readonly [Var, Var] | null): Node {
+// A field that is cheap to read is bound where the arm begins, also when only one arm of a Match inside reads it:
+// the text passes that run after this find a record taken apart by its reads at the head of a body. A field that
+// is not (late: half of an Array is a copy, a String's tail a slice) is bound in the one arm of a Match the body
+// is that reads it. self: the matched value under its own name, and the variable that holds it.
+function arm(sc: MScope, body: Node, fields: readonly Var[], given: readonly Node[], env: Env, self: readonly [Var, Var] | null, late: readonly boolean[] = []): Node {
   const e = env.sub();
-  if (forced) e.forced.set(forced[0], forced[1]);
+  if (self) e.set(self[0], self[1]);
   return scoped(sc, (inner) => {
-    fields.forEach((f, j) => {
+    const bind = (f: Var, val: Node | null): void => {
       const name = name_local(inner.names, f.hint || "t");
       if (f.hint === "") C.FL.held.add(name);
       const v = fresh(C.UNIT, name, f.ty);
-      if (readsVar(body, f)) inner.binds.push({ v, val: given[j]!, text: show(given[j]!) });
+      if (val) inner.binds.push({ v, val, text: show(val) });
       e.set(f, v);
+    };
+    for (const { f, val } of env.late.get(body) ?? []) bind(f, val);
+    fields.forEach((f, j) => {
+      if (!readsVar(body, f)) return bind(f, null);
+      let at = body;
+      while (late[j] && at.$ === "Match" && !readsVar(at.on, f)) {
+        const reading = at.arms.filter((a) => readsVar(a.body, f));
+        if (reading.length !== 1) break;
+        at = reading[0]!.body;
+      }
+      if (at === body) bind(f, given[j]!);
+      else env.late.set(at, [...(env.late.get(at) ?? []), { f, val: given[j]! }]);
     });
     return expr(inner, body, e);
   });
 }
 
-function matchNumber(sc: MScope, n: Extract<Node, { $: "Match" }>, s: Var, env: Env, forced: readonly [Var, Var] | null): Node {
+function matchNumber(sc: MScope, n: Extract<Node, { $: "Match" }>, s: Var, env: Env, self: readonly [Var, Var] | null): Node {
   const kind = n.num!;
   const any = { k: "any" } as const;
   const prim = (op: string, ...args: Node[]): Node => ({ $: "Prim", op, args, ty: any });
@@ -139,7 +152,7 @@ function matchNumber(sc: MScope, n: Extract<Node, { $: "Match" }>, s: Var, env: 
     const { value, fields = [] } = rows[i]!;
     const b = rows[i]!.bits!;
     const given = kind === "Nat" ? [prim(P.natSub, ref(s), num(value))] : fields.length === 1 ? [word(b)] : [prim(P.wordHead, word(b)), word(b + 1)];
-    return { pat: { k: "lit" as const, value, bits: b }, body: arm(sc, a.body, fields, given, env, forced) };
+    return { pat: { k: "lit" as const, value, bits: b }, body: arm(sc, a.body, fields, given, env, self) };
   });
   const text = (i: number): string => (sc.d.loop.length > 0 ? showTail(arms[i]!.body, sc.d.loop.length) : show(arms[i]!.body));
   const bare = (i: number): boolean => (rows[i]!.fields ?? []).length === 0;
@@ -168,8 +181,6 @@ function expr(sc: MScope, n: Node, env: Env): Node {
   const own = (x: Node, e: Env = env.sub()) => scoped(sc, (inner) => expr(inner, x, e));
   switch (n.$) {
     case "Var": {
-      const held = env.forced.get(n.v);
-      if (held) return ref(held);
       const to = env.get(n.v) ?? n.v;
       return sc.d.lazy.has(to) ? { $: "Force", v: to, ty: to.ty } : ref(to);
     }
@@ -180,17 +191,17 @@ function expr(sc: MScope, n: Node, env: Env): Node {
       // the matched value: a variable's own, or of a parameter that may hold a thunk, forced into a binding made here
       const on = (n.on as Extract<Node, { $: "Var" }>).v;
       const cur = env.get(on) ?? on;
-      const lazy = !env.forced.has(on) && sc.d.lazy.has(cur);
-      const s = env.forced.get(on) ?? (lazy ? hold(sc, { $: "Force", v: cur, ty: cur.ty }, "t", false, false) : cur);
-      const forced = lazy ? ([on, s] as const) : null;
-      if (n.num) return matchNumber(sc, n, s, env, forced);
+      const s = sc.d.lazy.has(cur) ? hold(sc, { $: "Force", v: cur, ty: cur.ty }, "t", false, false) : cur;
+      const self = n.self ? ([n.self, s] as const) : null;
+      if (n.num) return matchNumber(sc, n, s, env, self);
       const struct = (k: string) => !CL_OPTIMIZED[C.FL.book.ctrs[k]!.f];
       for (const a of n.arms) if (a.pat.k === "ctor" && struct(a.pat.ctor)) C.FL.usedCtrs.add(a.pat.ctor);
       const arms = n.arms.map((a) => {
         const pat = a.pat;
-        if (pat.k !== "ctor") return { pat, body: arm(sc, a.body, [], [], env, forced) };
+        if (pat.k !== "ctor") return { pat, body: arm(sc, a.body, [], [], env, self) };
         const given = pat.fields.map((f, j): Node => ({ $: "Field", ctor: pat.ctor, index: pat.at?.[j] ?? j, of: ref(s), ty: f.ty }));
-        return { pat: { k: "ctor" as const, ctor: pat.ctor, fields: [] }, body: arm(sc, a.body, pat.fields, given, env, forced) };
+        const late = pat.fields.map((_, j) => !STRICT_OPS.field(pat.ctor, pat.at?.[j] ?? j));
+        return { pat: { k: "ctor" as const, ctor: pat.ctor, fields: [] }, body: arm(sc, a.body, pat.fields, given, env, self, late) };
       });
       return { $: "Match", on: ref(s), arms, ty: n.ty };
     }

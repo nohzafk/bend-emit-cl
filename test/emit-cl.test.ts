@@ -244,11 +244,21 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(assert (= (bend.lazy:lazy-choice nil 5) 32))",
       "(assert (= (bend.lazy:tail-acc t 50000 100) 0))",
       "(assert (= (bend.lazy:tail-acc nil 50000 100) 50100))",
+      "(assert (= (bend.lazy:self-read 1 0) 0))",
+      "(assert (= (bend.lazy:self-read 3 5) 0))",
+      "(assert (eq (bend.lazy:drop-x t 3 t) t))",
+      "(assert (eq (bend.lazy:drop-x t 9 t) nil))",
+      "(assert (= (bend.lazy:grade-use 7 9) 16))",
       '(write-line "LAZY_OK")',
     ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [fasl]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("LAZY_OK");
+    const lazy = fs.readFileSync(emitted.lazy.lispPath, "utf8");
+    // the argument that reads the matched value stays a thunk at the jump
+    expect(lazy.slice(lazy.indexOf("(defun $self_read_go ")).split("\n\n")[0]).toContain("make-bthunk");
+    // x is passed a value by its one caller: no thunk to force
+    expect(lazy.slice(lazy.indexOf("(defun $drop_x_keep ")).split("\n\n")[0]).not.toContain("bforce");
   });
 
   test("cursor: peelCl pass 3 carries a loop's string as a cursor through callees, a slice only where one is needed", async () => {

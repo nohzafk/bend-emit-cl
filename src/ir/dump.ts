@@ -34,6 +34,7 @@ export function nodeShow(n: Node): string {
       return list(
         "match",
         nodeShow(n.on),
+        ...(n.self ? [`:as ${varDecl(n.self)}`] : []),
         ...n.arms.map((a) => {
           const p = a.pat.k === "ctor" ? list(a.pat.ctor, ...a.pat.fields.map(varDecl)) : a.pat.k === "lit" ? String(a.pat.value) : "_";
           return `(${p} ${nodeShow(a.body)})`;

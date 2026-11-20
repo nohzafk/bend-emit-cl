@@ -176,8 +176,14 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err): void {
     }
     case "Match": {
       go(n.on);
+      if (n.self && u.phase === "machine") err("a Match names the matched value in the machine phase");
+      let first = true;
       for (const a of n.arms) {
         const cx2 = inner();
+        // the matched value under its own name is in scope of every arm, and bound once
+        if (n.self && first) bind(n.self, cx2);
+        else if (n.self) cx2.scope.add(n.self);
+        first = false;
         if (a.pat.k === "ctor") {
           const c = u.ctors.get(a.pat.ctor);
           if (!c) err(`an arm for ${a.pat.ctor}, which is not in the unit`);
