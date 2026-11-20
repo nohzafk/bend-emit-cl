@@ -3,7 +3,7 @@
 The value-phase cursor pass (`src/pass/cursor.ts`) runs after `src/pass/products.ts`
 and before strictness is settled again.
 
-## What the text passes do (evidence, read from the code)
+## What the text passes did (the rules the design was drawn from; those passes are deleted)
 
 - Pass 1, reader twin `<f>$peel`: a def that only reads the head and the empty test of a string
   parameter gets a twin with two more parameters, index and end. No report line.

@@ -278,28 +278,44 @@ src/
 
 emitter 的指纹（`.iface.json` 里的 `emitter`）现在覆盖 `src/` 下全部 `.ts` 文件。
 
+A3、A4 之后的布局：
+
+```text
+src/
+├── emit-cl.ts, context.ts, report.ts, backtrace.ts
+├── frontend/   terms、reach、file、describe
+├── ir/         types、node、validate、dump
+├── lower/      to-values（HTerm→甲）、to-machine（甲→乙）、heads、dup-check、emit、match、arena、intrinsics
+├── pass/       IR 上的 pass：values（接口）、rebuild、normal、sig、twin、products、cursor、strict、strict-ops、inline、loops
+├── opt/        仍读文本的 pass：reuse、string-builder、forward-string（loopTypesCl、forceTypesCl）；辅助：frames、pairs、strictness
+├── codegen/    print、print-frames、form、naming
+└── runtime/    runtime
+```
+
 ### A2 IR 的 RFC
 
-**草稿已写**：[ir-rfc.md](ir-rfc.md)。它定四件事：
+**已定并在落地**：[ir-rfc.md](ir-rfc.md)。它定四件事：
 
 1. **两个阶段。** 阶段甲是擦除之后的 Bend，没有 thunk、循环和赋值；严格性、“便宜”判断和内联计数在甲上算，只更新 def 的头，不重发文本。阶段乙有显式的 `Thunk`/`Force`、循环、多值和就地写入。校验器知道当前在哪个阶段。
 2. **类型。** 自己的一小组 `Ty`，下降时从 Bend 类型算一次，保留元素类型和分量类型；CL 类型在打印时算出。
 3. **绑定。** 变量是对象，引用指向对象；Lisp 名字在打印时才取。
 4. **模块归属。** 每个 def 有所属模块，发到哪个包由打印器决定。发射形状（`emit-shape-rfc.md`）在 IR 落地之后做；它的 X 和 Y，RFC 建议 X，届时再定。
 
-决定者：Randall。已定：迁移各步的判据是 S 表达式树相同（规则 4）。落地步骤在 RFC 第 6 节，A3 是它的第 1、2 步，A4 是第 3 到 5 步。
+决定者：Randall。落地步骤在 RFC 第 6 节，A3 是它的第 1、2 步，A4 是第 3 到 5 步；判据见规则 4。pass 怎样分族和排序在 [pass-pipeline-rfc.md](pass-pipeline-rfc.md)，每一步的状态在它的 3.6 节。
 
-### A3 模块头和类型表（`UnitIR`）
+### A3 模块头和类型表（`Unit`）
 
-`UnitIR` 持有类型表、def 表（参数、返回类型、求值模式、内联策略、SCC）和来自 `.iface.json` 的外部符号。`pairCl`、`reuseCl`、`rebuildCl` 改从它读，删掉 `PAIR_PARTS`、`rebuildCtors()`、`ReuseType` 等边表。加 `--dump-ir`。
+**已做。** `Unit` 持有类型表、构造器表、类型实例和 def 表（参数、返回类型、求值模式、所在循环）。边表 `PAIR_PARTS`、`RECORD_KINDS`、`FORCE_TYPES` 已删。IR 的转储用 `BEND_EMIT_IR_DUMP=<文件>`。
 
 ### A4 函数体 IR 和切点后移
 
-1. `cl_def` 改为生成 IR，由打印器出文本。全部后置 pass 仍在文本上跑。判据是规则 4。
-2. 切点依次越过：严格性与 CSE（消除多轮整文件重发）；递归（循环、堆帧）；字符串（`peelCl`、`fwdCl`、`buildCl`）；积类型与记录（`pairCl`、`reuseCl`、`rebuildCl`）。
-3. `loopTypesCl` 消失：类型声明由打印器从节点类型生成。
+1. **已做。** 函数体走 `HTerm → 甲 → 乙 → 文本`，旧的文本下降已删。
+2. 切点越过的顺序与原计划不同，按 pass-pipeline-rfc.md：
+   - **已做**：记录重建（甲）、递归的循环和堆帧与前向字符串（乙）、严格性和内联（甲，不再多轮重发）、积和字符串游标（甲）。对应的文本 pass 都已删。
+   - **未做**：就地填写（`reuseCl`）、反向的 String Builder（`buildCl`）。
+3. **未做。** `loopTypesCl`、`forceTypesCl` 并进打印器。
 
-每个 pass 跑完都过校验器：变量先定义后使用、实参个数匹配、线性值没有被复制、多值上下文匹配。
+校验器每次发射都跑，甲和乙的函数体都查：变量先绑定后使用、实参个数、多值的个数、类型相容。线性检查还没有，随就地填写上 IR 时加。
 
 ---
 
@@ -310,8 +326,8 @@ emitter 的指纹（`.iface.json` 里的 `emitter`）现在覆盖 `src/` 下全�
 | 编号 | 内容 | 现在知道的 |
 |---|---|---|
 | O1 | 分支体不是常量的整数/字符匹配发成 `cl:case` | 在模式匹配的下降里，不依赖 IR，可提前。影响未测。 |
-| O2 | `pairCl` 不拆循环里不变的记录 | 改动小，可提前。先测 `am` 是不是原因。 |
-| O3 | `cons` 递归的 TRMC；`unwindCl` 认 `let*` 里的自调用 | `memory-ideas.md` 标为 measuring。 |
+| O2 | 积的 pass 不拆循环里不变的记录 | 先测 `am` 是不是原因。 |
+| O3 | `cons` 递归的 TRMC | `memory-ideas.md` 标为 measuring。绑在 `let*` 里的自调用，循环 pass 已经认。 |
 | O4 | 互尾递归不再用 `$pc` 状态机 | 镜像里只有 12 处。先做一个实验：SBCL 的 block compilation（`start-block`/`end-block`）能否代替 `labels` 方案。代价是编译时间，以及块内函数不能单独重定义。 |
 | O5 | 跨模块 ABI：导入方直接调用值版本、拆开的值、游标 | 非 base 的跨包调用约 173 处，优先级低。 |
 | O6 | `regex-open.md` 的遗留热点：`lits.find`、`Bytes` skip | 在 T1.2 之后重测。 |

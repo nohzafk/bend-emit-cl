@@ -154,17 +154,30 @@ HTerm → 甲
      全镜像上没有这种 def，应用次数不变。
    - 游标清单通过；报告里其他 pass 的行不变。Base 的报告此前没有印出来（`--base` 不看 `--report`），
      已补上，上面 Base 的数字来自补上之后。
-2. **R 在乙**：frames 和 fwd 收进一处决定，忠实移植。pair 结果的特例照搬，P 落地时删。
-3. **A 搬到甲，只降一次。** 单独一步，因为它改全镜像的输出。“便宜”和内联的判据从打印
-   文本的长度换成节点数。
-4. **P 在甲：积和游标一次切换**，替换 pairs 和三处 peel；R 扩到多值结果。不能拆：pairs
-   先上 IR 而 peel 还是文本，过渡期就是被拒的顺序。在开关后面开发，持续对比签名。
-5. **M**（`Fill`）。
-6. **B**。
+2. **R 在乙。** 已做（`src/pass/loops.ts`，打印在 `src/codegen/print-frames.ts`）：frames 和 fwd 收进
+   一处决定，先整体试缓冲循环，不成再试带帧的循环。文本版的 `unwindCl`、`fwdCl` 已删。pair 结果的
+   文本特例已随第 4 步删除：带帧的循环给多值时，结果变量在 `Frames.rs`。
+3. **A 搬到甲，只降一次。** 已做（`src/pass/strict.ts`、`src/pass/strict-ops.ts`）：`always`、`cheap`、
+   `argKind`、`settle` 都在甲上，降级问同一个 `argKind`；发射不再分轮，每个 def 降一次。内联按甲
+   函数体的权重定（`src/pass/inline.ts`，数值和标定在 `ir-pass-backlog.md`）。没有动的：循环里
+   “实参读了自己的累加参数就当轮求值”这条规则不健全，见 `strict-values-notes.md`。
+4. **P 在甲。** 已做：积在 `src/pass/products.ts`（签名 `sig.ts`、造孪生 `twin.ts`、规范化 `normal.ts`），
+   游标在 `src/pass/cursor.ts`，排在积之后。文本的 pairs、peel、cursor 已删。分片和切换的经过在
+   `p-values-plan.md`，游标的规则在 `cursor-values-notes.md`。与上面的设计不同之处：
+   - 两个分析没有同时切换。积先切（文本 peel 认得出它印的孪生），游标后切。
+   - 积：原 def 保留，孪生按调用点的需要造，每个 def 至多 8 个；多个 def 组成的循环不拆。
+   - 游标：走串的 def 变成入口加工作函数，入口拆一次字符串；只读串的 def 保留原体，另有孪生；
+     结果是某个游标参数的后缀时孪生返回下标。
+   - 没做：返回“（值，剩余字符串）”的 def，剩余部分仍是切片。
+5. **M**（`Fill`）。未做，下一步。`reuseCl`（`src/opt/reuse.ts`）仍读打印出的文本。
+6. **B**。未做。`buildCl`（`src/opt/string-builder.ts`）仍读打印出的文本。
 7. 新增，各自过记分牌：构造器上下文的目的地传递（先 cons）；累加参数当轮求值的规则扩到
-   非尾自调用。
+   非尾自调用。未做。
 8. `loopTypesCl`、`forceTypesCl` 并进打印器；删掉过渡用的 `hint` 即 Lisp 名、`Let` 的同组
-   标记、`codegen/form.ts`。
+   标记、`codegen/form.ts`。未做。
+
+现在的管线：甲 → rebuild → 严格性 → 积 → 游标 → 严格性（只为孪生和改过的函数体，惰性参数不再变）
+→ 内联 → 降到乙并打印 → loops → `reuseCl` → `buildCl` → `loopTypesCl` → `forceTypesCl`。
 
 第 0 到 2 步，下游的文本 pass 用正则认循环的打印形状（连缩进在内），所以这三步事实上
 仍以“输出树相同”为判据。

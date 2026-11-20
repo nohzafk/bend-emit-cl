@@ -19,8 +19,7 @@ decided once before the defs are lowered; the defs are lowered and printed once,
   `scan_step`, `learn`, `map_seek` were lost. At 24 no workload is slower, a few are faster
   (regex is_match rows 0.80 to 0.95, hash 0.95); the image's fasls are 6.6% larger and compile
   17% longer (toml's module 32% and 67%).
-- The text passes still budget the twins they make by characters (`INLINE_COST`, `EXP_COST`,
-  `TWIN_INLINE`); that goes when P is on the IR and a twin is decided as a def is.
+- A twin of the product pass or the cursor pass is weighed and decided as a def is.
 - `BEND_EMIT_INLINE_LOG=<file>` appends, per def: name, weight, expansion, inline, held back,
   forward, defs in its loop.
 
@@ -32,9 +31,9 @@ decided once before the defs are lowered; the defs are lowered and printed once,
 |---|---|---|
 | IR-1 | Give the value-phase nodes real types instead of `any`: pattern fields, `Let` variables, `Make`, calls | Done. On host-app's image 98.5% of the pattern fields, 99% of the variable reads and 99.5% of the calls are typed; what stays `any` is a result that is a type parameter with no type arguments at the call, a `Jump`, `Bool.pick`, and a word row's parts. A `List`'s element type is its last argument (it was read from the first, which is no type). The validator checks that a type fits where the value goes (`tyFits`: a call's arguments and result, a `Let`, a `Make`, a variable's read); a `Char` fits a `U32`. A call the printer declares with its type says so itself (`declared`), not by having a type at all. |
 | IR-2 | Take `Let.role` (matched, field, field-unread) out of the value phase: `Match.on` is the parameter, pattern variables carry the source names, the lowering binds a field only where the arm reads it | Done. A field the source does not name has an empty hint. The matched value keeps a variable of its own, on the Match (`Match.self`): a read of it in an arm is a read of a value at hand, and is told from a read of the parameter the Match is on, which may hold a thunk. Without it (the first version) the loop rule "an argument that reads the accumulator is computed in the round" took a read of the matched value for a read of the accumulator and computed an argument the source never does. A field that is cheap to read is bound where its arm begins, also when one inner arm reads it: the text Cell Reuse Pass finds a record taken apart by the reads at the head of a body. A field that is not cheap to read (half of an Array, a String's tail) is bound in the one inner arm that reads it. |
-| IR-3.1 | `Values` and `BindValues` in the value phase | Agreed, with P (already in the walkthrough's list). |
-| IR-3.2 | `Ty` for a string's backing store and an index (`bend-str`, `fixnum`) | Agreed, with P. |
-| IR-3.3 | `Frames.r` as several variables, so a frame loop of a def that returns several values needs no reading of forms | Agreed, at the P cutover; r-machine-notes.md marks the pair-result special case for removal then. |
+| IR-3.1 | `Values` and `BindValues` in the value phase | Done, with P. |
+| IR-3.2 | `Ty` for a string's backing store and an index (`bend-str`, `fixnum`) | Done, with P (`bstr`, `idx`). |
+| IR-3.3 | `Frames.r` as several variables, so a frame loop of a def that returns several values needs no reading of forms | Done (`Frames.rs`); the pair result read from the forms of the holes is gone. |
 | IR-3.4 | `evaluatesAll` and `piece` in src/pass/loops.ts from the node, not from `formOf` | Partly. The rule as written ("a Prim other than and/or/if evaluates all its arguments") is false: `u32_div` is `(if (= $1 0) 0 ...)` and does not read `$0` when the divisor is 0; the shifts are alike. The right source is `StrictOps.reads` of step 3 (src/pass/strict-ops.ts), which already answers it per operation. To do: loops.ts asks StrictOps, and `formOf` is no longer needed there.  Tried once after IR-1 and taken back: asking the printer's table per operation (the form of the operation over placeholders: a plain call of one function, each argument once, in order) gave another answer than the node's own form on three defs of the image (`order.put` of unicode and two more stopped being buffer loops) and on three tests; the cause was not found. It gains no behaviour, so it waits until the printer's tables are asked by node (step 8). |
 
 ### Passes
@@ -43,11 +42,11 @@ decided once before the defs are lowered; the defs are lowered and printed once,
 |---|---|---|
 | Pass-1.1 | Strictness on value-phase nodes, an alias `Let` included | Done in step 3 (src/pass/strict.ts). |
 | Pass-1.2 | `cheap` and an inline cost on value-phase nodes | `cheap`: done in step 3. Inline cost: decided above. |
-| Pass-1.3 | Store each call site's argument kind once, for P and the lowering to read | Not as written. Step 3 has one function (`argKind`) that the analysis and the lowering both call with the same tables; a kind stored on a node would have to survive `clone`, `subst` and every rewrite of P. Open until the review of step 3 says whether the two calls can disagree. |
-| Pass-2.1 | A structured signature per twin; the twin's id and Lisp name are functions of it | Agreed (the counsel's Q6). |
-| Pass-2.2 | The normalizer gets "Match of a known constructor" and "alias Let, dead binding"; a twin's body is the def's body with the parameter replaced by a Make, normalized | Agreed (the counsel's note on N). |
-| Pass-2.3 | A lazy product parameter of a loop is split from the round on where every Jump passes a made product | Agreed; it is the rule src/opt/pairs.ts has (lines 35-39). |
-| Pass-2.4 | Develop products first, cursors second, behind a switch, comparing signatures with the text pass; cut over once | Agreed (the counsel's shadow mode). |
+| Pass-1.3 | Store each call site's argument kind once, for P and the lowering to read | Not as written. Step 3 has one function (`argKind`) that the analysis and the lowering both call with the same tables; a kind stored on a node would have to survive `clone`, `subst` and every rewrite of P. The reviews of step 3 found no argument that the two calls give different kinds, so it stays one function. |
+| Pass-2.1 | A structured signature per twin; the twin's id and Lisp name are functions of it | Done (src/pass/sig.ts). The suffix is unique among the signatures of one def. |
+| Pass-2.2 | The normalizer gets "Match of a known constructor" and "alias Let, dead binding"; a twin's body is the def's body with the parameter replaced by a Make, normalized | Done (src/pass/normal.ts), for a twin's body only: two reviews found the rules unsound on a def in general. |
+| Pass-2.3 | A lazy product parameter of a loop is split from the round on where every Jump passes a made product | Done in src/pass/products.ts: a lazy parameter that may hold a thunk is split where every Jump gives a product that is safe to take apart. |
+| Pass-2.4 | Develop products first, cursors second, behind a switch, comparing signatures with the text pass; cut over once | Done, not as one cutover: products were compared in shadow and cut over first, cursors were developed behind a switch, compared def by def over the image, and cut over second (docs/p-values-plan.md). |
 | Pass-3 | `f$r` of the reuse pass is a def of the unit with a variant; the validator checks linear use and that `Fill` is under no Thunk or Lam | Agreed, with M. |
 | Pass-4.1 | The own-call accumulator rule also at self-calls that are not in tail position | Agreed as a later addition; it changes behaviour and goes through the scoreboard alone. |
 | Pass-4.2 | A third loop kind for `cons` contexts (destination passing) | Agreed as a later addition, after counting what the 93 loops allocate in frames today. |
@@ -65,13 +64,13 @@ decided once before the defs are lowered; the defs are lowered and printed once,
 
 ## Order from here
 
-1. Step 3: review, fixes, merge.
-2. Inlining by IR size.
-3. IR-2 (roles out), IR-1 (types in), IR-3.4 (loops ask StrictOps).
-4. P: IR-3.1, IR-3.2, signatures, normalizer rules; products, then cursors; cutover with IR-3.3.
-5. M, B; the validator's linearity check.
-6. Declarations from `Var.ty`; freeze-type; truly-the.
-7. Additions: accumulator rule at non-tail self-calls; cons loops.
+Done: step 3, inlining by IR size, IR-2, IR-1, and P (products, then cursors; the text pairs,
+peel and cursor passes are deleted). IR-3.4 waits for step 8.
+
+1. M, B (the Cell Reuse Pass and the String Builder on the IR); the validator's linearity check.
+2. Declarations from `Var.ty`; freeze-type; truly-the.
+3. Additions: accumulator rule at non-tail self-calls; cons loops; a rest of a string returned
+   in a pair, as an index.
 
 ## The type declarations of step 6: where SBCL loses a type
 

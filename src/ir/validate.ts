@@ -1,6 +1,6 @@
 // ---- IR: The Validator ----
 // What must hold of a unit after every pass. docs/ir-rfc.md, section 3.4. It knows the unit's
-// phase; a def of a machine-phase unit that keeps its value-phase body has that checked as one. It checks how many values a node gives, not their types. It does not check that a
+// phase; a def of a machine-phase unit that keeps its value-phase body has that checked as one. It checks how many values a node gives, and that a type fits where a value goes when both are known (tyFits). It does not check that a
 // linear value is used once: lowering's dup_check does that on the Bend terms.
 import { MACHINE_ONLY, varShow } from "./node.ts";
 import { tyFits, tyShow } from "./types.ts";

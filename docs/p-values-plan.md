@@ -7,8 +7,8 @@ design is docs/pass-pipeline-rfc.md with docs/pass-pipeline-review.md; the worke
 docs/pass-pipeline-walkthrough.md. This file says in what order the work is done and how each
 slice is judged.
 
-Order of the pipeline after the cutover: values → rebuild → strictness → **P** → strictness
-again for the twins → inline → lower → loops (R) → text reuse → text build → print.
+Order of the pipeline: values → rebuild → strictness → **P** (products, then cursors) →
+strictness again for the twins → inline → lower and print → loops (R) → text reuse → text build.
 
 ## Slices
 
@@ -60,5 +60,27 @@ only where a def is now an entry that calls its twin (the conditions of those li
 - A twin is declared inline by the weight of its body, as a def is; in a unit of very many
   defs a twin referred to once is not.
 
-Left: the cursor analysis on the IR (P3), then deleting pairs.ts, cursor.ts and
-string-peel.ts; P5.
+## What happened at the cutover of the cursors (P3 and the second half of P4)
+
+There was no shadow run of the cursor analysis. It was written behind a switch, the image was
+emitted both ways and compared def by def (slices a step, spans, thunks), and the switch and
+the text passes were deleted after three reviews. Against the text passes over host-app's
+image: 10 defs stop making a slice a step, none starts; times the same, toml allocates 2.8%
+less.
+
+- A def that walks a string is an entry and a worker: the entry takes the string apart once and
+  calls the twin, which is the loop. tools/score/defs-keep.tsv says so with `loop:` conditions.
+- A def that only reads a string keeps its body; a caller that holds a cursor calls its twin.
+- A twin whose every end is a rest of one cursor parameter, or "", gives the index (`$suf`).
+- A call or a Jump that needs a cursor of a string it holds whole takes it apart there (the text
+  pass refused the def). What stands before it in the call, and can fail, is bound first.
+- A function value or a thunk that reads a cursor gets a slice made where it is made.
+- Refused: a Jump whose argument for a lazy parameter reads that parameter, before a string
+  taken apart at that Jump; a parameter that makes the walkers come back to a state they had.
+
+## P5
+
+- Done: a twin is declared inline by the weight of its body.
+- Not done: "entry takes apart, worker runs" for a strict product parameter. The product pass
+  keeps the original def and makes twins on demand; only the cursor pass makes an entry.
+- Not done: a def that returns a value and a rest of a string in a pair gives the rest as a slice.

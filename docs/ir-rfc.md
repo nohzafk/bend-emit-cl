@@ -303,13 +303,14 @@ Field ctor i x   Fill x ctor args Values vs    BindValues xs v body
    `Loop`，各分支用自己的参数变量），别的单元的 def 在第一次调用时建一个没有体的头，
    `BEND_EMIT_IR_CHECK` 于是校验每个函数体，并逐体比较形式树与文本。校验表多一条：`value`
    参数接受不含 thunk 的变量的 `Pass`，不接受 `Thunk`。乙阶段的四个模块级变量收进作用域。
-   在甲上分析、只降一次，留到第 7 步，那时“便宜”按节点重新定义，判据换成记分牌。
+   在甲上分析、只降一次，后来按 `pass-pipeline-rfc.md` 的第 3 步做了（`src/pass/strict.ts`）：逐轮重降
+   已删，“便宜”按甲节点的步数定，内联按甲函数体的权重定。
 5. **pass 上 IR：** 按 `pass-pipeline-rfc.md`，它取代了这里原来的“按 Q2 定的顺序，一个 pass
-   一步”。它的第 0 步的前一半已做：每个 def 的甲函数体只降一次，存在 `Def.values`（乙的
-   函数体仍在 `Def.body`，每轮重降），校验器把它当甲来查，并且不再要开关，每次发射都查。
-   `to-values.ts` 的边表没有了：`data`、`Let.role`、`Match.num`、`Pat.at`、`Prim.elem` 是节点
-   的字段，多态调用的结果类型写在节点的 `ty` 上，“是变量或常量”由节点的形状算出（全镜像
-   和测试语料上与原来的判断逐处相同）。
+   一步”；每一步的状态在该文 3.6 节。已做到它的第 4 步：rebuild、严格性、内联、积、游标在甲上，
+   循环在乙上；`reuseCl`、`buildCl`、`loopTypesCl`、`forceTypesCl` 仍读文本。
+   甲函数体存在 `Def.values`，乙函数体在 `Def.body`，各降一次，校验器每次发射都查两者。
+   `to-values.ts` 的边表没有了：`data`、`Match.num`、`Pat.at`、`Prim.elem` 是节点的字段，节点带
+   真实的 `Ty`；`Let.role` 已去掉，被匹配的值有自己的变量（`Match.self`）。
 6. **字段类型（B3 第 1 条）：** 打印器给 `Field` 的结果声明类型。这一步改输出；判据是
    记分牌的 note 数和基准。
 7. **整镜像：** `Unit` 取整个镜像，按 `emit-shape-rfc.md`。
