@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+// Initialize the emitter from its entry point before importing the passes it loads.
+import "../src/emit-cl.ts";
 import { nodeShow } from "../src/ir/dump.ts";
 import { clone, freeVars, fresh, ref, unitNew, uses } from "../src/ir/node.ts";
 import type { Def, Node, Unit, Var } from "../src/ir/node.ts";
@@ -6,7 +8,7 @@ import { BOOL, U32 } from "../src/ir/types.ts";
 import type { Ty } from "../src/ir/types.ts";
 import { validate } from "../src/ir/validate.ts";
 import { P } from "../src/lower/to-values.ts";
-import { toLoop } from "../src/pass/loops.ts";
+import { toBuilder, toLoop } from "../src/pass/loops.ts";
 import type { Ops } from "../src/pass/loops.ts";
 
 const LIST: Ty = { k: "list", e: U32 };
@@ -62,6 +64,52 @@ const jumpsOf = (n: Node, out: Extract<Node, { $: "Jump" }>[] = []): typeof out 
   if (n.$ === "Match") n.arms.forEach((a) => jumpsOf(a.body, out));
   return out;
 };
+
+function buildWithCompoundArg(position: "before" | "after") {
+  const u = unit();
+  const n = fresh(u, "n", U32);
+  const acc = fresh(u, "acc", LIST);
+  const next = prim("add", U32, ref(n), { $: "Lit", value: 1, ty: U32 });
+  const put = scon(ref(n), ref(acc));
+  const init: Node = { $: "Lit", value: 65, ty: U32 };
+  const loop: Extract<Node, { $: "Loop" }> = {
+    $: "Loop",
+    arms: [{
+      params: (position === "before" ? [n, acc] : [acc, n]).map((v) => ({ v, mode: "strict" })),
+      body: { $: "Jump", to: 0, args: position === "before" ? [next, put] : [put, next], ty: LIST },
+    }],
+    entry: 0,
+    inits: position === "before" ? [init, nil] : [nil, init],
+    ty: LIST,
+  };
+  const said: string[] = [];
+  const built = toBuilder(u, loop, (text) => said.push(text), (k, v) => v?.hint ?? String(k), ops);
+  if (built === null) throw new Error(`Expected a builder loop: ${said.join("; ")}`);
+  return { body: built.arms[0]!.body, next };
+}
+
+test("builder: binds a compound Jump argument before it puts the character in the buffer", () => {
+  const { body, next } = buildWithCompoundArg("before");
+  if (body.$ !== "BindValues") throw new Error("Expected a binding for the preceding argument");
+  expect(body.vars).toHaveLength(1);
+  if (body.val.$ !== "Values") throw new Error("Expected a one-value binding before the buffer operation");
+  expect(body.val.vals).toHaveLength(1);
+  expect(body.val.vals[0]).toBe(next);
+
+  const buffer = body.body;
+  if (buffer.$ !== "BindValues" || buffer.body.$ !== "Jump") throw new Error("Expected a buffer binding around the Jump");
+  expect(buffer.val).toMatchObject({ $: "Prim", op: P.sbCon });
+  const arg = buffer.body.args[0];
+  if (arg?.$ !== "Var") throw new Error("Expected the Jump to read the preceding argument's binding");
+  expect(arg.v).toBe(body.vars[0]);
+});
+
+test("builder: leaves a compound Jump argument after the string argument in the Jump", () => {
+  const { body, next } = buildWithCompoundArg("after");
+  if (body.$ !== "BindValues" || body.body.$ !== "Jump") throw new Error("Expected only a buffer binding around the Jump");
+  expect(body.val).toMatchObject({ $: "Prim", op: P.sbCon });
+  expect(body.body.args[1]).toBe(next);
+});
 
 test("loops: a call of itself under a make is a Jump with a frame that saves what the rest of the make reads", () => {
   const u = unit();
