@@ -104,9 +104,10 @@ validator's type check holds and under `--debug` never.
 
 ## bench/score-defs.ts: a condition on one variant
 
-`--check` takes conditions on a def: on every variant, or (`some:`) on at least one. A def whose
-rounds run in a twin now has an entry defun that makes one slice and calls the twin, so
-host-app's tools/score/defs-keep.tsv says `some:tail=0 tail<=1 self<=1` for eight defs. That
+`--check` takes conditions on a def: on every variant, on at least one (`some:`), or on the
+variants that are loops (`loop:`). For eight defs the entry defun is itself printed as a loop
+that makes one slice and calls the twin, so `loop:` does not tell it from the twin, and
+host-app's tools/score/defs-keep.tsv says `some:tail=0 tail<=1 self<=1` for them. That
 passes when the twin that runs the rounds starts to make a slice a step, as long as another
-variant makes none. To catch it, a condition has to name the variant it is about (the twin's
-suffix, or "the variants that are loops"): `loop:tail=0` would say it for these defs.
+variant makes none. To catch it, a condition has to name the variant by its suffix, or the
+entry must stop being printed as a loop.
