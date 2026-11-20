@@ -1217,6 +1217,12 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(assert (= (bend.frames:held 1) 3))",
       "(assert (= (bend.frames:held 4) 7))",
       "(assert (= (bend.frames:chose 1000000) 1000000))",
+      "(assert (= (bend.frames:mixf 1000) 29348871))",
+      "(assert (= (bend.frames:mixf 1000000) 898168027))",
+      "(assert (= (bend.frames:emitf 1000) 2487236014))",
+      "(assert (= (bend.frames:emitf 2000000) 2092433838))",
+      "(assert (= (bend.frames:fltf 1000) 913775744))",
+      "(assert (= (bend.frames:fltf 1000000) 169481216))",
       // 1,000,000 elements: a frame of the control stack each overflowed it
       "(let ((xs (loop for i below 1000000 collect (u32 (* i 2654435761)))))",
       "  (check xs)",

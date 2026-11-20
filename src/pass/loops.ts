@@ -119,9 +119,13 @@ function buffered(u: Unit, d: Def, body: Node, ops: Ops): { body: Node; steps: n
     let r = unthe(rest);
     if (r.$ === "Prim" && r.op === P.store) r = r.args[0]!;
     const s = step(r, env);
-    // the piece is evaluated before what is bound behind it: it has to be able to wait
-    if (s && s.binds.length > 0 && !waits(p)) return null;
-    return s && { pieces: [{ char, e: p }, ...s.pieces], args: s.args, binds: s.binds };
+    if (!s) return null;
+    // the piece is evaluated before what is bound behind it: one that cannot wait is bound in front of that
+    if (s.binds.length > 0 && !waits(p)) {
+      const t = fresh(u, `fwd$${tmp++}`, p.ty);
+      return { pieces: [{ char, e: ref(t) }, ...s.pieces], args: s.args, binds: [(x) => ({ $: "Let", v: t, val: p, body: x, ty: x.ty }), ...s.binds] };
+    }
+    return { pieces: [{ char, e: p }, ...s.pieces], args: s.args, binds: s.binds };
   };
   const bound = (binds: Bind[], rest: Node): Node => binds.reduceRight((x, b) => b(x), rest);
   let tmp = 0;
@@ -364,6 +368,11 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
         // a declared type over a value that branches is that type over each end
         if (n.op === P.the && branches(b!) && selfCalls(b!, d.id) > 0) return ends(b!, (e) => wrap({ ...n, args: [a!, e] }));
       }
+    }
+    // a call of the def an end of several values is: the next round, with no frame
+    if (rs && n.$ === "Call" && n.def === d.id && !n.args.some((a) => selfCalls(a, d.id) > 0)) {
+      jumps++;
+      return { $: "Jump", to: 0, args: n.args, ty: d.ret };
     }
     if (rs) return n;
     const whole = wrap(n);

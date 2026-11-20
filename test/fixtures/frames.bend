@@ -158,3 +158,72 @@ def chose.fst(r: U32 & U32) -> U32:
 
 def chose(n: Nat) -> U32:
   chose.fst(chose.f(n, False{}))
+
+# A choice with a frame in one end and a bare call of itself in the other, in a loop that
+# gives two values: the bare call is the next round.
+def mixf.step(r: U32 & U32) -> U32 & U32:
+  (a, b) = r
+  ((a + 1 : U32), (b * 3 : U32))
+
+def mixf.f(n: Nat, c: Bool, p: U32 & U32) -> U32 & U32:
+  match n:
+    case 0n:
+      p
+    case 1n+k:
+      (+a, +b) = p
+      +j = k
+      Bool.pick(U32 & U32, c, mixf.step(mixf.f(j, False{}, (b, a))), mixf.f(j, U32.is_eq((a % 100 : U32), 7), (b, (a + 1 : U32))))
+
+def mixf.fst(r: U32 & U32) -> U32:
+  (a, b) = r
+  ((a * 3 : U32) + b : U32)
+
+def mixf(n: Nat) -> U32:
+  mixf.fst(mixf.f(n, False{}, (1, 2)))
+
+# A string piece that is computed, in front of a call of itself whose argument is given as
+# two values: the piece is bound in front of them, and the def is a loop over a buffer.
+def emitf.code(s: String, +acc: U32) -> U32:
+  match s:
+    case SNil{}:
+      acc
+    case SCon{Chr{y}, t}:
+      emitf.code(t, ((acc * 31 : U32) + y : U32))
+
+def emitf.step(a: U32, b: U32) -> U32 & U32:
+  match a:
+    case 0:
+      (b, 1)
+    case _:
+      ((a - 1 : U32), (b + 2 : U32))
+
+def emitf.go(n: Nat, p: U32 & U32) -> String:
+  match n:
+    case 0n:
+      "."
+    case 1n+k:
+      (+a, +b) = p
+      SCon{Chr{(65 + (a % 26) : U32)}, emitf.go(k, emitf.step(b, (a + 7 : U32)))}
+
+def emitf(n: Nat) -> U32:
+  emitf.code(emitf.go(n, (1, 2)), 0)
+
+# A list built in front of a call of itself whose argument is given as two values: the
+# values are bound around the call, and the frame analysis looks under the binding.
+def fltf.go(n: Nat, p: U32 & U32) -> List<&2, U32>:
+  match n:
+    case 0n:
+      []
+    case 1n+k:
+      (+a, +b) = p
+      a <> fltf.go(k, emitf.step(b, (a + 7 : U32)))
+
+def fltf.sum(xs: List<&2, U32>, +acc: U32) -> U32:
+  match xs:
+    case []:
+      acc
+    case h <> t:
+      fltf.sum(t, ((acc * 31 : U32) + h : U32))
+
+def fltf(n: Nat) -> U32:
+  fltf.sum(fltf.go(n, (1, 2)), 0)

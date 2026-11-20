@@ -101,3 +101,12 @@ validator's type check holds and under `--debug` never.
 - What it bears on here: bend-kit's W64 is a record of two U32 (hi, lo), and the product pass
   spends twins on keeping it in its parts. A W64 emitted as one `(unsigned-byte 64)` would need
   no parts. That is a change of a type's representation, to decide with the user at step 6.
+
+## bench/score-defs.ts: a condition on one variant
+
+`--check` takes conditions on a def: on every variant, or (`some:`) on at least one. A def whose
+rounds run in a twin now has an entry defun that makes one slice and calls the twin, so
+host-app's tools/score/defs-keep.tsv says `some:tail=0 tail<=1 self<=1` for eight defs. That
+passes when the twin that runs the rounds starts to make a slice a step, as long as another
+variant makes none. To catch it, a condition has to name the variant it is about (the twin's
+suffix, or "the variants that are loops"): `loop:tail=0` would say it for these defs.
