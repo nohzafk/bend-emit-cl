@@ -1,4 +1,4 @@
-import { clSlotSym, ctorName, isBuiltinCtr, isExtern, typeName } from "../codegen/naming.ts";
+import { clSlotSym, ctorName, imageFlat, isBuiltinCtr, isExtern, symBare, typeName } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import type { HTerm, Scope } from "../emit-cl.ts";
 import { ctr_live, tele_fill, tele_unbind, term_force, term_spine, tld_of, ty_adt, ty_erased_wnf, ty_wnf } from "../frontend/terms.ts";
@@ -143,7 +143,7 @@ const CHEAP_OPS = new Set([
 const NOT_CHEAP_MAKERS = new Set(["make-string", "make-array", "make-list", "make-sequence", "make-hash-table"]);
 function accessorSyms(): Set<string> {
   const memo = C.ACCESSORS;
-  if (memo && memo.book === C.FL.book) return memo.set;
+  if (memo && memo.book === C.FL.book && memo.at === (C.IMAGE?.at ?? null)) return memo.set;
   const set = new Set<string>();
   for (const ck of Object.keys(C.FL.book.ctrs)) {
     if (isBuiltinCtr(ck)) continue;
@@ -152,7 +152,7 @@ function accessorSyms(): Set<string> {
     set.add(`${sym}-p`);
     for (const [, f] of ctr_live(C.FL.book.ctrs[ck])) set.add(`${sym}-${clSlotSym(f)}`);
   }
-  C.ACCESSORS = { book: C.FL.book, set };
+  C.ACCESSORS = { book: C.FL.book, at: C.IMAGE?.at ?? null, set };
   return set;
 }
 // why: for the report, the first check that failed, in words.
@@ -186,7 +186,7 @@ export function cheapSx(e: Sx, budget: CheapBudget): boolean {
   }
   // a read of a literal match's table: the if around it tests the index against its length
   if (h === "aref" && typeof xs[0] === "string" && xs[0].startsWith("**lits-")) return cheapSx(xs[1] ?? "nil", budget);
-  const ok = CHEAP_OPS.has(h) || (h.startsWith("make-") && !NOT_CHEAP_MAKERS.has(h)) || accessorSyms().has(h0);
+  const ok = CHEAP_OPS.has(h) || (symBare(h).startsWith("make-") && !NOT_CHEAP_MAKERS.has(h)) || accessorSyms().has(h0);
   if (!ok) return cheapNo(budget, cheapWhy(h0));
   return xs.every((y) => cheapSx(y, budget));
 }
@@ -194,7 +194,7 @@ export function cheapSx(e: Sx, budget: CheapBudget): boolean {
 // as reportRef: the report writes its Bend name.
 function cheapWhy(h0: string): string {
   const h = h0.startsWith("cl:") ? h0.slice(3) : h0;
-  if (h0.startsWith("$")) return `it calls ${reportRef(h0)}`;
+  if (symBare(h0).startsWith("$")) return `it calls ${reportRef(C.IMAGE ? imageFlat(h0) : h0)}`;
   if (h === "bforce") return "it forces a value that may be a thunk";
   if (h === "funcall" || h === "apply") return "it calls a closure";
   if (h.startsWith("nat-") || h === "the-nat") return "it does Nat arithmetic, which can fail on overflow";

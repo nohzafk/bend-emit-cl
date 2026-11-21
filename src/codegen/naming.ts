@@ -217,7 +217,10 @@ function baseShared(k: Name, kind: Kind): boolean {
 
 // True for a data type of Base, or a constructor of one, that lives in the --base-package.
 export function baseData(k: Name, kind: "ctor" | "type"): boolean {
-  if (!C.BASE_PKG) return false;
+  return Boolean(C.BASE_PKG) && isBaseData(k, kind);
+}
+/** True for a data type of Base, or a constructor of one, that is a structure of its own: not one the runtime has or a native value. */
+export function isBaseData(k: Name, kind: "ctor" | "type"): boolean {
   const adt = kind === "ctor" ? C.FL.book.ctrs[k]?.f : k;
   if (adt === undefined) return false;
   const t = C.FL.book.tlds[adt];
@@ -275,6 +278,7 @@ export function runtimeFile(pkg: string): string {
 // Ownership follows from the name. Looking at an imported declaration while
 // deciding what to emit does not need that module's interface.
 export function isExtern(k: Name, kind: Kind): boolean {
+  if (C.IMAGE) return false;
   return k.includes(":") ? C.IFACE_DIR !== null : baseShared(k, kind);
 }
 
@@ -332,8 +336,22 @@ export function isBuiltinCtr(k: Name): boolean {
   const ctr = C.FL.book.ctrs[k];
   return !!ctr && RUNTIME_BUILTINS.has(ctr.f) && BUILTIN_CTRS.has(js_tag(k));
 }
+export type Symtab = { ctor: Map<Name, string>; type: Map<Name, string> };
 export function symtab() {
   if (C.SYMTAB && C.SYMTAB.fl === C.FL) return C.SYMTAB;
+  const stemOf = (k: Name) => {
+    const i = k.indexOf(":");
+    if (i < 0) return null;
+    const parts = k.slice(0, i).split("/").filter((p) => p && p !== "." && p !== "..");
+    const last = parts.at(-1) === "core" ? parts.at(-2) : parts.at(-1);
+    return clCtorSym(last ?? "mod");
+  };
+  const keys = Object.keys(C.FL.book.ctrs).filter((k) => !isExtern(k, "ctor") && !isBuiltinCtr(k));
+  C.SYMTAB = { fl: C.FL, ...symtabOf(keys, stemOf) };
+  return C.SYMTAB;
+}
+// The symbols of these constructors and of their data types: a key without a module first, as the root module's are.
+function symtabOf(keys: Name[], stemOf: (k: Name) => string | null): Symtab {
   const ctor = new Map<Name, string>();
   const type = new Map<Name, string>();
   const used = new Set<string>([...CL_RUNTIME_SYMBOLS, ...FWD_RUNTIME_SYMBOLS]);
@@ -350,14 +368,6 @@ export function symtab() {
     used.add(s);
     return s;
   };
-  const stemOf = (k: Name) => {
-    const i = k.indexOf(":");
-    if (i < 0) return null;
-    const parts = k.slice(0, i).split("/").filter((p) => p && p !== "." && p !== "..");
-    const last = parts.at(-1) === "core" ? parts.at(-2) : parts.at(-1);
-    return clCtorSym(last ?? "mod");
-  };
-  const keys = Object.keys(C.FL.book.ctrs).filter((k) => !isExtern(k, "ctor") && !isBuiltinCtr(k));
   keys.sort((a, b) => Number(a.includes(":")) - Number(b.includes(":")));
   for (const k of keys) {
     const ctr = C.FL.book.ctrs[k];
@@ -387,11 +397,101 @@ export function symtab() {
     if (same && own.length === 1) type.set(a, base);
     else type.set(a, pick(used.has(base) ? `${base}-type` : base, stemOf(a)));
   }
-  C.SYMTAB = { fl: C.FL, ctor, type };
-  return C.SYMTAB;
+  return { ctor, type };
+}
+
+// ---- An image: every module of it in one emission (docs/whole-image-notes.md) ----
+// Nothing is another unit's while the image is analysed: every pass sees every body. A name
+// gets its package where it is written, and only from another module than the one being written.
+export interface Image {
+  mods: Map<string, { id: string; pkg: string; defs: number }>; // by id, in load order; "" is Base
+  pkgs: Map<string, string>; // package -> module id
+  at: string | null; // the module being written; null while the image is analysed
+  owner: Map<Name, string>; // a def or a twin: its module
+  short: Map<Name, string>; // a def or a twin: its name in its module
+  canon: Map<string, Map<string, string>>; // module -> a name in it -> the def's flat name (name_id)
+  taken: Map<string, Set<string>>;
+  tabs: Map<string, Symtab>;
+}
+export function imageNew(basePkg: string, mods: readonly { id: string; package: string }[]): Image {
+  const all = [{ id: "", pkg: basePkg, defs: 0 }, ...mods.map((m) => ({ id: m.id, pkg: m.package, defs: 0 }))];
+  return {
+    mods: new Map(all.map((m) => [m.id, m])),
+    pkgs: new Map(all.map((m) => [m.pkg, m.id])),
+    at: null,
+    owner: new Map(),
+    short: new Map(),
+    canon: new Map(all.map((m) => [m.id, new Map()])),
+    taken: new Map(all.map((m) => [m.id, new Set()])),
+    tabs: new Map(),
+  };
+}
+/** A symbol as it is in its package: without the package a name of another module of an image is written with. */
+export const symBare = (s: string): string => (s.includes("::") ? s.slice(s.indexOf("::") + 2) : s);
+/** The module of a key of the book: the part before the colon; Base's keys have none. */
+export const keyModule = (k: Name): string => (k.includes(":") ? k.slice(0, k.indexOf(":")) : "");
+function imageSet(k: Name, mod: string, short: string, flat: string): void {
+  const im = C.IMAGE!;
+  im.owner.set(k, mod);
+  im.short.set(k, short);
+  im.taken.get(mod)!.add(short);
+  im.canon.get(mod)!.set(short, flat);
+}
+/** Give the def k, of the module mod, its name there: $ and the key's name, a number after it when the module has that name. */
+export function imageDef(k: Name, mod: string): void {
+  const taken = C.IMAGE!.taken.get(mod)!;
+  const base = "$" + name_clean(k.slice(k.indexOf(":") + 1));
+  let s = base;
+  for (let n = 1; taken.has(s); n++) s = base + "_" + n;
+  imageSet(k, mod, s, name_id("$", k));
+  C.IMAGE!.mods.get(mod)!.defs++;
+}
+/** Give a twin its module and its name there: its def's, with the suffix its flat name has after its def's. */
+export function imageTwin(id: Name, of: Name, flat: string): void {
+  const im = C.IMAGE;
+  if (!im) return;
+  const mod = im.owner.get(of);
+  const short = im.short.get(of);
+  if (mod === undefined || short === undefined) die(`bend-emit-cl: ${of}, of which ${id} is a twin, has no module in the image`);
+  imageSet(id, mod!, short + flat.slice(name_id("$", of).length), flat);
+}
+/** The symbol written for a call of the def k: in an image its name in its module, with the package from another module. */
+export function fnSym(k: Name): string {
+  const im = C.IMAGE;
+  if (!im) return externFn(k)?.sym ?? name_id("$", k);
+  const mod = im.owner.get(k);
+  const s = im.short.get(k);
+  if (mod === undefined || s === undefined) return die(`bend-emit-cl: ${k} has no module in the image`);
+  return mod === im.at ? s : `${im.mods.get(mod)!.pkg}::${s}`;
+}
+/** The flat name of the def a written symbol names, read in the module being written; the symbol itself when it names none. */
+export function imageFlat(sym: string): string {
+  const im = C.IMAGE!;
+  const i = sym.indexOf("::");
+  const mod = i < 0 ? im.at : im.pkgs.get(sym.slice(0, i));
+  return (mod == null ? undefined : im.canon.get(mod)?.get(i < 0 ? sym : sym.slice(i + 2))) ?? sym;
+}
+// A module's table: its own constructors, after those of Base the runtime has, as when the module is emitted alone.
+function imageTab(mod: string): Symtab {
+  const im = C.IMAGE!;
+  let t = im.tabs.get(mod);
+  if (!t) {
+    const keys = Object.keys(C.FL.book.ctrs).filter((k) => !isBuiltinCtr(k) && (k.includes(":") ? keyModule(k) === mod : mod === "" || !isBaseData(k, "ctor")));
+    t = symtabOf(keys, () => null);
+    im.tabs.set(mod, t);
+  }
+  return t;
+}
+function imageData(k: Name, kind: "ctor" | "type", fmt: (s: string) => string): string {
+  const im = C.IMAGE!;
+  // one of Base's that the runtime has: its symbol is the same in every package
+  const mod = k.includes(":") ? keyModule(k) : isBaseData(k, kind) ? "" : null;
+  const s = fmt(imageTab(mod ?? im.at ?? "")[kind].get(k) ?? clCtorSym(js_tag(k)));
+  return mod === null || mod === im.at ? s : `${im.mods.get(mod)!.pkg}::${s}`;
 }
 
 export function typeName(k: Name): string {
+  if (C.IMAGE) return imageData(k, "type", (s) => s);
   const it = ifaceOf(k, "type");
   if (it) {
     const s = it.types[js_tag(k)];
@@ -404,6 +504,7 @@ export function typeName(k: Name): string {
 }
 
 export function ctorName(k: Name, fmt: (s: string) => string = (s) => s): string {
+  if (C.IMAGE) return imageData(k, "ctor", fmt);
   const it = ifaceOf(k, "ctor");
   if (it) {
     const s = it.ctors[js_tag(k)];

@@ -1,4 +1,4 @@
-import { isExtern, name_id, typeName } from "../codegen/naming.ts";
+import { imageTwin, isExtern, keyModule, name_id, typeName } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import { DUMMY, die } from "../emit-cl.ts";
 import type { HTerm, Name } from "../emit-cl.ts";
@@ -90,11 +90,13 @@ export function unitReset(): void {
   INST_DEPTH.clear();
   INST_MIXED.clear();
   C.UNIT = u;
-  u.modules.set("", { id: "", pkg: "", file: "" }); // a unit is one module until the whole image is one unit
+  // a unit is one module, or the modules of an image, Base among them as ""
+  if (C.IMAGE) for (const m of C.IMAGE.mods.values()) u.modules.set(m.id, { id: m.id, pkg: m.pkg, file: m.id === "" ? "base" : m.id });
+  else u.modules.set("", { id: "", pkg: "", file: "" });
   for (const [k, t] of Object.entries(C.FL.book.tlds)) {
     if (t.$ !== "ADT") continue;
     const n = tele_unbind(t.T).doms.length;
-    u.types.set(k, { id: k, module: "", kind: kindAt(k, Array(n).fill(DUMMY)), params: t.n, ctors: t.c.map((c) => c.k) });
+    u.types.set(k, { id: k, module: C.IMAGE ? keyModule(k) : "", kind: kindAt(k, Array(n).fill(DUMMY)), params: t.n, ctors: t.c.map((c) => c.k) });
   }
   for (const k of Object.keys(C.FL.book.ctrs)) {
     const ctr = C.FL.book.ctrs[k]!;
@@ -127,7 +129,8 @@ function instances(A: HTerm | null, depth: number): void {
 /** The twins: defs a pass made, which Bend's book does not hold. */
 export const TWINS = new Set<Name>();
 /** A twin's head, under its Lisp name. */
-export function headTwin(d: Def, fname: string): void {
+export function headTwin(d: Def, fname: string, of: Name): void {
+  imageTwin(d.id, of, fname);
   C.UNIT.defs.set(d.id, d);
   DEFS.set(fname, d);
   TWINS.add(d.id);
@@ -144,7 +147,7 @@ export function headOf(k: Name): Def {
   instances(ret, 1);
   const d: Def = {
     id: k,
-    module: "",
+    module: C.IMAGE?.owner.get(k) ?? "",
     params: live.map(([, x, A]) => ({ v: fresh(u, x, tyOf(A)), mode: "strict" })),
     ret: tyOf(ret),
     body: null,
@@ -165,7 +168,7 @@ export function headExtern(k: Name, lazy: boolean[]): void {
   const { live, ret } = fun_of(k);
   u.defs.set(k, {
     id: k,
-    module: "",
+    module: C.IMAGE?.owner.get(k) ?? "",
     params: live.map(([, x, A], i) => ({ v: fresh(u, x, tyOf(A)), mode: lazy[i] ? "lazy" : "strict" })),
     ret: tyOf(ret),
     body: null,

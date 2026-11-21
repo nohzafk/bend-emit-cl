@@ -53,6 +53,31 @@ By default an emitted file stands alone: it carries the runtime, Base's data typ
 
 `test/conformance.ts --modules <dir>` tests a core as it is in such a directory.
 
+### The whole image in one run
+
+`--image <manifest> <outdir>` emits every module of an image at once. The files and packages are those of the three options above, a file for each module and one for Base, but the passes see every module's defs: an argument for another module's parameter is delayed only where that def may not read it, a pair or a record another module's def returns comes back in values, and a small def of another module is inline. No interface is read or written.
+
+The manifest is a JSON file:
+
+```json
+{
+  "runtime": "bend.runtime",
+  "base": { "package": "bend.base", "file": "base.lisp" },
+  "modules": [
+    { "id": "kit/hash", "package": "bend.kit.hash", "source": "../vendor/bend-kit/hash/hash.bend" },
+    { "id": "turn/loop", "package": "bend.turn.loop", "source": "../packages/turn/loop/core.bend" }
+  ]
+}
+```
+
+- **`modules`** is in load order: a module comes after every module it imports, and every imported file is a module of the manifest. A `source` is relative to the manifest's directory.
+- **`id`** names the module's file, `<outdir>/<id>.lisp`, and its defs in the report.
+- **`runtime`** is the package of the runtime, written apart with `--runtime`.
+
+Every public function of every module is emitted with its public entry, and every def of Base, called or not: nothing is left out because nothing in the image calls it. A def is written in its module's file; an instance of a template of Base (`List.contains` for one type and one function) is written in the file of the first module, in load order, whose defs reach it; a twin a pass makes is written after its def.
+
+The modules of one image must all be emitted again when one of them changes.
+
 ## Requirements
 
 - [Bun](https://bun.sh) (runs the TypeScript CLI and tests)
@@ -76,6 +101,7 @@ sbcl --noinform --non-interactive \
 
 ```text
 usage: bend-emit-cl <core.bend> <outdir> [options]
+       bend-emit-cl --image <manifest> <outdir> [--report [<passes>]] [--debug]
 
 Options:
   --package <pkg>         Lisp package name (default: bend.<stem> or parent dir for core.bend)
@@ -84,6 +110,8 @@ Options:
   --runtime <outdir>      Write that package as <outdir>/runtime.lisp and stop (with --runtime-package)
   --iface <dir>           One package per Bend module: read the imports' interfaces from <dir>, write this core's there
   --base <outdir>         Write Base's data types and functions as <outdir>/base.lisp and stop (with --base-package, --iface)
+  --image <manifest>      Emit every module the manifest names in one run, each into <outdir>/<id>.lisp in its own
+                          package, and Base into the file the manifest names; the runtime is the manifest's package
   --exports <file>        With --iface: the export table, JSON { <source>: [<def>, ...] }; a def of this module that
                           is not listed is closed to other modules, and its parameters are freed of thunks
   --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;

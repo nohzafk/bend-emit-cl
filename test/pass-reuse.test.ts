@@ -91,7 +91,7 @@ test("reuse: only the first parameter is filled, through a twin calling another 
     u.ctors.set("R", { id: "R", type: "R", rep: "struct", fields: [{ name: "a", ty: U32 }, { name: "b", ty: U32 }] });
     const def = (id: string, body: Node, ...params: Var[]): Def => {
       const d: Def = { id, module: "", params: params.map(v => ({ v, mode: "strict" })), ret: R, body, loop: [], inline: "no", open: false, origin: { def: id, file: "m.bend", line: 1, variant: null } };
-      headTwin(d, "$" + id);
+      headTwin(d, "$" + id, id);
       return d;
     };
     const p = fresh(u, "p", R);
@@ -120,7 +120,7 @@ test("reuse: only the first parameter is filled, through a twin calling another 
     expect(C.INLINE.size.get(mr.id)).toBe(LIMITS.huge + 1);
     expect(C.INLINE.exp.get(vr.id)).toBe(LIMITS.caller + 1);
     expect(mr.body).toEqual({ $: "Fill", into: ref(mr.params[0]!.v), ctor: "R", args: mr.params.slice(1).map(({ v }) => ref(v)), same: [false, false], ty: R });
-    expect([...C.REUSED]).toEqual(["r"]);
+    expect([...C.REUSED]).toEqual(["R"]);
   } finally {
     C.FL.book.ctrs = {};
     unitReset();

@@ -5,7 +5,7 @@ import { inlineCallsIn } from "../lower/arena.ts";
 import { clQuoteString, identSet } from "../lower/emit.ts";
 import { defClTypes } from "../lower/heads.ts";
 import { LIMITS } from "../pass/inline.ts";
-import { hugeDecl, name_id } from "./naming.ts";
+import { fnSym, hugeDecl } from "./naming.ts";
 import { showBufferLoop, showFrameLoop } from "./print-frames.ts";
 import { show, showLoop } from "./print.ts";
 
@@ -13,7 +13,7 @@ const hasJump = (n: Node): boolean => n.$ === "Jump" || children(n).some(hasJump
 
 /** The Lisp text of a machine-phase def, including its declarations. */
 export function showDef(d: Def): string {
-  const fname = name_id("$", d.id);
+  const fname = fnSym(d.id);
   const { params: paramTypes, results } = defClTypes(d);
   const ftypeDecl = `(declaim (ftype (function (${paramTypes.join(" ")}) (values ${results.join(" ")} &optional)) ${fname}))\n`;
 

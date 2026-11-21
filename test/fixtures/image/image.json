@@ -1,0 +1,24 @@
+{
+ "runtime": "bend.runtime",
+ "base": {
+  "package": "bend.base",
+  "file": "base.lisp"
+ },
+ "modules": [
+  {
+   "id": "a",
+   "package": "bend.a",
+   "source": "a.bend"
+  },
+  {
+   "id": "lib/b",
+   "package": "bend.lib.b",
+   "source": "b.bend"
+  },
+  {
+   "id": "c",
+   "package": "bend.c",
+   "source": "c.bend"
+  }
+ ]
+}

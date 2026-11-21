@@ -1,3 +1,4 @@
+import { symBare } from "../codegen/naming.ts";
 import type { Sx } from "./strictness.ts";
 // ---- Lisp Forms: Laid Out and Recognized ----
 // What the passes that read and write Lisp forms share: a form on one line (sx_flat) or laid out (sx_show), a test
@@ -31,5 +32,6 @@ export function sx_has(x: Sx, test: (atom: string) => boolean): boolean {
 export function sx_call_head(h: Sx): boolean {
   if (typeof h !== "string") return false;
   if (h === "make-bthunk") return false;
-  return h.startsWith("$") || h.startsWith("make-") || ["cons", "bforce", "+", "-", "*", "1+", "1-"].includes(h);
+  const s = symBare(h);
+  return s.startsWith("$") || s.startsWith("make-") || ["cons", "bforce", "+", "-", "*", "1+", "1-"].includes(h);
 }

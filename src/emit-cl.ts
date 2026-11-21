@@ -20,8 +20,10 @@ import { bodyLowered, settle } from "./pass/strict.ts";
 import { decide } from "./pass/inline.ts";
 import { STRICT_OPS } from "./pass/strict-ops.ts";
 import { headOf, reachTy } from "./lower/heads.ts";
-import { BEND_VERSION_FILE, CL_RUNTIME_SYMBOLS, DEBUG_MARK, HUGE_UNIT_DEFS, IFACE_SCHEMA, POLICY, POLICY_DEBUG, baseData, clCtorSym, clExactSym, clPublicSym, clRuntime, clSlotSym, ctorName, emitterHash, ifaceDir, ifaceLoad, ifaceOptions, isBuiltinCtr, isExtern, js_tag, name_id, runtimeFile, sourceHash, symtab, typeName } from "./codegen/naming.ts";
+import { BEND_VERSION_FILE, CL_RUNTIME_SYMBOLS, DEBUG_MARK, HUGE_UNIT_DEFS, IFACE_SCHEMA, POLICY, POLICY_DEBUG, baseData, clCtorSym, fnSym, imageDef, imageFlat, imageNew, isBaseData, keyModule, clExactSym, clPublicSym, clRuntime, clSlotSym, ctorName, emitterHash, ifaceDir, ifaceLoad, ifaceOptions, isBuiltinCtr, isExtern, js_tag, name_id, runtimeFile, sourceHash, symtab, typeName } from "./codegen/naming.ts";
 import type { Iface } from "./codegen/naming.ts";
+import { imageLoad, manifestRead } from "./frontend/load.ts";
+import type { Manifest } from "./frontend/load.ts";
 import { DEFPARAMS, openAbi, thunkFree } from "./frontend/file.ts";
 import { file_book, loop_of } from "./frontend/reach.ts";
 import { ctr_live, done_live, fun_of, fun_runs, intr_of, isIOType, term_any, tld_of } from "./frontend/terms.ts";
@@ -270,7 +272,7 @@ export async function emitCl(
   corePath: string,
   outDir: string,
   pkgOverride?: string,
-  opts?: { arena?: boolean; report?: readonly string[]; debug?: boolean },
+  opts?: { arena?: boolean; report?: readonly string[]; debug?: boolean; image?: Manifest },
 ): Promise<{ lispPath: string; exports: string[]; pub: Record<Name, string>; report: string[] }> {
   C.ARENA = Boolean(opts?.arena);
   C.DEBUG = Boolean(opts?.debug);
@@ -281,6 +283,9 @@ export async function emitCl(
   C.REPORTING = wanted.length > 0;
   C.THUNK_WHY = new Map();
   const fullPath = path.resolve(corePath);
+  // an image: the modules of a manifest, each into its own file (emitImage)
+  const image = opts?.image ?? null;
+  if (image && (C.IFACE_DIR || C.BASE_PKG || C.BASE_SELF || C.EXPORTS || C.ARENA)) die("an image is emitted without --iface, --exports, --base-package, --base and --arena");
   const ifaceSource = C.BASE_SELF ? "Base" : fullPath;
   C.EXPORTED = C.EXPORTS ? new Set(C.EXPORTS[ifaceSource] ?? []) : null;
   ifaceLoad();
@@ -290,7 +295,8 @@ export async function emitCl(
   const book = Bend.book_nil();
   const seen = new Map<string, string | null>();
   try {
-    await Bend.book_load(book, fullPath, "", seen);
+    if (image) await imageLoad(book, image, seen);
+    else await Bend.book_load(book, fullPath, "", seen);
     Bend.book_valid(book, 0);
   } catch (e: unknown) {
     if (e && typeof e === "object" && (e as { $?: string }).$ === "Err") {
@@ -304,6 +310,7 @@ export async function emitCl(
 
   C.FL = file_new(book);
   DEFPARAMS.clear();
+  C.IMAGE = image ? imageNew(image.base.package, image.modules) : null;
 
   // Collect all public non-IO, non-Base definitions
   // (for Base itself: every function of Base that runs and the runtime does not have)
@@ -325,10 +332,21 @@ export async function emitCl(
     }
   }
 
+  if (image) {
+    // Base is the image's first module: its data types, and every function of it that runs and the runtime does not have
+    const base: Name[] = [];
+    for (const k of Object.keys(C.FL.book.tlds)) {
+      const t = C.FL.book.tlds[k];
+      if (t?.$ === "ADT" && t.c.length > 0 && isBaseData(k, "type")) C.FL.usedAdts.add(k);
+      if (t?.b && fun_runs(t) && t.x === 0 && !intr_of(k) && !isIOType(t.T)) base.push(k);
+    }
+    outs.unshift(...base);
+  }
+
   // Also include all constructors of public ADTs declared in the root module
   for (const k of C.FL.book.order) {
     const t = tld_of(k);
-    if (t?.$ === "ADT" && !t.b && !k.includes(":")) {
+    if (t?.$ === "ADT" && !t.b && (image || !k.includes(":"))) {
       for (const c of t.c) {
         if (!CL_OPTIMIZED[k] && !WORDS[k]) {
           C.FL.usedCtrs.add(c.k);
@@ -339,7 +357,7 @@ export async function emitCl(
 
   // Standalone, the file carries only what the entry module's public functions reach. With
   // --iface a module's package is the same for every importer, so it keeps every function.
-  file_book(C.IFACE_DIR ? outs : outs.filter((k) => !k.includes(":")));
+  file_book(C.IFACE_DIR || image ? outs : outs.filter((k) => !k.includes(":")));
 
   // Emit all reachable defs in topological post-order (callees before callers)
   // so SBCL can inline `(declaim (inline ...))` leaf helpers into loops.
@@ -347,6 +365,9 @@ export async function emitCl(
   // its helpers are defined after a member of the SCC that inlines it.
   const visitedTopo = new Set<Name>();
   const topoOrder: Name[] = [];
+  // the root whose traversal is under way, and for each def the root whose traversal met it first
+  let seed: Name = "";
+  const metFrom = new Map<Name, Name>();
   const visitTopo = (k: Name) => {
     if (visitedTopo.has(k) || !C.FL.srcs.has(k)) return;
     const loop = loop_of(k);
@@ -362,10 +383,31 @@ export async function emitCl(
       }
     }
     for (const m of scc) {
-      if (C.FL.srcs.has(m)) topoOrder.push(m);
+      if (C.FL.srcs.has(m)) {
+        topoOrder.push(m);
+        metFrom.set(m, seed);
+      }
     }
   };
-  for (const k of C.FL.srcs) visitTopo(k);
+  for (const k of C.FL.srcs) {
+    seed = k;
+    visitTopo(k);
+  }
+  if (C.IMAGE) {
+    // A def is its key's module's. An instance of a template is the module's whose defs reach it first: the roots
+    // are in load order, Base's first, so that module has every type the instance was made for. The defs of a
+    // module are put together, each module's in the order the traversal gave them.
+    const im = C.IMAGE;
+    const at = new Map([...im.mods.keys()].map((id, i) => [id, i]));
+    const modOf = (k: Name): string => keyModule(k.includes("~") && metFrom.get(k) !== k ? metFrom.get(k)! : k);
+    for (const k of topoOrder) if (!at.has(modOf(k))) die(`bend-emit-cl: ${k} is of no module of the image`);
+    const grouped = topoOrder
+      .map((k, i) => [k, i] as const)
+      .sort((a, b) => at.get(modOf(a[0]))! - at.get(modOf(b[0]))! || a[1] - b[1])
+      .map(([k]) => k);
+    topoOrder.splice(0, topoOrder.length, ...grouped);
+    for (const k of topoOrder) if (fun_runs(tld_of(k))) imageDef(k, modOf(k));
+  }
 
   const reachableDefs = topoOrder
     .map((k) => [k, tld_of(k)] as [Name, Bend.Def])
@@ -451,7 +493,7 @@ export async function emitCl(
       C.PAIRS_REPORT.push(fname);
       C.FL.ids.set("$" + t.id, fname);
       C.FL.taken.add(fname);
-      headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v, mode: "strict" })), ret: t.ret, body: null, values: t.body, loop: h.loop.length > 0 ? [t.id] : [], inline: "no", open: false, origin: { ...h.origin, variant: suffix(t.sig) } }, fname);
+      headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v, mode: "strict" })), ret: t.ret, body: null, values: t.body, loop: h.loop.length > 0 ? [t.id] : [], inline: "no", open: false, origin: { ...h.origin, variant: suffix(t.sig) } }, fname, t.of);
       (TWINS_OF.get(t.of) ?? TWINS_OF.set(t.of, []).get(t.of)!).push(t.id);
     }
     // the same parameters are lazy; which of them a call passes a thunk, and what a def costs, are found again
@@ -486,7 +528,7 @@ export async function emitCl(
       C.FL.ids.set("$" + t.id, fname);
       C.FL.taken.add(fname);
       const loops = wasLoop.get(t.of)!;
-      headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v, mode: "strict" })), ret: t.ret, body: null, values: t.body, loop: loops ? [t.id] : [], inline: "no", open: false, origin: { ...h.origin, variant: (h.origin.variant ?? "") + suffix(t.sig) } }, fname);
+      headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v, mode: "strict" })), ret: t.ret, body: null, values: t.body, loop: loops ? [t.id] : [], inline: "no", open: false, origin: { ...h.origin, variant: (h.origin.variant ?? "") + suffix(t.sig) } }, fname, t.of);
       const root = rootOf.get(t.of) ?? t.of;
       (TWINS_OF.get(root) ?? TWINS_OF.set(root, []).get(root)!).push(t.id);
       twinIns.push({ id: t.id, params: t.params, body: t.body, loop: loops ? [t.id] : [], open: false, fixed: t.lazy });
@@ -524,7 +566,8 @@ export async function emitCl(
       [...ins.map((d): InlineIn => ({ id: d.id, body: d.body, loop: d.loop, refs: refCount.get(d.id) ?? 0, forward: C.NO_INLINE.has(d.id), ...(lastCaller.has(d.id) ? { caller: lastCaller.get(d.id)! } : {}) })), ...twinInline].sort(
         (a, b) => (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0),
       ),
-      reachableDefs.length > HUGE_UNIT_DEFS,
+      // a module of an image is counted as the unit it is when it is emitted alone
+      C.IMAGE ? (d: Name) => (C.IMAGE!.mods.get(C.IMAGE!.owner.get(d) ?? "")?.defs ?? 0) > HUGE_UNIT_DEFS : reachableDefs.length > HUGE_UNIT_DEFS,
     );
     if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, twinInline.map((d) => [name_id("$", d.id), C.INLINE.size.get(d.id), C.INLINE.exp.get(d.id), C.INLINE.inline.has(d.id), C.INLINE.single.has(d.id), d.forward, d.loop.length, d.refs].join("\t") + "\n").join(""));
     if (process.env.BEND_EMIT_INLINE_LOG)
@@ -537,9 +580,12 @@ export async function emitCl(
   const rawDefKeys: Name[] = [];
   for (const [k] of reachableDefs) {
     for (const d of [k, ...(TWINS_OF.get(k) ?? [])]) {
+      // a def is lowered for the module it is written in: the lowering keeps the text of what it binds
+      if (C.IMAGE) C.IMAGE.at = C.IMAGE.owner.get(d)!;
       if (cl_def(d)) rawDefKeys.push(d);
     }
   }
+  if (C.IMAGE) C.IMAGE.at = null;
   reportPicks(reachableDefs.map(([k]) => k));
   reportNotes(reachableDefs.flatMap(([k]) => (C.PASS_NOTES.has(k) ? [[name_id("$", k), C.PASS_NOTES.get(k)]] : [])));
   // Where the lowering met no call that passes the parameter a thunk, the analysis held it one that may hold a thunk
@@ -566,21 +612,42 @@ export async function emitCl(
   C.UNIT.phase = "machine";
   unitCheck();
   loopsCl(rawDefKeys);
-  const reuseTwins = reuseCells(rawDefKeys, reachableDefs.map(([k]) => k));
+  // An image has every def of Base, called or not: what counts for the pass is what a module's defs can reach.
+  const reached = new Set<Name>();
+  if (C.IMAGE) {
+    const reach = (k: Name): void => {
+      if (reached.has(k) || !C.FL.srcs.has(k)) return;
+      reached.add(k);
+      const tld = tld_of(k);
+      if (fun_runs(tld)) term_any(fun_of(k).h!, (s) => (s.$ === "Ref" && !intr_of(s.k) && reach(s.k), false));
+    };
+    for (const k of C.FL.srcs) if (k.includes(":")) reach(k);
+  }
+  const reuseTwins = reuseCells(rawDefKeys, reachableDefs.map(([k]) => k).filter((k) => !C.IMAGE || reached.has(k)));
+  const textMods: string[] = []; // in an image, the module of each text
   const rawDefTexts = rawDefKeys.flatMap((k) => {
+    if (C.IMAGE) C.IMAGE.at = C.IMAGE.owner.get(k)!;
     const texts = [showDef(headOf(k))];
     const twin = reuseTwins.get(k);
     if (twin !== undefined) texts.push(showDef(headOf(twin)));
     // A maker and its twin see the same earlier inline defs.
     if (C.INLINE.inline.has(k) && !C.DUP_STUBS.has(k)) C.INLINE_FNS.add(name_id("$", k));
     if (twin !== undefined && C.INLINE.inline.has(twin)) C.INLINE_FNS.add(name_id("$", twin));
+    for (let i = 0; i < texts.length; i++) textMods.push(C.IMAGE?.at ?? "");
     return texts;
   });
+  if (C.IMAGE) C.IMAGE.at = null;
   const defTexts = rawDefTexts;
+  const stem = path.basename(corePath, ".bend");
+
+  // One file: a package, its data types, its defs and its public entries. An image has one for each module (at: the
+  // module, adts: its own data types); a program has one (at: null).
+  const writeUnit = (u: { at: string | null; rootOuts: Name[]; defTexts: string[]; pkgName: string; lispPath: string; header: string; adts: Name[] }) => {
+  if (C.IMAGE) C.IMAGE.at = u.at;
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
   // (Base has no public functions: a core calls Base's by their own symbols)
-  const rootOuts = C.BASE_SELF ? [] : outs.filter((k) => !k.includes(":"));
+  const rootOuts = u.rootOuts;
   for (const k of rootOuts) {
     const { live, ret } = fun_of(k);
     live.forEach(([, , A]) => clTypeOf(A, true));
@@ -593,7 +660,7 @@ export async function emitCl(
   const exportSyms = new Set<string>();
   const shadowSyms = new Set<string>();
   const emittedTags = new Set<string>();
-  const usedAdts = new Set<Name>(C.FL.usedAdts);
+  const usedAdts = new Set<Name>(u.at === null ? C.FL.usedAdts : u.adts);
 
   // Symbols in the function namespace (runtime, constructors, predicates,
   // accessors, public defuns): a public function must not take one of these.
@@ -612,7 +679,7 @@ export async function emitCl(
 
   // First pass over used constructors: collect all parent ADTs so all their
   // constructors are emitted before `(deftype <adt> '(or ...))`.
-  for (const ck of C.FL.usedCtrs) {
+  for (const ck of u.at === null ? C.FL.usedCtrs : []) {
     const ctr = C.FL.book.ctrs[ck];
     if (ctr && !isExtern(ck, "ctor") && !CL_OPTIMIZED[ctr.f] && !WORDS[ctr.f] && !RUNTIME_BUILTINS.has(ctr.f)) {
       usedAdts.add(ctr.f);
@@ -620,20 +687,21 @@ export async function emitCl(
   }
   // The types a host needs for the arguments and results of the public functions, after those the code uses.
   // With interfaces each module defines its own types, and a type of another module is not looked up for this.
-  for (const k of C.IFACE_DIR ? [] : rootOuts) {
+  for (const k of C.IFACE_DIR || u.at !== null ? [] : rootOuts) {
     const h = headOf(k);
     for (const p of h.params) reachTy(p.v.ty);
     reachTy(h.ret);
   }
-  for (const k of C.FL.usedAdts) usedAdts.add(k);
+  if (u.at === null) for (const k of C.FL.usedAdts) usedAdts.add(k);
+  const ctrs = u.at === null ? C.FL.usedCtrs : new Set<Name>();
   for (const adtName of usedAdts) {
     const adt = tld_of(adtName);
     if (adt?.$ === "ADT") {
-      for (const c of adt.c) C.FL.usedCtrs.add(c.k);
+      for (const c of adt.c) ctrs.add(c.k);
     }
   }
 
-  for (const ck of C.FL.usedCtrs) {
+  for (const ck of ctrs) {
     if (isExtern(ck, "ctor") || isBuiltinCtr(ck) || emittedTags.has(ck)) continue;
     emittedTags.add(ck);
 
@@ -665,7 +733,7 @@ export async function emitCl(
           // the type is a built-in scalar/list/string type.
           const init = clSlotDefault(s.ty);
           const typeSpec = slotDeclared(s.ty) ? ` :type ${s.ty}` : "";
-          return `  (${s.name} ${init}${typeSpec}${C.REUSED.has(sym) ? "" : " :read-only t"})`;
+          return `  (${s.name} ${init}${typeSpec}${C.REUSED.has(ck) ? "" : " :read-only t"})`;
         })
         .join("\n");
       structLines.push(
@@ -699,7 +767,8 @@ export async function emitCl(
     const pubParamTypes = live.map(([, , A]) => clTypeOf(A, true));
     const pubRetType = clTypeOf(ret, true);
     const ins = live.map(([, , A], i) => host_in(A, ps[i]));
-    const internal = name_id("$", k);
+    const internal = fnSym(k);
+    const bare = k.slice(k.indexOf(":") + 1); // the def's name in its module
     const call = ins.length === 0 ? `(${internal})` : `(${internal} ${ins.join(" ")})`;
     let body = host_out(ret, call);
     if (C.ARENA) {
@@ -735,17 +804,17 @@ export async function emitCl(
     const taken = (s: string) => funSyms.has(s) || CL_LOCKED_SYMBOLS.has(s);
     // Avoid shadowing CL symbols or clobbering runtime/struct functions:
     // try kebab, exact, raw Bend name, then bend-prefixed variants.
-    const baseCands = [clPublicSym(k), clExactSym(k), k.toLowerCase()];
+    const baseCands = [clPublicSym(bare), clExactSym(bare), bare.toLowerCase()];
     const cands = [...baseCands, ...baseCands.map((s) => `bend-${s}`)];
     let kebab = cands.find((s) => !taken(s));
     if (!kebab) {
-      const stem = `bend-${clPublicSym(k)}`;
+      const stem = `bend-${clPublicSym(bare)}`;
       for (let i = 2; !kebab; i++) {
         const cand = `${stem}-${i}`;
         if (!taken(cand)) kebab = cand;
       }
     }
-    const exact = taken(clExactSym(k)) ? kebab : clExactSym(k);
+    const exact = taken(clExactSym(bare)) ? kebab : clExactSym(bare);
     pubName[k] = kebab;
     pubDef.set(kebab, k).set(exact, k);
     const ftypeSpec = `(function (${pubParamTypes.join(" ")}) (values ${pubRetType} &optional))`;
@@ -763,8 +832,7 @@ export async function emitCl(
     }
   }
 
-  const stem = path.basename(corePath, ".bend");
-  const pkgName = pkgOverride ?? `bend.${stem === "core" ? path.basename(path.dirname(fullPath)) : stem}`;
+  const pkgName = u.pkgName;
   const shadowClause =
     shadowSyms.size > 0
       ? `  (:shadow ${[...shadowSyms].sort().map((s) => `#:${s}`).join(" ")})\n`
@@ -772,13 +840,15 @@ export async function emitCl(
 
   const exportsList = [...exportSyms].sort().map((s) => `   #:${s}`).join("\n");
 
-  const origin = originResolver(seen, pubDef);
+  // in an image a defun has its name in its module: the origin is its flat name's
+  const resolve = originResolver(seen, pubDef);
+  const origin = u.at === null ? resolve : (name: string) => resolve(imageFlat(name));
   const origins = new Map<string, Origin>();
+  // a table is a global of the file whose defs read it
+  const tables = [...C.LITS_TABLES].filter(([name]) => u.at === null || u.defTexts.some((t) => t.includes(name))).map(([, t]) => t);
 
   const lisp = [
-    C.BASE_SELF
-      ? `;;;; Generated by bend-emit-cl: Base's data types${C.IFACE_DIR ? " and functions" : ""}, the same to every emitted core. Do not edit; rebuild.`
-      : `;;;; Generated by bend-emit-cl from ${path.basename(corePath)}. Do not edit; rebuild.`,
+    u.header,
     `(defpackage #:${pkgName}`,
     C.RUNTIME_PKG ? `  (:use #:cl #:${C.RUNTIME_PKG})` : `  (:use #:cl)`,
     shadowClause + `  (:export`,
@@ -792,9 +862,9 @@ export async function emitCl(
     ...structLines,
     ...deftypeLines,
     ``,
-    ...(C.LITS_TABLES.size > 0 ? [`; ---- Tables ----`, ...C.LITS_TABLES.values()] : []),
+    ...(tables.length > 0 ? [`; ---- Tables ----`, ...tables] : []),
     `; ---- Compiled Definitions ----`,
-    ...originLines(defTexts, origin, origins),
+    ...originLines(u.defTexts, origin, origins),
     `; ---- Public Exports ----`,
     ...originLines(pubLines, origin, origins),
   ].join("\n");
@@ -802,10 +872,47 @@ export async function emitCl(
   if (C.IFACE_DIR && (source === undefined || source !== sourceHash(ifaceSource))) {
     die(`${ifaceSource} changed during emit: emit it again`);
   }
-  fs.mkdirSync(outDir, { recursive: true });
-  const lispPath = path.join(path.resolve(outDir), `${stem}.lisp`);
+  const lispPath = u.lispPath;
+  fs.mkdirSync(path.dirname(lispPath), { recursive: true });
   fs.writeFileSync(lispPath, lisp);
   writeOriginMap(lispPath, pkgName, origins);
+  return { lispPath, pkgName, exportSyms, pubName, emittedTags, usedAdts, origin: resolve };
+  };
+  const BASE_HEADER = `;;;; Generated by bend-emit-cl: Base's data types${C.IFACE_DIR || image ? " and functions" : ""}, the same to every emitted core. Do not edit; rebuild.`;
+  let out: ReturnType<typeof writeUnit> | null = null;
+  if (image) {
+    const im = C.IMAGE!;
+    const files = new Map<string, string>([["", image.base.file.replace(/\.lisp$/, "")], ...image.modules.map((m): [string, string] => [m.id, m.id])]);
+    const sources = new Map(image.modules.map((m) => [m.id, m.source]));
+    for (const [id, mod] of im.mods) {
+      const adts = Object.keys(C.FL.book.tlds).filter((k) => {
+        const t = C.FL.book.tlds[k];
+        return t?.$ === "ADT" && t.c.length > 0 && !CL_OPTIMIZED[k] && !WORDS[k] && (id === "" ? isBaseData(k, "type") : !t.b && keyModule(k) === id);
+      });
+      out = writeUnit({
+        at: id,
+        rootOuts: id === "" ? [] : outs.filter((k) => !tld_of(k)?.b && !k.includes("~") && keyModule(k) === id),
+        defTexts: rawDefTexts.filter((_, i) => textMods[i] === id),
+        pkgName: mod.pkg,
+        lispPath: path.join(path.resolve(outDir), `${files.get(id)!}.lisp`),
+        header: id === "" ? BASE_HEADER : `;;;; Generated by bend-emit-cl from ${path.basename(sources.get(id)!)}. Do not edit; rebuild.`,
+        adts,
+      });
+    }
+    im.at = null;
+  } else {
+    out = writeUnit({
+      at: null,
+      rootOuts: C.BASE_SELF ? [] : outs.filter((k) => !k.includes(":")),
+      defTexts,
+      pkgName: pkgOverride ?? `bend.${stem === "core" ? path.basename(path.dirname(fullPath)) : stem}`,
+      lispPath: path.join(path.resolve(outDir), `${stem}.lisp`),
+      header: C.BASE_SELF ? BASE_HEADER : `;;;; Generated by bend-emit-cl from ${path.basename(corePath)}. Do not edit; rebuild.`,
+      adts: [],
+    });
+  }
+  const { pkgName, exportSyms, pubName, emittedTags, usedAdts, origin } = out!;
+  const lispPath = image ? path.resolve(outDir) : out!.lispPath;
   if (C.IFACE_DIR && C.IFACE_EMIT && source !== undefined) {
     const st = symtab();
     const iface: Iface = { package: pkgName, source: ifaceSource, fns: {}, ctors: {}, types: {}, pubs: pubName, uses: {} };
@@ -834,7 +941,21 @@ export async function emitCl(
   const reportOut = reportLines(wanted, origin);
   C.REPORT = [];
   C.REPORTING = false;
-  return { lispPath, exports: [...exportSyms].sort(), pub: pubName, report: reportOut };
+  return { lispPath, exports: image ? [] : [...exportSyms].sort(), pub: image ? {} : pubName, report: reportOut };
+}
+
+/** Emit every module of the manifest into its own file under outDir, <id>.lisp, and Base into the file the manifest names. */
+export async function emitImage(manifestFile: string, outDir: string, opts?: { report?: readonly string[]; debug?: boolean }): Promise<{ dir: string; files: number; report: string[] }> {
+  const image = manifestRead(manifestFile);
+  const was = C.RUNTIME_PKG;
+  C.RUNTIME_PKG = image.runtime;
+  try {
+    const res = await emitCl(manifestFile, outDir, undefined, { ...opts, image });
+    return { dir: res.lispPath, files: image.modules.length + 1, report: res.report };
+  } finally {
+    C.RUNTIME_PKG = was;
+    C.IMAGE = null;
+  }
 }
 
 // The report's lines for the passes asked for, in REPORT_PASSES order, each pass's lines in
@@ -859,6 +980,7 @@ function reportLines(passes: readonly string[], origin: (name: string) => Origin
 function cliHelp(): string {
   return [
     "usage: bend-emit-cl <core.bend> <outdir> [options]",
+    "       bend-emit-cl --image <manifest> <outdir> [--report [<passes>]] [--debug]",
     "",
     "Compile a pure Bend 2 core into a standalone, typed Common Lisp file.",
     "",
@@ -869,6 +991,8 @@ function cliHelp(): string {
     "  --runtime <outdir>      Write that package as <outdir>/runtime.lisp and stop (with --runtime-package)",
     "  --iface <dir>           One package per Bend module: read the imports' interfaces from <dir>, write this core's there",
     "  --base <outdir>         Write Base's data types and functions as <outdir>/base.lisp and stop (with --base-package, --iface)",
+    "  --image <manifest>      Emit every module the manifest names in one run, each into <outdir>/<id>.lisp in its own",
+    "                          package, and Base into the file the manifest names; the runtime is the manifest's package",
     "  --exports <file>        With --iface: the export table, JSON { <source>: [<def>, ...] }; a def of this module that",
     "                          is not listed is closed to other modules, and its parameters are freed of thunks",
     "  --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;",
@@ -905,6 +1029,7 @@ if (import.meta.main) {
   let debug = false;
   let runtimeOut: string | undefined;
   let baseOut: string | undefined;
+  let imageFile: string | undefined;
   const pos: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -943,6 +1068,9 @@ if (import.meta.main) {
     } else if (a === "--base") {
       if (i + 1 >= args.length) die("--base requires an output directory");
       baseOut = args[++i];
+    } else if (a === "--image") {
+      if (i + 1 >= args.length) die("--image requires a manifest file");
+      imageFile = args[++i];
     } else if (a === "--report") {
       // the next argument is the pass list when it is one: names joined by commas, at
       // least one known or more than one; else the core or the output directory
@@ -984,6 +1112,18 @@ if (import.meta.main) {
     try {
       const res = await emitCl(path.join(tmp, "base.bend"), baseOut, C.BASE_PKG, { debug, report: reportPasses ?? [] });
       console.log(`wrote ${res.lispPath} (${res.exports.length} exported symbols)`);
+      for (const l of res.report) console.log(l);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
+    process.exit(0);
+  }
+  if (imageFile !== undefined) {
+    if (pos.length !== 1 || arena || pkg !== undefined) die("--image <manifest> takes an output directory, and no core, --package or --arena");
+    try {
+      const res = await emitImage(imageFile, pos[0]!, { debug, report: reportPasses ?? [] });
+      console.log(`wrote ${res.files} files to ${res.dir}`);
       for (const l of res.report) console.log(l);
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));

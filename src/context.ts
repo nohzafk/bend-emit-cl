@@ -1,9 +1,12 @@
 import type { Unit } from "./ir/node.ts";
+import type { Image } from "./codegen/naming.ts";
 import type { Name } from "./emit-cl.ts";
 import type { PassNote } from "./pass/values.ts";
 import type { ReportRec, file_new } from "./report.ts";
 
 export const C = {
+  // The image being emitted, when the emission is of every module of one (codegen/naming.ts, Image); null for one program.
+  IMAGE: null as Image | null,
   FL: undefined! as ReturnType<typeof file_new>,
   // Laziness. bend computes an argument only when the callee needs it; the
   // emitted Lisp evaluates arguments before the call. A parameter that its def's
@@ -82,7 +85,7 @@ export const C = {
   SYMTAB: null as { fl: unknown; ctor: Map<Name, string>; type: Map<Name, string> } | null,
   // the globals of the round of emission under way: name -> its forms
   LITS_TABLES: new Map<string, string>(),
-  ACCESSORS: null as { book: unknown; set: Set<string> } | null,
+  ACCESSORS: null as { at: string | null; book: unknown; set: Set<string> } | null,
   DUP_STUBS: new Map<Name, string>(),
   // ---- F32 Traps ----
   // Bend computes F32 as IEEE 754 does with its traps off: 0/0 and inf-inf are

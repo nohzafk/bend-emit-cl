@@ -81,11 +81,12 @@ export interface Inline {
 }
 
 /** The decision for the defs, given callees first. manyDefs: the unit is one of very many defs. */
-export function decide(defs: readonly InlineIn[], manyDefs: boolean, limits: Limits = LIMITS): Inline {
+export function decide(defs: readonly InlineIn[], manyDefs: boolean | ((d: DefId) => boolean), limits: Limits = LIMITS): Inline {
+  const many = typeof manyDefs === "function" ? manyDefs : () => manyDefs;
   const sizes = new Map(defs.map((d) => [d.id, size(d.body)]));
   const calls = new Map(defs.map((d) => [d.id, callsOf(d.body)]));
   const by = new Map(defs.map((d) => [d.id, d]));
-  const single = new Set(manyDefs ? defs.filter((d) => d.refs < 2).map((d) => d.id) : []);
+  const single = new Set(defs.filter((d) => d.refs < 2 && many(d.id)).map((d) => d.id));
   const freed = new Set<DefId>(); // left single: expanded in several places with its caller
   for (;;) {
     const exp = new Map<DefId, number>();

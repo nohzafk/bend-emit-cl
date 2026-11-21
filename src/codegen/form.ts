@@ -5,7 +5,7 @@ import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
 import { CUR_FORMS, P, PAIR_VALUES } from "../lower/to-values.ts";
 import { sx_parse } from "../opt/strictness.ts";
 import type { Sx } from "../opt/strictness.ts";
-import { READS_ANY, clSlotSym, ctorName, externFn, name_id, slotDeclared } from "./naming.ts";
+import { READS_ANY, clSlotSym, ctorName, fnSym, slotDeclared } from "./naming.ts";
 import { show } from "./print.ts";
 // ---- The Form of a Node ----
 // The Lisp form the printer writes for a machine-phase node, as a tree and without its
@@ -92,7 +92,7 @@ function form(n: Node): Sx {
     case "Lam":
       return ["lambda", [n.params[0]!.hint], formOf(n.body)];
     case "Call":
-      return [externFn(n.def)?.sym ?? name_id("$", n.def), ...n.args.map(formOf)];
+      return [fnSym(n.def), ...n.args.map(formOf)];
     case "Apply":
       return ["funcall", formOf(n.f), ...n.args.map(formOf)];
     case "Make": {

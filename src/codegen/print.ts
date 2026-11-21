@@ -7,7 +7,7 @@ import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
 import { cl_lits_cond } from "../lower/match.ts";
 import { clTy, readTy } from "../lower/heads.ts";
 import { CUR_FORMS, P, PAIR_VALUES } from "../lower/to-values.ts";
-import { READS_ANY, clSlotSym, ctorName, externFn, name_id, slotDeclared } from "./naming.ts";
+import { READS_ANY, clSlotSym, ctorName, fnSym, slotDeclared } from "./naming.ts";
 // ---- The Printer ----
 // A machine-phase node as Lisp text. It decides nothing: each node has one form.
 
@@ -144,7 +144,7 @@ function print(n: Node, sub: (n: Node) => string = show): string {
       return `(lambda (${arg}) ${identSet(body).has(arg) ? "" : `(declare (ignorable ${arg})) `}${body})`;
     }
     case "Call": {
-      const f = externFn(n.def)?.sym ?? name_id("$", n.def);
+      const f = fnSym(n.def);
       return n.args.length === 0 ? `(${f})` : `(${f} ${n.args.map(show).join(" ")})`;
     }
     case "Apply":

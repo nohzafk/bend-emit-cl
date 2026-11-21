@@ -1,4 +1,5 @@
 import { C } from "../context.ts";
+import { imageFlat } from "../codegen/naming.ts";
 import type { HTerm } from "../emit-cl.ts";
 import { ctr_live, tld_of, ty_adt, ty_erased_wnf } from "../frontend/terms.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
@@ -50,7 +51,8 @@ export function arenaBar(A: HTerm | null, param: boolean, seen = new Set<string>
 /** The defs declared inline that the body's text calls, each once, in the order it names them. */
 export function inlineCallsIn(body: string): string[] {
   const callees = new Set<string>();
-  for (const m of body.matchAll(/\((\$[a-z0-9_$]+)(?=[\s)])/g)) if (C.INLINE_FNS.has(m[1]!)) callees.add(m[1]!);
+  // in an image a call is written with the def's name in its module, and with the package from another module
+  for (const m of body.matchAll(/\(((?:[a-z0-9._-]+::)?\$[a-z0-9_$]+)(?=[\s)])/g)) if (C.INLINE_FNS.has(C.IMAGE ? imageFlat(m[1]!) : m[1]!)) callees.add(m[1]!);
   return [...callees];
 }
 

@@ -1,0 +1,14 @@
+{
+ "runtime": "bend.runtime",
+ "base": {
+  "package": "bend.base",
+  "file": "base.lisp"
+ },
+ "modules": [
+  {
+   "id": "forks",
+   "package": "bend.forks",
+   "source": "forks.bend"
+  }
+ ]
+}
