@@ -218,8 +218,8 @@ def round_q(n: Nat) -> U32:
   round_q.go(Succ{n}, big(60n))
 
 # Two accumulators, each made from the other. round_x's rounds add one into the other and
-# start that one again. round_y's give each the other's count: each round's thunk is on the
-# other's last one. The first values are thunks.
+# start that one again. round_y's give each the other's count: a thunk for one would hold the
+# other's last one, so each is computed in the round. The first values are thunks.
 def one(n: Nat) -> U32:
   match n:
     case 0n:
@@ -258,6 +258,37 @@ def round_y.go(n: Nat, f: Bool, a: U32, b: U32) -> U32:
 
 def round_y(n: Nat) -> U32:
   round_y.go(n, True{}, one(1n), one(1n))
+
+# Three: a from b, b is c as it is, c from a.
+def round_w.go(n: Nat, f: Bool, a: U32, b: U32, c: U32) -> U32:
+  match n:
+    case 0n:
+      match f:
+        case True{}:
+          a
+        case False{}:
+          c
+    case 1n+p:
+      round_w.go(p, f, (b + 1 : U32), c, (a + 1 : U32))
+
+def round_w(n: Nat) -> U32:
+  round_w.go(n, True{}, one(1n), one(1n), one(1n))
+
+# d is made from a each round, and a from itself only: a thunk for d holds a value a round
+# computed, not a thunk of a round before.
+def round_v.go(n: Nat, f: Bool, +a: U32, d: U32) -> U32:
+  match n:
+    case 0n:
+      match f:
+        case True{}:
+          a
+        case False{}:
+          d
+    case 1n+p:
+      round_v.go(p, f, (a + 1 : U32), (a + 2 : U32))
+
+def round_v(n: Nat) -> U32:
+  round_v.go(n, False{}, one(1n), one(1n))
 
 # Nat.sub, Nat.mul and Nat.min give 0n for a first operand of 0n and do not read the second:
 # zero_first(0n) never computes 2^60, and round_s's accumulator never reads the one it began as.

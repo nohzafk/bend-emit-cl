@@ -264,7 +264,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(assert (= (bend.lazy:round-s 3) 0))",
       // two accumulators, each made from the other
       "(assert (= (bend.lazy:round-x 1000000) 1000001))",
-      "(assert (= (bend.lazy:round-y 1000) 1001))",
+      "(assert (= (bend.lazy:round-y 1000000) 1000001))",
+      "(assert (= (bend.lazy:round-w 1000000) 666668))",
       // a million rounds, each computing the count from the last, on the stack SBCL starts with
       "(assert (= (bend.lazy:round-j 1000000) 1000002))",
       "(assert (= (bend.lazy:tail-acc nil 1000000 100) 1000100))",
@@ -280,8 +281,10 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const jump = (name: string): string => defText(lazy, name).split("\n").find((l) => l.includes("cl:psetq"))!;
     expect(jump("$late_k_go")).toContain("$2 (nat-chk (+ (the bend-nat (bforce _acc_0)) _k_0))");
     expect(jump("$round_j_go")).not.toContain("make-bthunk");
-    // one that reads the other accumulator is a thunk
-    expect(jump("$round_y_go")).toContain("make-bthunk");
+    // so is one that reads another accumulator the rounds make from the one it is for
+    for (const f of ["$round_y_go", "$round_w_go"]) expect(jump(f), f).not.toContain("make-bthunk");
+    // one that reads an accumulator nothing of which comes back to it is a thunk
+    expect(jump("$round_v_go")).toContain("$3 (make-bthunk");
     // half of an Array is copied in the arm that reads it, after the test of c
     const choose = lazy.slice(lazy.indexOf("(defun $late_half_choose ")).split("\n\n")[0]!;
     expect(choose.indexOf("subseq")).toBeGreaterThan(choose.indexOf("(not _c_0)"));

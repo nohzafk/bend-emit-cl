@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { fresh, ref, unitNew } from "../src/ir/node.ts";
 import type { Arm, Node, Var } from "../src/ir/node.ts";
 import { U32 } from "../src/ir/types.ts";
-import { CHEAP_MAX, always, argKind, bodyLowered, cheap, settle, stepsSeen } from "../src/pass/strict.ts";
+import { CHEAP_MAX, always, argKind, bodyLowered, cheap, roundVars, settle, stepsSeen } from "../src/pass/strict.ts";
 import { STRICT_OPS } from "../src/pass/strict-ops.ts";
 import type { Budget, DefIn, StrictCx, StrictOps } from "../src/pass/strict.ts";
 
@@ -86,21 +86,49 @@ test("argKind: at a Jump to the def's own arm, an argument that reads the lazy p
   const self = { def: "go", loop: ["go", "other"], params: [n, acc] };
   const next = prim("add", ref(acc), lit(1));
   const may = cxOf({ lazy: { go: [false, true], other: [false, true] }, thunk: [acc], self });
-  expect(argKind(next, may, acc)).toBe("round");
+  expect(argKind(next, may, [acc])).toBe("round");
   // computed in the round by the emitter: the source reads neither acc nor what else the argument reads there
   expect(always(jump(0, ref(n), next), acc, may)).toBe(false);
   expect(always(jump(0, ref(n), prim("add", ref(acc), ref(p))), p, may)).toBe(false);
   // an argument for a parameter that is not lazy is read
   expect(always(jump(0, prim("add", ref(n), ref(p)), ref(acc)), p, may)).toBe(true);
   // the variable itself is passed on; an argument that does not read it is cheap or a thunk; another def's arm is no round
-  expect(argKind(ref(acc), may, acc)).toBe("pass");
+  expect(argKind(ref(acc), may, [acc])).toBe("pass");
   expect(always(jump(0, ref(n), ref(acc)), acc, may)).toBe(false);
-  expect(argKind(prim("add", ref(n), lit(1)), may, acc)).toBe("now");
+  expect(argKind(prim("add", ref(n), lit(1)), may, [acc])).toBe("now");
   expect(always(jump(1, ref(n), next), acc, may)).toBe(false);
   // a lazy parameter that never holds a thunk is a value: nothing to wrap
   const value = cxOf({ lazy: { go: [false, true] }, self });
-  expect(argKind(next, value, acc)).toBe("now");
+  expect(argKind(next, value, [acc])).toBe("now");
   expect(always(jump(0, ref(n), next), acc, value)).toBe(false);
+});
+
+test("roundVars: the parameters whose value the rounds make from a parameter's; an argument that names one is computed in the round", () => {
+  const [n, a, b, k, d] = [v("n"), v("a"), v("b"), v("k"), v("d")];
+  const lazy = [false, true, true, true, true];
+  const go = (...args: Node[]) => ({ id: "go", params: [n, a, b, k, d], loop: ["go"], body: match(n, [row(0, ref(a)), row(1, jump(0, ref(n), ...args))]) });
+  const world = cxOf({ lazy: { go: lazy, keep: [true] } });
+  const names = (d0: ReturnType<typeof go>) => roundVars(d0, lazy, world).map((vs) => vs.map((x) => x.hint));
+  // a from b, b from k as it is, k from a; d from a, and nothing from d
+  const ring = go(prim("add", ref(b), lit(1)), ref(k), prim("add", ref(a), lit(1)), prim("add", ref(a), lit(1)));
+  // d is made from a, so from b and k too; nothing is made from d but d
+  expect(names(ring)).toEqual([[], ["a", "b", "k", "d"], ["b", "a", "k", "d"], ["k", "a", "b", "d"], ["d"]]);
+  const [, forA, , , forD] = roundVars(ring, lazy, world);
+  const may = cxOf({ lazy: { go: lazy }, thunk: [a, b, k, d], self: { def: "go", loop: ["go"], params: [n, a, b, k, d] } });
+  // a's next value names b, whose value two rounds on is made from a's
+  expect(argKind(prim("add", ref(b), lit(1)), may, forA)).toBe("round");
+  // d's next value names a, and nothing a is made from comes from d: a thunk on a value some round computed
+  expect(argKind(prim("add", ref(a), lit(1)), may, forD)).toBe("thunk");
+  // a parameter passed on as it is to a lazy parameter of a call is not read: the call may never read it
+  const kept = go(call("keep", ref(a)), call("keep", ref(k)), call("keep", ref(b)), ref(d));
+  expect(names(kept)).toEqual([[], ["a"], ["b"], ["k"], ["d"]]);
+  expect(argKind(call("keep", ref(a)), cxOf({ lazy: { go: lazy, keep: [true] }, thunk: [a], steps: {} }), roundVars(kept, lazy, world)[1])).not.toBe("round");
+  // a parameter that is not lazy is a value every round: nothing is made from a thunk through it
+  const strict = [false, true, false, true, true];
+  expect(roundVars(ring, strict, world).map((vs) => vs.map((x) => x.hint))).toEqual([[], ["a", "k", "d"], [], ["k"], ["d"]]);
+  // a call of another def of the loop is no round of this one
+  const other = { ...ring, loop: ["other", "go"] };
+  expect(roundVars(other, lazy, world).map((vs) => vs.map((x) => x.hint))).toEqual([[], ["a"], ["b"], ["k"], ["d"]]);
 });
 
 test("argKind: a constant, a variable, a cheap value, a thunk and why", () => {
@@ -115,8 +143,8 @@ test("argKind: a constant, a variable, a cheap value, a thunk and why", () => {
   const t = fresh(u, "", U32);
   expect(argKind(prim("add", ref(t), lit(1)), cx)).toBe("now");
   // and a read of it is no read of that variable: at a Jump it is not computed in the round
-  expect(argKind(prim("mul", ref(t), ref(t)), cx, q)).not.toBe("round");
-  expect(argKind(prim("add", ref(q), lit(1)), cx, q)).toBe("round");
+  expect(argKind(prim("mul", ref(t), ref(t)), cx, [q])).not.toBe("round");
+  expect(argKind(prim("add", ref(q), lit(1)), cx, [q])).toBe("round");
 });
 
 test("cheap: what is not, and the first reason", () => {

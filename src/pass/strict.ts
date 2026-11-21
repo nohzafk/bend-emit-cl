@@ -14,10 +14,14 @@
 //   a Call evaluates its arguments for the parameters that are not lazy; a Make all of them;
 //   an argument for a lazy parameter is evaluated by nobody here, cheap or not: always must
 //     not depend on what is cheap, or the two questions would wait on each other;
-//   a Jump to the def's own arm, for a lazy parameter that may hold a thunk and that the
-//     argument reads, is computed in that round (argKind: round; kept lazy, each round would
-//     wrap the last round's thunk). That is the emitter's doing, not the source's: always does
-//     not count it as a read of anything;
+//   a Jump to the def's own arm, for a lazy parameter, is computed in that round where the
+//     argument reads a parameter that may hold a thunk and whose value, any number of rounds
+//     back, is made from the parameter the argument is for: that parameter itself, or another
+//     the rounds make from it (argKind: round, roundVars; kept lazy, each round's thunk would
+//     read the thunk of a round before, and a read after n rounds would be n thunks deep).
+//     That is the emitter's doing, not the source's: always does not count it as a read of
+//     anything. An argument that only passes such a parameter on, as it is, to a lazy
+//     parameter of a call stays a thunk: the call may never read it;
 //   and, or evaluate their first argument; if its test; a Match what it is on, then one arm,
 //     also a Match of one arm whose fields nothing reads;
 //   a pattern's field is a value: reading one evaluates nothing, and where an arm reads one it is read out of the
@@ -183,11 +187,40 @@ export function cheap(n: Node, b: Budget, cx: StrictCx): boolean {
 /** How an argument for a lazy parameter is passed: a constant as it is; a variable as it is, thunk or value;
  *  computed where the Jump is (round); computed before the call (now); as a thunk. */
 export type ArgKind = "const" | "pass" | "round" | "now" | "thunk";
-/** acc: at a Jump to the def's own arm, the parameter the argument is for. b.why: when a thunk, why it is not cheap. */
-export function argKind(a: Node, cx: StrictCx, acc?: Var, b: Budget = { n: CHEAP_MAX }): ArgKind {
+/** accs: at a Jump to the def's own arm, what roundVars gives for the parameter the argument is for. b.why: when a
+ *  thunk, why it is not cheap. */
+export function argKind(a: Node, cx: StrictCx, accs?: readonly Var[], b: Budget = { n: CHEAP_MAX }): ArgKind {
   if (cx.ops.bare(a)) return a.$ === "Var" ? "pass" : "const";
-  if (acc && cx.thunk(acc) && reads(a, acc, cx)) return "round";
+  if (accs?.some((v) => cx.thunk(v) && reads(a, v, cx))) return "round";
   return cheap(a, b, cx) ? "now" : "thunk";
+}
+
+/**
+ * For each parameter of a def that goes round by calls of itself: the lazy parameters whose value is made, any number
+ * of rounds back, from that parameter's value; the parameter itself is the first of them. An argument for the
+ * parameter that reads one of them and stays a thunk reads what an earlier round made the same way: a thunk for
+ * every round. cx: the def's, for `reads`.
+ */
+export function roundVars(d: Pick<DefIn, "id" | "params" | "body" | "loop">, lazy: readonly boolean[], cx: StrictCx): Var[][] {
+  // from[i]: the parameters that an argument for the lazy parameter i reads, at some call of the def by itself. A
+  // parameter that is not lazy has none: it is a value every round, and nothing is made from a thunk through it.
+  const from: Set<number>[] = d.params.map(() => new Set());
+  const walk = (n: Node): void => {
+    children(n).forEach(walk);
+    if (n.$ !== "Jump" || d.loop[n.to] !== d.id) return;
+    n.args.forEach((a, i) => {
+      if (lazy[i]) d.params.forEach((p, j) => reads(a, p, cx) && from[i]!.add(j));
+    });
+  };
+  if (d.loop.includes(d.id)) walk(d.body);
+  // j's value is made from i's: j is i, or an argument for j reads a parameter whose value is
+  const made = (j: number, i: number, seen: Set<number>): boolean => {
+    if (j === i) return true;
+    if (seen.has(j)) return false;
+    seen.add(j);
+    return [...from[j]!].some((k) => made(k, i, seen));
+  };
+  return d.params.map((p, i) => (lazy[i] ? [p, ...d.params.filter((_, j) => j !== i && lazy[j] && made(j, i, new Set()))] : []));
 }
 
 /** A def of the unit for the analysis: its value-phase body over its parameters. */
@@ -264,6 +297,7 @@ export function settle(defs: readonly DefIn[], ops: StrictOps, maxRounds: number
         steps: stepsSeen({ steps, order }, d.id),
         ...selfOf(d),
       };
+      const accs = d.loop.length > 0 ? roundVars(d, lz, cx) : [];
       // every call, also inside an argument or a function value: the lowering lowers them all
       const walk = (n: Node): void => {
         children(n).forEach(walk);
@@ -273,7 +307,7 @@ export function settle(defs: readonly DefIn[], ops: StrictOps, maxRounds: number
         const cth = thunked.get(callee);
         n.args.forEach((a, i) => {
           if (!clz[i] || !cth || cth[i]) return;
-          const kind = argKind(a, cx, n.$ === "Jump" && callee === d.id ? d.params[i] : undefined);
+          const kind = argKind(a, cx, n.$ === "Jump" && callee === d.id ? accs[i] : undefined);
           if (kind !== "thunk" && !(kind === "pass" && a.$ === "Var" && cx.thunk(a.v))) return;
           cth[i] = changed = true;
           why.get(callee)![i] = { from: d.id };

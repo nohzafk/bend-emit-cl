@@ -100,12 +100,20 @@ The own-Jump rule is there for the stack and the heap: a thunk made each round w
   million rounds exhaust the default heap, where the rule and the native binary run in constant space. It put a
   second kind of thunk into `bforce`, which is inline. It exchanged one limit for another, and the exactness it
   bought ends at the next binding or field.
-- The rule does not reach an argument that reads another lazy parameter of the loop (lazy.bend's round_y, where
-  each of two accumulators is made from the other): each round's thunk is on the last, and reading the end of a
-  million rounds exhausts the default stack.
-  host-app's image has none: of the arguments for a lazy parameter at a def's own Jump (154 defs), 17 are thunks
-  that read another parameter that may hold a thunk, and none of those is on a ring, a parameter passed on as it
-  is counted as a link. The loops of several defs (base only) were not looked at.
+- The rule reaches an argument that reads another lazy parameter of the loop when that parameter's value is made,
+  any number of rounds back, from the one the argument is for (`roundVars`; lazy.bend's round_y, where each of
+  two accumulators is the other's count, and round_w, a ring of three with one passed on as it is). Kept a thunk,
+  each round's would read the thunk of a round before, and the end of a million rounds exhausted the default
+  stack, where Bend's native binary gives the value. An argument that reads a parameter nothing of which comes
+  back to its own stays a thunk (round_v): it is on a value a round computed.
+  host-app's image has no such ring, and its output is the same with the wider rule.
+- The rule does not reach an argument that passes the accumulator on, as it is, to a lazy parameter of a call
+  (`go(p, keep(acc, 2n))`): `reads` does not count that, since the call may never read it (eager.bend's acc_lp
+  and acc_main rest on it: a `deep(4*10^9)` the call would run is never run). When the call does read it, each
+  round's thunk is on the last, and the end of a million rounds exhausts the default stack; Bend's native binary
+  computes the call every round and gives the value. The two cases have one shape, so a rule takes both or
+  neither. A loop of several defs (only `@unsafe` defs make one: Bend allows no mutual recursion) has no such rule
+  for a Jump from one def to another.
 - The rule starts only once the parameter may hold a thunk, and the first thing that makes it one is that same
   argument, as a thunk, in the round before (lazy.bend, late_k.go's acc). So such a parameter is read through
   bforce though only values reach it.
