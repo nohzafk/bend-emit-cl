@@ -54,6 +54,7 @@ Done. `decide` chooses inline declarations by the weight of value-phase bodies b
 
 - The printer does not emit SBCL’s freeze-type declaration. Measure compiler notes, compile time and fasl size for any addition.
 - `sb-ext:truly-the` is an unchecked assertion. Force reads use `the`, which SBCL checks at safety 1. Consider an unchecked assertion only where the IR proves the type, retain `the` with `--debug`, and check conformance at safety 3.
+  - Measured on host-app's image, printing `sb-ext:truly-the` in place of `the`: on field reads alone the fasl is 0.6% smaller, and on field and Force reads 0.85% smaller. The speed 3 compiler notes are the same. In an alternating run of `tools/image-bench` (29 workloads, least of two rounds) the median time is 1.00 and 0.99 of the checked build; five to seven regex workloads are 4% to 11% faster, two are 3% to 8% slower. What the check guards is a value of the wrong type that a host put into a list, a pair or a thunk.
 
 ## Order from here
 
