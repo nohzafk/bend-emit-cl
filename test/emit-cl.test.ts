@@ -1403,6 +1403,49 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.out).toContain("ARENA_OK");
   });
 
+  test("frames: a saved variable that holds a thunk comes off the frame untyped, the values beside it typed", async () => {
+    // m is given a thunk at each round and read in the hole; q's two parts are values
+    const src = [
+      "import Base",
+      "",
+      "type Box is Data:",
+      "  Box{v: Nat, w: Nat}",
+      "",
+      "def use(c: Bool, x: Nat) -> Nat:",
+      "  match c:",
+      "    case True{}: x",
+      "    case False{}: 0n",
+      "",
+      "def add_box(b: Box, r: Nat & Nat, v: Nat) -> Nat:",
+      "  Box{x, y} = b",
+      "  (q, s) = r",
+      "  (x + y + q + s + v : Nat)",
+      "",
+      "def rec(n: Nat, +m: Nat, +c: Bool, +b: Box) -> List<&2, Nat>:",
+      "  match n:",
+      "    case 0n: []",
+      "    case 1n+p:",
+      "      q = Nat.divmod(m, 2n)",
+      "      add_box(b, q, use(c, m)) <> rec(p, (m + 1n : Nat), c, b)",
+      "",
+      "def main() -> List<&2, Nat>:",
+      "  rec(4n, 4n, True{}, Box{7n, 2n})",
+      "",
+    ].join("\n");
+    const dir = path.join(tmpDir, "saved_thunk");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "saved_thunk.bend"), src);
+    const res = await emitCl(path.join(dir, "saved_thunk.bend"), dir);
+    const rec = defText(fs.readFileSync(res.lispPath, "utf8"), "$rec");
+    expect(rec).toContain("(make-bthunk (lambda () (nat-chk (+ (the bend-nat (bforce _m_0)) 1))))");
+    expect(rec).toContain("(_m_0 (cl:pop $k))");
+    expect(rec).toContain("(_q_s_0 (the bend-nat (cl:pop $k)))");
+    expect(rec).toContain("(_q_f_0 (the bend-nat (cl:pop $k)))");
+    const r = await sbclEvalForms([`(load (compile-file ${JSON.stringify(res.lispPath)} :verbose nil :print nil))`, '(format t "SAVED=~a~%" (bend.saved_thunk:main))']);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("SAVED=(15 17 18 20)");
+  });
+
   test("a def too large to inline into says notinline for a twin it calls", async () => {
     // next is over the caller limit with step put in; its end calls mk's reuse twin, an inline def
     const sum = Array.from({ length: 18 }, (_, i) => i + 1).reduce((e, k) => `(${e} + ${k} : U32)`, "v");
