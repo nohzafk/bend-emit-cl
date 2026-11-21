@@ -743,7 +743,9 @@ const lispSrc = (sel: Sel, compile: boolean) => `(setf *compile-verbose* nil *co
       ? moduleFiles
           .map((id) => {
             const fasl = JSON.stringify(path.join(MODULES, `${id}.fasl`));
-            return `(progn (unless (probe-file ${fasl}) (compile-file ${JSON.stringify(path.join(MODULES, `${id}.lisp`))} :output-file ${fasl})) (load ${fasl}))`;
+            const lisp = JSON.stringify(path.join(MODULES, `${id}.lisp`));
+            // a fasl older than its file is of an earlier emit
+            return `(progn (unless (and (probe-file ${fasl}) (>= (file-write-date ${fasl}) (file-write-date ${lisp}))) (compile-file ${lisp} :output-file ${fasl})) (load ${fasl}))`;
           })
           .join("\n  ")
       : compile

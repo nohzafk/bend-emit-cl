@@ -166,7 +166,8 @@ export function ifaceLoad(): void {
 // does, to call a module as it is in the image and to build the values it takes.
 export interface Names {
   runtime: { package: string; file: string }; // loaded first
-  // Base, then the modules in load order; a file is under the image's directory
+  // Base, then the modules in load order; a file is under the image's directory. A module's source
+  // is its file's absolute path; Base's is "Base"
   modules: { id: string; file: string; package: string; source: string; pubs: Record<string, string>; ctors: Record<string, string>; types: Record<string, string> }[];
 }
 export const NAMES_FILE = "NAMES.json";

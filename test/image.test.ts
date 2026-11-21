@@ -197,3 +197,14 @@ test("the conformance harness tests a module as it is in the image", () => {
   expect(out).toMatch(/6 functions, 6 compared, 0 skipped; 60 cases, (60|59) equal, 0 differ/);
   expect(r.exitCode).toBe(0);
 }, 120_000);
+
+test("the conformance harness compiles a module again when its compiled file is older than the module's file", () => {
+  // what an earlier emit into this directory would have left
+  const fasl = path.join(dir, "lib/b.fasl");
+  fs.writeFileSync(fasl, "not a fasl");
+  fs.utimesSync(fasl, new Date(2000, 0, 1), new Date(2000, 0, 1));
+  const r = Bun.spawnSync([process.execPath, path.join(ROOT, "test/conformance.ts"), path.join(FIX, "b.bend"), "--modules", dir, "--cases", "3", "--no-record"]);
+  const out = r.stdout.toString() + r.stderr.toString();
+  expect(out).toMatch(/6 functions, 6 compared, 0 skipped; 18 cases, 18 equal, 0 differ/);
+  expect(r.exitCode).toBe(0);
+}, 120_000);
