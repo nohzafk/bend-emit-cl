@@ -8,9 +8,10 @@ import { formCheck } from "./dup-check.ts";
 import { reportLocal, reportRef } from "../report.ts";
 import { fresh, readsVar, ref } from "../ir/node.ts";
 import type { Def, Node, Var } from "../ir/node.ts";
-import { CHEAP_MAX, argKind, stepsSeen } from "../pass/strict.ts";
+import { CHEAP_MAX, always, argKind, cheap, stepsSeen } from "../pass/strict.ts";
 import { STRICT_OPS } from "../pass/strict-ops.ts";
 import type { StrictCx } from "../pass/strict.ts";
+import type { Round } from "../ir/node.ts";
 import { TWINS, headExtern } from "./heads.ts";
 import { CL_OPTIMIZED } from "./intrinsics.ts";
 import { LITS_TABLE_MIN, lits_const, lits_spare, lits_table } from "./match.ts";
@@ -54,8 +55,12 @@ export function bodyMachine(k: Name, head: Def, body: Node, over: Var[], names: 
 // An argument for a lazy parameter (parameter `at` of `callee`, a def of this unit, or null):
 // a constant as it is; a variable passed on as it is, thunk or value; a value that is cheap
 // and total computed before the call; anything else a thunk, its body in a scope of its own.
-// At a round of the def's own loop, an argument that reads the parameter it is for (acc) is
-// computed now: kept lazy, each round would wrap the last round's thunk.
+// At a round of the def's own loop, an argument that reads the parameter it is for (acc), which
+// may hold a thunk, is a thunk too: the source computes it only where the parameter is read
+// after the round, and it, or the thunk it reads, may fail. Two things keep that cheap (Round,
+// ir/node.ts): where it always reads acc it follows the thunk acc holds, so a loop's worth of
+// them is forced without a frame each; and where it is cheap and total but for that read, a
+// round that finds a value in acc computes it.
 function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number, acc?: Var): Node {
   const cx: StrictCx = {
     ops: STRICT_OPS,
@@ -66,7 +71,16 @@ function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number,
   const budget: { n: number; why?: string } = { n: CHEAP_MAX };
   const kind = argKind(a, cx, acc, budget);
   const site = (): string => `argument for ${(TWINS.has(callee!) ? undefined : fun_of(callee!).live[at]?.[1]) ?? `parameter ${at + 1}`} at the call in ${reportRef(name_id("$", sc.names.def))}`;
-  if (kind === "round") return expr(sc, a, env);
+  if (kind === "round") {
+    const to = env.get(acc!) ?? acc!;
+    const own: { n: number; why?: string } = { n: CHEAP_MAX };
+    const ok = cheap(a, own, { ...cx, thunk: (v) => v !== acc && cx.thunk(v) });
+    const lower = (): Node => scoped(sc, (inner) => expr(inner, a, env.sub()));
+    const body = lower();
+    if (process.env.BEND_EMIT_IR_CHECK) formCheck(sc.names.def, body, show(body));
+    const round: Round = { on: { $: "Pass", v: to, ty: to.ty }, chain: always(a, acc!, cx), ...(ok ? { now: { $: "Prim", op: P.eager, args: [lower()], ty: body.ty } } : {}) };
+    return { $: "Thunk", body, ty: body.ty, round };
+  }
   if (kind === "const") return a.$ === "Prim" && a.op === P.nil ? a : expr(sc, a, env);
   if (kind === "pass") {
     const to = env.get((a as Extract<Node, { $: "Var" }>).v) ?? (a as Extract<Node, { $: "Var" }>).v;

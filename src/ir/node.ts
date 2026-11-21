@@ -65,7 +65,7 @@ type Shape =
   // round it starts: they are in front of that round's value.
   | { $: "Jump"; to: number; args: Node[]; ty: Ty; frame?: number; pieces?: Piece[] }
   // the machine phase only
-  | { $: "Thunk"; body: Node; ty: Ty } // an argument for a lazy parameter, evaluated when first read
+  | { $: "Thunk"; body: Node; ty: Ty; round?: Round } // an argument for a lazy parameter, evaluated when first read
   | { $: "Pass"; v: Var; ty: Ty } // an argument for a lazy parameter: v as it is, thunk or value
   | { $: "Force"; v: Var; ty: Ty } // the value of a lazy parameter
   // one arm for each def of the loop; starts at arms[entry] with inits
@@ -108,6 +108,18 @@ export interface LoopArm {
 
 export type Tag = Node["$"];
 export type Of<K extends Tag> = Extract<Node, { $: K }>;
+/** What a Thunk at a round of a loop has, when its body reads the lazy parameter it is for (on: that parameter,
+ *  as the round finds it):
+ *    chain: the body always reads the parameter. The thunk follows the one the parameter holds: forcing it computes
+ *      the thunks it follows first, the oldest first, in a loop, and gives each body the value of the one before
+ *      under the parameter's name. So a thousand rounds of thunks are forced without a thousand frames.
+ *    now: the body's value, where computing it is cheap and total once the parameter holds a value. It is computed
+ *      in place of the thunk in a round that finds a value in the parameter, and only in such a round. */
+export interface Round {
+  on: Extract<Node, { $: "Pass" }>;
+  chain: boolean;
+  now?: Node;
+}
 export const MACHINE_ONLY: ReadonlySet<Tag> = new Set<Tag>(["Thunk", "Pass", "Force", "Loop", "Field", "Fill"]);
 
 export interface Origin {
@@ -208,8 +220,9 @@ export function children(n: Node): Node[] {
     case "Apply":
       return [n.f, ...n.args];
     case "Lam":
-    case "Thunk":
       return [n.body];
+    case "Thunk":
+      return n.round ? [n.body, n.round.on, ...(n.round.now ? [n.round.now] : [])] : [n.body];
     case "Let":
       return [n.val, n.body];
     case "Match":
@@ -247,8 +260,10 @@ export function withChildren(n: Node, kids: Node[]): Node {
     case "Apply":
       return { ...n, f: kids[0]!, args: kids.slice(1) };
     case "Lam":
-    case "Thunk":
       return { ...n, body: kids[0]! };
+    case "Thunk":
+      if (!n.round) return { ...n, body: kids[0]! };
+      return { ...n, body: kids[0]!, round: { on: kids[1] as Round["on"], chain: n.round.chain, ...(n.round.now ? { now: kids[2]! } : {}) } };
     case "Let":
       return { ...n, val: kids[0]!, body: kids[1]! };
     case "Match":

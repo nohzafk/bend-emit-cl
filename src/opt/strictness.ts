@@ -82,7 +82,7 @@ export function sx_strict(f: Sx, p: string): boolean {
   const any = (ys: Sx[]) => ys.some((y) => sx_strict(y, p));
   if (typeof h !== "string") return any(f);
   switch (h) {
-    case "bpass": case "beager": case "make-bthunk": case "lambda": case "quote": case "function": case "declare":
+    case "bpass": case "beager": case "make-bthunk": case "make-bchain": case "lambda": case "quote": case "function": case "declare":
     case "cl:go":
       return false;
     case "and": case "or":

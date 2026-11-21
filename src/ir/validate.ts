@@ -131,7 +131,16 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
       if (a.$ === "Pass") {
         seen(a.v);
         checkFilledRead(a.v, cx, allowed);
-      } else thunk(a.body);
+        return;
+      }
+      thunk(a.body);
+      if (!a.round) return;
+      // a thunk of a round: for the parameter it follows, which may hold a thunk, at a Jump
+      const v = a.round.on.v;
+      seen(v);
+      if (n.$ !== "Jump") err(`a Thunk at ${varShow(v)} is an argument of ${what}, which is no round of a loop`);
+      if (!cx.lazy.has(v)) err(`a Thunk at ${varShow(v)}, which holds no thunk`);
+      if (a.round.now) operand(a.round.now, false);
     });
   };
   if (u.phase === "values" && MACHINE_ONLY.has(n.$)) return err(`${n.$} in the value phase`);

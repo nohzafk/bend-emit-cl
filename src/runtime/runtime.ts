@@ -75,22 +75,56 @@ export const CL_RUNTIME = `
         (make-tuple q r))))
 
 ;; A delayed argument (see LAZY in the emitter): run once, on first bforce.
+;; fn is its body until it has run. One that follows another (make-bchain)
+;; has no function there but (prev . step): prev what it follows, a thunk or
+;; a value, and step its body, a function of prev's value.
 (defstruct (bthunk (:constructor make-bthunk (fn)) (:copier nil))
   (fn nil)
   (val nil)
   (done nil))
 
+;; The thunk a round of a loop makes for a parameter out of what the
+;; parameter holds. A loop's rounds make a chain of them, each on the last.
+(declaim (inline make-bchain))
+(defun make-bchain (prev step)
+  (make-bthunk (cons prev step)))
+
+(declaim (ftype (function (t) t) bforce-chain))
 (declaim (inline bforce bpass))
 (defun bforce (x)
   (if (bthunk-p x)
       (if (bthunk-done x)
           (bthunk-val x)
-          (let ((v (funcall (the function (bthunk-fn x)))))
-            (setf (bthunk-val x) v
-                  (bthunk-done x) t
-                  (bthunk-fn x) nil)
-            v))
+          (let ((f (bthunk-fn x)))
+            (if (functionp f)
+                (let ((v (funcall f)))
+                  (setf (bthunk-val x) v
+                        (bthunk-done x) t
+                        (bthunk-fn x) nil)
+                  v)
+                (bforce-chain x))))
       x))
+
+;; Forces a thunk that follows another without a frame for each one it
+;; follows: down the chain to the first that is no such thunk, then back up,
+;; the oldest first, each step given the value before it.
+(defun bforce-chain (x)
+  (let ((todo '()))
+    (loop
+      (let ((link (and (bthunk-p x) (bthunk-fn x))))
+        (unless (consp link) (return))
+        (push link todo)
+        (push x todo)
+        (setq x (car link))))
+    (let ((v (bforce x)))
+      (loop
+        (when (null todo) (return v))
+        (let* ((c (pop todo))
+               (link (pop todo)))
+          (setq v (funcall (the function (cdr link)) v))
+          (setf (bthunk-val c) v
+                (bthunk-done c) t
+                (bthunk-fn c) nil))))))
 
 ;; A variable passed to a lazy parameter: the value, or the thunk, as it is.
 ;; It exists so the strictness pass can tell this passing from a use.

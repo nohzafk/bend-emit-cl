@@ -27,8 +27,8 @@ changed (532 rounds over the image's 164 emits).
   lowering: a def never counts its own steps, and a call that would go round is never
   computed early. Without this a def that calls itself in an argument nobody reads made the
   rounds go on for ever.
-- An argument computed in the round (the own-Jump rule) is not a read: the source does not
-  make it.
+- At a Jump to the def's own arm, an argument that reads the lazy parameter it is for is not a
+  read of anything: it is a thunk (see The round's thunk).
 - What an operation or constructor does alone (which arguments its form always evaluates,
   whether it is cheap, its steps; whether a constructor's test and field reads are cheap) is
   asked through `StrictOps`. The real one reads the printer's tables: the operation's Lisp
@@ -62,31 +62,38 @@ changed (532 rounds over the image's 164 emits).
 - Not listed: which parameters changed mode after the switch (the shadow run's ten are the
   ones known), and which arguments changed kind because a step is now a node.
 
-## Not done
+## The round's thunk
 
-- The own-Jump rule is not sound, and was not before: an argument computed in the round is
-  computed whether or not the source needs it, with no check that it is cheap and total, and
-  it reads the parameter, which may hold the caller's thunk. A review's input: go(n, k, acc)
-  with arms `0: k` and `1+p: go(p, 0, Nat.add(acc, k))`, called with a k that overflows;
-  Bend returns 0, the Lisp signals. What to do is not decided.
-  - Two programs that show it (Bend's answer, then the Lisp's): the argument itself fails,
-    `late_k(1n, pow2(60n))` with test/fixtures/lazy.bend's defs: 0n, "a Nat past the largest
-    immediate"; the argument is total and reads a thunk of the caller's that fails,
-    `cnt.go(n, i) = match n: 0n: 7; 1n+p: cnt.go(p, i + 1)` called as `cnt.go(3n, big(60n))`
-    where big matches on pow2(k): 7, the same signal.
-  - In host-app's image the emitted defs have 17 such arguments in 7 files: 4 are cheap and total
-    but for the read of their own parameter (U32.log2.go n, tree.walk skip, put.go v, find.go i),
-    13 are not. (An earlier count of 57 was of calls of the lowering, most of them for bodies
-    whose parameter ends as one that holds no thunk.)
-  - Tried, not kept: the argument computed in the round only where the parameter holds a value
-    and the argument is cheap and total but for that read, a thunk otherwise. Both programs
-    then give Bend's answer; the fixtures agree with Bend; on tools/image-bench the times are
-    the same (median 1.00) and three workloads allocate up to 1% more. But a thunk each round
-    wraps the last: forcing the end of 100,000 rounds exhausts SBCL's default control stack
-    (30,000 still pass), where today's rule runs ten million.
-  - A way that is sound and keeps the stack: where the argument always reads the parameter, a
-    thunk that names the thunk it follows, forced from the oldest on in a loop, not by
-    recursion. Not written.
-- The rule starts only once the parameter may hold a thunk, and the first thing that makes
-  it one is that same argument, as a thunk, in the round before (test/fixtures/lazy.bend,
-  late_k.go's acc). So such a parameter is read through bforce though only values reach it.
+At a Jump to the def's own arm, an argument for a lazy parameter that may hold a thunk, which
+reads that parameter (`acc + k` for acc). The source computes it only where the parameter is
+read after the round, so it is a thunk. Until this was so it was computed in every round, and
+two programs gave another answer than Bend's (both are in test/fixtures/lazy.bend now):
+
+- the argument itself fails: `late_k.go(Succ{n}, pow2(60n), 0n)` (round_k) adds k, which
+  overflows, to an accumulator nobody reads. Bend: 0n. The Lisp signalled.
+- the argument is total and reads a thunk of the caller's that fails: `round_i.go(n, big(60n))`
+  counts in a parameter nobody reads. Bend: 7. The Lisp signalled.
+
+A thunk each round wraps the last one, and forcing the end of 100,000 rounds that way exhausts
+SBCL's default control stack. So the thunk has two things an argument's thunk elsewhere has not
+(Round, ir/node.ts; lower/to-machine.ts, lazyArg):
+
+- chain: where the argument always reads the parameter (`always`), it follows what the
+  parameter holds (`make-bchain`). `bforce` of one goes down the chain to the first that is no
+  such thunk and computes back up in a loop, each body given the value before it under the
+  parameter's name. A million rounds are forced on the stack SBCL starts with; each round
+  still costs a thunk on the heap until it is forced.
+- now: where the argument is cheap and total once the parameter holds a value (`cheap`, with
+  the parameter taken as one that holds no thunk), a round that finds a value there
+  (`bthunk-p`) computes it and makes no thunk.
+
+An argument that reads the parameter on some paths only is a thunk of its own: it cannot
+follow the one before, which the source may not force. Forcing many of those is still one
+frame each.
+
+In host-app's image the emitted defs have 17 such arguments in 7 files: 13 follow the last,
+4 do not (3 of them in bytes, 1 in U32.log2.go), 4 have a value to compute in the round.
+Against the rule before, on tools/image-bench: every answer the same; times the same (median
+1.00 to 1.01 over three runs, single rows 0.93 to 1.17 either way); the two regex batches
+allocate 1.3% and 0.4% more, toml 1.3% more, the rest the same; the fasls 0.7% more (bforce is
+inline, and has one more branch).

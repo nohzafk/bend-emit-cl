@@ -314,7 +314,7 @@ export const CL_RUNTIME_SYMBOLS = new Set([
   "wcon", "make-wcon", "wcon-p", "wcon-head", "wcon-tail",
   "word-to-u32", "u32-to-word",
   "nat-chk", "nat-in", "nat-divmod",
-  "bthunk", "make-bthunk", "bthunk-p", "bthunk-fn", "bthunk-val", "bthunk-done",
+  "bthunk", "make-bthunk", "bthunk-p", "bthunk-fn", "bthunk-val", "bthunk-done", "make-bchain", "bforce-chain",
   "bforce", "bpass", "beager",
   "f32-round", "f32-div", "f32-bits", "f32-from-bits", "f32-read-raw", "f32-show",
   "f32-eq", "f32-ne", "f32-lt", "f32-le", "f32-gt", "f32-ge", "f32-nan-p", "ieee-floats",

@@ -193,8 +193,12 @@ function print(n: Node, sub: (n: Node) => string = show): string {
     }
     case "Pass":
       return `(bpass ${n.v.hint})`;
-    case "Thunk":
-      return `(make-bthunk (lambda () ${show(n.body)}))`;
+    case "Thunk": {
+      const r = n.round;
+      // a thunk that follows the one its parameter holds is given that one's value under the parameter's name
+      const th = r?.chain ? `(make-bchain ${show(r.on)} (lambda (${r.on.v.hint}) ${show(n.body)}))` : `(make-bthunk (lambda () ${show(n.body)}))`;
+      return r?.now ? `(if (bthunk-p ${show(r.on)}) ${th} ${show(r.now)})` : th;
+    }
     case "Fail":
       return `(error "bend: runtime fail-stop")`;
     case "Field": {

@@ -177,3 +177,68 @@ def late_half.choose(a: Array<U32>, c: Bool) -> U32:
 
 def late_half(v: U32, c: Bool) -> U32:
   late_half.choose(Array.new(U32, 2n, v), c)
+
+# What a round computes from its own lazy parameter is a thunk, as the source has it: computed
+# only where the parameter is read after the round. round_k adds k, a thunk of the caller's
+# that overflows, to an accumulator nobody reads. round_i counts in a parameter nobody reads,
+# begun from such a thunk; a round that finds a value in it adds 1 there and then. round_j
+# reads the count at the end: a million thunks, each on the last, forced one after another.
+# round_p's argument reads the count on one side of a choice only.
+def round_k(n: Nat) -> Nat:
+  late_k.go(Succ{n}, pow2(60n), 0n)
+
+def big.of(x: Nat) -> U32:
+  match x:
+    case 0n:
+      1
+    case 1n+p:
+      2
+
+def big(k: Nat) -> U32:
+  big.of(pow2(k))
+
+def round_i.go(n: Nat, i: U32) -> U32:
+  match n:
+    case 0n:
+      7
+    case 1n+p:
+      round_i.go(p, (i + 1 : U32))
+
+def round_i(n: Nat) -> U32:
+  round_i.go(n, big(60n))
+
+def round_j.go(n: Nat, stop: Bool, i: U32) -> U32:
+  match n:
+    case 0n:
+      i
+    case 1n+p:
+      match stop:
+        case True{}:
+          0
+        case False{}:
+          round_j.go(p, False{}, (i + 1 : U32))
+
+def round_j(n: Nat) -> U32:
+  round_j.go(n, False{}, big(3n))
+
+def round_p.go(n: Nat, i: U32) -> U32:
+  match n:
+    case 0n:
+      7
+    case 1n+p:
+      round_p.go(p, Bool.pick(U32, U32.is_eq(1, 1), (i + 1 : U32), 5))
+
+def round_p(n: Nat) -> U32:
+  round_p.go(n, big(60n))
+
+# The count is read at the end, and the side of the choice taken does not read it: the thunk
+# the count began as is never forced.
+def round_q.go(n: Nat, i: U32) -> U32:
+  match n:
+    case 0n:
+      i
+    case 1n+p:
+      round_q.go(p, Bool.pick(U32, U32.is_eq(1, 2), (i + 1 : U32), 5))
+
+def round_q(n: Nat) -> U32:
+  round_q.go(Succ{n}, big(60n))

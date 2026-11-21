@@ -15,9 +15,9 @@
 //   an argument for a lazy parameter is evaluated by nobody here, cheap or not: always must
 //     not depend on what is cheap, or the two questions would wait on each other;
 //   a Jump to the def's own arm, for a lazy parameter that may hold a thunk and that the
-//     argument reads, is computed in that round (argKind: round; kept lazy, each round would
-//     wrap the last round's thunk). That is the emitter's doing, not the source's: always does
-//     not count it as a read of anything;
+//     argument reads, is a thunk like any other for always and for which parameters hold one
+//     (argKind: round). The lowering gives it what keeps a loop of them cheap (Round,
+//     ir/node.ts);
 //   and, or evaluate their first argument; if its test; a Match what it is on, then one arm,
 //     also a Match of one arm whose fields nothing reads;
 //   a pattern's field is a value: reading one evaluates nothing, and where an arm reads one it is read out of the
@@ -184,7 +184,8 @@ export function cheap(n: Node, b: Budget, cx: StrictCx): boolean {
 }
 
 /** How an argument for a lazy parameter is passed: a constant as it is; a variable as it is, thunk or value;
- *  computed where the Jump is (round); computed before the call (now); as a thunk. */
+ *  a thunk of a round of the def's own loop, which reads the parameter it is for (round); computed before the call
+ *  (now); as a thunk. */
 export type ArgKind = "const" | "pass" | "round" | "now" | "thunk";
 /** acc: at a Jump to the def's own arm, the parameter the argument is for. b.why: when a thunk, why it is not cheap. */
 export function argKind(a: Node, cx: StrictCx, acc?: Var, b: Budget = { n: CHEAP_MAX }): ArgKind {

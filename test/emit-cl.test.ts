@@ -257,6 +257,15 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(assert (= (bend.lazy:self-pass t t 4) 5))",
       "(assert (= (bend.lazy:late-half 7 t) 7))",
       "(assert (= (bend.lazy:late-half 7 nil) 0))",
+      // what a round makes of its own lazy parameter is computed only where the source reads it:
+      // the accumulator nobody reads never adds the k that overflows, nor the counter its first value
+      "(assert (= (bend.lazy:round-k 3) 0))",
+      "(assert (= (bend.lazy:round-i 5) 7))",
+      "(assert (= (bend.lazy:round-p 5) 7))",
+      "(assert (= (bend.lazy:round-q 3) 5))",
+      // a million rounds of thunks, each on the last, read at the end: forced in a loop, on the stack SBCL starts with
+      "(assert (= (bend.lazy:round-j 1000000) 1000002))",
+      "(assert (= (bend.lazy:tail-acc nil 1000000 100) 1000100))",
       '(write-line "LAZY_OK")',
     ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [fasl]);
@@ -265,6 +274,14 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const lazy = fs.readFileSync(emitted.lazy.lispPath, "utf8");
     // the argument that reads the matched value stays a thunk at the jump
     expect(lazy.slice(lazy.indexOf("(defun $self_read_go ")).split("\n\n")[0]).toContain("make-bthunk");
+    // an argument that always reads the parameter it is for follows the thunk the parameter holds
+    const jump = (name: string): string => defText(lazy, name).split("\n").find((l) => l.includes("cl:psetq"))!;
+    expect(jump("$late_k_go")).toContain("$2 (make-bchain (bpass _acc_0) (lambda (_acc_0) (nat-chk (+ (the bend-nat (bforce _acc_0)) (the bend-nat (bforce _k_0))))))");
+    // one that is cheap and total but for that read is computed in a round that finds a value there
+    expect(jump("$round_i_go")).toContain("$1 (if (bthunk-p (bpass _i_0)) (make-bchain (bpass _i_0) (lambda (_i_0) (logand #xffffffff (+ (the bend-u32 (bforce _i_0)) 1)))) (beager (logand #xffffffff (+ (the bend-u32 (bforce _i_0)) 1))))");
+    // one that reads it on one side of a choice only is a thunk of its own
+    expect(jump("$round_p_go")).toContain("(if (bthunk-p (bpass _i_0)) (make-bthunk (lambda () ");
+    expect(jump("$round_p_go")).not.toContain("make-bchain");
     // half of an Array is copied in the arm that reads it, after the test of c
     const choose = lazy.slice(lazy.indexOf("(defun $late_half_choose ")).split("\n\n")[0]!;
     expect(choose.indexOf("subseq")).toBeGreaterThan(choose.indexOf("(not _c_0)"));
