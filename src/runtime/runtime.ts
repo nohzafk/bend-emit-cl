@@ -74,22 +74,33 @@ export const CL_RUNTIME = `
       (multiple-value-bind (q r) (truncate a b)
         (make-tuple q r))))
 
-;; A delayed argument (see LAZY in the emitter): run once, on first bforce.
+;; A delayed argument (see LAZY in the emitter): its value is %pending until a bforce has run fn.
+;; A closure that holds one may be called by several threads of a host. Threads that force one
+;; thunk at once may each run fn, which is a pure computation; the value of the first to finish
+;; is published by compare-and-swap and every thread returns that one. fn is cleared only after,
+;; so a thread that finds it cleared reads the value again.
 (defstruct (bthunk (:constructor make-bthunk (fn)) (:copier nil))
   (fn nil)
-  (val nil)
-  (done nil))
+  (val '%pending))
+
+(declaim (ftype (function (bthunk) (values t &optional)) bforce-run))
+(defun bforce-run (x)
+  (let ((f (bthunk-fn x)))
+    (if f
+        (let* ((v (funcall (the function f)))
+               (old (sb-ext:compare-and-swap (bthunk-val x) '%pending v)))
+          (setf (bthunk-fn x) nil)
+          (if (eq old '%pending) v old))
+        (loop
+          (sb-thread:barrier (:read))
+          (let ((v (bthunk-val x)))
+            (unless (eq v '%pending) (return v)))))))
 
 (declaim (inline bforce bpass))
 (defun bforce (x)
   (if (bthunk-p x)
-      (if (bthunk-done x)
-          (bthunk-val x)
-          (let ((v (funcall (the function (bthunk-fn x)))))
-            (setf (bthunk-val x) v
-                  (bthunk-done x) t
-                  (bthunk-fn x) nil)
-            v))
+      (let ((v (bthunk-val x)))
+        (if (eq v '%pending) (bforce-run x) v))
       x))
 
 ;; A variable passed to a lazy parameter: the value, or the thunk, as it is.

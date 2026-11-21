@@ -25,3 +25,10 @@ test("threads that read one unflattened concatenation at once all read its strin
   expect(out.trim().split("\n").at(-1), err + out).toBe("rounds 3000 threads 12 errors 0 wrong 0");
   expect(code).toBe(0);
 }, 120_000);
+
+test("threads that force one thunk at once all get one value, and none calls a cleared function", async () => {
+  const proc = Bun.spawn([SBCL, "--script", path.join(ROOT, "test/fixtures/thunk-race.lisp"), path.join(tmpDir, "runtime.lisp")], { stdout: "pipe", stderr: "pipe", timeout: 120_000 });
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  expect(out.trim().split("\n").at(-1), err + out).toBe("rounds 2000 threads 12 thunks 16 errors 0 wrong 0 apart 0");
+  expect(code).toBe(0);
+}, 120_000);
