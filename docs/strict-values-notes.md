@@ -113,6 +113,9 @@ The own-Jump rule is there for the stack and the heap: a thunk made each round w
   Bend's native binary computes the call every round and gives the value. The price: the call runs every round
   also where nothing reads its value (eager.bend's acc_lp and acc_main ran no `deep(m)` before and run it now),
   which is what the boundary already says of an accumulator's next value.
+  One effect reaches past the jump: a parameter every round now gives a value may hold no thunk any more, and an
+  argument that reads it at an ordinary call can then be cheap and total, so it is computed before that call
+  (`beager`) where it was a thunk. That is the cheap rule's doing, on a value that cannot fail.
   A loop of several defs (only `@unsafe` defs make one: Bend allows no mutual recursion) has no such rule
   for a Jump from one def to another.
 - The rule starts only once the parameter may hold a thunk, and the first thing that makes it one is that same
