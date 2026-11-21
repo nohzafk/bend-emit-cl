@@ -91,7 +91,7 @@ function scoped(sc: MScope, fn: (inner: MScope) => Node): Node {
 function hold(sc: MScope, val: Node, k: string, data: boolean, named: boolean): Var {
   const text = show(val);
   const prior = sc.binds.find((b) => b.text === text);
-  if (prior && (/^[^()\s]+$/.test(text) || /^\(bforce [^()\s]+\)$/.test(text) || data)) return prior.v;
+  if (prior && (/^[^()\s]+$/.test(text) || val.$ === "Force" || data)) return prior.v;
   const name = name_local(sc.names, k);
   if (!named) C.FL.held.add(name);
   const v = fresh(C.UNIT, name, val.ty);

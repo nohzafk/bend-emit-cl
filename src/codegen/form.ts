@@ -1,5 +1,6 @@
 import { C } from "../context.ts";
 import type { Node } from "../ir/node.ts";
+import { clTy } from "../lower/heads.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
 import { CUR_FORMS, P, PAIR_VALUES } from "../lower/to-values.ts";
 import { sx_parse } from "../opt/strictness.ts";
@@ -128,8 +129,10 @@ function form(n: Node): Sx {
       return ["values", ...n.vals.map(formOf)];
     case "BindValues":
       return ["multiple-value-bind", n.vars.map((v) => v.hint), formOf(n.val), formOf(n.body)];
-    case "Force":
-      return ["bforce", n.v.hint];
+    case "Force": {
+      const ty = clTy(n.v.ty);
+      return ty === "t" ? ["bforce", n.v.hint] : ["the", ty, ["bforce", n.v.hint]];
+    }
     case "Pass":
       return ["bpass", n.v.hint];
     case "Thunk":

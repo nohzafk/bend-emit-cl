@@ -621,3 +621,15 @@ test("the validator accepts a Fill at the end of a Loop that is the def's end", 
   d.body = { $: "Loop", arms: [{ params: [], body: fill }], entry: 0, inits: [], ty: W64 };
   expect(validate(u)).toEqual([]);
 });
+
+test("a Force says the type of what the parameter holds once forced, unless it is not known", () => {
+  const u = unit();
+  u.phase = "machine";
+  const p = fresh(u, "p", U32);
+  const q = fresh(u, "q", { k: "any" });
+  const force = (v: Var): Node => ({ $: "Force", v, ty: v.ty });
+  expect(show(force(p))).toBe("(the bend-u32 (bforce p))");
+  expect(formOf(force(p))).toEqual(["the", "bend-u32", ["bforce", "p"]]);
+  expect(show(force(q))).toBe("(bforce q)");
+  expect(formOf(force(q))).toEqual(["bforce", "q"]);
+});

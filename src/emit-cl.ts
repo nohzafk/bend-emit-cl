@@ -10,7 +10,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as Bend from "../vendor/bend/bend2/bend.ts";
 import { C } from "./context.ts";
-import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS, forceTypesCl } from "./opt/forward-string.ts";
+import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS } from "./opt/forward-string.ts";
 import { showDef } from "./codegen/print-def.ts";
 import { loopsCl } from "./pass/loops.ts";
 import { reportNotes } from "./pass/values.ts";
@@ -575,7 +575,7 @@ export async function emitCl(
     if (C.INLINE.inline.has(k) && !C.DUP_STUBS.has(k)) C.INLINE_FNS.add(name_id("$", k));
     return texts;
   });
-  const defTexts = forceTypesCl(rawDefTexts);
+  const defTexts = rawDefTexts;
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
   // (Base has no public functions: a core calls Base's by their own symbols)

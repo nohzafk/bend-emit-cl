@@ -179,8 +179,11 @@ function print(n: Node, sub: (n: Node) => string = show): string {
       return `(values ${n.vals.map(show).join(" ")})`;
     case "BindValues":
       return `(multiple-value-bind (${n.vars.map((v) => v.hint).join(" ")}) ${show(n.val)} ${sub(n.body)})`;
-    case "Force":
-      return `(bforce ${n.v.hint})`;
+    case "Force": {
+      // SBCL knows nothing of what a thunk gives: the read says the parameter's type
+      const ty = clTy(n.v.ty);
+      return ty === "t" ? `(bforce ${n.v.hint})` : `(the ${ty} (bforce ${n.v.hint}))`;
+    }
     case "Pass":
       return `(bpass ${n.v.hint})`;
     case "Thunk":

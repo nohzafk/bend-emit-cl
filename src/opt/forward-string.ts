@@ -1,4 +1,3 @@
-import { forceTypesOf } from "../lower/heads.ts";
 // ---- Forward String: the runtime, and the last text passes ----
 // The pass that makes a def a loop over a buffer is src/pass/loops.ts, on the IR; its loops are
 // written by src/codegen/print-frames.ts. Here are the buffer's functions, which a file carries
@@ -47,25 +46,3 @@ export const CL_FWD_RUNTIME = `
 
 export const FWD_PROG = `(cl:prog ((\$fb "") (\$fp 0))\n`;
 
-// A lazy parameter is read as (bforce p), whose result SBCL knows nothing of. This pass, the
-// last, writes each such read as (the T (bforce p)), T the parameter's type. A function an
-// earlier pass split off a defun (its name the defun's and a suffix after a second $) holds
-// the same parameters under the same names.
-export function forceTypesCl(defTexts: string[]): string[] {
-  return defTexts.map((text) =>
-    text
-      .split(/(?=^\(defun )/m)
-      .map((part) => {
-        const name = /^\(defun (\S+) /.exec(part)?.[1];
-        if (name === undefined) return part;
-        const split = name.indexOf("$", 1);
-        const types = forceTypesOf(name) ?? (split > 0 ? forceTypesOf(name.slice(0, split)) : undefined);
-        if (types === undefined) return part;
-        return part.replace(/\(bforce ([^()\s]+)\)/g, (whole, p: string) => {
-          const ty = types.get(p);
-          return ty === undefined || ty === null || ty === "t" ? whole : `(the ${ty} ${whole})`;
-        });
-      })
-      .join(""),
-  );
-}

@@ -251,20 +251,3 @@ export function defClTypes(d: Def): { params: string[]; results: string[] } {
   return { params, results };
 }
 
-/**
- * Of the defun with the name, the Lisp type of what each lazy parameter holds once forced, by
- * the parameter's name in the body; a name two arms of a loop give different types has null.
- */
-export function forceTypesOf(fname: string): Map<string, string | null> | undefined {
-  const d = DEFS.get(fname);
-  if (!d) return undefined;
-  const out = new Map<string, string | null>();
-  for (const k of d.loop.length > 0 ? d.loop : [d.id]) {
-    for (const p of C.UNIT.defs.get(k)?.params ?? []) {
-      if (p.mode !== "lazy") continue;
-      const ty = clTy(p.v.ty);
-      out.set(p.v.hint, out.has(p.v.hint) && out.get(p.v.hint) !== ty ? null : ty);
-    }
-  }
-  return out;
-}
