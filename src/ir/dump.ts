@@ -42,7 +42,7 @@ export function nodeShow(n: Node): string {
       );
     case "Thunk":
       if (!n.round) return list("thunk", nodeShow(n.body));
-      return list("thunk", nodeShow(n.body), n.round.chain ? ":after" : ":at", varShow(n.round.on.v), ...(n.round.now ? [":now", nodeShow(n.round.now)] : []));
+      return list("thunk", nodeShow(n.body), ":after", `(${n.round.after.map((p) => varShow(p.v)).join(" ")})`, ...(n.round.now ? [":unless", `(${n.round.now.unless.map((p) => varShow(p.v)).join(" ")})`, ":now", nodeShow(n.round.now.val)] : []));
     case "Pass":
       return list("pass", varShow(n.v));
     case "Force":

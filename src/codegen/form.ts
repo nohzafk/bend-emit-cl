@@ -137,8 +137,10 @@ function form(n: Node): Sx {
       return ["bpass", n.v.hint];
     case "Thunk": {
       const r = n.round;
-      const th: Sx = r?.chain ? ["make-bchain", formOf(r.on), ["lambda", [r.on.v.hint], formOf(n.body)]] : ["make-bthunk", ["lambda", [], formOf(n.body)]];
-      return r?.now ? ["if", ["bthunk-p", formOf(r.on)], th, formOf(r.now)] : th;
+      const th: Sx = r?.after.length ? ["make-bchain", ["lambda", r.after.map((p) => p.v.hint), formOf(n.body)], ...r.after.map(formOf)] : ["make-bthunk", ["lambda", [], formOf(n.body)]];
+      if (!r?.now) return th;
+      const held: Sx[] = r.now.unless.map((p) => ["bthunk-p", formOf(p)]);
+      return ["if", held.length === 1 ? held[0]! : ["or", ...held], th, formOf(r.now.val)];
     }
     case "Fail":
       return ["error", '"bend: runtime fail-stop"'];

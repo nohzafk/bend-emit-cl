@@ -263,6 +263,9 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(assert (= (bend.lazy:round-i 5) 7))",
       "(assert (= (bend.lazy:round-p 5) 7))",
       "(assert (= (bend.lazy:round-q 3) 5))",
+      // two accumulators, each made from the other: one worklist forces both chains
+      "(assert (= (bend.lazy:round-x 1000000) 1000001))",
+      "(assert (= (bend.lazy:round-y 1000000) 1000001))",
       // a million rounds of thunks, each on the last, read at the end: forced in a loop, on the stack SBCL starts with
       "(assert (= (bend.lazy:round-j 1000000) 1000002))",
       "(assert (= (bend.lazy:tail-acc nil 1000000 100) 1000100))",
@@ -276,9 +279,9 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(lazy.slice(lazy.indexOf("(defun $self_read_go ")).split("\n\n")[0]).toContain("make-bthunk");
     // an argument that always reads the parameter it is for follows the thunk the parameter holds
     const jump = (name: string): string => defText(lazy, name).split("\n").find((l) => l.includes("cl:psetq"))!;
-    expect(jump("$late_k_go")).toContain("$2 (make-bchain (bpass _acc_0) (lambda (_acc_0) (nat-chk (+ (the bend-nat (bforce _acc_0)) (the bend-nat (bforce _k_0))))))");
+    expect(jump("$late_k_go")).toContain("$2 (make-bchain (lambda (_acc_0 _k_0) (nat-chk (+ (the bend-nat (bforce _acc_0)) (the bend-nat (bforce _k_0))))) (bpass _acc_0) (bpass _k_0))");
     // one that is cheap and total but for that read is computed in a round that finds a value there
-    expect(jump("$round_i_go")).toContain("$1 (if (bthunk-p (bpass _i_0)) (make-bchain (bpass _i_0) (lambda (_i_0) (logand #xffffffff (+ (the bend-u32 (bforce _i_0)) 1)))) (beager (logand #xffffffff (+ (the bend-u32 (bforce _i_0)) 1))))");
+    expect(jump("$round_i_go")).toContain("$1 (if (bthunk-p (bpass _i_0)) (make-bchain (lambda (_i_0) (logand #xffffffff (+ (the bend-u32 (bforce _i_0)) 1))) (bpass _i_0)) (beager (logand #xffffffff (+ (the bend-u32 (bforce _i_0)) 1))))");
     // one that reads it on one side of a choice only is a thunk of its own
     expect(jump("$round_p_go")).toContain("(if (bthunk-p (bpass _i_0)) (make-bthunk (lambda () ");
     expect(jump("$round_p_go")).not.toContain("make-bchain");

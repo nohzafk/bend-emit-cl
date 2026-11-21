@@ -6,9 +6,9 @@ import { markThunked } from "../frontend/file.ts";
 import { fun_of } from "../frontend/terms.ts";
 import { formCheck } from "./dup-check.ts";
 import { reportLocal, reportRef } from "../report.ts";
-import { fresh, readsVar, ref } from "../ir/node.ts";
+import { children, fresh, readsVar, ref } from "../ir/node.ts";
 import type { Def, Node, Var } from "../ir/node.ts";
-import { CHEAP_MAX, always, argKind, cheap, stepsSeen } from "../pass/strict.ts";
+import { CHEAP_MAX, always, argKind, cheap, reads, stepsSeen } from "../pass/strict.ts";
 import { STRICT_OPS } from "../pass/strict-ops.ts";
 import type { StrictCx } from "../pass/strict.ts";
 import type { Round } from "../ir/node.ts";
@@ -55,12 +55,12 @@ export function bodyMachine(k: Name, head: Def, body: Node, over: Var[], names: 
 // An argument for a lazy parameter (parameter `at` of `callee`, a def of this unit, or null):
 // a constant as it is; a variable passed on as it is, thunk or value; a value that is cheap
 // and total computed before the call; anything else a thunk, its body in a scope of its own.
-// At a round of the def's own loop, an argument that reads the parameter it is for (acc), which
-// may hold a thunk, is a thunk too: the source computes it only where the parameter is read
-// after the round, and it, or the thunk it reads, may fail. Two things keep that cheap (Round,
-// ir/node.ts): where it always reads acc it follows the thunk acc holds, so a loop's worth of
-// them is forced without a frame each; and where it is cheap and total but for that read, a
-// round that finds a value in acc computes it.
+// At a round of the def's own loop (acc: the parameter the argument is for), an argument that
+// reads variables that may hold a thunk is a thunk too: the source computes it only where the
+// parameter is read after the round, and it, or a thunk it reads, may fail. Two things keep
+// that cheap (Round, ir/node.ts): it follows what the variables it always reads hold, so a
+// loop's worth of such thunks is forced without a frame each; and where it is cheap and total
+// once those it reads hold values, a round that finds values in them computes it.
 function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number, acc?: Var): Node {
   const cx: StrictCx = {
     ops: STRICT_OPS,
@@ -71,15 +71,23 @@ function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number,
   const budget: { n: number; why?: string } = { n: CHEAP_MAX };
   const kind = argKind(a, cx, acc, budget);
   const site = (): string => `argument for ${(TWINS.has(callee!) ? undefined : fun_of(callee!).live[at]?.[1]) ?? `parameter ${at + 1}`} at the call in ${reportRef(name_id("$", sc.names.def))}`;
-  if (kind === "round") {
-    const to = env.get(acc!) ?? acc!;
+  if (acc && (kind === "round" || kind === "thunk")) {
+    const seen = new Set<Var>();
+    const walk = (n: Node): void => (n.$ === "Var" ? void seen.add(n.v) : children(n).forEach(walk));
+    walk(a);
+    const held = [...seen].filter((v) => cx.thunk(v) && reads(a, v, cx));
     const own: { n: number; why?: string } = { n: CHEAP_MAX };
-    const ok = cheap(a, own, { ...cx, thunk: (v) => v !== acc && cx.thunk(v) });
-    const lower = (): Node => scoped(sc, (inner) => expr(inner, a, env.sub()));
-    const body = lower();
-    if (process.env.BEND_EMIT_IR_CHECK) formCheck(sc.names.def, body, show(body));
-    const round: Round = { on: { $: "Pass", v: to, ty: to.ty }, chain: always(a, acc!, cx), ...(ok ? { now: { $: "Prim", op: P.eager, args: [lower()], ty: body.ty } } : {}) };
-    return { $: "Thunk", body, ty: body.ty, round };
+    const ok = held.length > 0 && cheap(a, own, { ...cx, thunk: (v) => !held.includes(v) && cx.thunk(v) });
+    const pass = (vs: Var[]): Round["after"] => [...new Set(vs.map((v) => env.get(v) ?? v))].map((v) => ({ $: "Pass", v, ty: v.ty }));
+    const after = pass(held.filter((v) => always(a, v, cx)));
+    if (after.length > 0 || ok) {
+      const lower = (): Node => scoped(sc, (inner) => expr(inner, a, env.sub()));
+      const body = lower();
+      if (process.env.BEND_EMIT_IR_CHECK) formCheck(sc.names.def, body, show(body));
+      if (kind === "thunk") markThunked(callee, at, () => `${site()} is not cheap: ${budget.why ?? "it is not cheap and total"}`);
+      const round: Round = { after, ...(ok ? { now: { unless: pass(held), val: { $: "Prim", op: P.eager, args: [lower()], ty: body.ty } } } : {}) };
+      return { $: "Thunk", body, ty: body.ty, round };
+    }
   }
   if (kind === "const") return a.$ === "Prim" && a.op === P.nil ? a : expr(sc, a, env);
   if (kind === "pass") {

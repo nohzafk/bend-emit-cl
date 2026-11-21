@@ -242,3 +242,44 @@ def round_q.go(n: Nat, i: U32) -> U32:
 
 def round_q(n: Nat) -> U32:
   round_q.go(Succ{n}, big(60n))
+
+# Two accumulators, each made from the other: round_x's rounds add one into the other and
+# start that one again, round_y's give each the other's count. The first values are thunks.
+def one(n: Nat) -> U32:
+  match n:
+    case 0n:
+      1
+    case 1n+p:
+      one(p)
+
+def round_x.go(n: Nat, f: Bool, a: U32, b: U32) -> U32:
+  match n:
+    case 0n:
+      match f:
+        case True{}:
+          a
+        case False{}:
+          b
+    case 1n+p:
+      match f:
+        case True{}:
+          round_x.go(p, False{}, 1, (b + a : U32))
+        case False{}:
+          round_x.go(p, True{}, (a + b : U32), 1)
+
+def round_x(n: Nat) -> U32:
+  round_x.go(n, True{}, one(1n), one(1n))
+
+def round_y.go(n: Nat, f: Bool, a: U32, b: U32) -> U32:
+  match n:
+    case 0n:
+      match f:
+        case True{}:
+          a
+        case False{}:
+          b
+    case 1n+p:
+      round_y.go(p, f, (b + 1 : U32), (a + 1 : U32))
+
+def round_y(n: Nat) -> U32:
+  round_y.go(n, True{}, one(1n), one(1n))

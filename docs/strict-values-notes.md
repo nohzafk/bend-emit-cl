@@ -75,25 +75,25 @@ two programs gave another answer than Bend's (both are in test/fixtures/lazy.ben
   counts in a parameter nobody reads. Bend: 7. The Lisp signalled.
 
 A thunk each round wraps the last one, and forcing the end of 100,000 rounds that way exhausts
-SBCL's default control stack. So the thunk has two things an argument's thunk elsewhere has not
-(Round, ir/node.ts; lower/to-machine.ts, lazyArg):
+SBCL's default control stack. So a thunk made at a Jump to the def's own arm, whose body reads
+variables that may hold a thunk, has two things another argument's thunk has not (Round,
+ir/node.ts; lower/to-machine.ts, lazyArg):
 
-- chain: where the argument always reads the parameter (`always`), it follows what the
-  parameter holds (`make-bchain`). `bforce` of one goes down the chain to the first that is no
-  such thunk and computes back up in a loop, each body given the value before it under the
-  parameter's name. A million rounds are forced on the stack SBCL starts with; each round
-  still costs a thunk on the heap until it is forced.
-- now: where the argument is cheap and total once the parameter holds a value (`cheap`, with
-  the parameter taken as one that holds no thunk), a round that finds a value there
-  (`bthunk-p`) computes it and makes no thunk.
+- after: it follows what the variables it always reads (`always`) hold (`make-bchain`).
+  `bforce` of one keeps the thunks still to do in a list: one that follows another such thunk
+  not yet run waits behind it, and each body is given the values of those it follows under the
+  variables' names. A million rounds are forced on the stack SBCL starts with, also where two
+  accumulators are each made from the other (round_x, round_y); each round still costs a thunk
+  on the heap until it is forced.
+- now: where the argument is cheap and total once the variables it reads hold values (`cheap`,
+  with those taken as holding no thunk), a round that finds a value in each (`bthunk-p`)
+  computes it and makes no thunk.
 
-An argument that reads the parameter on some paths only is a thunk of its own: it cannot
-follow the one before, which the source may not force. Forcing many of those is still one
-frame each.
+An argument that reads such a variable on some paths only does not follow what it holds, which
+the source may not force. Forcing many of those is still one frame each.
 
-In host-app's image the emitted defs have 17 such arguments in 7 files: 13 follow the last,
-4 do not (3 of them in bytes, 1 in U32.log2.go), 4 have a value to compute in the round.
-Against the rule before, on tools/image-bench: every answer the same; times the same (median
-1.00 to 1.01 over three runs, single rows 0.93 to 1.17 either way); the two regex batches
-allocate 1.3% and 0.4% more, toml 1.3% more, the rest the same; the fasls 0.7% more (bforce is
-inline, and has one more branch).
+In host-app's image the emitted defs have 15 thunks that follow others and 5 values to compute
+in the round, in 7 files. Against the rule before, on tools/image-bench: every answer the same;
+times the same (median 1.00 to 1.01 over three runs of the first form, single rows 0.93 to 1.17
+either way); the two regex batches allocate 1.5% and 0.5% more, toml 1.6% more, the rest the
+same; the fasls 0.7% more (bforce is inline, and has one more branch).

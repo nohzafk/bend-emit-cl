@@ -108,17 +108,18 @@ export interface LoopArm {
 
 export type Tag = Node["$"];
 export type Of<K extends Tag> = Extract<Node, { $: K }>;
-/** What a Thunk at a round of a loop has, when its body reads the lazy parameter it is for (on: that parameter,
- *  as the round finds it):
- *    chain: the body always reads the parameter. The thunk follows the one the parameter holds: forcing it computes
- *      the thunks it follows first, the oldest first, in a loop, and gives each body the value of the one before
- *      under the parameter's name. So a thousand rounds of thunks are forced without a thousand frames.
- *    now: the body's value, where computing it is cheap and total once the parameter holds a value. It is computed
- *      in place of the thunk in a round that finds a value in the parameter, and only in such a round. */
+/** What a Thunk at a round of a loop has, when its body reads variables that may hold a thunk (each a Pass: the
+ *  variable as the round finds it):
+ *    after: those the body always reads; where there are any, the thunk follows what they hold. Forcing it forces
+ *      what it follows first, and what those follow, the oldest first, in a loop, and gives the body their values
+ *      under the variables' names. So a thousand rounds of thunks are forced without a thousand frames.
+ *    now: val is the body's value, where computing it is cheap and total once none of the variables it reads
+ *      (unless) holds a thunk. It is computed in place of the thunk in a round that finds a value in each of them,
+ *      and only in such a round. */
+type PassNode = Extract<Node, { $: "Pass" }>;
 export interface Round {
-  on: Extract<Node, { $: "Pass" }>;
-  chain: boolean;
-  now?: Node;
+  after: PassNode[];
+  now?: { unless: PassNode[]; val: Node };
 }
 export const MACHINE_ONLY: ReadonlySet<Tag> = new Set<Tag>(["Thunk", "Pass", "Force", "Loop", "Field", "Fill"]);
 
@@ -222,7 +223,7 @@ export function children(n: Node): Node[] {
     case "Lam":
       return [n.body];
     case "Thunk":
-      return n.round ? [n.body, n.round.on, ...(n.round.now ? [n.round.now] : [])] : [n.body];
+      return n.round ? [n.body, ...n.round.after, ...(n.round.now ? [...n.round.now.unless, n.round.now.val] : [])] : [n.body];
     case "Let":
       return [n.val, n.body];
     case "Match":
@@ -263,7 +264,12 @@ export function withChildren(n: Node, kids: Node[]): Node {
       return { ...n, body: kids[0]! };
     case "Thunk":
       if (!n.round) return { ...n, body: kids[0]! };
-      return { ...n, body: kids[0]!, round: { on: kids[1] as Round["on"], chain: n.round.chain, ...(n.round.now ? { now: kids[2]! } : {}) } };
+      {
+        const k = 1 + n.round.after.length;
+        const after = kids.slice(1, k) as PassNode[];
+        if (!n.round.now) return { ...n, body: kids[0]!, round: { after } };
+        return { ...n, body: kids[0]!, round: { after, now: { unless: kids.slice(k, -1) as PassNode[], val: kids[kids.length - 1]! } } };
+      }
     case "Let":
       return { ...n, val: kids[0]!, body: kids[1]! };
     case "Match":

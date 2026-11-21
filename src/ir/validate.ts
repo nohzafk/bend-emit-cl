@@ -135,12 +135,13 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
       }
       thunk(a.body);
       if (!a.round) return;
-      // a thunk of a round: for the parameter it follows, which may hold a thunk, at a Jump
-      const v = a.round.on.v;
-      seen(v);
-      if (n.$ !== "Jump") err(`a Thunk at ${varShow(v)} is an argument of ${what}, which is no round of a loop`);
-      if (!cx.lazy.has(v)) err(`a Thunk at ${varShow(v)}, which holds no thunk`);
-      if (a.round.now) operand(a.round.now, false);
+      // a thunk of a round: at a Jump, and each variable it follows or tests is one that may hold a thunk
+      if (n.$ !== "Jump") err(`a Thunk of a round is an argument of ${what}, which is no round of a loop`);
+      for (const p of [...a.round.after, ...(a.round.now?.unless ?? [])]) {
+        seen(p.v);
+        if (!cx.lazy.has(p.v)) err(`a Thunk at ${varShow(p.v)}, which holds no thunk`);
+      }
+      if (a.round.now) operand(a.round.now.val, false);
     });
   };
   if (u.phase === "values" && MACHINE_ONLY.has(n.$)) return err(`${n.$} in the value phase`);

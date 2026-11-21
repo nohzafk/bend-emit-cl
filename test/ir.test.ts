@@ -223,13 +223,14 @@ test("the machine phase: what a thunk, a force and a jump may not do", () => {
     "sum: a Thunk that is not an argument of a call",
   ]);
   // a Thunk of a round: an argument of a Jump, at a variable that may hold a thunk; what it computes in place of itself is an operand
-  const at = (v: Var, now?: Node): Node => ({ $: "Thunk", body: u32(1), ty: U32, round: { on: { $: "Pass", v, ty: U32 }, chain: true, ...(now ? { now } : {}) } });
+  const at = (v: Var, now?: Node): Node => ({ $: "Thunk", body: u32(1), ty: U32, round: { after: [{ $: "Pass", v, ty: U32 }], ...(now ? { now: { unless: [{ $: "Pass", v, ty: U32 }], val: now } } : {}) } });
   expect(bad((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, { $: "Jump", to: 0, args: [ref(ln), at(lacc, prim("+", U32, { $: "Force", v: lacc, ty: U32 }, u32(1)))], ty: U32 }))).toEqual([]);
   expect(bad((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, { $: "Jump", to: 0, args: [ref(ln), at(ln, ref(lacc))], ty: U32 }))).toEqual([
     "sum: a Thunk at n#2, which holds no thunk",
+    "sum: a Thunk at n#2, which holds no thunk",
     "sum: acc#3 is lazy and is read without a Force",
   ]);
-  expect(bad((n, acc) => call("sum", U32, ref(n), at(acc)))).toEqual(["sum: a Thunk at acc#1 is an argument of a call of sum, which is no round of a loop"]);
+  expect(bad((n, acc) => call("sum", U32, ref(n), at(acc)))).toEqual(["sum: a Thunk of a round is an argument of a call of sum, which is no round of a loop"]);
   // a Jump outside a loop; one that is not last; one with the wrong count; one to an arm the loop has not
   expect(bad(() => ({ $: "Jump", to: 0, args: [], ty: U32 }))).toEqual(["sum: a Jump outside a Loop"]);
   expect(bad((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, prim("+", U32, u32(1), { $: "Jump", to: 0, args: [ref(ln), { $: "Pass", v: lacc, ty: U32 }], ty: U32 })))).toEqual([
