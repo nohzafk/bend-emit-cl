@@ -573,6 +573,7 @@ export async function emitCl(
     if (twin !== undefined) texts.push(showDef(headOf(twin)));
     // A maker and its twin see the same earlier inline defs.
     if (C.INLINE.inline.has(k) && !C.DUP_STUBS.has(k)) C.INLINE_FNS.add(name_id("$", k));
+    if (twin !== undefined && C.INLINE.inline.has(twin)) C.INLINE_FNS.add(name_id("$", twin));
     return texts;
   });
   const defTexts = rawDefTexts;

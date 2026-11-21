@@ -50,7 +50,7 @@ export function arenaBar(A: HTerm | null, param: boolean, seen = new Set<string>
 /** The defs declared inline that the body's text calls, each once, in the order it names them. */
 export function inlineCallsIn(body: string): string[] {
   const callees = new Set<string>();
-  for (const m of body.matchAll(/\((\$[a-z0-9_]+)(?=[\s)])/g)) if (C.INLINE_FNS.has(m[1]!)) callees.add(m[1]!);
+  for (const m of body.matchAll(/\((\$[a-z0-9_$]+)(?=[\s)])/g)) if (C.INLINE_FNS.has(m[1]!)) callees.add(m[1]!);
   return [...callees];
 }
 

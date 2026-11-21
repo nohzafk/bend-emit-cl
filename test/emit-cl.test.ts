@@ -1402,6 +1402,48 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.out).toContain("ARENA_OK");
   });
 
+  test("a def too large to inline into says notinline for a twin it calls", async () => {
+    // next is over the caller limit with step put in; its end calls mk's reuse twin, an inline def
+    const sum = Array.from({ length: 18 }, (_, i) => i + 1).reduce((e, k) => `(${e} + ${k} : U32)`, "v");
+    const src = [
+      "import Base",
+      "",
+      "type Payload is Type:",
+      "  Wrap{val: U32}",
+      "",
+      "def mk(+v: U32) -> Payload:",
+      "  Wrap{v}",
+      "",
+      "def bump(+v: U32) -> U32:",
+      `  ${sum}`,
+      "",
+      "def step(+v: U32) -> U32:",
+      "  bump(bump(bump(bump(v))))",
+      "",
+      "def next(p: Payload) -> Payload:",
+      "  Wrap{+v} = p",
+      "  v0 = v",
+      ...Array.from({ length: 30 }, (_, i) => `  v${i + 1} = step(v${i})`),
+      "  mk(v30)",
+      "",
+      "def out(p: Payload) -> U32:",
+      "  Wrap{+v} = p",
+      "  v",
+      "",
+      "def main() -> U32:",
+      "  out(next(mk(41)))",
+      "",
+    ].join("\n");
+    const dir = path.join(tmpDir, "notinline_twin");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "notinline_twin.bend"), src);
+    const res = await emitCl(path.join(dir, "notinline_twin.bend"), dir);
+    const lispSrc = fs.readFileSync(res.lispPath, "utf8");
+    const next = lispSrc.slice(lispSrc.indexOf("(defun $next ("));
+    expect(lispSrc).toContain("(declaim (inline $mk$r))");
+    expect(next.slice(0, next.indexOf("\n(defun ", 1))).toContain("(declare (notinline $step $mk$r))");
+  });
+
   test("pairs: in a unit of over 3000 definitions, a single-call function is inlined only under an inlined caller of several calls", async () => {
     // peek.of is referenced once, from peek, which is inlined and called twice:
     // it is inlined too. leaf is referenced once, from node, itself referenced
