@@ -94,6 +94,23 @@ validator's type check holds and under `--debug` never.
 - What it bears on here: bend-kit's W64 is a record of two U32 (hi, lo), and the product pass
   spends twins on keeping it in its parts. A W64 emitted as one `(unsigned-byte 64)` would need
   no parts. That is a change of a type's representation, to decide with the user.
+- Measured for that decision (FNV-1a 64 over 16,777,213 bytes, SBCL 2.6.10, fastest of several
+  calls; docs/ir-records-w64-values.lisp for the first two rows, a loop of the same step for the rest):
+
+  | W64 as | time | allocated |
+  |---|---:|---:|
+  | two U32 values, the multiply written out of 16-bit products (what is emitted) | 66.3 ms | 0 |
+  | one `(unsigned-byte 64)`, every step inlined into the loop | 16.8 to 18.4 ms | 0 |
+  | one `(unsigned-byte 64)`, the step a full call | 107.6 ms | 402,653,184 bytes |
+  | two U32 values in and out, a native 64-bit multiply inside; the step a full call | 41.6 ms | 0 |
+  | the same, the step inlined | 34.3 ms | 0 |
+
+  A 64-bit word that leaves a function is a bignum above 62 bits: one `(unsigned-byte 64)` is the
+  fastest form only where every def on the way is inlined, and slower than what is emitted
+  where one is not. Keeping the two U32 values and making the arithmetic defs native has no such
+  edge. Either way the emitter has to know a library's defs (`W64.mul` and six more in
+  bend-kit's hash.bend), which it knows today only for types of Base (`CL_OPTIMIZED`), and
+  the emitted code of those defs is then not what their laws were proved about.
 
 ## bench/score-defs.ts: a condition on one variant
 
