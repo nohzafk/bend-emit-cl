@@ -16,12 +16,20 @@ An instance of a template has the template's key and a number, `List.contains~3`
 counts over the whole book, so an instance's name in an image is not the name it has when a
 module is emitted alone.
 
+The loader does not fetch: an import by a package's name (`name@version/file.bend`) is read
+from the names Bend has cached in its library, and refused with a message when the name is not
+there. Bend's own loader would fetch it.
+
+`manifestRead` refuses a manifest two of whose files are one: the runtime's (`runtime.lisp`),
+Base's, and each module's `<id>.lisp`, compared without case. `imageLoad` refuses a module that
+imports a module the manifest lists after it: the files are loaded into Lisp in that order.
+
 ## Who owns what
 
 | thing | module |
 |---|---|
 | a def, a type, a constructor | the module of its key; Base for a key without one |
-| an instance (`~N`) | the module whose defs reach it first, modules taken in the manifest's order, Base first |
+| an instance (`~N`) of a template, Base's or a module's | the module whose defs reach it first, modules taken in the manifest's order, Base first |
 | a twin a pass makes | its def's module |
 
 `emitCl` roots every public function of every module, and for Base every def that runs and
@@ -87,7 +95,8 @@ module's.
   module's defs can reach (`reached`, in `emitCl`): Base's own `Array.fork`, which no module
   calls, does not turn the pass off; a module that calls it turns it off for the whole image.
   This is stricter than the emission by module, which does not see another module's
-  `@unsafe` def.
+  `@unsafe` def. As there, an `@unsafe` def the emitter has as a Lisp template of its own
+  (`Array.get_unchecked`) does not count: the template uses its array once.
 
 ## What changed for the emission by module
 

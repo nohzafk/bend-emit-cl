@@ -27,6 +27,7 @@ const fail = (msg: string): never => {
 
 const ID = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$/;
 const PACKAGE = /^[a-z0-9_][a-z0-9_.-]*$/;
+const BASE_FILE = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*\.lisp$/;
 
 /** The manifest in a JSON file, checked: a module's source is made absolute against the file's directory. */
 export function manifestRead(file: string): Manifest {
@@ -41,7 +42,11 @@ export function manifestRead(file: string): Manifest {
   if (!str(m.runtime) || !PACKAGE.test(m.runtime)) fail(`runtime is the runtime's package, a string`);
   if (!m.base || !str(m.base.package) || !PACKAGE.test(m.base.package) || !str(m.base.file)) fail(`base is { package, file }`);
   if (!Array.isArray(m.modules) || m.modules.length === 0) fail(`modules is a list of { id, package, source }, not empty`);
+  if (!BASE_FILE.test(m.base.file)) fail(`base.file ${m.base.file}: a file name under the output directory that ends in .lisp`);
   const dir = path.dirname(path.resolve(file));
+  // The files of an image, as a file system that ignores case sees them: the runtime's, Base's, each module's.
+  const files = new Map<string, string>([["runtime.lisp", "the runtime"], [m.base.file.toLowerCase(), "Base"]]);
+  if (files.size < 2) fail(`base.file ${m.base.file} is the runtime's file`);
   const ids = new Set<string>();
   const pkgs = new Set<string>([m.runtime, m.base.package]);
   const modules = m.modules.map((x, i) => {
@@ -50,6 +55,9 @@ export function manifestRead(file: string): Manifest {
     if (!PACKAGE.test(x.package)) fail(`module ${x.id}: package ${x.package} is not a lowercase package name`);
     if (ids.has(x.id)) fail(`two modules have the id ${x.id}`);
     if (pkgs.has(x.package)) fail(`two modules have the package ${x.package}`);
+    const out = `${x.id}.lisp`.toLowerCase();
+    if (files.has(out)) fail(`module ${x.id} is written to ${x.id}.lisp, which is the file of ${files.get(out)}`);
+    files.set(out, `module ${x.id}`);
     ids.add(x.id);
     pkgs.add(x.package);
     return { id: x.id, package: x.package, source: path.resolve(dir, x.source) };
@@ -66,6 +74,7 @@ const BEND_LIB = path.resolve(process.env["BEND_LIB"] ?? path.join(os.homedir(),
  */
 export async function imageLoad(book: Bend.Book, m: Manifest, seen: Map<string, string | null>): Promise<void> {
   const byReal = new Map<string, ManifestModule>();
+  const place = new Map(m.modules.map((x, i) => [x.id, i]));
   for (const x of m.modules) {
     if (!fs.existsSync(x.source)) fail(`module ${x.id}: no such file: ${x.source}`);
     const real = fs.realpathSync(x.source);
@@ -111,6 +120,8 @@ export async function imageLoad(book: Bend.Book, m: Manifest, seen: Map<string, 
       if (!fs.existsSync(file)) fail(`${at}: no such file: ${file}`);
       const to = byReal.get(fs.realpathSync(file));
       if (!to) return fail(`${at}: ${mod.id} imports ${file}, which is not a module of the manifest`);
+      // the files are loaded into Lisp in the manifest's order, and a file refers to the packages of its imports
+      if (place.get(to.id)! > place.get(mod.id)!) fail(`${at}: ${mod.id} imports ${to.id}, which the manifest lists after it: a module comes after the modules it imports`);
       al[alias] = to.id;
       await load(fs.realpathSync(file), to, [...from, mod.id]);
     }

@@ -145,6 +145,13 @@ this module's type twice. To decide when the image is analysed as a whole: the i
 say that a module has an `@unsafe` def, but a module emitted earlier cannot know of one
 emitted later.
 
+## Two fields whose slots get one name
+
+`clSlotSym` names the slot of a field `p` `p-slot`, which is also the slot of a field `p_slot`:
+a record with both gives a structure with two slots of one name, and SBCL refuses it. The same
+for a field named as a symbol of COMMON-LISP and that name with `_slot`. A review of the image
+emission found it; it is as old as the slot names. No module of host-app has such a record.
+
 ## Whole-program emission: a type only under a function type
 
 A whole-program emission defines the data types under the argument and result types of the

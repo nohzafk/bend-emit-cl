@@ -71,10 +71,10 @@ The manifest is a JSON file:
 ```
 
 - **`modules`** is in load order: a module comes after every module it imports, and every imported file is a module of the manifest. A `source` is relative to the manifest's directory.
-- **`id`** names the module's file, `<outdir>/<id>.lisp`, and its defs in the report.
+- **`id`** names the module's file, `<outdir>/<id>.lisp`, and its defs in the report. No two files of the image are one, `runtime.lisp` and Base's among them.
 - **`runtime`** is the package of the runtime, written apart with `--runtime`.
 
-Every public function of every module is emitted with its public entry, and every def of Base, called or not: nothing is left out because nothing in the image calls it. A def is written in its module's file; an instance of a template of Base (`List.contains` for one type and one function) is written in the file of the first module, in load order, whose defs reach it; a twin a pass makes is written after its def.
+Every public function of every module is emitted with its public entry, and every def of Base, called or not: nothing is left out because nothing in the image calls it. A def is written in its module's file; an instance of a template (`List.contains` for one type and one function) is written in the file of the first module, in load order, whose defs reach it; a twin a pass makes is written after its def.
 
 The modules of one image must all be emitted again when one of them changes.
 

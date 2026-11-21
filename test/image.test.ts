@@ -134,6 +134,35 @@ test("a manifest's module that imports a file outside the manifest is refused", 
   }
 });
 
+// A manifest of the fixture's modules, changed, in a directory of its own; what the emitter says of it.
+function refused(change: (m: { base: { file: string }; modules: { id: string; package: string; source: string }[] }) => void) {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bend-image-bad-")));
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(FIX, "image.json"), "utf8"));
+    m.modules = m.modules.map((x: { source: string }) => ({ ...x, source: path.join(FIX, x.source) }));
+    change(m);
+    fs.writeFileSync(path.join(tmp, "image.json"), JSON.stringify(m));
+    const r = run("--image", path.join(tmp, "image.json"), path.join(tmp, "out"));
+    expect(r.code).toBe(1);
+    expect(fs.existsSync(path.join(tmp, "out"))).toBe(false);
+    return r.err.trim();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+test("a manifest that lists a module before a module it imports is refused: the files load in the manifest's order", () => {
+  const err = refused((m) => m.modules.reverse());
+  expect(err).toContain("c.bend:2: c imports a, which the manifest lists after it: a module comes after the modules it imports");
+});
+
+test("a manifest whose module would be written over another file of the image is refused", () => {
+  expect(refused((m) => { m.modules[0]!.id = "base"; })).toBe("manifest: module base is written to base.lisp, which is the file of Base");
+  expect(refused((m) => { m.modules[0]!.id = "Runtime"; })).toBe("manifest: module Runtime is written to Runtime.lisp, which is the file of the runtime");
+  expect(refused((m) => { m.modules[2]!.id = "A"; })).toBe("manifest: module A is written to A.lisp, which is the file of module a");
+  expect(refused((m) => { m.base.file = "../base.lisp"; })).toBe("manifest: base.file ../base.lisp: a file name under the output directory that ends in .lisp");
+});
+
 test("--image takes no option of the emission of one module", () => {
   const r = run("--image", path.join(FIX, "image.json"), path.join(dir, "x"), "--iface", path.join(dir, "ifaces"));
   expect(r.code).toBe(1);
