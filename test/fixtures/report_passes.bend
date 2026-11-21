@@ -254,3 +254,11 @@ def pk.label(c: Bool, a: String, b: String) -> String:
 
 def pk.sign(+k: U32) -> U32:
   Bool.pick(U32, U32.is_lt(k, 10), 0, Bool.pick(U32, U32.is_lt(k, 100), 1, 2))
+
+# Keep this a loop of several defs.
+def keep_bd_ev_mutual(n: Nat, acc: String) -> String:
+  bd.ev.go(n, acc)
+
+# Keep this a loop of several defs.
+def keep_bd_od_mutual(n: Nat, acc: String) -> String:
+  bd.od.go(n, acc)

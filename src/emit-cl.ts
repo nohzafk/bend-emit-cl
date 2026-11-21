@@ -31,6 +31,7 @@ import { arenaBar, clSlotDefault } from "./lower/arena.ts";
 import type { Var } from "./ir/node.ts";
 import { products } from "./pass/products.ts";
 import { cursors } from "./pass/cursor.ts";
+import { mergeLoop } from "./pass/merge.ts";
 import { slotDeclared } from "./codegen/naming.ts";
 import { TWINS } from "./lower/heads.ts";
 import { children } from "./ir/node.ts";
@@ -438,6 +439,56 @@ export async function emitCl(
   C.PASS_NOTES = new Map();
   // Which parameters are lazy, which of those no call passes a thunk, and which defs are cheap to call: settled on
   // the value-phase bodies, before any def is lowered to the machine phase (pass/strict.ts).
+  // A loop of several defs that one of them can run alone is that def's loop from here on (pass/merge.ts); the
+  // others are defs that call it. The one is the def some body calls; with none called, the first that can.
+  {
+    const whole = (k: Name) => !intr_of(k) && bodyLowered((d) => C.DUP_STUBS.has(d), k, loop_of(k));
+    const groups = new Map<Name, Name[]>();
+    for (const [k] of reachableDefs) {
+      const g = loop_of(k);
+      if (g.length > 1 && !groups.has(g[0]!) && g.every((m) => defPos.has(m) && !intr_of(m) && !C.DUP_STUBS.has(m))) groups.set(g[0]!, g);
+    }
+    if (groups.size > 0) {
+      const called = new Set<Name>();
+      const see = (n: Node): void => {
+        if (n.$ === "Call") called.add(n.def);
+        children(n).forEach(see);
+      };
+      for (const [k] of reachableDefs) if (whole(k)) see(valuesOf(k));
+      for (const g of groups.values()) {
+        const ins = g.map((m) => ({ id: m, params: headOf(m).params.map((p) => p.v), body: valuesOf(m) }));
+        const kept = g.filter((m) => called.has(m));
+        if (kept.length > 1) {
+          for (const m of g) report("loop", name_id("$", m), "declined: bodies call more than one def of its loop");
+          continue;
+        }
+        let one: Name | null = null;
+        for (const e of kept.length === 1 ? kept : g) {
+          const body = mergeLoop(C.UNIT, ins, g.indexOf(e), { pick: (n) => n.$ === "Prim" && n.op === P.if });
+          if (body === null) continue;
+          headOf(e).values = body;
+          one = e;
+          break;
+        }
+        if (one === null) {
+          for (const m of g) report("loop", name_id("$", m), "declined: no def of its loop can run the loop alone");
+          continue;
+        }
+        for (const m of g) {
+          const h = headOf(m);
+          h.loop = m === one ? [m] : [];
+          C.FL.loops.set(m, h.loop);
+          if (m === one) continue;
+          // the def's body again, now that a call of a def of the old loop is a call
+          delete h.values;
+          C.PASS_NOTES.delete(m);
+          valuesOf(m);
+        }
+        const rest = g.filter((m) => m !== one).map((m) => reportRef(name_id("$", m)));
+        report("loop", name_id("$", one), `applied, it runs alone the loop it was in with ${rest.join(", ")}`);
+      }
+    }
+  }
   const paramCount = reachableDefs.reduce((n, [k]) => n + fun_of(k).live.length, 0);
   const maxRounds = Math.max(100, (reachableDefs.length + 2 * paramCount) * 2 + 20);
   {
@@ -969,7 +1020,7 @@ function cliHelp(): string {
     "  --image <manifest>      Emit every module the manifest names in one run, each into <outdir>/<id>.lisp in its own",
     "                          package, with Base, the runtime (runtime.lisp) and the names of it all (NAMES.json)",
     "  --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;",
-    "                          default: all of eager, pairs, reuse, build, fwd, rebuild, frames, pick, peel):",
+    "                          default: all of eager, pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop):",
     "                          whether the pass applied, or what stopped it",
     "  --arena                 Run each public function in an arena (SBCL), where its types allow it",
     "  --debug                 Compile for tracing a failure back to Bend: safety 3, debug 2, speed 1, every",

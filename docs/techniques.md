@@ -128,7 +128,7 @@ Bend definitions frequently bind leading arguments inside nested `match` express
 
 `bodyValues` makes the value bodies. `bodyMachine` lowers those bodies with their settled parameter modes. It chooses value, pass-through, force and thunk operations, turns pattern fields into reads where used, and builds the loop arms for tail jumps. `show` prints machine nodes; `showDef` prints the definition and its declarations.
 
-`loop_of` identifies strongly connected groups under tail calls. A plain loop is a `cl:prog` with a `:loop` label. A jump updates registers simultaneously with `cl:psetq` and goes back to the label. A mutual loop also sets `$pc` to choose the next arm. The loops fixture includes:
+`loop_of` identifies strongly connected groups under tail calls. A plain loop is a `cl:prog` with a `:loop` label. A jump updates registers simultaneously with `cl:psetq` and goes back to the label. A mutual loop also sets `$pc` to choose the next arm. Before the modes are settled, a mutual loop that one of its defs can run alone becomes that def's plain loop (`pass/merge.ts`): each jump to another def is that def's body, a variable argument in the parameter's place and any other argument where the body reads the parameter, so nothing is evaluated that the source would skip. The passes that take a loop of one def (cursors, products, builders) then apply; Base's `String.starts_with.go` and its `.if` are such a loop. The other defs stay, as defs that call the one. A loop where bodies call more than one def, or where an argument would be read twice on one path, stays mutual. The loops fixture includes:
 
 ```lisp
 (cl:progn (cl:psetq $0 0 $pc 1) (cl:go :loop))

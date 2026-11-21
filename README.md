@@ -104,7 +104,7 @@ Options:
   --image <manifest>      Emit every module the manifest names in one run, each into <outdir>/<id>.lisp in its own
                           package, with Base, the runtime (runtime.lisp) and the names of it all (NAMES.json)
   --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;
-                          default: all of eager, pairs, reuse, build, fwd, rebuild, frames, pick, peel):
+                          default: all of eager, pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop):
                           whether the pass applied, or what stopped it
   --arena                 Run each public function in an arena (SBCL), where its types allow it
   --debug                 Compile for tracing a failure back to Bend: safety 3, debug 2, speed 1, every
@@ -136,6 +136,7 @@ where `<Bend def>` is the def as its file names it (as in the `;; bend:` origin 
 - `rebuild` (record rebuilt from its own fields): makes of a record from fields read off the same record in order. Applied: original record returned directly. Declined: fields out of order, or read from more than one record; a record that is not Data made more than once on a path, or in a function value.
 - `frames` (heap frames): defs with non-tail self-calls. Applied: counts of self-calls moved to heap frames (and closures if any), calls left on stack, and whether a pair result passes through in two values.
 - `pick` (`Bool.pick` as an `if`): calls of `Bool.pick` lowered directly to `if`.
+- `loop` (a loop of several defs run by one of them): defs that call each other in tail position. Applied: the def that runs the loop alone, with the other defs' bodies in place of its jumps to them. Declined: bodies call more than one def of the loop, or no def can run it alone (an argument that is not a variable would be evaluated twice, or ahead of its read).
 - `peel` (strings read in place): string loops converted to fixnum index loops (`its string read in place`) or carrying cursors `(base, idx, end)` across callees, noting any remaining escape sites that materialize a slice.
 
 A pass that reads a def's Lisp back (`pairs`, `reuse`, `build`, `fwd`, `peel`) declines a def whose Lisp has a `|` or `\` inside a symbol.

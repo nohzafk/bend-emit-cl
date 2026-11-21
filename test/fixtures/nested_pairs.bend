@@ -233,3 +233,13 @@ def hop.pair(+x: U32) -> U32 & U32:
 
 def hop(n: Nat, +x: U32) -> U32:
   hop.with(n, x, hop.pair(x))
+
+# Keep this a loop of several defs.
+def keep_ping_pong_mutual(n: Nat, x: U32) -> U32:
+  pong(n, tri.next(x, 1, 2))
+
+# Keep this a loop of several defs.
+def keep_mixa_mixb_mutual(n: Nat, x: U32) -> U32:
+  mixb(n, (x, 2))
+
+# conformance: nat-max 64 keep_ping_pong_mutual keep_mixa_mixb_mutual

@@ -42,3 +42,13 @@ def second.b(n: Nat, +unused: Nat & Nat, r: Nat & Nat) -> Nat:
 
 def slot_shadow(n: Nat) -> Nat:
   first.b(n, (2n, 3n))
+
+# Keep this a loop of several defs.
+def keep_slot_scalar_mutual(n: Nat) -> Nat:
+  second.a(n, 0n, (2n, 3n))
+
+# Keep this a loop of several defs.
+def keep_slot_shadow_mutual(n: Nat) -> Nat:
+  second.b(n, (0n, 0n), (2n, 3n))
+
+# conformance: nat-max 64 keep_slot_scalar_mutual keep_slot_shadow_mutual
