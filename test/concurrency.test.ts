@@ -10,7 +10,7 @@ let tmpDir = "";
 
 beforeAll(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bend-emit-cl-concurrency-"));
-  const proc = Bun.spawn(["bun", path.join(ROOT, "src/emit-cl.ts"), "--runtime-package", "bend.runtime", "--runtime", tmpDir], { stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(["bun", path.join(ROOT, "src/emit-cl.ts"), "--image", path.join(ROOT, "test/fixtures/image/image.json"), tmpDir], { stdout: "pipe", stderr: "pipe" });
   const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
   if (code !== 0) throw new Error(err);
 });

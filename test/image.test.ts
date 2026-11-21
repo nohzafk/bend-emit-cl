@@ -92,8 +92,18 @@ test("a record is filled in place unless a module's defs reach an @unsafe def: B
   }
 });
 
-test("the image loads in SBCL in the manifest's order and computes what the modules define", async () => {
+async function evalImage(dir: string, modules: string[], form: string) {
   const script = path.join(dir, "run.lisp");
+  fs.writeFileSync(script, [
+    ...["runtime", "base", ...modules].map((m) => `(load (compile-file ${JSON.stringify(path.join(dir, m + ".lisp"))}))`),
+    form,
+  ].join("\n"));
+  const proc = Bun.spawn([SBCL, "--script", script], { stdout: "pipe", stderr: "pipe", timeout: 120_000 });
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  return { out, err, code };
+}
+
+test("the image loads in SBCL in the manifest's order and computes what the modules define", async () => {
   const forms = [
     "(bend.c:total 9)", // 9 = 4 * 2 + 1: 4 + 1; and 9 + (9 + 1)
     "(bend.c:unwrap 7)",
@@ -106,14 +116,51 @@ test("the image loads in SBCL in the manifest's order and computes what the modu
     "(bend.a:out-p (bend.lib.b:both 6))",
     "(bend.a:box-v (bend.a:bump (bend.a:make-box 1 2)))",
   ];
-  fs.writeFileSync(script, [
-    ...["runtime", "base", "a", "lib/b", "c"].map((m) => `(load (compile-file "${path.join(dir, m + ".lisp")}"))`),
-    `(format t "~%RESULT ~s~%" (list ${forms.join(" ")}))`,
-  ].join("\n"));
-  const proc = Bun.spawn([SBCL, "--script", script], { stdout: "pipe", stderr: "pipe", timeout: 120_000 });
-  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  const { out, err, code } = await evalImage(dir, ["a", "lib/b", "c"], `(format t "~%RESULT ~s~%" (list ${forms.join(" ")}))`);
   expect(out.split("\n").find((l) => l.startsWith("RESULT")), err + out.slice(-2000)).toBe("RESULT (24 7 5 25 T NIL 6 7 NIL 2)");
   expect(code).toBe(0);
+}, 120_000);
+
+test("an image resolves a hash import from BendHub's cache to the manifest's module", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bend-image-hub-"));
+  try {
+    const lib = path.join(tmp, "lib");
+    const hash = "0x0123456789abcdef0123456789abcdef";
+    const cached = path.join(lib, hash);
+    fs.mkdirSync(cached, { recursive: true });
+    fs.writeFileSync(path.join(cached, "half.bend"), ["import Base", "", "def half(+n: U32) -> U32:", "  (n / 2 : U32)", ""].join("\n"));
+    fs.writeFileSync(path.join(cached, "m.bend"), ["import Base", "import ./half.bend as H", "", "def twice(+n: U32) -> U32:", "  (H.half(n) + (n * 2 : U32) : U32)", ""].join("\n"));
+    fs.writeFileSync(path.join(tmp, "core.bend"), ["import Base", `import ${hash}/m.bend as M`, "", "def run(+n: U32) -> U32:", "  (M.twice(n) + 1 : U32)", ""].join("\n"));
+    const manifest = path.join(tmp, "image.json");
+    fs.writeFileSync(manifest, JSON.stringify({
+      runtime: "bend.runtime",
+      base: { package: "bend.base", file: "base.lisp" },
+      modules: [
+        { id: "half", package: "hub.half", source: path.join(cached, "half.bend") },
+        { id: "m", package: "hub.m", source: path.join(cached, "m.bend") },
+        { id: "core", package: "hub.core", source: "core.bend" },
+      ],
+    }));
+    const out = path.join(tmp, "out");
+    const image = Bun.spawnSync([process.execPath, CLI, "--image", manifest, out], { env: { ...process.env, BEND_LIB: lib } });
+    expect(image.exitCode, image.stderr.toString()).toBe(0);
+    const src = fs.readFileSync(path.join(out, "core.lisp"), "utf8");
+    expect(src).toContain("hub.m::");
+    expect(src).not.toContain("defun $twice");
+    const result = await evalImage(out, ["half", "m", "core"], '(format t "RUN=~a~%" (hub.core:run 10))');
+    expect(result.code, result.err + "\n" + result.out).toBe(0);
+    expect(result.out).toContain("RUN=26"); // 10/2 + 20 + 1
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test("Base of an image builds, and Array.fork signals when it uses its array twice", async () => {
+  // Array.join is @unsafe and uses each array once: it is emitted as any def.
+  expect(file("base")).toContain("(defun $array_join (_a_0 _b_0)");
+  const result = await evalImage(dir, [], '(handler-case (progn (bend.base::$array_fork (vector 1 2)) (write-line "NO ERROR")) (error (e) (format t "ERR: ~a~%" e)))');
+  expect(result.code, result.err + "\n" + result.out).toBe(0);
+  expect(result.out).toContain("ERR: bend: @unsafe def Array.fork uses a (Array<T>) more than once: duplicating a non-Data value is not supported");
 }, 120_000);
 
 test("a manifest's module that imports a file outside the manifest is refused", () => {

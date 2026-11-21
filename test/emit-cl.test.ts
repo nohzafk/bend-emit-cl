@@ -1920,49 +1920,6 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     }
   }, 60_000);
 
-  test("iface: a module from BendHub's cache (0x<hash>/...) is found by the interface it was emitted with", async () => {
-    const dir = fs.realpathSync(fs.mkdtempSync(path.join(tmpDir, "hub-iface-")));
-    const lib = path.join(dir, "lib");
-    const hash = "0x0123456789abcdef0123456789abcdef";
-    fs.mkdirSync(path.join(lib, hash), { recursive: true });
-    // a hub module that imports another file of its own package
-    fs.writeFileSync(path.join(lib, hash, "half.bend"), ["import Base", "", "def half(+n: U32) -> U32:", "  (n / 2 : U32)", ""].join("\n"));
-    fs.writeFileSync(
-      path.join(lib, hash, "m.bend"),
-      ["import Base", "import ./half.bend as H", "", "def twice(+n: U32) -> U32:", "  (H.half(n) + (n * 2 : U32) : U32)", ""].join("\n"),
-    );
-    fs.writeFileSync(path.join(dir, "core.bend"), ["import Base", `import ${hash}/m.bend as M`, "", "def run(+n: U32) -> U32:", "  (M.twice(n) + 1 : U32)", ""].join("\n"));
-    const out = path.join(dir, "out");
-    const iface = path.join(dir, "iface");
-    const env = { BEND_LIB: lib };
-    for (const [file, pkg] of [[path.join(lib, hash, "half.bend"), "hub.half"], [path.join(lib, hash, "m.bend"), "hub.m"], [path.join(dir, "core.bend"), "hub.core"]] as const) {
-      const r = await runCmd(["bun", CLI, file, out, "--iface", iface, "--package", pkg], { env });
-      expect(r.code, `${pkg}: ${r.err}`).toBe(0);
-    }
-    const src = fs.readFileSync(path.join(out, "core.lisp"), "utf8");
-    expect(src).toContain("hub.m::");
-    expect(src).not.toContain("defun $twice");
-    const r = await sbclEval(`(format t "RUN=~a~%" (hub.core:run 10))`, ["half", "m", "core"].map((f) => path.join(out, `${f}.lisp`)));
-    expect(r.code, r.err + "\n" + r.out).toBe(0);
-    // 10/2 + 20 + 1
-    expect(r.out).toContain("RUN=26");
-  }, 60_000);
-
-  test("unsafe: --base builds, and Base's Array.fork, which uses its array twice, signals when called", async () => {
-    const out = path.join(tmpDir, "unsafe-base");
-    const b = await runCmd(["bun", CLI, "--base", out, "--base-package", "unsafe.base", "--iface", path.join(out, "iface")]);
-    expect(b.code, b.err).toBe(0);
-    const src = fs.readFileSync(path.join(out, "base.lisp"), "utf8");
-    // Array.join is @unsafe and uses each array once
-    expect(defText(src, "$array_join")).toContain("_a_0)");
-    const r = await sbclEval(
-      `(handler-case (progn (unsafe.base::$array_fork (vector 1 2)) (write-line "NO ERROR")) (error (e) (format t "ERR: ~a~%" e)))`,
-      [path.join(out, "base.lisp")],
-    );
-    expect(r.code, r.err + "\n" + r.out).toBe(0);
-    expect(r.out).toContain("ERR: bend: @unsafe def Array.fork uses a (Array<T>) more than once: duplicating a non-Data value is not supported");
-  }, 120_000);
-
   test("CLI flags (--version, --help, --package, --report) and structured error handling", async () => {
     const ver = await runCmd(["bun", CLI, "--version"]);
     expect(ver.code).toBe(0);

@@ -79,31 +79,34 @@ test("a Nat overflow in basic.bend's sum_list.go: --debug keeps its frame and th
   expect(emittedFrames(plain.text, [plain.map])).not.toContain("sum_list.go");
 }, 300_000);
 
-test("--runtime --debug: a debug core loads with a debug runtime, and stops on a runtime written without --debug", async () => {
+test("--image --debug: a debug module loads with a debug runtime and stops on a plain runtime", async () => {
   const cli = path.join(ROOT, "src/emit-cl.ts");
-  const core = path.join(FIXTURES, "basic.bend");
+  const manifest = path.join(tmp, "image.json");
+  fs.writeFileSync(manifest, JSON.stringify({
+    runtime: "bend.rt",
+    base: { package: "bend.base", file: "base.lisp" },
+    modules: [{ id: "basic", package: "bend.basic", source: path.join(FIXTURES, "basic.bend") }],
+  }));
   const emit = async (args: string[]) => {
     const p = Bun.spawn(["bun", cli, ...args], { stdout: "pipe", stderr: "pipe" });
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
     expect(code, out + err).toBe(0);
   };
-  const plainRt = path.join(tmp, "rt-plain");
-  const debugRt = path.join(tmp, "rt-debug");
-  await emit(["--runtime", plainRt, "--runtime-package", "bend.rt"]);
-  await emit(["--runtime", debugRt, "--runtime-package", "bend.rt", "--debug"]);
-  const plainText = fs.readFileSync(path.join(plainRt, "runtime.lisp"), "utf8");
-  const debugText = fs.readFileSync(path.join(debugRt, "runtime.lisp"), "utf8");
+  const plain = path.join(tmp, "plain");
+  const debug = path.join(tmp, "debug");
+  await emit(["--image", manifest, plain]);
+  await emit(["--image", manifest, debug, "--debug"]);
+  const plainText = fs.readFileSync(path.join(plain, "runtime.lisp"), "utf8");
+  const debugText = fs.readFileSync(path.join(debug, "runtime.lisp"), "utf8");
   expect(debugText).toContain(POLICY_DEBUG);
   expect(debugText.replace(POLICY_DEBUG, POLICY).replace("(defparameter *debug-runtime* t)\n", "")).toBe(plainText);
-  const out = path.join(tmp, "rt-core");
-  await emit([core, out, "--runtime-package", "bend.rt", "--debug"]);
-  const lisp = path.join(out, "basic.lisp");
+  const lisp = path.join(debug, "basic.lisp");
   expect(fs.readFileSync(lisp, "utf8")).toContain(POLICY_DEBUG);
   const call = traced("(bend.basic:sum-list (list (expt 2 47) (expt 2 47) (expt 2 47)))");
-  const ok = await sbcl([load(path.join(debugRt, "runtime.lisp")), load(lisp), call]);
+  const ok = await sbcl([load(path.join(debug, "runtime.lisp")), load(path.join(debug, "base.lisp")), load(lisp), call]);
   expect(ok.code, ok.err).toBe(0);
   expect(ok.out).toContain("(BEND.BASIC::$SUM_LIST_GO ");
-  const bad = await sbcl([load(path.join(plainRt, "runtime.lisp")), load(lisp)]);
+  const bad = await sbcl([load(path.join(plain, "runtime.lisp")), load(path.join(plain, "base.lisp")), load(lisp)]);
   expect(bad.code).not.toBe(0);
   expect(bad.err).toContain("bend: bend.basic was emitted with --debug and its runtime bend.rt was not");
 }, 300_000);

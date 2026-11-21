@@ -13,8 +13,7 @@
 // by bend (`bend <main> --check-only`; a program bend rejects is a GENERATOR FAULT, a
 // failure), and compared against bend by test/conformance.ts with --cases C (default 10)
 // and --seed <the variant's seed>. A variant of more than one file (the module template,
-// rebuild with mod=other) is also emitted one package per module (--iface, as
-// harness/gen/emit-all.ts does) and run with --modules.
+// rebuild with mod=other) is also emitted as one image and run with --modules.
 //
 // A variant that fails is shrunk by its settings: each setting in turn is moved one step
 // toward its smallest value, and the change is kept when the variant still fails the same
@@ -137,43 +136,8 @@ async function exec(cmd: string[], cwd: string, timeout = 900_000): Promise<{ ou
   return { out: o + e + (p.signalCode ? `\n<killed: ${p.signalCode}>` : ""), code };
 }
 
-// runtime and Base, emitted and compiled once for every --modules run
-let baseReady: Promise<string> | null = null;
-const EMIT = path.join(ROOT, "src", "emit-cl.ts");
-const SHARED = ["--runtime-package", "bend.runtime", "--base-package", "bend.base"];
-function base(): Promise<string> {
-  baseReady ??= (async () => {
-    const dir = path.join(RUN, "base");
-    const iface = path.join(dir, ".iface");
-    fs.mkdirSync(iface, { recursive: true });
-    for (const args of [["--runtime-package", "bend.runtime", "--runtime", dir], [...SHARED, "--iface", iface, "--base", dir]]) {
-      const r = await exec(["bun", EMIT, ...args], ROOT);
-      if (r.code !== 0) throw new Error(`emit-cl.ts ${args.join(" ")}: ${r.out}`);
-    }
-    const build = path.join(dir, "build.lisp");
-    fs.writeFileSync(
-      build,
-      `(setf *compile-verbose* nil *compile-print* nil)
-(handler-bind ((warning #'muffle-warning))
-  (dolist (id '("runtime" "base")) (load (compile-file (format nil "${dir}/~a.lisp" id)))))
-`,
-    );
-    const r = await exec([SBCL, "--script", build], dir);
-    if (r.code !== 0) throw new Error(`runtime and base do not compile: ${r.out.slice(0, 500)}`);
-    return dir;
-  })();
-  return baseReady;
-}
-
-// The variant's modules emitted one package each into <dir>/.modules, as conformance's
-// --modules reads them: ORDER, then <id>.lisp per module, a module after those it imports.
+// The image manifest lists the variant's modules after their imports.
 async function emitModules(dir: string, main: string): Promise<{ modules: string } | { error: string }> {
-  const b = await base();
-  const out = path.join(dir, ".modules");
-  const iface = path.join(out, ".iface");
-  fs.mkdirSync(iface, { recursive: true });
-  for (const f of ["runtime.lisp", "base.lisp", "runtime.fasl", "base.fasl"]) fs.copyFileSync(path.join(b, f), path.join(out, f));
-  for (const f of fs.readdirSync(path.join(b, ".iface"))) fs.copyFileSync(path.join(b, ".iface", f), path.join(iface, f));
   const order: string[] = [];
   const visit = (file: string) => {
     const id = path.relative(dir, file).replace(/\.bend$/, "");
@@ -185,12 +149,15 @@ async function emitModules(dir: string, main: string): Promise<{ modules: string
     order.push(id);
   };
   visit(path.join(dir, main));
-  for (const id of order) {
-    const to = path.join(out, `${id}.lisp`);
-    const r = await exec(["bun", EMIT, path.join(dir, `${id}.bend`), path.dirname(to), "--package", `bend.${id.replaceAll("/", ".")}`, ...SHARED, "--iface", iface], ROOT);
-    if (r.code !== 0) return { error: `emitting ${id} one package per module failed: ${r.out.trim().split("\n").slice(-3).join(" / ")}` };
-  }
-  fs.writeFileSync(path.join(out, "ORDER"), ["runtime", "base", ...order].join("\n") + "\n");
+  const manifest = path.join(dir, "image.json");
+  fs.writeFileSync(manifest, JSON.stringify({
+    runtime: "bend.runtime",
+    base: { package: "bend.base", file: "base.lisp" },
+    modules: order.map((id) => ({ id, package: `bend.${id.replaceAll("/", ".")}`, source: `${id}.bend` })),
+  }));
+  const out = path.join(dir, ".modules");
+  const r = await exec(["bun", path.join(ROOT, "src", "emit-cl.ts"), "--image", manifest, out], ROOT);
+  if (r.code !== 0) return { error: `emitting image failed: ${r.out.trim().split("\n").slice(-3).join(" / ")}` };
   return { modules: out };
 }
 
