@@ -1,0 +1,56 @@
+import Base
+
+# Where the emitted Lisp computes a value that the source may never read (README, Scope &
+# Constraints). Each def here gives 7n under `bend file.bend`, which computes by need, for
+# every k. The emitted Lisp gives 7n too while 2^k is a Nat it can hold, and signals the Nat cap
+# past that, as Bend's native compiler does: 2^k is computed where it is written. No
+# conformance run takes this file, as the two sides differ on purpose.
+def pow2(k: Nat) -> Nat:
+  match k:
+    case 0n:
+      1n
+    case 1n+p:
+      Nat.mul(2n, pow2(p))
+
+# The initializer of a binding.
+def in_let.hide(yes: Bool, dead: Nat) -> Nat:
+  x = Nat.add(dead, 1n)
+  Bool.pick(Nat, yes, x, 7n)
+
+def in_let(k: Nat) -> Nat:
+  in_let.hide(False{}, pow2(k))
+
+# A field of a constructor.
+type Two is Data:
+  Two{a: Nat, b: Nat}
+
+def in_field.second(t: Two) -> Nat:
+  Two{a, b} = t
+  b
+
+def in_field(k: Nat) -> Nat:
+  in_field.second(Two{pow2(k), 7n})
+
+# An argument of a function value.
+def in_apply.seven(x: Nat) -> Nat:
+  7n
+
+def in_apply.app(f: Nat -> Nat, x: Nat) -> Nat:
+  f(x)
+
+def in_apply(k: Nat) -> Nat:
+  in_apply.app(in_apply.seven, pow2(k))
+
+# What a round of a loop makes of its own lazy parameter: an accumulator nobody reads at the end.
+def in_round.go(n: Nat, +k: Nat, acc: Nat) -> Nat:
+  match n:
+    case 0n:
+      7n
+    case 1n+p:
+      in_round.go(p, k, Nat.add(acc, k))
+
+def in_round(k: Nat) -> Nat:
+  in_round.go(2n, pow2(k), 0n)
+
+def main() -> Nat:
+  Nat.add(in_let(3n), Nat.add(in_field(3n), Nat.add(in_apply(3n), in_round(3n))))

@@ -416,9 +416,7 @@ function mapEnds(n: Node, jump: (j: Jump) => Node, end: (x: Node) => Node): Node
 
 /** The loop with a buffer for each parameter it builds from the back, or null when it has none. name: a parameter as a report names it. */
 export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name: (k: number, v: Var | null) => string, ops: Ops = FORMS): Loop | null {
-  // what a round passes: the thunk it makes of the parameter (Round, ir/node.ts) is seen as its body, to say why not
-  const passed = (a: Node): Node => (a.$ === "Thunk" && a.round ? a.body : a);
-  const front = (a: Node | undefined): boolean => a !== undefined && ops.piece(passed(a)) === true;
+  const front = (a: Node | undefined): boolean => a !== undefined && ops.piece(a) === true;
   if (loop.arms.length > 1) {
     const all = loop.arms.flatMap((a) => jumpsOf(a.body));
     loop.arms[loop.entry]!.params.forEach((_, k) => {
@@ -450,7 +448,7 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
     const js = jumpsOf(body);
     let why = "";
     for (const j of js) {
-      const a = passed(j.args[k]!);
+      const a = j.args[k]!;
       if ((a.$ === "Var" || a.$ === "Pass") && a.v === v) why = "a call of itself in tail position passes it on as it is";
       else if (!front(a)) why = "a call of itself in tail position passes something other than a character in front of it";
       else {

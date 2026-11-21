@@ -30,6 +30,6 @@ export function sx_has(x: Sx, test: (atom: string) => boolean): boolean {
 // The heads whose arguments are all evaluated, each once, whenever the form is.
 export function sx_call_head(h: Sx): boolean {
   if (typeof h !== "string") return false;
-  if (h === "make-bthunk" || h === "make-bchain") return false;
+  if (h === "make-bthunk") return false;
   return h.startsWith("$") || h.startsWith("make-") || ["cons", "bforce", "+", "-", "*", "1+", "1-"].includes(h);
 }

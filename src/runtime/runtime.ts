@@ -75,56 +75,22 @@ export const CL_RUNTIME = `
         (make-tuple q r))))
 
 ;; A delayed argument (see LAZY in the emitter): run once, on first bforce.
-;; fn is its body until it has run. One that follows others (make-bchain)
-;; has no function there but (step . prevs): prevs what it follows, each a
-;; thunk or a value, and step its body, a function of their values.
 (defstruct (bthunk (:constructor make-bthunk (fn)) (:copier nil))
   (fn nil)
   (val nil)
   (done nil))
 
-;; The thunk a round of a loop makes for a parameter out of what parameters
-;; hold. A loop's rounds make chains of them, each on those of a round before.
-(declaim (inline make-bchain))
-(defun make-bchain (step &rest prevs)
-  (make-bthunk (cons step prevs)))
-
-(declaim (ftype (function (t) t) bforce-chain))
 (declaim (inline bforce bpass))
 (defun bforce (x)
   (if (bthunk-p x)
       (if (bthunk-done x)
           (bthunk-val x)
-          (let ((f (bthunk-fn x)))
-            (if (functionp f)
-                (let ((v (funcall f)))
-                  (setf (bthunk-val x) v
-                        (bthunk-done x) t
-                        (bthunk-fn x) nil)
-                  v)
-                (bforce-chain x))))
+          (let ((v (funcall (the function (bthunk-fn x)))))
+            (setf (bthunk-val x) v
+                  (bthunk-done x) t
+                  (bthunk-fn x) nil)
+            v))
       x))
-
-;; Forces a thunk that follows others without a frame for each one it
-;; follows: the thunks still to do are kept in a list, the one at hand first;
-;; one that follows another such thunk not yet run waits behind it.
-(defun bforce-chain (x)
-  (let ((todo (list x)))
-    (loop
-      (when (null todo) (return (bforce x)))
-      (let* ((c (car todo))
-             (link (bthunk-fn c)))
-        (if (consp link)
-            (let ((first (dolist (p (cdr link) nil)
-                           (when (and (bthunk-p p) (consp (bthunk-fn p))) (return p)))))
-              (if first
-                  (push first todo)
-                  (let ((v (apply (the function (car link)) (mapcar #'bforce (cdr link)))))
-                    (setf (bthunk-val c) v
-                          (bthunk-done c) t
-                          (bthunk-fn c) nil)
-                    (pop todo))))
-            (pop todo))))))
 
 ;; A variable passed to a lazy parameter: the value, or the thunk, as it is.
 ;; It exists so the strictness pass can tell this passing from a use.

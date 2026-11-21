@@ -27,8 +27,8 @@ changed (532 rounds over the image's 164 emits).
   lowering: a def never counts its own steps, and a call that would go round is never
   computed early. Without this a def that calls itself in an argument nobody reads made the
   rounds go on for ever.
-- At a Jump to the def's own arm, an argument that reads the lazy parameter it is for is not a
-  read of anything: it is a thunk (see The round's thunk).
+- An argument computed in the round (the own-Jump rule) is not a read: the source does not
+  make it.
 - What an operation or constructor does alone (which arguments its form always evaluates,
   whether it is cheap, its steps; whether a constructor's test and field reads are cheap) is
   asked through `StrictOps`. The real one reads the printer's tables: the operation's Lisp
@@ -62,41 +62,50 @@ changed (532 rounds over the image's 164 emits).
 - Not listed: which parameters changed mode after the switch (the shadow run's ten are the
   ones known), and which arguments changed kind because a step is now a node.
 
-## The round's thunk
+## What is computed where it is written
 
-At a Jump to the def's own arm, an argument for a lazy parameter that may hold a thunk, which
-reads that parameter (`acc + k` for acc). The source computes it only where the parameter is
-read after the round, so it is a thunk. Until this was so it was computed in every round, and
-two programs gave another answer than Bend's (both are in test/fixtures/lazy.bend now):
+The value the Lisp gives is the value Bend defines: live Bend code is pure and has to end, so the order things
+are computed in changes no value (an `@unsafe` def is outside this). What the order decides is whether a limit is
+met on the way: the Nat cap, the stack, the heap. A parameter a def does not read on every path is computed by
+need. These are computed where they are written, read or not:
 
-- the argument itself fails: `late_k.go(Succ{n}, pow2(60n), 0n)` (round_k) adds k, which
-  overflows, to an accumulator nobody reads. Bend: 0n. The Lisp signalled.
-- the argument is total and reads a thunk of the caller's that fails: `round_i.go(n, big(60n))`
-  counts in a parameter nobody reads. Bend: 7. The Lisp signalled.
+- the initializer of a binding;
+- a field of a constructor;
+- an argument of a function value;
+- an operand of a built-in operation, but for the second of and/or, the two sides of a choice, and the second
+  of `Nat.sub`, `Nat.mul`, `Nat.min` after a first of `0n` (below);
+- at a Jump to the def's own arm, an argument that reads the lazy parameter it is for (the own-Jump rule).
 
-A thunk each round wraps the last one, and forcing the end of 100,000 rounds that way exhausts
-SBCL's default control stack. So a thunk made at a Jump to the def's own arm, whose body reads
-variables that may hold a thunk, has two things another argument's thunk has not (Round,
-ir/node.ts; lower/to-machine.ts, lazyArg):
+So where `bend file.bend`, which computes by need and has no Nat cap, gives an answer, the Lisp may stop at a
+limit. Bend's native compiler (`bend file.bend -o x`, 2.0.40) computes each of these and every parameter too, and
+has the same Nat cap with the same message. test/fixtures/boundary.bend has a def for each of the first three and
+for the last: 7n from the runner for every k; from the native binary and from the Lisp, 7n while 2^k is under
+the cap and the signal past it.
 
-- after: it follows what the variables it always reads (`always`) hold (`make-bchain`).
-  `bforce` of one keeps the thunks still to do in a list: one that follows another such thunk
-  not yet run waits behind it, and each body is given the values of those it follows under the
-  variables' names. A million rounds are forced on the stack SBCL starts with, also where two
-  accumulators are each made from the other (round_x, round_y); each round still costs a thunk
-  on the heap until it is forced.
-- now: where the argument is cheap and total once the variables it reads hold values (`cheap`,
-  with those taken as holding no thunk), a round that finds a value in each (`bthunk-p`)
-  computes it and makes no thunk.
+The own-Jump rule is there for the stack and the heap: a thunk made each round wraps the last round's.
 
-An argument that reads such a variable on some paths only does not follow what it holds, which
-the source may not force. Forcing many of those is still one frame each.
-
-In host-app's image the emitted defs have 15 thunks that follow others and 5 values to compute
-in the round, in 7 files. Against the rule before, on tools/image-bench: every answer the same;
-times the same (median 1.00 to 1.01 over three runs of the first form, single rows 0.93 to 1.17
-either way); the two regex batches allocate 1.5% and 0.5% more, toml 1.6% more, the rest the
-same; the fasls 0.7% more (bforce is inline, and has one more branch).
+- Two programs where the runner and the Lisp differ by it (the runner's answer, then the Lisp's): the argument
+  itself fails, `late_k(1n, pow2(60n))` with test/fixtures/lazy.bend's defs: 0n, "a Nat past the largest
+  immediate"; the argument is total and reads a thunk of the caller's that fails,
+  `cnt.go(n, i) = match n: 0n: 7; 1n+p: cnt.go(p, i + 1)` called as `cnt.go(3n, big(60n))` where big matches on
+  pow2(k): 7, the same signal. The native binary signals for both.
+- In host-app's image the emitted defs have 17 such arguments in 7 files: 4 are cheap and total but for the read
+  of their own parameter (U32.log2.go n, tree.walk skip, put.go v, find.go i), 13 are not.
+- Tried, not kept: a thunk where the parameter holds one or the argument is not cheap and total. The two programs
+  give the runner's answer, but forcing the end of 100,000 rounds exhausts SBCL's default control stack (30,000
+  still pass), where the rule runs ten million.
+- Tried, not kept: a thunk that names the thunks it follows, forced from the oldest on from a list, not by
+  recursion. The two programs give the runner's answer and a million rounds pass on the default stack. But an
+  accumulator whose next value may fail (a Nat addition) keeps a thunk for every round until it is read: ten
+  million rounds exhaust the default heap, where the rule and the native binary run in constant space. It put a
+  second kind of thunk into `bforce`, which is inline. It exchanged one limit for another, and the exactness it
+  bought ends at the next binding or field.
+- The rule does not reach an argument that reads another lazy parameter of the loop (lazy.bend's round_y, where
+  each of two accumulators is made from the other): each round's thunk is on the last, and reading the end of a
+  million rounds exhausts the default stack.
+- The rule starts only once the parameter may hold a thunk, and the first thing that makes it one is that same
+  argument, as a thunk, in the round before (lazy.bend, late_k.go's acc). So such a parameter is read through
+  bforce though only values reach it.
 
 ## An operation that reads more than its definition
 
@@ -109,5 +118,7 @@ operand is a number; where the first is a number the test is decided there. The 
 times and allocation on tools/image-bench are the same (median 1.00).
 
 The other operations of the table were compared the same way (each Base definition asked with `always`, each
-template with `sx_strict`): no other reads an operand its definition skips. The F32 operations have no Bend
+template with `sx_strict`), and no other came out. The comparison does not see a definition that skips an operand
+for some values only: `Array.get` on an Array of one element does not read its index in Base, and the Lisp reads
+it. That one is left as it is: an operand computed where it is written (above). The F32 operations have no Bend
 body to ask.

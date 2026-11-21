@@ -152,14 +152,7 @@ public functions (`reachTy`, src/lower/heads.ts). A function type in the IR keep
 and no result, so a type that a public signature names only there (`f: K.R -> Nat`) is not
 defined when the code neither makes nor reads it.
 
-## A ground argument to a lazy parameter costs one step
-
-`cheap` charges one step for an argument that is a constant made of constructors, whatever its size, and the
-machine phase writes the constructors out as calls. A round that computes such an argument at once (Round.now) may
-so do more than the 64 steps `cheap` allows: a review made one build a list of 90 cells. The work is bounded by the
-size of the constant in the source and the result is the same. Not changed.
-
 ## A Nat past 2^48-1 that the program only tests
 
-`nz(pow2(48n))`, where `nz` gives 0 or 1 by whether its argument is zero: Bend gives 1, the Lisp signals in
-`nat-chk`. The cap is the Nat representation's (README, Limitations), not a pass's.
+`nz(pow2(48n))`, where `nz` gives 0 or 1 by whether its argument is zero: `bend file.bend` gives 1, the Lisp
+signals in `nat-chk`. The cap is the Nat representation's (README, Scope & Constraints), not a pass's.
