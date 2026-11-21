@@ -103,6 +103,9 @@ The own-Jump rule is there for the stack and the heap: a thunk made each round w
 - The rule does not reach an argument that reads another lazy parameter of the loop (lazy.bend's round_y, where
   each of two accumulators is made from the other): each round's thunk is on the last, and reading the end of a
   million rounds exhausts the default stack.
+  host-app's image has none: of the arguments for a lazy parameter at a def's own Jump (154 defs), 17 are thunks
+  that read another parameter that may hold a thunk, and none of those is on a ring, a parameter passed on as it
+  is counted as a link. The loops of several defs (base only) were not looked at.
 - The rule starts only once the parameter may hold a thunk, and the first thing that makes it one is that same
   argument, as a thunk, in the round before (lazy.bend, late_k.go's acc). So such a parameter is read through
   bforce though only values reach it.
