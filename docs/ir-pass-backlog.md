@@ -14,8 +14,7 @@ Done. `decide` chooses inline declarations by the weight of value-phase bodies b
   propagation. It does not apply to a definition lowered directly from a value-phase loop
   group, but can apply to a plain definition converted to a loop by the loop pass.
 - How the limits were chosen. At body 16 the set of inline defs changed least against the
-  character limits (198 lost, 178 gained), and regex ran 1.15 to 1.9 times slower: `dfa_go`,
-  `scan_step`, `learn`, `map_seek` were lost. At 24 no workload is slower, a few are faster
+  character limits (198 lost, 178 gained), and regex ran 1.15 to 1.9 times slower after losing inline declarations on four regex helpers. At 24 no workload is slower, a few are faster
   (regex is_match rows 0.80 to 0.95, hash 0.95); the image's fasls are 6.6% larger and compile
   17% longer (toml's module 32% and 67%).
 - A twin of the product pass or the cursor pass is weighed and decided as a def is.
@@ -54,9 +53,9 @@ Done. `decide` chooses inline declarations by the weight of value-phase bodies b
 
 - The printer does not emit SBCL’s freeze-type declaration. Measure compiler notes, compile time and fasl size for any addition.
 - `sb-ext:truly-the` is an unchecked assertion. Force reads use `the`, which SBCL checks at safety 1. Consider an unchecked assertion only where the IR proves the type, retain `the` with `--debug`, and check conformance at safety 3.
-  - Measured on host-app's image, printing `sb-ext:truly-the` in place of `the`: on field reads alone the fasl is 0.6% smaller, and on field and Force reads 0.85% smaller. The speed 3 compiler notes are the same. In an alternating run of `tools/image-bench` (29 workloads, least of two rounds) the median time is 1.00 and 0.99 of the checked build; five to seven regex workloads are 4% to 11% faster, two are 3% to 8% slower. What the check guards is a value of the wrong type that a host put into a list, a pair or a thunk.
+  - Measured on host-app's image, printing `sb-ext:truly-the` in place of `the`: on field reads alone the fasl is 0.6% smaller, and on field and Force reads 0.85% smaller. The speed 3 compiler notes are the same. In an alternating run of host-app’s image benchmark (29 workloads, least of two rounds) the median time is 1.00 and 0.99 of the checked build; five to seven regex workloads are 4% to 11% faster, two are 3% to 8% slower. What the check guards is a value of the wrong type that a host put into a list, a pair or a thunk.
   - A checked `the` around a call in tail position ends the tail call: at safety 1 SBCL checks the value after the call returns, unless the callee's ftype already gives the type (measured: two defs calling each other 3,000,000 deep exhaust the stack with it, and do not without it; the same with the `the` around an `if` whose branch is the call). The loop pass looks through `the`, so a def that becomes a loop is not touched by this. On host-app's image no `the` is directly around a call of an emitted def; of the 311 around an `if` (a choice typed by `typed` in `src/lower/to-machine.ts`), 26 have a call somewhere in them. A printer that adds more `the` forms keeps them off calls in tail position, or puts them on the branches' values.
-- Not measured to pay, each within the noise of `tools/image-bench` (29 workloads, least of two alternating rounds, by rewriting the emitted Lisp): `sb-ext:freeze-type` after each of the image's 1,328 defstructs, median time 0.98 (0.91 to 1.10); the 549 constructor singletons as `sb-ext:define-load-time-global` in place of `defparameter`, median 0.99 (0.93 to 1.03). `sb-ext:defglobal` cannot be used for them: it evaluates its value at compile time, when the constructor of the same file is not defined. A load-time global keeps its value when the file is loaded again; `defparameter` makes a new one.
+- Not measured to pay, each within the noise of host-app’s image benchmark (29 workloads, least of two alternating rounds, by rewriting the emitted Lisp): `sb-ext:freeze-type` after each of the image's 1,328 defstructs, median time 0.98 (0.91 to 1.10); the 549 constructor singletons as `sb-ext:define-load-time-global` in place of `defparameter`, median 0.99 (0.93 to 1.03). `sb-ext:defglobal` cannot be used for them: it evaluates its value at compile time, when the constructor of the same file is not defined. A load-time global keeps its value when the file is loaded again; `defparameter` makes a new one.
 
 ## Order from here
 
@@ -72,7 +71,7 @@ Done: value-phase strictness, inlining by IR size, typed value-phase nodes, patt
      - A rest returned in a pair: of the 753 twins that give several values, 2 make a slice. Nothing to gain.
      - Cons loops (a frame whose hole is one constructor call around the result, which a
        destination in the cell would spare): 29 loops have only `cons` holes, 48 only holes of
-       one constructor, 18 some. Their frames, counted at each push in `tools/image-bench`, are at
+       one constructor, 18 some. Their frames, counted at each push in host-app’s image benchmark, are at
        most 1% of what a workload allocates (toml 0.4%, the two regex batches 0.5% and 0.2%,
        wire 1%). Not worth a pass on these workloads.
      - Where frames are a large share: wire (chat stream, 9,212 events) allocates 1.0 MB, 86% of it
@@ -89,7 +88,7 @@ The printer supplies types that SBCL cannot derive from the Lisp forms. The tabl
 |---|---|---|
 | List reads (`car`, `cdr`) | A cons holds anything | Done. The `Field` printer wraps the read in `the` when `readTy` supplies a type (for a scalar, list, vector, pair, function or single-constructor record, not a string or a type with several constructors). The same rule applies to `aref`, `svref`, pair accessors and struct slots that do not already declare the read type. On host-app’s image at speed 3: compiler notes 1460 to 257, fasl +0.15%, bench median 1.00 (0.90 to 1.08). |
 | Force read (`bforce`) | A thunk’s value slot has type `t` | `Force` uses the type of its own variable, even if another arm prints a variable with the same name. The printer wraps the call in `the` unless the type is `t`. |
-| Single-arm loop slots and frame-loop results | A function type describes parameters at entry; it does not declare the types of reassigned slots | `showDef` declares non-`t` parameter slots if the arm contains a `Jump`. For a plain loop’s own slots, `showLoop` declares each from its variable’s type. A frame loop's result variables start as nil and its saved variables come off a list, so neither is declared: `showFrameLoop` wraps the read of a result variable in a hole, and of a saved variable taken off the list, in `the` (by `readTy`, not for a variable that may hold a thunk). On host-app's image that took 9 speed 3 notes away (194 to 185) and moved no time of `tools/image-bench`. |
+| Single-arm loop slots and frame-loop results | A function type describes parameters at entry; it does not declare the types of reassigned slots | `showDef` declares non-`t` parameter slots if the arm contains a `Jump`. For a plain loop’s own slots, `showLoop` declares each from its variable’s type. A frame loop's result variables start as nil and its saved variables come off a list, so neither is declared: `showFrameLoop` wraps the read of a result variable in a hole, and of a saved variable taken off the list, in `the` (by `readTy`, not for a variable that may hold a thunk). On host-app's image that took 9 speed 3 notes away (194 to 185) and moved no time of host-app’s image benchmark. |
 | Multi-def loop slots | Different arms can use a slot for different types | Done another way: the slots stay untyped, and each arm's read of a slot is wrapped in `the` (by `readTy`, not for a parameter that may hold a thunk); the defs of such a loop have their `ftype`. It took the speed 3 notes of host-app's `base` from 103 to 40. Slots allotted by position and Lisp type would save the check of each read, once per turn of the loop; they need a first value of each type, which a record type does not have. |
 | `nat-chk` | its parameter is `integer` and only the upper bound is tested, so the result may be negative for SBCL | `(the bend-nat n)` in the branch that returns, or the parameter as `(integer 0 *)` |
 
@@ -120,8 +119,7 @@ validator's type check holds and under `--debug` never.
   A 64-bit word that leaves a function is a bignum above 62 bits: one `(unsigned-byte 64)` is the
   fastest form only where every def on the way is inlined, and slower than what is emitted
   where one is not. Keeping the two U32 values and making the arithmetic defs native has no such
-  edge. Either way the emitter has to know a library's defs (`W64.mul` and six more in
-  bend-kit's hash.bend), which it knows today only for types of Base (`CL_OPTIMIZED`), and
+  edge. Either way the emitter has to know a library's defs (word multiplication and six other definitions in bend-kit’s hash core), which it knows today only for types of Base (`CL_OPTIMIZED`), and
   the emitted code of those defs is then not what their laws were proved about.
 
 ## bench/score-defs.ts: a condition on one variant
@@ -136,14 +134,10 @@ entry must stop being printed as a loop.
 
 ## Cell reuse and @unsafe across modules
 
-The Cell Reuse Pass is off for a unit that has an `@unsafe` def among the defs it emits (such
-a def may use a record twice). With `--iface` a unit is one module, and the `@unsafe` defs of
-the other modules are not seen: a module is rewritten although a def of another module, one it
-calls or one that calls it, is `@unsafe`. A module fills only
-records of its own types, so what it takes is an `@unsafe` def elsewhere that uses a record of
-this module's type twice. To decide when the image is analysed as a whole: the interface can
-say that a module has an `@unsafe` def, but a module emitted earlier cannot know of one
-emitted later.
+Done. For an image, `src/pass/reuse.ts` disables cell reuse for the whole image when any
+manifest module reaches an emitted `@unsafe` def, which may use a record twice. Base defs
+that no module reaches and intrinsics do not count. `test/image.test.ts` checks that a record
+is filled in place until a module reaches `Array.fork`.
 
 ## Two fields whose slots get one name
 

@@ -1,6 +1,6 @@
 # RFC：发射的形状（整镜像分析，按模块出文件）
 
-- 状态：W0、W1、W2 已做（第 8 节）：emitter 有了 `--image <manifest>`，host-app 还没有切换。名字用 X（Randall 定）。代码怎么落的在 `docs/whole-image-notes.md`。
+- 状态：W0–W4 已做（第 8 节）。host-app 用一次 `--image` 构建镜像；名字按模块分配（方案 X），按模块单独发射已删除，独立 core 发射保留。实现见 `docs/whole-image-notes.md`。
 - 作者：Claude，与 Randall
 - 决定者：Randall
 - 代码引用：bend-emit-cl 在提交 `2954ccc`，host-app 在 `42e917a`。数字来自这两个提交上的
@@ -15,7 +15,7 @@
 这份 RFC 写于 IR 改造之前，当时决定等 IR 做完再动。现在 IR 和各个 pass 都已经在 IR 上，
 本文按现在的代码重写了方案和落地步骤。
 
-## 1) 现在的构建
+## 1) 切换前的构建
 
 host-app 的镜像有 83 个文件：`runtime.lisp`、`base.lisp` 和 81 个模块（73 个 core、3 个
 bend-kit 模块、5 个 BendHub 模块）。`harness/gen/emit-all.ts` 这样产生它们：
@@ -96,13 +96,13 @@ core 产生的值可以交给另一个 core。它的做法把“每模块一份�
 - 一次发射看到镜像的全部模块。严格性、内联、拆积、游标、就地填写的判定和改写跨模块生效。
 - 宿主不用改：每个包的名字、它导出的符号、宿主用到的构造器和访问器的名字、文件布局和
   `ORDER` 都不变。
-- 删掉 `--iface`、`--exports`、`--base`、`--base-package`、`.iface.json` 和发射两遍。
+- W4 已删除按模块单独发射及其两遍构建（见第 8 节）。
 - 生产和基准走同一条发射路径。
 
 非目标：
 
 - 摇树。宿主还没接入的 core 也留在镜像里。
-- 改一个模块只重发一个模块。现在的构建已经是整树两遍。
+- 改一个模块只重发一个模块。切换前的构建已经是整树两遍。
 - 把镜像合成一个文件或一个包。
 - 改变求值的边界（README 的 Scope & Constraints）。
 
@@ -134,7 +134,7 @@ IR 里已经有放模块的位置：`Def.module`、`TypeD.module` 和 `Unit.modu
 - 全部模块加载进一个 book，建成一个 `Unit`。`Unit.modules` 按清单的顺序列出各模块，Base
   排在最前。
 - 每个定义的 `module` 从它在 book 里的键得到（导入的定义的键是 `<模块路径>:<名字>`）。
-- 没有外部定义：`externFn`、`isExtern`、`ifaceOf` 这一层在整镜像模式下不再被问到。
+- 没有外部定义。整镜像分析直接看定义的函数体；W4 删除了逐模块发射所用的 `externFn`、`isExtern`、`ifaceOf`。
 - 各 pass 的输入是全部定义。它们本来就按 `Unit` 工作，不需要知道模块。
 
 ### 归属：每样东西发到哪个文件
@@ -186,7 +186,7 @@ book 里有了 81 个模块之后，有两种做法：
 里有没有调用给它 thunk。
 
 这依赖一条宿主不变量：宿主只通过公开入口调入，传的是值。取证确认 `harness/` 的手写 Lisp
-里没有构造 thunk，也没有调用 `$` 函数；这条检查会写进构建（W3）。
+里没有构造 thunk，也没有调用 `$` 函数；W3 已把这条检查写进构建。
 
 ### 按单元计的预算
 
@@ -230,7 +230,7 @@ book 里有了 81 个模块之后，有两种做法：
 | 记分牌 | 各 lane 答案一致；游标清单通过；分配和时间对 `/tmp/score-main3` 报差值 |
 | host-app 的 `check.sh` | 宿主测试。只在切换那一步跑一次（见第 9 节） |
 
-名字清单是新写的一个小脚本，W1 里先对今天的镜像自检。
+W1 写了名字清单脚本，并用切换前的镜像自检。
 
 ## 6) 考虑过的其他方案
 
@@ -276,9 +276,9 @@ book 里有了 81 个模块之后，有两种做法：
 |---|---|---|
 | W0 | 已做，结果在第 1 节。把 81 个模块当一个程序发成一个包，量发射的时间和内存、各 pass 的应用数，并在它上面跑基准。原计划给 toml、hash、wire 各加一条 `whole` lane，改成了直接量不摇树的整镜像，所以没有加 | 一张表；据此决定继续、缩小范围或停下 |
 | W1 | 已做。清单输入（`src/frontend/load.ts`）；名字按模块分配（`codegen/naming.ts` 的 `Image`、`fnSym`）；名字清单脚本 `bench/score-names.ts`。`Def.module`、`Unit.modules` 从 `C.IMAGE` 填，打印器读的是 `C.IMAGE` | 名字清单对今天的镜像自检通过。按模块发射的输出有 8 个文件变了，见下 |
-| W2 | 已做。`--image` 发出每个模块的文件、包、导出表、`.map.json` 和 `base.lisp`；实例和孪生按第 3 节归属；`HUGE_UNIT_DEFS` 按模块计 | 名字清单 64,155 行与今天的镜像相同；镜像在 SBCL 里编译载入；`test.sh` 过；基准 31 个负载答案相同 |
-| W3 | host-app 切换。`emit-all.ts` 生成清单、调用一次；`build.sh` 加“宿主不构造 thunk”的检查；重建 `harness/gen` | 记分牌对 `/tmp/score-main3`；游标清单；`check.sh` 一次 |
-| W4 | 删除 `--iface`、`--exports`、`--base`、`--base-package`、`.iface.json` 的读写和指纹、`externFn`/`ifaceOf`/`isExtern`、`exportsOf`、`test/iface.test.ts`（14 个测试）；更新 README 和技术参考 | `test.sh` 过；镜像输出与 W3 相同 |
+| W2 | 已做。`--image` 发出每个模块的文件、Lisp 包及其公开符号、`.map.json` 和 `base.lisp`；实例和孪生按第 3 节归属；`HUGE_UNIT_DEFS` 按模块计 | 名字清单 64,155 行与今天的镜像相同；镜像在 SBCL 里编译载入；`test.sh` 过；基准 31 个负载答案相同 |
+| W3 | 已做。host-app 的 `emit-all.ts` 生成清单并调用一次 `--image`；`build.sh` 检查宿主不造 thunk、不调用内部定义 | 64,155 个宿主可引用的名字相同；71 个 core 的结果与 bend 相同；`./check.sh` 过，测量见下 |
+| W4 | 已做。删除按模块单独发射：`--iface`、`--exports`、`--base`、`--base-package`、`--runtime`、`--runtime-package`、`.iface.json` 的读写和指纹、外部定义和导出表、`test/iface.test.ts`；保留独立 core 和 `--image` | 两种保留方式写出的 285 个文件在删除前后逐字节相同；275 个单元测试和 `./test.sh` 通过，见下 |
 
 评审放在 W2 之后（名字、归属、顺序是容易漏规则的地方）和 W3 之后各一次。
 
@@ -324,16 +324,40 @@ W0 担心的“分成 81 个包之后收益还在不在”有了答案：regex �
   `bend.base::make-some` 认不出。改了之后按模块发射的输出也变：8 个文件里有实参不再造 thunk，
   参数因此有了类型。所以 W1 原来的判据“今天两种模式输出不变”没有守住，这是有意的。
 
-没做的：`test/conformance.ts` 不能从镜像里取一个 core 来跑；`--image` 不接受 `--arena`。
+W2 时，从镜像里取一个 core 做 conformance 和镜像的 `--arena` 还未实现；两者现已支持。
 
-## 9) 需要 Randall 定的
+### W3 的结果
 
-1. **名字用 X 还是 Y**（第 3 节）。已定：X。
-2. **W0 之后是否继续。** 已定：继续。当时的数字： regex 的两个批量快 1.2 和 1.6 倍，toml 少分配 15%，hash 和 wire
-   不变；发射要 5.7 GB 内存。本文的建议是继续。
-3. **`check.sh` 在 W3 跑一次。** 之前的约定是合并时不跑它；这一步改的是宿主看得见的东西，
-   所以例外。
-4. **独立的命令行保留**，不并进清单模式。
+host-app 改用一次 `--image`（emitter `d3ae8c7`）。与同一份源码按模块发射相比，宿主可引用的
+64,155 个名字相同；71 个 core 全部与 bend 一致（36,341 个用例，0 个不同，59 个 bend 未运行）。
+host-app 的 `./check.sh` 用新镜像跑了一次并通过。
+
+| 负载 | 按模块发射 | `--image` | 分配（MB） |
+|---|---:|---:|---:|
+| regex 20,000 个短用例 | 524 ms | 416 ms | 2,887 → 1,908 |
+| regex 5,000 个中等用例 | 328 ms | 202 ms | 2,438 → 1,009 |
+| toml | 12.3 ms | 9.1 ms | 134.7 → 112.4 |
+| hash 和 wire | 相同 | 相同 | 相同 |
+
+造 thunk 的地方从 765 减到 536；输出字节数增加 2%，fasl 字节数减少 0.2%。单个发射进程约用
+10 s 墙上时间、15 s CPU 时间，峰值内存 5–6 GB；此前是 166 个进程、10 s 墙上时间、79 s CPU
+时间，每个进程峰值内存至多 1.65 GB。
+
+### W4 的结果
+
+emitter `c9c8b6e` 和 `f84d1bb` 删除按模块单独发射，31 个文件删 747 行、加 131 行。两种保留的
+方式写出的文件在删除前后逐字节相同：host-app 的 81 模块镜像和 `test/fixtures` 逐个独立发射，合计
+285 个文件。275 个单元测试通过；`./test.sh` 通过（9,964 个用例：9,927 个相同，0 个不同，
+37 个 bend 未运行）。
+
+## 9) 已定的事项
+
+1. **名字用 X**（第 3 节）：按模块分配。
+2. **W0 之后继续。** 当时的数字：regex 的两个批量快 1.2 和 1.6 倍，toml 少分配 15%，hash 和 wire
+   不变；发射要 5.7 GB 内存。
+3. **W3 跑一次 `./check.sh`。** 已用新镜像跑过并通过（第 8 节）。
+4. **保留独立 core 的命令行。** 它与 `--image` 是保留的两种方式；按模块单独发射已删除，
+   不与整镜像发射并存。
 
 ## 10) IR 改造之前的一次试验
 
@@ -354,6 +378,6 @@ W0 担心的“分成 81 个包之后收益还在不在”有了答案：regex �
 - `docs/ir-rfc.md`：IR 现在的样子，`Unit`、`Def`、`Module`。
 - `docs/techniques.md`：各 pass 做什么。
 - `docs/strict-values-notes.md`：严格性和求值的边界。
-- README：`--iface`、`--exports` 今天的说明。
+- README：切换前 `--iface`、`--exports` 的说明。
 - host-app：`harness/gen/emit-all.ts`、`harness/gen/build.sh`、`tools/image-bench/README.md`、
   `tools/score/run.sh`。

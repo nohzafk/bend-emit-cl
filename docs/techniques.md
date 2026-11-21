@@ -1,12 +1,12 @@
 # `bend-emit-cl` Technical Reference
 
-`bend-emit-cl` compiles pure Bend 2 cores into Common Lisp packages with type declarations. It reads checked Bend ASTs directly from [`vendor/bend/bend2/bend.ts`](../vendor/bend/bend2/bend.ts) and emits a Lisp file with an embedded runtime by default. A core can also use a separately emitted runtime or call definitions from other emitted packages.
+`bend-emit-cl` compiles pure Bend 2 cores into Common Lisp packages with type declarations. It reads checked Bend ASTs directly from [`vendor/bend/bend2/bend.ts`](../vendor/bend/bend2/bend.ts) and emits either a self-contained Lisp file for one core or a whole image with one file and package per module, a Base file, and a shared runtime.
 
 ---
 
 ## 1. Architecture: Compiling Checked `HTerm` ASTs Directly
 
-Rather than maintaining a parallel Bend parser or translating emitted JavaScript back into semantic Lisp, [`src/emit-cl.ts`](../src/emit-cl.ts) runs Bend 2's own loader and checker (`Bend.book_load` and `Bend.book_valid`) and walks the checked `Book` (`HTerm` AST) directly.
+Rather than maintaining a parallel Bend parser or translating emitted JavaScript back into semantic Lisp, [`src/emit-cl.ts`](../src/emit-cl.ts) uses Bend 2's loader (`Bend.book_load`) for a standalone core or loads the image with `imageLoad`, then checks the book with `Bend.book_valid` and walks the checked `Book` (`HTerm` AST) directly.
 
 This gives the Lisp backend three properties by construction:
 1. **Erasure comes from the type checker**: dependent types, proofs, and `Quant = None` (`0`-use) parameters are stripped cleanly (`dom_live`, `fun_live`, `let_live`) without guessing arities or hardcoding `Base` signatures.
@@ -17,23 +17,23 @@ This gives the Lisp backend three properties by construction:
 
 ## 2. Compilation Phases (`emitCl`)
 
-`emitCl(corePath, outDir, pkgOverride?)` executes a deterministic multi-pass compilation:
+`emitCl` executes a deterministic multi-pass compilation:
 
-1. **Load & typecheck (`Bend.book_load`, `Bend.book_valid`)**: loads the `.bend` module, transitive local imports, and `Base` (`BEND_LIB`), validating all definitions with `0` skipped errors.
+1. **Load & typecheck**: loads the standalone core, its transitive imports and `Base`, or loads Base and every module in the image manifest into one book. The checker validates the whole book.
 2. **Pure-core admission checks**:
    - A nonzero hole count in the checked book aborts compilation, even if the hole is not reachable.
    - Live calls to FFI/foreign functions (`def_foreign`, `tld.i !== undefined`) abort compilation.
    - Live calls to `law` obligations (`t.$ === "Law"`) abort explicitly (`bend-emit-cl: a live call into the law ...`).
 3. **Pure entrypoint filtering & tree-shaking (`file_book`)**:
    - Public exports exclude top-level `IO` functions (`isIOType`).
-   - Standalone emission starts reachability at the root module’s public entrypoints. With `--iface`, `file_book` starts at all selected entrypoints, and calls into imports that have their own packages stay external. Constructors of public ADTs in the root module are also kept.
+   - Standalone emission starts at the root module’s public entrypoints and keeps its public ADT constructors. Image emission starts at every module’s public entrypoints and the runnable non-IO Base definitions not supplied by the runtime, and keeps each module’s public ADT constructors. In both modes `file_book` follows references across imports unless the emitter implements the referenced definition as an intrinsic.
 4. **Prepare value-phase bodies**: lower the reachable definitions from checked Bend terms, and run the record rebuild pass once per body. Compute the initial strictness and thunk facts on those bodies.
 5. **Specialize calls**: run the product pass and then the cursor pass, which can specialize both ordinary definitions and product twins. Settle the thunk facts again on the changed bodies and twins, keeping the chosen lazy parameter masks fixed. Decide inline declarations by the weight of these value-phase bodies.
 6. **Lower definitions**: lower the bodies to machine IR and check the unit in the machine phase.
 7. **Form loops and reuse cells**: `loopsCl` turns eligible self-calls into loops and can add a reverse string builder. `reuseCells` rewrites eligible record returns. Both update the definition body and check the unit.
 8. **Print definitions**: call `showDef` once per definition in order, with any reuse twin directly after its maker. No pass takes or returns a definition's Lisp text.
 9. **Package assembly**:
-   - Emits `(defpackage ...)` with `(:shadow ...)` if required, `(in-package ...)`, the runtime unless a separate runtime package is selected, ADT structs and `deftype` unions, compiled internal functions, and public host-boundary wrappers.
+   - Emits `(defpackage ...)` with `(:shadow ...)` if required, `(in-package ...)`, the runtime in the standalone file or in a shared `runtime.lisp` for an image, ADT structs and `deftype` unions, compiled internal functions, and public host-boundary wrappers.
    - Puts `;; bend: <def> <file>:<line>[, <variant>]` on the line before each defun of the compiled functions and public wrappers, and writes the same, keyed by the symbol's name as SBCL prints it, to `<stem>.map.json` beside the `.lisp` (`originResolver`, `originLines`). The def comes from the symbol (`FL.ids`, its specialization suffixes, the public wrappers' names); the checker keeps no position for a def, so the line is that of the def's `def` header in the file its module was loaded from, and a def found there not exactly once stops the emit. The origin comments do not change the Lisp forms.
 
 ---
@@ -63,7 +63,7 @@ This gives the Lisp backend three properties by construction:
 | `Cmp` | `bend-cmp` | Pre-allocated singletons `+lt+`, `+eq+`, `+gt+`. |
 | `Word` | `bend-word` (`wnil` / `wcon`) | Immutable structs for balanced bit-word literals. |
 | `Array<T>` | `simple-vector` | Power-of-two node vectors (`array-new`, `array-node`, `array-set`, `array-get`, `array-swap`) using power-of-two index masking. A known divergence from bend, which shares an array's subtrees: `Array.new(T, d, x)` is 2^d slots here, so `array-new` signals `bend: Array.new of depth D …` before allocating when 2^D slots reach `array-total-size-limit` or their words exceed `(sb-ext:dynamic-space-size)`; below that, heap exhaustion from memory in use is still possible. `test/array-limits.test.ts` checks the error. |
-| User `Data` | `defstruct` + `deftype` | Non-empty constructors with fields become immutable `(:read-only t)` `defstruct`s with typed slots and valid default initializers (`clSlotDefault` / `hasValidInit`). Nullary constructors share one load-time `defparameter` `+ctor+` singleton. Sum ADTs emit a `(deftype <name> () '(or ...))`. |
+| User `Data` | `defstruct` + `deftype` | Non-empty constructors with fields become `defstruct`s. `clSlotDefault` supplies slot initializers; `slotDeclared` determines which slots get type declarations. Slots are `:read-only` unless their cells are reused. Nullary constructors share one load-time `defparameter` `+ctor+` singleton. Sum ADTs emit a `(deftype <name> () '(or ...))`. |
 
 ### Public Wrapper Conversions (`host_in` / `host_out`)
 
@@ -74,7 +74,7 @@ Internal functions assume native Bend representations (`bend-str` slices/ropes, 
 ### F32 Traps (`ieee-floats`, `f32Work`)
 
 - **What:** SBCL starts with the `:overflow`, `:invalid` and `:divide-by-zero` float traps on, so `0/0`, `inf - inf`, `1/0` and an overflowing `+`/`*` signal where bend gives NaN or inf. A public function that can reach F32 work runs its body (including `host_in` and any arena dispatch) under the runtime macro `ieee-floats`, which is `sb-int:with-float-traps-masked` of those three: one switch of the float modes per public call, none per operation.
-- **When:** `f32Work` takes the defs that do an F32 primitive (`CL_OPERATIONS` `f32_*`) and every def that reaches one through a call or a function value, as a least fixpoint over the call graph. A call into another package (`--iface`, Base with `--base`) reads the callee's `f32` flag from its interface; an interface without the flag counts as F32 work. A public function that takes an F32 from the host is wrapped too: `f32-round` of a double past the largest F32 overflows. Every other public function gets no wrapper.
+- **When:** `f32Work` takes the defs that do an F32 primitive (`CL_OPERATIONS` `f32_*`) and every def that reaches one through a call or a function value, as a least fixpoint over the call graph. In an image the analysis follows the same references across modules and into Base. A public function that takes an F32 from the host is wrapped too: `f32-round` of a double past the largest F32 overflows. Other public functions do not mask the traps.
 - **Coverage:** the public wrapper passes host values, not thunks; a function-typed result becomes further public parameters when arity hoisting exposes its lambdas, `arena-call` runs on the same thread, and Base and other packages' functions run inside the importer's entry. A closure inside a result (a `List` of functions) runs when the host calls it, outside the mask: there F32 arithmetic still signals. For that reason `f32-eq`…`f32-ge` and `F32.to_u32` keep their own NaN tests; under the mask the plain comparisons give the same answers, signalling NaNs included.
 
 ### Arena Calls (`--arena`)
@@ -92,15 +92,15 @@ With `--arena`, the wrapper of an eligible public function runs the internal cal
 
 A value of a record declared `is Type` (one constructor, no type parameters) is never copied: Bend is affine, and a `Data` value cannot hold one. So a function that takes such a parameter apart holds the only reference to its cell once the fields are read, and can fill that cell in instead of making a new record.
 
-- **The rule it relies on:** no emitted def uses a non-`Data` value more than once. Bend checks this for every def but an `@unsafe` one, whose `+` binders form at any kind; the emitter checks those itself (`dup_check`) and stops with `@unsafe def f uses x (T) more than once: duplicating a non-Data value is not supported`. A use is an occurrence, a match on the variable, or, in an arm, the variable rebuilt from the fields the arm bound (how Bend's parser writes a later mention of a matched variable). Uses add along a path and take the larger across the arms of a match and of `Bool.pick`; a use inside a lambda counts once, since the closure is linear itself and using it twice is caught on its own variable. `Data` is what `ty_data` says or what Bend's kinding checks at `Kind(&2)` (a type parameter declared `Data`). A def of Base that breaks the rule (`Array.fork`) is emitted as a function that signals, so `--base` still builds. The check is what makes the pass safe across packages: with `--iface` a module's functions fill in cells whatever their importer does.
+- **The rule it relies on:** no emitted def uses a non-`Data` value more than once. Bend checks this for every def but an `@unsafe` one, whose `+` binders form at any kind; the emitter checks those itself (`dup_check`) and stops with `@unsafe def f uses x (T) more than once: duplicating a non-Data value is not supported`. A use is an occurrence, a match on the variable, or, in an arm, the variable rebuilt from the fields the arm bound (how Bend's parser writes a later mention of a matched variable). Uses add along a path and take the larger across the arms of a match and of `Bool.pick`; a use inside a lambda counts once, since the closure is linear itself and using it twice is caught on its own variable. `Data` is what `ty_data` says or what Bend's kinding checks at `Kind(&2)` (a type parameter declared `Data`). A Base def that breaks the rule (such as `Array.fork`) is emitted as a function that signals, so the image can still include Base.
 
 - **Consumers:** a non-loop def can fill its first qualifying parameter `p`. It must read at least one field of `p`. Every use must be a plain `Field` or `Match` on `p` outside closures and thunks, or an end that returns `p` whole. An end that makes a record of the same type becomes a `Fill`: the printer computes the arguments before storing them with `setf`. It skips a slot whose argument is a variable bound to that slot of `p`, and the pass removes the field binding if nothing else reads it.
 - **Makers and twins:** a non-loop def returning a record is a maker if an end makes that record type or calls another maker. A consumer or twin ending in a call to a maker calls its $r twin with the cell as the first argument. `reuseCells` registers each requested `Def` with `headTwin` and returns the map from makers to twins. A twin inherits its maker’s inline membership, expansion and size in `C.INLINE`; the printer computes `notinline` and `ignorable` from the twin’s own body. Ends that neither make a record nor pass the cell to a twin are unchanged.
 - **Two values, two cells:** Machine lowering’s `hold` binds a form once when the same text is already bound in the scope, which makes two values one Lisp object. It does so only for a Data value (by the kind of the term's type: an annotation, a literal, a constructor, a full call of a def), a variable or a forced variable. Two `mk(k)` records or two `Array.new` arrays stay two objects, since either may be updated in place.
 - A type's ftypes name the type (its own `deftype` when the constructor has another name); both names lead to the constructor's struct.
 - **Ends** are found through `Let` and `BindValues` bodies, `Match` arms, both `Bool.pick` branches and the value of `the`. The reuse fixture includes `(setf (c-buf $cell) $u0 (c-n $cell) $u1 (c-w $cell) 0)`.
-- Cell reuse is off with `--arena` or if any reachable definition is `@unsafe`. A reused type's slots are emitted without `:read-only`. A record passed in by the host is filled in, as an `Array` passed to `Array.set` is: the host must not use a value after passing it in.
-- **Off:** with `--arena` (a heap cell must not come to point into an arena), when an emitted def is `@unsafe` (it may use a Type value twice), and for types from another package (`--iface`, Base).
+- A reused type's slots are emitted without `:read-only`. A record passed in by the host is filled in, as an `Array` passed to `Array.set` is: the host must not use a value after passing it in.
+- **Off:** with `--arena` (a heap cell must not come to point into an arena), or when a reachable emitted definition is `@unsafe` (it may use a Type value twice). In an image, only definitions reachable from the manifest modules count: a Base definition reached by none of them does not disable reuse. If one module reaches such a definition, reuse is off for the whole image.
 - **Report:** `--report reuse` prints a line per parameter of a reused type that its def reads a field of, where the def returns a record of that type it builds (makes one, or calls a def that returns one): the cell filled in, or the check that stopped the pass there. A type from another package is no candidate: the pass does not know it as a reused type.
 - **Effect:** the hub's json writer `W` would make a new record per byte written. `json-doc` conses 66.060 MB per round trip and runs in a median of 40 ms. csv and markdown have no such type.
 
@@ -143,7 +143,7 @@ Base's `Bytes.concat.total` takes each `Bytes` apart and passes `Bytes{l, buf}` 
 - **A record that is not Data** may be written into by whoever holds it (the machine-phase Cell Reuse Pass), and Bend lets a def make one from copyable fields as often as it likes: `r.both(r.inc(R{n, w}), R{n, w})` is two records, and `r.inc` filling in the first must not show in the second. So for such a type `v` stands for at most one make on any path through the def (the arms of a `Match` are different paths; anything else counts as one path), and for none in a function value, which may run again. A make `v` stands for whose argument is a record another variable stood for counts for both. With one make, `v` has no other holder: the `Match` was its one use.
 - **What:** the `Make` becomes `v`. The arguments are replaced first, so a record in a record, both made again as they were (`Cursor{Bytes{len, buf}, pos, start, end}`), is the outer one. A field's name that only the replaced makes read is marked unread, and the machine lowering reads no field for it; a `Match` on a field, of a type with one constructor, whose arm then reads nothing it binds is replaced by its arm. The pass runs once on each def, before the lazy parameters are found: an argument that was a rebuilt record is a variable, which is passed on as it is where a make would be a thunk, and the value body weighs less where the inlining limits measure it. A hole of the Heap Frames Pass that rebuilt the record reads `v`: a frame pushes one value, and the unwind makes no record.
 - **Reuse:** a parameter whose record a branch now hands back whole can still be a consumer for Cell Reuse: an end that is the parameter itself is the end that would have filled it in with its own slots, so the other ends still fill it in.
-- **Where:** csv 3 makes (`Bytes.concat.total`, `csv.enc_only`, `csv.parse`), json 4, markdown 14, Base 95.
+- **Where:** 3 makes in the CSV workload (in Base’s `Bytes.concat.total` and in the CSV encoder and parser), 4 in JSON, 14 in Markdown, and 95 in Base.
 - **Result:** csv's big input conses 119.578 MB; the allocation census counts 803,960 `BYTES`.
 - **Report:** `--report rebuild` prints a line per make whose every argument names a field of a record of the same constructor: the record it is, or why not (fields out of order, or from more than one record; a record that is not Data made more than once on a path, or in a function value). A matched value the source gave no name is named as the field it is (`field bytes of c`). A make from another constructor's fields gets no line.
 
@@ -215,7 +215,7 @@ A definition whose recursive ends put characters or strings in front of one self
 (multiple-value-setq ($fb $fp) (bfwd-con $fb $fp (the bend-u32 (if (= _v_0 0) 63 _v_0))))
 ```
 
-- **Where:** markdown's `clean`, `cnl`, `esc`, `href`, `lower_s`, `r.inl`, `p.inl`, and Base's `String.take`, `String.repeat`, `String.join.go`, `String.concat`, `String.from_list`, `String.to_upper`, `String.to_lower`.
+- **Where:** the Markdown benchmark and Base's `String.take`, `String.repeat`, `String.join.go`, `String.concat`, `String.from_list`, `String.to_upper`, `String.to_lower`.
 - **Result:** markdown runs with a 1 MiB SBCL control stack; `md-doc` (300,000 characters) runs in a median of 42 ms and conses 269.973 MB.
 
 ### String Cursors
@@ -238,20 +238,20 @@ Common Lisp's reader defaults to case-insensitive symbol interning and SBCL lock
 - **Slot disambiguation (`clSlotSym`)**: fields named `p` (colliding with `<ctor>-p`) or matching CL constants/locked symbols (`t`, `nil`, `pi`, ...) are suffixed with `-slot`.
 - **Sum type vs constructor (`symtab`)**: multi-constructor ADTs whose name matches one of their constructors emit `*-type` for the `deftype` union.
 - **Kebab & exact wrappers (`clPublicSym`, `clExactSym`)**: public exports normalize `_`/`.` to `-` and can also export the exact lowercase spelling when different and available.
-- **Modular linking**: `--package`, `--runtime-package`, `--base-package`, and `--iface <dir>` (one package per module). The interface records the schema version, a SHA-256 fingerprint of the emitter (including runtime text), the vendored checker and `BEND_VERSION`, the runtime and Base package names, and the hashes of its own source and the interfaces it used (by source path). Regular modules also record `--arena`: a callee built without it can reuse a heap cell, which must not point into the caller’s arena. Base has no record eligible for that reuse. `--debug` affects compilation policy, not the calling convention or data layout; the debug core checks the runtime separately. On use, a missing fingerprint, mismatched schema, emitter or options, or changed or missing source or recorded interface is an error. The diagnostic names the module to emit again; nothing is cached.
+- **Packages**: `--package` names the package for standalone emission. With `--image`, the manifest names the packages for Base, the runtime, and every module; this mode accepts `--arena`, `--report`, and `--debug`, but not `--package`. The emitter analyses all modules in one book and qualifies cross-module symbols when it writes each file. See [Whole image notes](whole-image-notes.md) for ownership, names, and load order.
 
 ---
 
 ## 8. Compiler Scaling & SBCL Hardening
 
 - **Global policy**: `(declaim (optimize (speed 3) (safety 1) (debug 0)))`; with `--debug`, `(declaim (optimize (speed 1) (safety 3) (debug 2)))` (`POLICY_DEBUG`), see below.
-- **Inline and compile policy:** `decide` in `src/pass/inline.ts` weighs the value body by operations, calls, and match branches and field reads, not by Lisp text length. Inline candidates must weigh at most 24 on their own and at most 96 after counting inline callees (`LIMITS`). Loops and definitions referred to from themselves or from a definition printed earlier are not inline candidates. In units above 3000 reachable definitions (`HUGE_UNIT_DEFS`), single-use helpers are also excluded unless expansion of their caller makes them eligible again.
+- **Inline and compile policy:** `decide` in `src/pass/inline.ts` weighs the value body by operations, calls, and match branches and field reads, not by Lisp text length. Inline candidates must weigh at most 24 on their own and at most 96 after counting inline callees (`LIMITS`). Loops and definitions referred to from themselves or from a definition printed earlier are not inline candidates. Above 3000 reachable definitions (`HUGE_UNIT_DEFS`), counted per module in an image, single-use helpers are also excluded unless expansion of their caller makes them eligible again.
 - **Large bodies and callers:** `LIMITS` gives an expanded caller limit of 1800, above which the body declares its inline callees not inline. A definition not in a tail-call group gets a locally cheaper compiler policy if its unexpanded body weighs more than 480 or its expanded body exceeds the caller limit.
 - **Definition declarations:** `showDef` prints the `ftype` from the `Def`: lazy parameters have type `t` and other parameters use `clTy`. A loop's defun takes numbered slots; a one-arm loop containing a `Jump` declares its parameters whose types are not `t`. The arms of a loop of several defs share the slots, so a slot has no declared type: each arm binds its parameters from the slots, and the read of a slot is wrapped in `the` where `readTy` gives a type and the parameter cannot hold a thunk. For a plain def, including one converted to a loop by the loop pass, the printer can emit the inline declaim, the large-body policy, `notinline` and `ignorable`. A def lowered directly to a loop from a value-phase loop group gets neither the inline declaim, the large-body policy nor `ignorable`; `notinline` still applies.
 - **Force reads:** both `show` and `formOf` use `clTy` on the `Force` node's own variable. The printer wraps the `bforce` call in `the` when that type is not `t`. Loop arms that share a printed name use their own types.
 - **Field reads:** `readTy` supplies a type for a scalar, list, vector, pair, function or one-constructor record, but not for a string or a type with several constructors. A `Field` read through `car`, `cdr`, `aref`, `svref` or a pair accessor gets a `the` wrapper when `readTy` supplies a type. So does a struct slot read when the slot does not already declare that type. On host-app's image under speed 3: compiler notes 1460 to 257, fasl +0.15%, bench median 1.00 (0.90 to 1.08).
 - **Text readers:** `inlineCallsIn` scans the printed body for earlier inline callees to declare `notinline`; `identSet` scans a non-loop body for unused parameters to declare `ignorable`. With `BEND_EMIT_IR_CHECK` set, the emitter parses a node's printed text and compares it with its form. During lowering, `hold` compares printed values to share eligible bindings. The bench scripts score-defs.ts and score-static.ts read the emitted files.
-- **Debug builds (`--debug`, `DEBUG`, `hugeDecl`, `debugRuntimeCheck`)**: only the policy lines differ from a normal build (`test/debug.test.ts` checks every fixture), so a failure is reproduced in the code that failed. `debug 2` keeps a frame for every full call (with `debug 0` SBCL merges tail calls, and the def a public entry tail-calls is gone from the backtrace) and its arguments; `safety 3` checks every declared type at run time, so an emitter's wrong declaration signals instead of being trusted. SBCL performs the inlining: a def the emitter declaims inline has no frame of its own. Cost on the `json` bench core: compile 520 → 670 ms, fasl 439,378 → 613,555 bytes, `json-doc` 40 → 58 ms (median times), 66.060 MB consed in both modes. The runtime file (`--runtime`) takes `--debug` too, and defines `*debug-runtime*`; a debug core that uses a runtime package carries its own `POLICY_DEBUG` line (the runtime's `declaim` is global once its fasl loads, and would otherwise be the core's) and signals at compile and load time when that variable is missing.
+- **Debug builds (`--debug`, `DEBUG`, `hugeDecl`, `debugRuntimeCheck`)**: only the policy lines differ from a normal build (`test/debug.test.ts` checks every fixture), so a failure is reproduced in the code that failed. `debug 2` keeps a frame for every full call (with `debug 0` SBCL merges tail calls, and the def a public entry tail-calls is gone from the backtrace) and its arguments; `safety 3` checks every declared type at run time, so an emitter's wrong declaration signals instead of being trusted. SBCL performs the inlining: a def the emitter declaims inline has no frame of its own. Cost on the `json` bench core: compile 520 → 670 ms, fasl 439,378 → 613,555 bytes, `json-doc` 40 → 58 ms (median times), 66.060 MB consed in both modes. In an image the same `--debug` sets the policy in `runtime.lisp` and in every Base and module file. The runtime defines `*debug-runtime*`; a debug module header sets its own `POLICY_DEBUG` and checks that marker at compile and load time.
 - **Backtrace translation (`src/backtrace.ts`)**: reads the `<stem>.map.json` files described under Compilation Phases and appends `[bend: <def> <file>:<line>[, <variant>]]` after each emitted name in a text; `emittedFrames` keeps the error's lines and the frames whose function (the frame's head: a name, or a `(LAMBDA … :IN …)` / `(FLET … :IN …)` form) belongs to a mapped package. The image holds nothing of Bend's: the map is the only source.
 
 ---
@@ -270,15 +270,15 @@ Measured with bend 2.0.40, SBCL 2.6.10 and Bun 1.4.5 on an Apple M3 Max.
 - **Conformance** (`bun test/conformance.ts <core> --no-record`, the default cases and seed, 100 s for a core): 37,663 cases give the same output in bend and in SBCL.
   - 70 cores are equal on every case.
   - 7 cores are equal on every case bend ran; on 2 to 29 cases of each, bend's own run overflows its stack.
-  - 1 core (`turn/cover`) is not finished by bend in 100 s.
+  - 1 core (host-app’s turn cover) is not finished by bend in 100 s.
 - **Throughput** (ms, the median of 3 runs; the native lane is the wall time of the process, the other two the time inside `main`; the three lanes give the same digest):
 
 | workload | size | bend native | bend JavaScript | emitted Lisp |
 | :--- | ---: | ---: | ---: | ---: |
-| `ledger` (steps) | 1,000,000 | 270 | 182 | 114 |
-| `ledger` (steps) | 10,000,000 | 2,730 | 1,739 | 1,028 |
+| ledger (steps) | 1,000,000 | 270 | 182 | 114 |
+| ledger (steps) | 10,000,000 | 2,730 | 1,739 | 1,028 |
 | `plan` (rows) | 1,000 | 560 | 872 | 2 |
 | `plan` (rows) | 3,000 | 18,290 | 28,891 | 20 |
-| `csv-build` (77-byte blocks, built) | 13,000 (1 MB) | 10 | 2 | 0 |
+| CSV build (77-byte blocks) | 13,000 (1 MB) | 10 | 2 | 0 |
 | `csv` (77-byte blocks, built and parsed) | 13,000 (1 MB) | 20 | 84 | 25 |
 | `csv` (77-byte blocks, built and parsed) | 130,000 (10 MB) | 190 | 649 | 267 |
