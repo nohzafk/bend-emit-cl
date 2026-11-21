@@ -68,6 +68,18 @@ Done: value-phase strictness, inlining by IR size, typed value-phase nodes, patt
    - Open: freezing struct types, and unchecked type assertions.
 3. Additions: accumulator rule at non-tail self-calls; cons loops; a rest of a string returned
    in a pair, as an index.
+   - Measured before doing them, on host-app's image (241 loops with frames):
+     - A rest returned in a pair: of the 753 twins that give several values, 2 make a slice. Nothing to gain.
+     - Cons loops (a frame whose hole is one constructor call around the result, which a
+       destination in the cell would spare): 29 loops have only `cons` holes, 48 only holes of
+       one constructor, 18 some. Their frames, counted at each push in `tools/image-bench`, are at
+       most 1% of what a workload allocates (toml 0.4%, the two regex batches 0.5% and 0.2%,
+       wire 1%). Not worth a pass on these workloads.
+     - Where frames are a large share: wire (chat stream, 9,212 events) allocates 1.0 MB, 86% of it
+       frames, 71% in loops whose holes are no constructor and 14% in loops that give several
+       values; the regex batches 7.5% and 8.7%, most of it in loops with holes of both kinds.
+     - The accumulator rule at non-tail self-calls was not counted: it extends the rule that
+       docs/strict-values-notes.md says is not sound.
 
 ## Type declarations: where SBCL loses a type
 
