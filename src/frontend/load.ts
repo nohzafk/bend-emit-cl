@@ -62,6 +62,15 @@ export function manifestRead(file: string): Manifest {
     pkgs.add(x.package);
     return { id: x.id, package: x.package, source: path.resolve(dir, x.source) };
   });
+  // A file of the image is no directory of another: each .lisp has a map beside it.
+  const written = new Map<string, string>();
+  for (const [f, whose] of files) written.set(f, whose).set(f.replace(/\.lisp$/, ".map.json"), whose);
+  for (const [f, whose] of files) {
+    for (let cut = f.indexOf("/"); cut >= 0; cut = f.indexOf("/", cut + 1)) {
+      const over = written.get(f.slice(0, cut));
+      if (over) fail(`the file of ${whose} is under ${f.slice(0, cut)}, which is a file of ${over}`);
+    }
+  }
   return { runtime: m.runtime, base: { package: m.base.package, file: m.base.file }, modules };
 }
 

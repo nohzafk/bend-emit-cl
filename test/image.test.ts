@@ -160,6 +160,11 @@ test("a manifest whose module would be written over another file of the image is
   expect(refused((m) => { m.modules[0]!.id = "base"; })).toBe("manifest: module base is written to base.lisp, which is the file of Base");
   expect(refused((m) => { m.modules[0]!.id = "Runtime"; })).toBe("manifest: module Runtime is written to Runtime.lisp, which is the file of the runtime");
   expect(refused((m) => { m.modules[2]!.id = "A"; })).toBe("manifest: module A is written to A.lisp, which is the file of module a");
+  // a file of the image as a directory of another
+  expect(refused((m) => { m.modules[2]!.id = "a.lisp/c"; })).toBe("manifest: the file of module a.lisp/c is under a.lisp, which is a file of module a");
+  expect(refused((m) => { m.modules[2]!.id = "A.map.json/c"; })).toBe("manifest: the file of module A.map.json/c is under a.map.json, which is a file of module a");
+  expect(refused((m) => { m.modules[0]!.id = "runtime.lisp/a"; })).toBe("manifest: the file of module runtime.lisp/a is under runtime.lisp, which is a file of the runtime");
+  expect(refused((m) => { m.base.file = "c.lisp/base.lisp"; })).toBe("manifest: the file of Base is under c.lisp, which is a file of module c");
   expect(refused((m) => { m.base.file = "../base.lisp"; })).toBe("manifest: base.file ../base.lisp: a file name under the output directory that ends in .lisp");
 });
 

@@ -21,7 +21,8 @@ from the names Bend has cached in its library, and refused with a message when t
 there. Bend's own loader would fetch it.
 
 `manifestRead` refuses a manifest two of whose files are one: the runtime's (`runtime.lisp`),
-Base's, and each module's `<id>.lisp`, compared without case. `imageLoad` refuses a module that
+Base's, and each module's `<id>.lisp`, compared without case; and one where a file, or the
+map beside it, is a directory of another file. `imageLoad` refuses a module that
 imports a module the manifest lists after it: the files are loaded into Lisp in that order.
 
 ## Who owns what
