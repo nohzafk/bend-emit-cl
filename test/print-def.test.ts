@@ -121,7 +121,7 @@ test("keeps a plain def's ignorable parameters under slot names in a frame loop"
   expect(text).toContain("(cl:push a $k)");
 });
 
-test("prints a loop shared by several defs without an ftype", () => {
+test("prints a loop shared by several defs: its ftype, and each arm's reads of the slots typed", () => {
   const u = unitNew();
   const x = fresh(u, "_x_0", U32);
   const a = fresh(u, "_x_0", U32);
@@ -132,16 +132,17 @@ test("prints a loop shared by several defs without an ftype", () => {
   ] satisfies Extract<Node, { $: "Loop" }>["arms"];
   const d = def(u, "print_mutual", [{ v: x, mode: "strict" }], U32,
     { $: "Loop", arms, entry: 0, inits: [ref(x)], ty: U32 }, ["print_mutual", "print_other"]);
-  expect(showDef(d)).toBe(`(defun $print_mutual ($0)
+  expect(showDef(d)).toBe(`(declaim (ftype (function (bend-u32) (values bend-u32 &optional)) $print_mutual))
+(defun $print_mutual ($0)
   (let (($pc 0))
     (cl:prog ()
      :loop
       (cl:ecase $pc
       (0
-       (let* ((_x_0 $0))
+       (let* ((_x_0 (the bend-u32 $0)))
         (cl:progn (cl:psetq $0 _x_0 $pc 1) (cl:go :loop))))
       (1
-       (let* ((_y_0 $0))
+       (let* ((_y_0 (the bend-u32 $0)))
         (cl:return _y_0)))))))
 `);
 });

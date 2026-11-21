@@ -54,5 +54,5 @@ export function showDef(d: Def): string {
     unused = params.filter((p) => !used.has(p));
   }
   const ig = unused.length > 0 ? `(declare (ignorable ${unused.join(" ")}))\n  ` : "";
-  return `${(loop?.arms.length ?? 1) > 1 ? "" : ftypeDecl}${inlineDecl}(defun ${fname} (${params.join(" ")})\n  ${typeDecl}${optDecl}${noInlineDecl}${ig}${body})\n`;
+  return `${ftypeDecl}${inlineDecl}(defun ${fname} (${params.join(" ")})\n  ${typeDecl}${optDecl}${noInlineDecl}${ig}${body})\n`;
 }

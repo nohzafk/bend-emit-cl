@@ -1,7 +1,7 @@
 import { C } from "../context.ts";
 import { tpl } from "../emit-cl.ts";
 import { children } from "../ir/node.ts";
-import type { Node } from "../ir/node.ts";
+import type { LoopArm, Node } from "../ir/node.ts";
 import { clF32, clQuoteString, identSet, ignorableBinds } from "../lower/emit.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
 import { cl_lits_cond } from "../lower/match.ts";
@@ -50,8 +50,8 @@ export function showSub(n: Node, sub: (n: Node) => string): string {
 }
 
 /** An arm of a loop of n arms: its parameters, named params, take the loop's slots. `tail` writes where it ends. */
-export function showArm(params: string[], body: Node, n: number, tail: (x: Node) => string = (x) => showTail(x, n)): string {
-  const binds: [string, string][] = params.map((p, j) => [p, `$${j}`]);
+export function showArm(params: string[], body: Node, n: number, tail: (x: Node) => string = (x) => showTail(x, n), slot: (j: number) => string = (j) => `$${j}`): string {
+  const binds: [string, string][] = params.map((p, j) => [p, slot(j)]);
   let b = body;
   if (b.$ === "Let") {
     do {
@@ -68,7 +68,14 @@ export function showArm(params: string[], body: Node, n: number, tail: (x: Node)
 export function showLoop(loop: Extract<Node, { $: "Loop" }>): string {
   if (loop.frames) throw new Error("bend-emit-cl: a loop with frames is written by showFrameLoop");
   const n = loop.arms.length;
-  const forms = loop.arms.map((a) => showArm(a.params.map((q) => q.v.hint), a.body, n));
+  // The arms of several defs share the slots, so a slot has no type of its own: each arm's read of a slot says
+  // the type of the parameter it is there (a parameter that may hold a thunk is typed where it is forced).
+  const typed = (a: LoopArm) => (j: number): string => {
+    const q = a.params[j]!;
+    const ty = q.mode === "lazy" ? null : readTy(q.v.ty);
+    return ty === null ? `$${j}` : `(the ${ty} $${j})`;
+  };
+  const forms = loop.arms.map((a) => showArm(a.params.map((q) => q.v.hint), a.body, n, undefined, n > 1 ? typed(a) : undefined));
   if (n === 1) {
     const prog = `(cl:prog ()\n   :loop\n    ${forms[0]})`;
     const own = loop.own ?? 0;

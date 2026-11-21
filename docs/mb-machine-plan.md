@@ -34,7 +34,7 @@
 
 ## T1：类型声明（已做）
 
-- `showDef` 从 `Def` 写 `ftype`：惰性参数用 `t`，其他参数用 `clTy`；多 def 循环不写 `ftype`。循环形参用从 `$0` 开始的槽位名；单臂且含 `Jump` 时，声明其非 `t` 参数。
+- `showDef` 从 `Def` 写 `ftype`：惰性参数用 `t`，其他参数用 `clTy`；循环形参用从 `$0` 开始的槽位名；单臂且含 `Jump` 时，声明其非 `t` 参数。多 def 循环的槽位不声明类型，各臂读槽位时按 `readTy` 包 `the`。
 - 普通 def（包括循环 pass 改成循环的 def）可有内联声明、大型函数体的编译策略、`notinline` 和 `ignorable`；从值阶段循环组下降的 def 不写内联声明、大型函数体的编译策略和 `ignorable`，仍可写 `notinline`。
 - `show` 和 `formOf` 都根据 `Force` 自己的变量计算类型。类型是 `t` 时只写 `bforce`，否则用 `the` 标注结果。
 

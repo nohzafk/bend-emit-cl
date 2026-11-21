@@ -65,7 +65,7 @@ IR 是 TypeScript 里的树，不是 SSA、基本块或控制流图。它描述�
 - **值阶段的改写与内联。** `products` 给适用的对和记录生成按分量传参或返回多值的孪生函数；`cursors` 接着处理原函数及乘积孪生函数，用平坦字符串、当前位置和终点传递游标，可用位置返回后缀。孪生函数用签名和树改写的共用工具；`normal` 用在相应的乘积改写中，不单独跑全单元。改写后再用 `settle`，固定已定的严格性，重算 thunk 和成本。`decide` 用值阶段体的加权大小、展开成本和调用信息决定哪些 def 声明可内联；大小不是字符数，也不是简单数节点，实际内联由 SBCL 做。
 - **机器阶段。** `cl_def` 下降并保存机器阶段体。随后 `loopsCl` 在机器阶段树上分析递归：先尝试把递归返回前的字符串片段写入缓冲区，再尝试把非尾自调用的后续工作保存为堆上的帧。成功时更新 def 的函数体。反向字符串构建也在机器阶段的循环上改写。
 - **记录复用。** `reuseCells` 在循环改写之后把符合条件的构造改成 `Fill`，用 `headTwin` 登记所需的 $r 孪生 `Def`，并返回制造者到孪生的映射。孪生继承制造者在 `C.INLINE` 中的内联资格、展开成本和体大小；`notinline` 和 `ignorable` 按孪生自身的体计算。重复使用非 `Data` 值的检查由 `dup_check` 在 Bend 项上做。
-- **打印。** 发射器按 def 顺序调用 `showDef`，每个 def 打印一次，孪生紧跟其制造者。`showDef` 从 `Def` 和 `C.INLINE` 写函数头和声明。`ftype` 中惰性参数的类型是 `t`，其他参数用 `clTy`；多 def 循环不写 `ftype`。循环使用从 `$0` 开始的参数名；单臂循环含 `Jump` 时，为类型不是 `t` 的参数写声明。普通 def（包括循环 pass 改成循环的 def）可有内联声明、大型函数体的编译策略、`notinline` 和 `ignorable`；从值阶段循环组下降的 def 不写内联声明、大型函数体的编译策略和 `ignorable`，仍可写 `notinline`。`Force` 的类型取自节点自己的变量，类型不是 `t` 时用 `the` 标注 `bforce` 调用。
+- **打印。** 发射器按 def 顺序调用 `showDef`，每个 def 打印一次，孪生紧跟其制造者。`showDef` 从 `Def` 和 `C.INLINE` 写函数头和声明。`ftype` 中惰性参数的类型是 `t`，其他参数用 `clTy`；循环使用从 `$0` 开始的参数名；单臂循环含 `Jump` 时，为类型不是 `t` 的参数写声明。多 def 循环的各臂共用槽位，槽位不声明类型；每个臂从槽位读自己的参数时，`readTy` 给出类型且参数不会是 thunk 的，读取外面包 `the`。普通 def（包括循环 pass 改成循环的 def）可有内联声明、大型函数体的编译策略、`notinline` 和 `ignorable`；从值阶段循环组下降的 def 不写内联声明、大型函数体的编译策略和 `ignorable`，仍可写 `notinline`。`Force` 的类型取自节点自己的变量，类型不是 `t` 时用 `the` 标注 `bforce` 调用。
 - **文本读取。** Pass 不接收或返回 def 的 Lisp 文本。`inlineCallsIn` 扫描打印出的函数体，找出需要声明 `notinline` 的被调函数；`identSet` 扫描非循环体以确定 `ignorable`。设置 `BEND_EMIT_IR_CHECK` 时，发射器把节点的打印文本读回并与其形式比较。下降时 `hold` 比较值的打印文本，以共用符合条件的绑定。bench 下的 score-defs.ts 与 score-static.ts 读取发射文件。
 
 仍未定：
