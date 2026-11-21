@@ -1,7 +1,7 @@
 import { C } from "../context.ts";
 import { children, readsVar, ref } from "../ir/node.ts";
 import type { Def, Node } from "../ir/node.ts";
-import { inlineCallsIn } from "../lower/arena.ts";
+import { inlineCallsIn, lateInlineCallsIn } from "../lower/arena.ts";
 import { clQuoteString, identSet } from "../lower/emit.ts";
 import { defClTypes } from "../lower/heads.ts";
 import { LIMITS } from "../pass/inline.ts";
@@ -30,7 +30,12 @@ export function showDef(d: Def): string {
   const body = loop ? (loop.buffer ? showBufferLoop(loop) : loop.frames ? showFrameLoop(loop) : showLoop(loop)) : show(node);
   const callees = inlineCallsIn(body);
   const over = (C.INLINE.exp.get(d.id) ?? 0) > LIMITS.caller;
-  const noInlineDecl = over && callees.length > 0 ? `(declare (notinline ${callees.join(" ")}))\n  ` : "";
+  const barred = [...(over ? callees : []), ...lateInlineCallsIn(body)];
+  const noInlineDecl = barred.length > 0 ? `(declare (notinline ${barred.join(" ")}))\n  ` : "";
+  // the kept defs every round of this loop calls, expanded here and in the inline defs it calls
+  const takes = over ? [] : (C.INLINE.takes.get(d.id) ?? []).map((k) => fnSym(k));
+  const takesDecl = takes.length > 0 ? `(declare (inline ${takes.join(" ")}))\n  ` : "";
+  const kept = C.INLINE.kept.has(d.id) && stub === undefined;
 
   const params = d.params.map((p, i) => (loop ? "$" + i : show(ref(p.v))));
   const types = loop?.arms.length === 1 && hasJump(loop.arms[0]!.body)
@@ -40,7 +45,7 @@ export function showDef(d: Def): string {
 
   // The value-phase loop group identifies defs lowered directly to loops.
   const plain = !loop || d.loop.length === 0;
-  const inlineDecl = plain && C.INLINE.inline.has(d.id) ? `(declaim (inline ${fname}))\n` : "";
+  const inlineDecl = C.INLINE.inline.has(d.id) || kept ? `(declaim (inline ${fname}))\n` : "";
   const optDecl = plain && (over || (C.INLINE.size.get(d.id) ?? 0) > LIMITS.huge) ? hugeDecl() : "";
   let unused: string[] = [];
   if (plain && loop) {
@@ -54,5 +59,5 @@ export function showDef(d: Def): string {
     unused = params.filter((p) => !used.has(p));
   }
   const ig = unused.length > 0 ? `(declare (ignorable ${unused.join(" ")}))\n  ` : "";
-  return `${ftypeDecl}${inlineDecl}(defun ${fname} (${params.join(" ")})\n  ${typeDecl}${optDecl}${noInlineDecl}${ig}${body})\n`;
+  return `${ftypeDecl}${inlineDecl}(defun ${fname} (${params.join(" ")})\n  ${typeDecl}${optDecl}${noInlineDecl}${takesDecl}${ig}${body})\n${kept ? `(declaim (notinline ${fname}))\n` : ""}`;
 }

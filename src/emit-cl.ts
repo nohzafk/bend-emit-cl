@@ -17,7 +17,7 @@ import { reportNotes } from "./pass/values.ts";
 import { unitCheck, unitReset } from "./lower/heads.ts";
 import { reuseCells } from "./pass/reuse.ts";
 import { bodyLowered, settle } from "./pass/strict.ts";
-import { decide } from "./pass/inline.ts";
+import { LIMITS, decide } from "./pass/inline.ts";
 import { STRICT_OPS } from "./pass/strict-ops.ts";
 import { headOf, reachTy } from "./lower/heads.ts";
 import { BEND_VERSION_FILE, CL_RUNTIME_SYMBOLS, DEBUG_MARK, HUGE_UNIT_DEFS, POLICY, POLICY_DEBUG, NAMES_FILE, fnSym, imageDef, namesLoad, imageFlat, imageNew, isBaseData, keyModule, clExactSym, clPublicSym, clRuntime, clSlotSym, ctorName, isBuiltinCtr, js_tag, name_id, runtimeFile, typeName } from "./codegen/naming.ts";
@@ -599,21 +599,24 @@ export async function emitCl(
       children(n).forEach((c) => calls(from, c));
     };
     for (const d of [...ins, ...twinIns]) calls(d.id, d.body);
-    const twinInline: InlineIn[] = twinIns.map((t) => ({ id: t.id, body: t.body, loop: t.loop, refs: refs.get(t.id) ?? 0, forward: forward.has(t.id), ...(caller.has(t.id) ? { caller: caller.get(t.id)! } : {}) }));
+    const twinInline: InlineIn[] = twinIns.map((t) => ({ id: t.id, body: t.body, loop: t.loop, refs: refs.get(t.id) ?? 0, forward: forward.has(t.id), lazy: again.lazy.get(t.id) ?? [], ...(caller.has(t.id) ? { caller: caller.get(t.id)! } : {}) }));
     // which defs are declared inline, on the same bodies
     C.INLINE = decide(
-      [...ins.map((d): InlineIn => ({ id: d.id, body: d.body, loop: d.loop, refs: refCount.get(d.id) ?? 0, forward: C.NO_INLINE.has(d.id), ...(lastCaller.has(d.id) ? { caller: lastCaller.get(d.id)! } : {}) })), ...twinInline].sort(
+      [...ins.map((d): InlineIn => ({ id: d.id, body: d.body, loop: d.loop, refs: refCount.get(d.id) ?? 0, forward: C.NO_INLINE.has(d.id), lazy: again.lazy.get(d.id) ?? [], ...(lastCaller.has(d.id) ? { caller: lastCaller.get(d.id)! } : {}) })), ...twinInline].sort(
         (a, b) => (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0),
       ),
       // a module of an image is counted as the unit it is when it is emitted alone
       C.IMAGE ? (d: Name) => (C.IMAGE!.mods.get(C.IMAGE!.owner.get(d) ?? "")?.defs ?? 0) > HUGE_UNIT_DEFS : reachableDefs.length > HUGE_UNIT_DEFS,
+      LIMITS,
+      { pick: (n) => n.$ === "Prim" && n.op === P.if },
     );
-    if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, twinInline.map((d) => [name_id("$", d.id), C.INLINE.size.get(d.id), C.INLINE.exp.get(d.id), C.INLINE.inline.has(d.id), C.INLINE.single.has(d.id), d.forward, d.loop.length, d.refs].join("\t") + "\n").join(""));
+    if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, twinInline.map((d) => [name_id("$", d.id), C.INLINE.size.get(d.id), C.INLINE.exp.get(d.id), C.INLINE.inline.has(d.id), C.INLINE.single.has(d.id), d.forward, d.loop.length, d.refs, C.INLINE.kept.has(d.id) ? "kept" : "", (C.INLINE.takes.get(d.id) ?? []).map((k) => name_id("$", k)).join(",")].join("\t") + "\n").join(""));
     if (process.env.BEND_EMIT_INLINE_LOG)
       appendFileSync(process.env.BEND_EMIT_INLINE_LOG, ins.map((d) => [name_id("$", d.id), C.INLINE.size.get(d.id), C.INLINE.exp.get(d.id), C.INLINE.inline.has(d.id), C.INLINE.single.has(d.id), C.NO_INLINE.has(d.id), d.loop.length].join("\t") + "\n").join(""));
   }
   // lower every def before turning recursive calls into loops
   C.INLINE_FNS = new Set();
+  C.INLINE_ALL = new Set([...C.INLINE.inline, ...C.INLINE.kept].map((k) => name_id("$", k)));
   C.LITS_TABLES = new Map();
   C.THUNK_WHY = new Map();
   const rawDefKeys: Name[] = [];
@@ -668,7 +671,7 @@ export async function emitCl(
     const twin = reuseTwins.get(k);
     if (twin !== undefined) texts.push(showDef(headOf(twin)));
     // A maker and its twin see the same earlier inline defs.
-    if (C.INLINE.inline.has(k) && !C.DUP_STUBS.has(k)) C.INLINE_FNS.add(name_id("$", k));
+    if ((C.INLINE.inline.has(k) || C.INLINE.kept.has(k)) && !C.DUP_STUBS.has(k)) C.INLINE_FNS.add(name_id("$", k));
     if (twin !== undefined && C.INLINE.inline.has(twin)) C.INLINE_FNS.add(name_id("$", twin));
     for (let i = 0; i < texts.length; i++) textMods.push(C.IMAGE?.at ?? "");
     return texts;

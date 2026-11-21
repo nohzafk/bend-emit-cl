@@ -14,7 +14,7 @@ const [p, q] = [v("p"), v("q")];
 // a body of weight n: n operations in a row
 const ops = (n: number): Node => (n === 0 ? ref(p) : prim("add", ops(n - 1), lit(1)));
 const def = (id: string, body: Node, rest: Partial<InlineIn> = {}): InlineIn => ({ id, body, loop: [], refs: 2, forward: false, ...rest });
-const limits: Limits = { size: 4, exp: 8, caller: 20, huge: 30 };
+const limits: Limits = { size: 4, exp: 8, caller: 20, huge: 30, round: 10 };
 
 test("size: operations, calls and arms weigh; variables, constants, bindings and names do not", () => {
   expect(size(ref(p))).toBe(0);
@@ -86,4 +86,110 @@ test("decide: in a unit of very many defs a def referred to once is held back, u
   const few = decide(defs, false, limits);
   expect(few.single.size).toBe(0);
   expect(few.inline.has("node")).toBe(true);
+});
+
+const jump = (...args: Node[]): Node => ({ $: "Jump", to: 0, args, ty: U32 });
+const match = (zero: Node, other: Node): Node => ({
+  $: "Match", on: ref(p), ty: U32,
+  arms: [{ pat: { k: "lit", value: 0 }, body: zero }, { pat: { k: "default" }, body: other }],
+});
+const loop = (body: Node, rest: Partial<InlineIn> = {}): InlineIn => def("loop", body, { loop: ["loop"], ...rest });
+const heavy = def("heavy", ops(5));
+
+function expectRounds(result: ReturnType<typeof decide>, takes: [string, string[]][], kept: string[]): void {
+  expect(new Map([...result.takes].map(([id, names]) => [id, [...names].sort()]))).toEqual(new Map(takes));
+  expect([...result.kept].sort()).toEqual([...kept].sort());
+}
+
+test("round inline: a heavy def called on every jumping path is kept", () => {
+  const r = decide([heavy, loop(match(jump(call("heavy")), jump(call("heavy"))))], false, limits);
+  expect(r.inline.has("heavy")).toBe(false);
+  expectRounds(r, [["loop", ["heavy"]]], ["heavy"]);
+});
+
+test("round inline: calling on only one jumping Match arm does not count", () => {
+  expectRounds(decide([heavy, loop(match(jump(call("heavy")), jump(ref(p))))], false, limits), [], []);
+});
+
+test("round inline: calling only on a returning Match arm does not count", () => {
+  expectRounds(decide([heavy, loop(match(call("heavy"), jump(ref(p))))], false, limits), [], []);
+});
+
+test("round inline: follow an inline def to the heavy def it always calls", () => {
+  const r = decide([heavy, def("small", call("heavy")), loop(jump(call("small")))], false, limits);
+  expect(r.inline.has("small")).toBe(true);
+  expectRounds(r, [["loop", ["heavy"]]], ["heavy"]);
+});
+
+test("round inline: an inline def calling on only one Match arm does not count", () => {
+  const r = decide([heavy, def("small", match(call("heavy"), ref(p))), loop(jump(call("small")))], false, limits);
+  expect(r.inline.has("small")).toBe(true);
+  expectRounds(r, [], []);
+});
+
+test("round inline: a call in a lazy Call argument does not count", () => {
+  const lazy = def("lazy", lit(0), { lazy: [true] });
+  expectRounds(decide([heavy, lazy, loop(jump(call("lazy", call("heavy"))))], false, limits), [], []);
+});
+
+test("round inline: a call in a lazy Jump argument does not count", () => {
+  expectRounds(decide([heavy, loop(jump(call("heavy")), { lazy: [true] })], false, limits), [], []);
+});
+
+test("round inline: a call inside a lambda body does not count", () => {
+  const lam: Node = { $: "Lam", params: [], body: call("heavy"), ty: U32 };
+  expectRounds(decide([heavy, loop(jump(lam))], false, limits), [], []);
+});
+
+test("round inline: a def given after the loop is not available to expand", () => {
+  expectRounds(decide([loop(jump(call("heavy"))), { ...heavy, forward: true }], false, limits), [], []);
+});
+
+test("round inline: the round limit uses expansion weight, not body weight", () => {
+  const large = def("large", prim("add", ops(4), call("small")));
+  const r = decide([def("small", ops(4)), large, loop(jump(call("large")))], false, limits);
+  expect(r.size.get("large")).toBe(7);
+  expect(r.exp.get("large")).toBe(11);
+  expectRounds(r, [], []);
+});
+
+test("round inline: a loop also names the heavy defs reached through a kept loop", () => {
+  const inner = def("inner", jump(prim("add", ops(5), call("heavy"))), { loop: ["inner"] });
+  const r = decide([heavy, inner, loop(jump(call("inner")))], false, limits);
+  expectRounds(r, [["inner", ["heavy"]], ["loop", ["heavy", "inner"]]], ["heavy", "inner"]);
+});
+
+test("round inline: a size-inline def called in every round is not kept", () => {
+  const r = decide([def("small", ops(4)), loop(jump(call("small")))], false, limits);
+  expect(r.inline.has("small")).toBe(true);
+  expectRounds(r, [], []);
+});
+
+const pick = { pick: (n: Node) => n.$ === "Prim" && n.op === "if" };
+
+test.each([
+  ["the selector", call("heavy"), ref(p), ref(q), true],
+  ["one arm", ref(p), call("heavy"), ref(q), false],
+  ["both arms", ref(p), call("heavy"), call("heavy"), true],
+] as const)("round inline: calls in %s of a pick", (_where, selector, yes, no, counts) => {
+  const takes: [string, string[]][] = counts ? [["loop", ["heavy"]]] : [];
+  const kept = counts ? ["heavy"] : [];
+  const fromJump = loop(jump(prim("if", selector, yes, no)));
+  const toJump = loop(prim("if", selector, jump(yes), jump(no)));
+  expectRounds(decide([heavy, fromJump], false, limits, pick), takes, kept);
+  expectRounds(decide([heavy, toJump], false, limits, pick), takes, kept);
+});
+
+test("round inline: mutually recursive defs are not kept and only own loops take", () => {
+  const a = def("a", jump(call("heavy")), { loop: ["a", "b"] });
+  const b = def("b", jump(call("heavy")), { loop: ["a", "b"] });
+  const plain = def("plain", call("heavy"));
+  const r = decide([heavy, a, b, plain, loop(jump(call("a"), call("b")))], false, limits);
+  expectRounds(r, [], []);
+});
+
+test("round inline: candidates no loop names are not kept", () => {
+  const unused = def("unused", ops(5));
+  const r = decide([heavy, unused, loop(jump(call("heavy")))], false, limits);
+  expectRounds(r, [["loop", ["heavy"]]], ["heavy"]);
 });

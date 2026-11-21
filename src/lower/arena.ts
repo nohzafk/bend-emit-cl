@@ -77,6 +77,16 @@ export function inlineCallsIn(body: string): string[] {
   return [...callees];
 }
 
+/** The defs the body's text calls that are declared inline only further down: SBCL has to be told that these calls are not inlined. */
+export function lateInlineCallsIn(body: string): string[] {
+  const callees = new Set<string>();
+  for (const m of body.matchAll(/\(((?:[a-z0-9._-]+::)?\$[a-z0-9_$]+)(?=[\s)])/g)) {
+    const flat = C.IMAGE ? imageFlat(m[1]!) : m[1]!;
+    if (C.INLINE_ALL.has(flat) && !C.INLINE_FNS.has(flat)) callees.add(m[1]!);
+  }
+  return [...callees];
+}
+
 export function clSlotDefault(ty: string): string {
   switch (ty) {
     case "bend-nat":

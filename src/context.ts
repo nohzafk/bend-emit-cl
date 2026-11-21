@@ -60,9 +60,10 @@ export const C = {
   // stays on the heap, or null when it runs in an arena.
   ARENA_REPORT: [] as [Name, string | null][],
   INLINE_FNS: new Set<string>(), // the Lisp names of the defs declared inline so far
+  INLINE_ALL: new Set<string>(), // the Lisp names of all the defs that are declared inline
   NO_INLINE: new Set<Name>(),
   // Which defs are declared inline, their sizes in nodes, and the defs a unit of very many defs holds back (pass/inline.ts).
-  INLINE: { size: new Map<Name, number>(), exp: new Map<Name, number>(), inline: new Set<Name>(), single: new Set<Name>() },
+  INLINE: { size: new Map<Name, number>(), exp: new Map<Name, number>(), inline: new Set<Name>(), single: new Set<Name>(), kept: new Set<Name>(), takes: new Map<Name, Name[]>() },
   // The type table and the def heads of the file being emitted (lower/heads.ts).
   UNIT: undefined! as Unit,
   // Per product twin, by its name up to and including its $s or $mv
