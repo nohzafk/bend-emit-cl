@@ -148,3 +148,9 @@ def rev_heads.go(s: String, +acc: String, +n: U32) -> U32:
 
 def rev_heads(s: String) -> U32:
   rev_heads.go(s, "", 0)
+
+# Puts c in front of what is left of s after n characters, as a reader does that looks at
+# a character and hands the string on with it: where c is the character s holds there,
+# the result is the slice one longer and nothing is linked.
+def put_back(n: Nat, +c: Char, +s: String) -> String:
+  SCon{c, drop_n(n, s)}

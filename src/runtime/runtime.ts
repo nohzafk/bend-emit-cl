@@ -530,6 +530,15 @@ export const CL_RUNTIME = `
 
 (defun bstr-con (c s)
   (declare (type fixnum c))
+  ;; The character a slice's source holds in front of it, put in front of it, is the
+  ;; slice one longer: a reader that puts back the character it read allocates a
+  ;; slice and links nothing.
+  (when (bstr-slice-p s)
+    (let ((str (bstr-slice-str s)) (pos (bstr-slice-pos s)))
+      (declare (type bend-str str) (type fixnum pos))
+      (when (and (> pos 0) (char= (schar str (the fixnum (1- pos))) (bchar c)))
+        (return-from bstr-con (make-bstr-slice str (the fixnum (1- pos)) (bstr-slice-len s)))))
+    (setf s (bstr-store s)))
   (when (>= (the fixnum (bstr-length s)) +bstr-link-min+)
     (return-from bstr-con
       (make-bstr-cat (if (< -1 c 128) (svref +ascii-strings+ c) (cl:string (bchar c))) s (the fixnum (1+ (the fixnum (bstr-length s)))))))

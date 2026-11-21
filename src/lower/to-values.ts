@@ -214,8 +214,9 @@ function expr(tm: HTerm, ty0: HTerm | null, env: Env): Node {
       const doms = ctr_doms(C.FL.book.ctrs[x.k]!, adt.x);
       const args = ctr_flds(x).map((f, j): Node => {
         const e = expr(f, doms[j] ?? null, env);
-        // A slice stored into a List<String> or a field is copied out
-        return ty_adt(doms[j] ?? null)?.k === "String" ? { $: "Prim", op: P.store, args: [e], ty: STRING } : e;
+        // A slice stored into a List<String> or a field is copied out; a string's own rest is
+        // stored by bstr-con, which first looks at the slice it was given
+        return ty_adt(doms[j] ?? null)?.k === "String" && adt.k !== "String" ? { $: "Prim", op: P.store, args: [e], ty: STRING } : e;
       });
       return { $: "Make", ctor: x.k, args, ty: tyAt(() => adt) };
     }
