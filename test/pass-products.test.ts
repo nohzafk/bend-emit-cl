@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { nodeShow } from "../src/ir/dump.ts";
 import { fresh, ref, unitNew } from "../src/ir/node.ts";
 import type { Arm, Def, Node, Unit, Var } from "../src/ir/node.ts";
-import { U32 } from "../src/ir/types.ts";
+import { BOOL, U32 } from "../src/ir/types.ts";
 import type { Ty } from "../src/ir/types.ts";
 import { validate } from "../src/ir/validate.ts";
 import { products } from "../src/pass/products.ts";
@@ -40,7 +40,7 @@ type In = { id: string; params: Var[]; ret: Ty; body: Node; loop?: boolean; lazy
 function run(u: Unit, ins: In[], unsafe: (a: Node) => boolean = () => false): { show: (id: string) => string; twins: string[]; notes: string[] } {
   const defs: ProdDef[] = ins.map((d) => ({ id: d.id, params: d.params, ret: d.ret, body: d.body, loop: d.loop ? [d.id] : (d.with ?? []), lazy: d.lazy ?? d.params.map(() => false) }));
   const def = (k: string, ps: Var[], lazy: readonly boolean[], ret: Ty, b: Node, loop: readonly string[]): Def => ({ id: k, module: "m", params: ps.map((v, i) => ({ v, mode: lazy[i] ? "lazy" : "strict" })), ret, body: b, loop: [...loop], inline: "no", origin: { def: k, file: "m.bend", line: 1, variant: null } });
-  const pr = products(u, defs, { pairPrim: (n) => n.$ === "Prim" && n.op === "divmod", pick: (n) => n.$ === "Prim" && n.op === "if", safe: (a) => !unsafe(a), fn: (d, sig) => d + (sig ? suffix(sig) : ""), local: (v) => v.hint });
+  const pr = products(u, defs, { pairPrim: (n) => n.$ === "Prim" && n.op === "divmod", pick: (n) => n.$ === "Prim" && n.op === ":if", safe: (a) => !unsafe(a), fn: (d, sig) => d + (sig ? suffix(sig) : ""), local: (v) => v.hint });
   for (const d of defs) u.defs.set(d.id, def(d.id, [...d.params], d.lazy, d.ret, pr.bodies.get(d.id)!, d.loop));
   for (const t of pr.twins.values()) u.defs.set(t.id, def(t.id, t.params, t.lazy, t.ret, t.body, defs.find((d) => d.id === t.of)!.loop.length > 0 ? [t.id] : []));
   expect(validate(u)).toEqual([]);
@@ -180,4 +180,60 @@ test("products: a def in a loop of several defs keeps its parameters whole", () 
   ]);
   expect(out.twins).toEqual([]);
   expect(out.notes).toEqual(["even: declined: parameter r: the def is in a loop of several defs"]);
+});
+
+test("products: a later end that makes a nested result enables a deeper result twin", () => {
+  const u = unit();
+  const [n, pred, x, hi, lo] = ["n", "pred", "x", "hi", "lo"].map((hint) => fresh(u, hint, U32));
+  const [p, w] = [fresh(u, "p", PW), fresh(u, "w", W)];
+  const whole: Node = { $: "Prim", op: "opaque-word", args: [ref(n)], ty: W };
+  const out = run(u, [
+    { id: "make-word", params: [n], ret: PW, body: zero(n, make("Tuple", PW, lit(0), whole), pred, make("Tuple", PW, ref(pred), make("W", W, ref(n), lit(1)))) },
+    { id: "use", params: [], ret: U32, body: let_(p, call("make-word", PW, lit(2)), match(p, [arm("Tuple", [x, w], match(w, [arm("W", [hi, lo], prim("+", ref(x), ref(hi), ref(lo)))]))])) },
+  ]);
+  expect(out.show("use")).toBe("(bind-values ((p$f u32) (p$s$hi u32) (p$s$lo u32)) (call make-word$mvs 2) (prim + p$f p$s$hi p$s$lo))");
+});
+
+test("products: result twins propagate through calls to later defs", () => {
+  const u = unit();
+  const [x, y, a, b] = ["x", "y", "a", "b"].map((hint) => fresh(u, hint, U32));
+  const p = fresh(u, "p", PP);
+  const out = run(u, [
+    { id: "forward", params: [x], ret: PP, body: call("pair", PP, ref(x)) },
+    { id: "pair", params: [y], ret: PP, body: make("Tuple", PP, ref(y), lit(1)) },
+    { id: "use", params: [], ret: U32, body: let_(p, call("forward", PP, lit(2)), match(p, [arm("Tuple", [a, b], prim("+", ref(a), ref(b)))])) },
+  ]);
+  expect(out.show("use")).toBe("(bind-values ((p$f u32) (p$s u32)) (call forward$mv 2) (prim + p$f p$s))");
+  expect(out.show("forward$mv")).toBe("(call pair$mv x)");
+});
+
+test("products: a loop twin does not hop if that would drop an existing split", () => {
+  const u = unit();
+  const [n, pred, a0, a1, b0, b1] = ["n", "pred", "a0", "a1", "b0", "b1"].map((hint) => fresh(u, hint, U32));
+  const [a, b, seed] = ["a", "b", "seed"].map((hint) => fresh(u, hint, PP));
+  const out = run(u, [
+    {
+      id: "walk", params: [n, a, b], ret: U32, loop: true,
+      body: zero(n, match(a, [arm("Tuple", [a0, a1], match(b, [arm("Tuple", [b0, b1], prim("+", ref(a0), ref(a1), ref(b0), ref(b1)))]))]), pred,
+        jump(U32, ref(pred), { $: "Prim", op: "opaque-pair", args: [ref(pred)], ty: PP }, make("Tuple", PP, ref(pred), lit(1)))),
+    },
+    { id: "use", params: [seed], ret: U32, body: call("walk", U32, lit(2), make("Tuple", PP, lit(3), lit(4)), ref(seed)) },
+  ]);
+  expect(out.show("use")).toBe("(call walk$s1 2 3 4 seed)");
+  // The next round makes b but not a. Keep the twin's split of a by reading the new a apart.
+  expect(out.show("walk$s1")).toContain("(jump 0 ");
+  expect(out.show("walk$s1")).not.toContain("(call walk$s2 ");
+});
+
+test("products: a choice with a Jump declines a multiple-value result twin", () => {
+  const u = unit();
+  const [again, pred] = ["again", "pred"].map((hint) => fresh(u, hint, BOOL));
+  const [p, a, b] = [fresh(u, "p", PP), fresh(u, "a", U32), fresh(u, "b", U32)];
+  const stop: Node = { $: "Lit", value: false, ty: BOOL };
+  const out = run(u, [
+    { id: "choose", params: [again], ret: PP, loop: true, body: { $: "Prim", op: ":if", args: [ref(again), jump(PP, stop), make("Tuple", PP, lit(1), lit(2))], ty: PP } },
+    { id: "use", params: [pred], ret: U32, body: let_(p, call("choose", PP, ref(pred)), match(p, [arm("Tuple", [a, b], prim("+", ref(a), ref(b)))])) },
+  ]);
+  expect(out.notes).toContain("choose: declined: twin choose$mv: an end of its body is a choice that holds a Jump");
+  expect(out.show("use")).toContain("(call choose pred)");
 });

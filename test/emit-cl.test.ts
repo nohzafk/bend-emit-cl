@@ -1194,6 +1194,13 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(defOf(lispSrc, "$chain$mv")).toContain("(cl:return (values $ra $rb))");
   });
 
+  test("frames: a recursive argument under a multiple-value binding still becomes a frame loop", () => {
+    const src = fs.readFileSync(emitted.frames.lispPath, "utf8");
+    const twin = defText(src, "$fltf_go$s1");
+    expect(twin).toContain(":unwind");
+    expect(twin).not.toContain("($fltf_go$s1 ");
+  });
+
   test("frames: results are right, frames are applied newest first, 1,000,000 of them run in SBCL's default control stack", async () => {
     const script = [
       "(defun u32 (x) (logand x #xffffffff))",
