@@ -566,12 +566,16 @@ export async function emitCl(
   C.UNIT.phase = "machine";
   unitCheck();
   loopsCl(rawDefKeys);
-  const rawDefTexts = rawDefKeys.map((k) => {
-    const text = showDef(headOf(k));
+  const reuseTwins = reuseCells(rawDefKeys, reachableDefs.map(([k]) => k));
+  const rawDefTexts = rawDefKeys.flatMap((k) => {
+    const texts = [showDef(headOf(k))];
+    const twin = reuseTwins.get(k);
+    if (twin !== undefined) texts.push(showDef(headOf(twin)));
+    // A maker and its twin see the same earlier inline defs.
     if (C.INLINE.inline.has(k) && !C.DUP_STUBS.has(k)) C.INLINE_FNS.add(name_id("$", k));
-    return text;
+    return texts;
   });
-  const defTexts = forceTypesCl(reuseCells(rawDefTexts, rawDefKeys, reachableDefs.map(([k]) => k)));
+  const defTexts = forceTypesCl(rawDefTexts);
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
   // (Base has no public functions: a core calls Base's by their own symbols)

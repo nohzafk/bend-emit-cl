@@ -1,5 +1,4 @@
 import { ctorName, externFn, isExtern, js_tag, name_id } from "../codegen/naming.ts";
-import { show } from "../codegen/print.ts";
 import { C } from "../context.ts";
 import type { Name } from "../emit-cl.ts";
 import { children, clone, fresh, reads, ref, uses, withChildren } from "../ir/node.ts";
@@ -170,39 +169,17 @@ export function reuseBody(body: Node, p: Var, ctor: string, bend: string, twin: 
   return out ? { body: dropFields(out, known) } : { why: noEnd(bend) };
 }
 
-function twinText(text: string, fn: string, record: string, old: Node, body: Node): string {
-  const at = text.indexOf("(defun " + fn + " (");
-  const name = fn + "$r";
-  let head = "";
-  for (const line of text.slice(0, at).split("\n")) {
-    if (line.startsWith("(declaim (ftype (function (") && line.endsWith(" " + fn + "))")) {
-      head += line.replace("(function (", "(function (" + record + " ").slice(0, -fn.length - 2) + name + "))\n";
-    }
-    if (line === "(declaim (inline " + fn + "))") head += "(declaim (inline " + name + "))\n";
-  }
-  const start = "(defun " + fn + " (";
-  const rest = text.slice(at + start.length);
-  return head + "(defun " + name + " ($cell" + (rest.startsWith(")") ? "" : " ") + replaceBody(rest, name, old, body);
-}
-
-function replaceBody(text: string, fn: string, old: Node, body: Node): string {
-  const before = show(old);
-  const at = text.lastIndexOf(before);
-  if (at < 0) throw new Error("bend-emit-cl: " + fn + ": its body is not in its text as the printer writes it");
-  return text.slice(0, at) + show(body) + text.slice(at + before.length);
-}
-
-/** The def texts with linear record results written into their input cells. */
-export function reuseCells(defTexts: string[], keys: Name[], reachable: Name[] = keys): string[] {
+/** Write linear record results into their input cells, returning twin ids by maker id. */
+export function reuseCells(keys: Name[], reachable: Name[] = keys): Map<Name, Name> {
   C.REUSE_REPORT = [];
   C.REUSED = new Set();
   const { types, off } = reuseTypes(reachable);
-  if (types.size === 0) { unitCheck(); return defTexts; }
-  const out = defTexts.slice();
+  const twins = new Map<Name, Name>();
+  if (types.size === 0) { unitCheck(); return twins; }
   const typeOf = (t: Ty): ReuseType | undefined => t.k === "adt" ? types.get(t.id) : undefined;
-  const defs = keys.map((key, at) => {
+  const defs = keys.map((key) => {
     const d = headOf(key);
-    return { d, at, fn: name_id("$", key), body: d.body, ret: typeOf(d.ret) };
+    return { d, fn: name_id("$", key), body: d.body, ret: typeOf(d.ret) };
   });
   const byId = new Map(defs.map((f) => [f.d.id, f]));
   const makers = new Set<Name>();
@@ -220,8 +197,6 @@ export function reuseCells(defTexts: string[], keys: Name[], reachable: Name[] =
     }
   }
   const syms = C.REPORTING ? reportDefSyms() : new Map();
-  const twins = new Map<Name, Name>();
-  const extra = new Map<number, string>();
   const request = (forType: ReuseType, handed?: Set<string>) => (id: Name): Name | undefined => {
     const f = byId.get(id);
     if (f?.ret !== forType || !makers.has(id)) return undefined;
@@ -234,7 +209,7 @@ export function reuseCells(defTexts: string[], keys: Name[], reachable: Name[] =
     }
     return twins.get(id)!;
   };
-  for (const { d, at, fn, body, ret } of defs) {
+  for (const { d, fn, body, ret } of defs) {
     if (!body || body.$ === "Loop") continue;
     const builds = C.REPORTING && ret && some(body, (n) => isMake(n, ret.ctor) || (n.$ === "Call" && byId.get(n.def)?.ret === ret));
     let filled: number | null = null;
@@ -250,7 +225,6 @@ export function reuseCells(defTexts: string[], keys: Name[], reachable: Name[] =
       const handed = new Set<string>();
       const result = reuseBody(body, v, t.ctor, t.bend, request(t, handed));
       if ("why" in result) return no(result.why);
-      out[at] = replaceBody(out[at]!, fn, body, result.body);
       d.body = result.body;
       C.REUSED.add(t.sym);
       C.REUSE_REPORT.push(fn + " " + v.hint);
@@ -268,10 +242,14 @@ export function reuseCells(defTexts: string[], keys: Name[], reachable: Name[] =
     const ren = new Map(f.d.params.map((p, i) => [p.v, params[i]!.v]));
     const body = reuseEnds(clone(C.UNIT, f.body!, ren), t.ctor, cell, new Map(), request(t))!;
     headTwin({ id: twin, module: f.d.module, params: [{ v: cell, mode: "strict" }, ...params], ret: f.d.ret, body, loop: [], inline: f.d.inline, open: false, origin: { ...f.d.origin, variant: (f.d.origin.variant ?? "") + "$r" } }, f.fn + "$r");
-    extra.set(f.at, twinText(defTexts[f.at]!, f.fn, t.sym, f.body!, body));
+    if (C.INLINE.inline.has(id)) C.INLINE.inline.add(twin);
+    const exp = C.INLINE.exp.get(id);
+    if (exp !== undefined) C.INLINE.exp.set(twin, exp);
+    const size = C.INLINE.size.get(id);
+    if (size !== undefined) C.INLINE.size.set(twin, size);
     C.REUSED.add(t.sym);
     C.REUSE_REPORT.push(f.fn + "$r");
   }
   unitCheck();
-  return out.flatMap((text, i) => extra.has(i) ? [text, extra.get(i)!] : [text]);
+  return twins;
 }

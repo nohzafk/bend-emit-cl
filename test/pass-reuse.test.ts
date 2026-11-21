@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { show } from "../src/codegen/print.ts";
+import { showDef } from "../src/codegen/print-def.ts";
 import { C } from "../src/context.ts";
 import { fresh, ref, unitNew } from "../src/ir/node.ts";
 import type { Def, Node, Var } from "../src/ir/node.ts";
@@ -7,6 +7,7 @@ import { BOOL, U32 } from "../src/ir/types.ts";
 import type { Ty } from "../src/ir/types.ts";
 import { headTwin, TWINS, unitReset } from "../src/lower/heads.ts";
 import { P } from "../src/lower/to-values.ts";
+import { LIMITS } from "../src/pass/inline.ts";
 import { reuseBody, reuseCells } from "../src/pass/reuse.ts";
 import { file_new, reportRef } from "../src/report.ts";
 
@@ -75,6 +76,8 @@ test("reuse: declines whole, forced, passed, stored and delayed uses, and needs 
 test("reuse: only the first parameter is filled, through a twin calling another twin", () => {
   const prev = { ...C };
   C.FL = file_new({ tlds: {}, ctrs: {}, order: [], hols: 0, tmps: {} });
+  C.INLINE = { inline: new Set(["maker"]), exp: new Map([["via", LIMITS.caller + 1]]), size: new Map([["maker", LIMITS.huge + 1]]), single: new Set() };
+  C.INLINE_FNS = new Set(["$maker"]);
   C.ARENA = false;
   C.REPORTING = false;
   C.IFACE_DIR = null;
@@ -103,15 +106,19 @@ test("reuse: only the first parameter is filled, through a twin calling another 
     const unused = def("unused", make(one, one));
     TWINS.clear(); // the four heads above stand for original defs
     const ds = [consumer, via, m, unused];
-    const ts = ds.map(d => `(defun $${d.id} (${d.params.map(({ v }) => v.hint).join(" ")}) ${show(d.body!)})
-`);
-    const out = reuseCells(ts, ds.map(d => d.id));
+    const twins = reuseCells(ds.map(d => d.id));
+    expect(twins).toEqual(new Map([["via", "via$r"], ["maker", "maker$r"]]));
     expect(consumer.body).toEqual(call("via$r", ref(p), field(p), field(q)));
-    expect(out[0]).toContain("($via$r p (r-a p) (r-a q))");
+    expect(showDef(consumer)).toContain("($via$r p (r-a p) (r-a q))");
     expect([...TWINS]).toEqual(["via$r", "maker$r"]);
     const vr = u.defs.get("via$r")!;
     const mr = u.defs.get("maker$r")!;
     expect(vr.body).toEqual(call("maker$r", ...vr.params.map(({ v }) => ref(v))));
+    // a twin's declarations are its own body's: it calls $maker$r, which is not declared inline before it
+    expect(showDef(vr)).not.toContain("notinline");
+    expect(C.INLINE.inline.has(mr.id)).toBe(true);
+    expect(C.INLINE.size.get(mr.id)).toBe(LIMITS.huge + 1);
+    expect(C.INLINE.exp.get(vr.id)).toBe(LIMITS.caller + 1);
     expect(mr.body).toEqual({ $: "Fill", into: ref(mr.params[0]!.v), ctor: "R", args: mr.params.slice(1).map(({ v }) => ref(v)), same: [false, false], ty: R });
     expect([...C.REUSED]).toEqual(["r"]);
   } finally {

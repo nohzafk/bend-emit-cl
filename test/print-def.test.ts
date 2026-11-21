@@ -23,6 +23,23 @@ function def(u: Unit, id: string, params: Param[], ret: Ty, body: Node, loop: st
   return d;
 }
 
+test("prints the cell's type first in a $r twin's ftype", () => {
+  const previousUnit = C.UNIT;
+  const u = C.UNIT = unitNew();
+  try {
+    const record: Ty = { k: "adt", id: "Record", args: [] };
+    u.types.set("Record", { id: "Record", module: "", kind: "type", params: 0, ctors: ["RecordCell"] });
+    u.ctors.set("RecordCell", { id: "RecordCell", type: "Record", rep: "struct", fields: [{ name: "x", ty: U32 }] });
+    C.FL.ids.set("$build$r", "$build$r");
+    const cell = fresh(u, "$cell", record);
+    const x = fresh(u, "x", U32);
+    const d = def(u, "build$r", [{ v: cell, mode: "strict" }, { v: x, mode: "strict" }], record, ref(cell));
+    expect(showDef(d).split("\n")[0]).toBe("(declaim (ftype (function (record bend-u32) (values record &optional)) $build$r))");
+  } finally {
+    C.UNIT = previousUnit;
+  }
+});
+
 test("prints a plain def", () => {
   const u = unitNew();
   const x = fresh(u, "_x_0", U32);
