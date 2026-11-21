@@ -113,3 +113,22 @@ module's.
 
 `Def.module` and `Unit.modules` are filled from `C.IMAGE`, and the validator checks one against
 the other. The printer reads `C.IMAGE.owner`, not the def.
+
+## What an emission of the image costs
+
+Measured on host-app's image (81 modules, 36,000 defs), bun 1.4.5, a machine with 36 GB.
+
+- Time: 7.3 s without `--report`, 8.4 s with it. The cursor pass was 4.2 s of 9.4 s while it
+  scanned every def each round of its tables; a def with no parameter that can be a cursor is
+  now scanned once, and the pass is 0.9 s.
+- Peak resident memory: 4.4 to 4.8 GB without `--report`, 6.1 GB with it.
+- What is live, read after a forced collection at each stage: 0.5 GB when the book is loaded
+  and checked (Bend's terms, which hold a closure per binder), 0.8 GB after `file_book`,
+  1.27 GB when the defs are in order with their terms flattened, 1.5 GB at the end. The two IR
+  phases of every def add 0.2 GB. The rest of the peak is garbage the collector has not taken
+  yet: JavaScriptCore lets the heap grow by the machine's memory.
+- With `BUN_JSC_forceRAMSize` in the environment the collector runs sooner and the files are
+  the same: at 4 GB the peak is 3.9 GB in 9.7 s; at 2 GB, 3.3 GB in 11.7 s; at 1 GB, 2.6 GB in
+  12.3 s (against 4.4 GB in 9.4 s, before the cursor pass was made faster). `bun --smol` does
+  not lower the peak.
+
