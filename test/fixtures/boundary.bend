@@ -52,5 +52,22 @@ def in_round.go(n: Nat, +k: Nat, acc: Nat) -> Nat:
 def in_round(k: Nat) -> Nat:
   in_round.go(2n, pow2(k), 0n)
 
+# The same of a loop of two defs that one of them runs alone: what was an argument from one def to the
+# other is the round's accumulator.
+@unsafe
+def in_round_of_two.go(n: Nat, acc: Nat) -> Nat:
+  match n:
+    case 0n:
+      7n
+    case 1n+p:
+      in_round_of_two.step(p, pow2(acc))
+
+@unsafe
+def in_round_of_two.step(n: Nat, acc: Nat) -> Nat:
+  in_round_of_two.go(n, acc)
+
+def in_round_of_two(k: Nat) -> Nat:
+  in_round_of_two.go(1n, k)
+
 def main() -> Nat:
-  Nat.add(in_let(3n), Nat.add(in_field(3n), Nat.add(in_apply(3n), in_round(3n))))
+  Nat.add(in_let(3n), Nat.add(in_field(3n), Nat.add(in_apply(3n), Nat.add(in_round(3n), in_round_of_two(3n)))))

@@ -116,8 +116,15 @@ The own-Jump rule is there for the stack and the heap: a thunk made each round w
   One effect reaches past the jump: a parameter every round now gives a value may hold no thunk any more, and an
   argument that reads it at an ordinary call can then be cheap and total, so it is computed before that call
   (`beager`) where it was a thunk. That is the cheap rule's doing, on a value that cannot fail.
-  A loop of several defs (only `@unsafe` defs make one: Bend allows no mutual recursion) has no such rule
-  for a Jump from one def to another.
+  A loop of several defs (only `@unsafe` defs and Base make one: Bend allows no mutual recursion) has no
+  such rule for a Jump from one def to another. Where one def comes to run such a loop alone (pass/merge.ts),
+  the jumps are its own, and the rule holds for them: what one def passed another each round is then the
+  round's accumulator. An argument that was a thunk nobody forced is computed (boundary.bend's
+  in_round_of_two: 7n before, the Nat cap now, as Bend's native binary), and one read after a million
+  rounds no longer exhausts the stack (merge.bend's late: the default stack before, 999999n now). In the
+  image this is Base's Nat.read.go and U32.show.go, a thunk a round before.
+  A def of the old loop that no longer runs it is called, not jumped to, and takes its arguments as any
+  call does: one that is cheap and total is computed before the call.
 - The rule starts only once the parameter may hold a thunk, and the first thing that makes it one is that same
   argument, as a thunk, in the round before (lazy.bend, late_k.go's acc). So such a parameter is read through
   bforce though only values reach it.

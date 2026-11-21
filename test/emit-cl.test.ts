@@ -295,7 +295,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
   });
 
   test("boundary: a let initializer, a constructor field, an argument of a function value and a round's accumulator are computed where they are written", async () => {
-    const script = ["in-let", "in-field", "in-apply", "in-round"]
+    const script = ["in-let", "in-field", "in-apply", "in-round", "in-round-of-two"]
       .flatMap((f) => [
         // the value nobody reads is one the Lisp can hold: the answer is Bend's
         `(assert (= (bend.boundary:${f} 3) 7))`,

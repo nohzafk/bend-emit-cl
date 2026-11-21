@@ -471,7 +471,8 @@ export async function emitCl(
           break;
         }
         if (one === null) {
-          for (const m of g) report("loop", name_id("$", m), "declined: no def of its loop can run the loop alone");
+          const why = kept.length === 1 ? `the one def of its loop that bodies call, ${reportRef(name_id("$", kept[0]!))}, cannot run the loop alone` : "no def of its loop can run the loop alone";
+          for (const m of g) report("loop", name_id("$", m), "declined: " + why);
           continue;
         }
         for (const m of g) {

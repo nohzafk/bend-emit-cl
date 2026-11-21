@@ -184,7 +184,16 @@ describe("merge fixture", () => {
   });
 
   test("the helper's two reads prevent the called entry from running alone", () => {
-    expect(report).toContain("loop twice.go [$twice_go]: declined: no def of its loop can run the loop alone");
-    expect(report).toContain("loop twice.step [$twice_step]: declined: no def of its loop can run the loop alone");
+    // only twice.go was tried: the line does not say that twice.step could not
+    expect(report).toContain("loop twice.go [$twice_go]: declined: the one def of its loop that bodies call, twice.go, cannot run the loop alone");
+    expect(report).toContain("loop twice.step [$twice_step]: declined: the one def of its loop that bodies call, twice.go, cannot run the loop alone");
   });
+
+  test("what one def passed the other each round is the accumulator of the loop the one runs: computed in the round", () => {
+    expect(report).toContain("loop late.go [$late_go]: applied, it runs alone the loop it was in with late.step");
+    expect(defun("$late_go")).not.toContain("make-bthunk");
+    const sbcl = run(["sh", path.join(ROOT, "tools/check-sbcl.sh")]);
+    // a thunk a round, read at the end, is a million thunks deep and exhausts the default stack
+    expect(run([sbcl, "--noinform", "--non-interactive", "--load", lispPath, "--eval", '(format t "~D~%" (bend.merge:late 1000000))'])).toBe("999999");
+  }, 30_000);
 });

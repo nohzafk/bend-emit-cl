@@ -93,6 +93,27 @@ def twice.step(n: Nat, +x: Nat) -> Nat:
 def twice(n: Nat) -> Nat:
   twice.go(n, 2n)
 
+# The loop of two keeps a count nobody reads until the end. Run by late.go alone, the count is the
+# round's accumulator and is computed every round; a thunk a round would be a million thunks deep.
+@unsafe
+def late.go(n: Nat, acc: Nat) -> Nat:
+  match n:
+    case 0n:
+      7n
+    case 1n+p:
+      match p:
+        case 0n:
+          acc
+        case 1n+q:
+          late.step(p, Nat.add(acc, 1n))
+
+@unsafe
+def late.step(n: Nat, acc: Nat) -> Nat:
+  late.go(n, acc)
+
+def late(n: Nat) -> Nat:
+  late.go(n, 0n)
+
 # Bound the generated recursion and keep the directly tested powers representable.
 # main still tests skipping 2^60.
 # conformance: nat-max 64
