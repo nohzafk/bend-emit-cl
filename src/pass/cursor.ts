@@ -267,6 +267,9 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
     const seen = new Set<string>();
     const state = (): string => defs.map((d) => [...walker(d.id)].sort().join(",")).join(";");
     const all = (): Set<string> => new Set(defs.flatMap((d) => d.params.flatMap((_, j) => (cand(d, j) ? [key(d.id, j)] : []))));
+    // A def none of whose parameters can be a cursor reads none of the tables: it is scanned once.
+    const fixed = new Map<DefId, Scan>();
+    for (const d of defs) if (!d.params.some((_, j) => cand(d, j))) fixed.set(d.id, scan(d));
     for (let outer = 0; ; outer++) {
       // each round but the last finds a walker more, or one fewer
       if (outer > 2 * defs.length + 20) throw new Error("bend-emit-cl: the cursor parameters did not settle");
@@ -277,7 +280,7 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
         ok = all();
         for (let changed = true; changed; ) {
           changed = false;
-          scans = new Map(defs.map((d) => [d.id, scan(d)]));
+          scans = new Map(defs.map((d) => [d.id, fixed.get(d.id) ?? scan(d)]));
           for (const d of defs) {
             const s = scans.get(d.id)!;
             d.params.forEach((_, j) => {
