@@ -8,6 +8,7 @@ import { formCheck } from "./dup-check.ts";
 import { reportLocal, reportRef } from "../report.ts";
 import { fresh, readsVar, ref } from "../ir/node.ts";
 import type { Def, Node, Var } from "../ir/node.ts";
+import { tyFits } from "../ir/types.ts";
 import { CHEAP_MAX, argKind, roundVars, stepsSeen } from "../pass/strict.ts";
 import { STRICT_OPS } from "../pass/strict-ops.ts";
 import type { StrictCx } from "../pass/strict.ts";
@@ -92,9 +93,11 @@ function scoped(sc: MScope, fn: (inner: MScope) => Node): Node {
 }
 
 // The variable that holds the value in this scope: one that holds a value that prints the same, or a new one.
+// Values of two types can print the same (False{} and Nil{} are both nil): the one variable would then be read
+// at a type it does not have, so only a variable whose type fits is taken.
 function hold(sc: MScope, val: Node, k: string, data: boolean, named: boolean): Var {
   const text = show(val);
-  const prior = sc.binds.find((b) => b.text === text);
+  const prior = sc.binds.find((b) => b.text === text && tyFits(b.v.ty, val.ty));
   if (prior && (/^[^()\s]+$/.test(text) || val.$ === "Force" || data)) return prior.v;
   const name = name_local(sc.names, k);
   if (!named) C.FL.held.add(name);
