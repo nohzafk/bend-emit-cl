@@ -68,9 +68,25 @@ changed (532 rounds over the image's 164 emits).
   computed whether or not the source needs it, with no check that it is cheap and total, and
   it reads the parameter, which may hold the caller's thunk. A review's input: go(n, k, acc)
   with arms `0: k` and `1+p: go(p, 0, Nat.add(acc, k))`, called with a k that overflows;
-  Bend returns 0, the Lisp signals. In the image 57 arguments are computed this way; 39 are
-  cheap and total but for the read of their own parameter, 18 are not (they call a def, do Nat
-  arithmetic, divide). What to do is not decided.
+  Bend returns 0, the Lisp signals. What to do is not decided.
+  - Two programs that show it (Bend's answer, then the Lisp's): the argument itself fails,
+    `late_k(1n, pow2(60n))` with test/fixtures/lazy.bend's defs: 0n, "a Nat past the largest
+    immediate"; the argument is total and reads a thunk of the caller's that fails,
+    `cnt.go(n, i) = match n: 0n: 7; 1n+p: cnt.go(p, i + 1)` called as `cnt.go(3n, big(60n))`
+    where big matches on pow2(k): 7, the same signal.
+  - In host-app's image the emitted defs have 17 such arguments in 7 files: 4 are cheap and total
+    but for the read of their own parameter (U32.log2.go n, tree.walk skip, put.go v, find.go i),
+    13 are not. (An earlier count of 57 was of calls of the lowering, most of them for bodies
+    whose parameter ends as one that holds no thunk.)
+  - Tried, not kept: the argument computed in the round only where the parameter holds a value
+    and the argument is cheap and total but for that read, a thunk otherwise. Both programs
+    then give Bend's answer; the fixtures agree with Bend; on tools/image-bench the times are
+    the same (median 1.00) and three workloads allocate up to 1% more. But a thunk each round
+    wraps the last: forcing the end of 100,000 rounds exhausts SBCL's default control stack
+    (30,000 still pass), where today's rule runs ten million.
+  - A way that is sound and keeps the stack: where the argument always reads the parameter, a
+    thunk that names the thunk it follows, forced from the oldest on in a loop, not by
+    recursion. Not written.
 - The rule starts only once the parameter may hold a thunk, and the first thing that makes
   it one is that same argument, as a thunk, in the round before (test/fixtures/lazy.bend,
   late_k.go's acc). So such a parameter is read through bforce though only values reach it.
