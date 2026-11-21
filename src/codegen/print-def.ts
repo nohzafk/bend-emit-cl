@@ -15,7 +15,7 @@ const hasJump = (n: Node): boolean => n.$ === "Jump" || children(n).some(hasJump
 export function showDef(d: Def): string {
   const fname = fnSym(d.id);
   const { params: paramTypes, results } = defClTypes(d);
-  const ftypeDecl = `(declaim (ftype (function (${paramTypes.join(" ")}) (values ${results.join(" ")} &optional)) ${fname}))\n`;
+  const ftypeDecl = `(declaim (ftype (function (${paramTypes.join(" ")}) ${d.anyResult ? "*" : `(values ${results.join(" ")} &optional)`}) ${fname}))\n`;
 
   const stub = C.DUP_STUBS.get(d.id);
   if (stub !== undefined) {

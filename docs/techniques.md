@@ -161,6 +161,23 @@ The machine loop pass follows the ends of a definition through lets, match arms 
 - **Where:** csv's `Bytes.concat.total`, 26 sites in markdown (17 of them in multiple-value twins).
 - **Result:** csv's big input conses 119.578 MB. The Rebuild Pass, which runs first, gives the hole the `Bytes` itself, not its two fields: one value a frame.
 
+### Tail Calls SBCL Keeps (`pass/tails.ts`)
+
+A call that a function ends in is a jump in SBCL only when nothing is left to do after it. The ftype of a definition says its result, and SBCL checks a value against that where it cannot tell: the value of a call of a function value (its type, and that it is one value), or of a definition whose own declaration says less. That check runs after the call returns, so the call leaves a frame. A program in continuation-passing style, which Bend's native compiler runs in constant stack, would then exhaust the control stack: `test/fixtures/tails.bend` runs a million continuations.
+
+`tailsCl` runs on the machine bodies after the loop and reuse passes. `ends` gives the nodes a body ends in: through a let, the arms of a match, both ends of a choice, the second operand of `and` and `or`, a declared type, and the rounds of a plain loop that leave it. A round of a loop with frames or a buffer ends in the loop. A definition is marked (`Def.anyResult`) when it ends in:
+
+- a call of a function value;
+- a call of a marked definition;
+- a call of a definition whose declared result is written differently, when the two are on a round of tail calls. Off such a round the check leaves one frame, whatever the input, and the declaration stays.
+
+`showDef` writes the ftype of a marked definition with the result `*`. `(values t &optional)` does not do: SBCL checks that the call gave one value. The pass then changes the bodies:
+
+- Each call of a marked definition that is not what a function ends in is wrapped in `(the <result type> …)`, so the caller knows what the declaration no longer says.
+- A declared type around the call that a marked definition, a closure or a thunk ends in is removed: it would be the same check after the call.
+
+A public entry keeps its full ftype: the host gets a checked value, and the entry is not on a round of tail calls. On host-app's image 80 definitions are marked (the TOML date and time readers, which pass a continuation; `Maybe.bind`, `Result.bind` and the list predicates of Base; `cascade`). Fasl size is 0.03% larger, the speed 3 compiler notes are the same, and the image benchmark's median time is 1.00 with the same allocation.
+
 ### Pattern Matching & Scope Hygiene
 
 - **Constructor & literal dispatch (`mat_rows`, `mat_lits`, `mat_ctrs`)**: nullary constructors compare via `eq` against `+ctor+`; boxed structs check `<ctor>-p`; `Nat` successor patterns subtract constants (`nat_peel`); literal ranges and values dispatch via `cl_lits_cond`; empty types (`Efq`) emit unreachable branches.

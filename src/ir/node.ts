@@ -126,6 +126,9 @@ export interface Def {
   values?: Node; // in a unit of the machine phase: the body in the value phase, over the same parameters
   loop: DefId[]; // the defs that tail-call each other in one loop, this one among them; else empty
   inline: "yes" | "no" | "twin";
+  // in the machine phase: the def ends in a call whose value SBCL would check after it returns, so its ftype
+  // declares no result and the call is a tail call (pass/tails.ts)
+  anyResult?: true;
   origin: Origin;
 }
 
@@ -257,7 +260,7 @@ export function withChildren(n: Node, kids: Node[]): Node {
         ...n,
         inits: kids.slice(0, n.inits.length),
         arms: n.arms.map((a, i) => ({ params: a.params, body: kids[n.inits.length + i]! })),
-        ...(n.frames ? { frames: { r: n.frames.r, sites: n.frames.sites.map((s, i) => ({ saved: s.saved, hole: kids[n.inits.length + n.arms.length + i]! })) } } : {}),
+        ...(n.frames ? { frames: { ...n.frames, sites: n.frames.sites.map((s, i) => ({ saved: s.saved, hole: kids[n.inits.length + n.arms.length + i]! })) } } : {}),
       };
     case "Field":
       return { ...n, of: kids[0]! };

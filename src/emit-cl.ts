@@ -11,6 +11,7 @@ import * as Bend from "../vendor/bend/bend2/bend.ts";
 import { C } from "./context.ts";
 import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS } from "./opt/forward-string.ts";
 import { showDef } from "./codegen/print-def.ts";
+import { tailsCl } from "./pass/tails.ts";
 import { loopsCl } from "./pass/loops.ts";
 import { reportNotes } from "./pass/values.ts";
 import { unitCheck, unitReset } from "./lower/heads.ts";
@@ -607,6 +608,7 @@ export async function emitCl(
     for (const k of C.FL.srcs) if (k.includes(":")) reach(k);
   }
   const reuseTwins = reuseCells(rawDefKeys, reachableDefs.map(([k]) => k).filter((k) => !C.IMAGE || reached.has(k)));
+  tailsCl([...rawDefKeys, ...reuseTwins.values()].map(headOf));
   const textMods: string[] = []; // in an image, the module of each text
   const rawDefTexts = rawDefKeys.flatMap((k) => {
     if (C.IMAGE) C.IMAGE.at = C.IMAGE.owner.get(k)!;

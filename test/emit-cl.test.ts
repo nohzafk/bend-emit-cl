@@ -56,7 +56,7 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "boundary", "strings", "cursor", "cursor_cap", "cursor_suffix", "cursor_spans", "cursor_refused", "cursor_capture", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "rebuild", "f32", "pipe", "records", "lits"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "boundary", "strings", "cursor", "cursor_cap", "cursor_suffix", "cursor_spans", "cursor_refused", "cursor_capture", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "rebuild", "f32", "pipe", "records", "lits", "tails"] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
 
@@ -874,6 +874,32 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const r = await sbclEval(`(progn ${script})`, [emitted.eager.faslPath]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("EAGER_OK");
+  });
+
+  test("tails: a def that ends in a call of a function value declares no result, and the call is a jump", async () => {
+    const lispSrc = fs.readFileSync(emitted.tails.lispPath, "utf8");
+    const body = (f: string) => lispSrc.slice(lispSrc.indexOf(`(defun ${f} `), lispSrc.indexOf("\n\n", lispSrc.indexOf(`(defun ${f} `)));
+    const result = (f: string) => lispSrc.split("\n").find((l) => l.startsWith("(declaim (ftype (function (") && l.endsWith(` ${f}))`))?.match(/^\(declaim \(ftype \(function \([^)]*\) (.*)\) [^ ]+\)\)$/)?.[1];
+    // add_then ends in k(..); sum_k and walk are loops that end in k(..); run ends in a call of sum_k, again of walk
+    for (const f of ["$add_then", "$sum_k", "$walk", "$run", "$again"]) expect(result(f), f).toBe("*");
+    // a def that ends in no such call says its result, and so does every public entry
+    for (const f of ["$ident", "$ones", "$more", "run", "again"]) expect(result(f), f).toMatch(/^\(values (bend-u32|list) &optional\)$/);
+    // where the call is not what the def ends in, the call says the type
+    expect(body("$more")).toContain("(the bend-u32 ($run ");
+    expect(body("$run")).not.toContain("(the ");
+    expect(body("$again")).not.toContain("(the ");
+
+    const script = [
+      // a million continuations, each a call that ends in the next, on the default control stack
+      "(assert (= (bend.tails:run 1000000) 1000000))",
+      "(assert (= (bend.tails:again 1000000 0 0) 1000000))",
+      "(assert (= (bend.tails:more 10) 11))",
+      "(assert (= (bend.tails:main) 151))",
+      '(write-line "TAILS_OK")',
+    ].join("\n");
+    const r = await sbclEval(`(progn ${script})`, [emitted.tails.faslPath]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("TAILS_OK");
   });
 
   test("reuse: a function that takes a Type-kinded record apart fills in its cell instead of making a new one", async () => {
