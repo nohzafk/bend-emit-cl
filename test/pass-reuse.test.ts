@@ -80,8 +80,6 @@ test("reuse: only the first parameter is filled, through a twin calling another 
   C.INLINE_FNS = new Set(["$maker"]);
   C.ARENA = false;
   C.REPORTING = false;
-  C.IFACE_DIR = null;
-  C.BASE_PKG = null;
   unitReset();
   try {
     const u = C.UNIT;
@@ -90,7 +88,7 @@ test("reuse: only the first parameter is filled, through a twin calling another 
     u.types.set("R", { id: "R", module: "", kind: "type", params: 0, ctors: ["R"] });
     u.ctors.set("R", { id: "R", type: "R", rep: "struct", fields: [{ name: "a", ty: U32 }, { name: "b", ty: U32 }] });
     const def = (id: string, body: Node, ...params: Var[]): Def => {
-      const d: Def = { id, module: "", params: params.map(v => ({ v, mode: "strict" })), ret: R, body, loop: [], inline: "no", open: false, origin: { def: id, file: "m.bend", line: 1, variant: null } };
+      const d: Def = { id, module: "", params: params.map(v => ({ v, mode: "strict" })), ret: R, body, loop: [], inline: "no", origin: { def: id, file: "m.bend", line: 1, variant: null } };
       headTwin(d, "$" + id, id);
       return d;
     };

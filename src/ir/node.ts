@@ -122,11 +122,10 @@ export interface Def {
   module: string; // Unit.modules
   params: Param[];
   ret: Ty;
-  body: Node | null; // null: a def of another unit
+  body: Node | null; // null until the body is lowered
   values?: Node; // in a unit of the machine phase: the body in the value phase, over the same parameters
   loop: DefId[]; // the defs that tail-call each other in one loop, this one among them; else empty
   inline: "yes" | "no" | "twin";
-  open: boolean; // another unit may call it
   origin: Origin;
 }
 

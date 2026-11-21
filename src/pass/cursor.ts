@@ -41,8 +41,6 @@ export interface CurOps {
   curLen: string;
   /** The operation that chooses its second or third argument by its first. */
   pick: string;
-  /** A def of another unit: for each parameter, whether it is lazy. Else null. */
-  extern: (d: DefId) => readonly boolean[] | null;
   /** For the notes: a def's and a twin's name, a variable's. */
   fn: (d: DefId, twin?: Sig) => string;
   local: (v: Var) => string;
@@ -400,7 +398,7 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
         return rw(map.size > 0 ? subst(n, map) : n, false);
       };
       const keep = (kept: Kept, node: Node): Node => kept.reduceRight((body, [sv, c]) => bind(sv, slice(c), body), node);
-      const lazyOf = (g: DefId): readonly boolean[] => by.get(g)?.lazy ?? ops.extern(g) ?? [];
+      const lazyOf = (g: DefId): readonly boolean[] => by.get(g)?.lazy ?? [];
       // an argument where the callee takes no cursor
       const arg = (a: Node, lazy: boolean | undefined, kept: Kept): Node => (lazy && a.$ !== "Var" ? later(a, kept) : rw(a, false));
       // A string that is taken apart for a call or a Jump is evaluated where it is taken apart, around the call. What

@@ -1891,35 +1891,6 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.out).toContain("RUN=136");
   }, 60_000);
 
-  test("unsafe: with --iface, an importer's @unsafe def that uses an imported record twice is refused", async () => {
-    const dir = path.join(tmpDir, "unsafe-iface");
-    fs.mkdirSync(dir, { recursive: true });
-    const safe = ["import Base", "", "type R is Type:", "  R{n: U32, w: U32}", "", "def bump(o: R) -> R:", "  R{+n, +w} = o", "  R{(n + 1 : U32), w}", "", "def val(o: R) -> U32:", "  R{+n, +w} = o", "  n", ""];
-    fs.writeFileSync(path.join(dir, "safe.bend"), safe.join("\n"));
-    fs.writeFileSync(
-      path.join(dir, "safe_pair.bend"),
-      [...safe, "def copy(o: R) -> R & U32:", "  R{+n, +w} = o", "  (R{n, w}, 0)", ""].join("\n"),
-    );
-    const tail = ["def run(+n: U32) -> U32:", "  during(S.R{n, 0})", ""];
-    const cores: [string, string, string[]][] = [
-      // bump fills in o's cell, so val(o) read 6: 606 where bend says 605
-      ["c", "safe", ["@unsafe", "def during(+o: S.R) -> U32:", "  +z = S.val(S.bump(o))", "  (S.val(o) + (z * 100 : U32) : U32)", "", ...tail]],
-      ["during", "safe", ["@unsafe", "def during(+o: S.R) -> U32:", "  S.R{+n, +w} = o", "  +z = S.val(S.bump(o))", "  r = {S.R{n, w} : S.R}", "  (S.val(r) + (z * 100 : U32) : U32)", "", ...tail]],
-      ["outer", "safe_pair", ["def use(r: S.R & U32, o: S.R) -> U32:", "  (x, ignored) = r", "  +a = S.val(S.bump(x))", "  +b = S.val(o)", "  (a + (b * 100 : U32) : U32)", "", "@unsafe", "def during(+o: S.R) -> U32:", "  use(S.copy(o), o)", "", ...tail]],
-    ];
-    for (const [core, lib, body] of cores) {
-      const out = path.join(dir, core);
-      const iface = path.join(dir, `${core}.iface`);
-      fs.writeFileSync(path.join(dir, `${core}.bend`), ["import Base", `import ./${lib}.bend as S`, "", ...body].join("\n"));
-      const pkg = (m: string) => ["--iface", iface, "--package", `unsafe.${core}.${m}`];
-      const l = await runCmd(["bun", CLI, path.join(dir, `${lib}.bend`), out, ...pkg(lib)]);
-      expect(l.code, l.err).toBe(0);
-      const c = await runCmd(["bun", CLI, path.join(dir, `${core}.bend`), out, ...pkg(core)]);
-      expect(c.code, core).toBe(1);
-      expect(c.err).toContain("@unsafe def during uses o (S.R) more than once: duplicating a non-Data value is not supported");
-    }
-  }, 60_000);
-
   test("CLI flags (--version, --help, --package, --report) and structured error handling", async () => {
     const ver = await runCmd(["bun", CLI, "--version"]);
     expect(ver.code).toBe(0);
@@ -1928,7 +1899,6 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const help = await runCmd(["bun", CLI, "--help"]);
     expect(help.code).toBe(0);
     expect(help.out).toContain("--report");
-    expect(help.out).toContain("--iface");
 
     const customOut = path.join(tmpDir, "cli_out");
     const custom = await runCmd(["bun", CLI, path.join(FIXTURES, "lazy.bend"), customOut, "--package", "custom.lazy.pkg", "--report", "eager"]);

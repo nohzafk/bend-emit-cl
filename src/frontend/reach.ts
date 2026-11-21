@@ -1,4 +1,3 @@
-import { isExtern } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import { CLO_APPLY, die, memo } from "../emit-cl.ts";
 import type { Name } from "../emit-cl.ts";
@@ -57,7 +56,7 @@ export function file_book(roots: Name[]): void {
           C.FL.usedCtrs.add("Some");
         }
         // a def of an imported module that has its own package is called there, not emitted here
-        if (!intr_of(s.k) && !isExtern(s.k, "def")) {
+        if (!intr_of(s.k)) {
           C.FL.srcs.add(s.k);
         }
       }

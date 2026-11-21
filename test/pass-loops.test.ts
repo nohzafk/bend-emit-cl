@@ -42,7 +42,7 @@ const scon = (c: Node, rest: Node): Node => ({ $: "Make", ctor: "SCon", args: [c
 function walk(u: Unit, step: (x: Var, t: Var, xs: Var, k: Var) => Node, end: Node = nil, ret: Ty = LIST): { d: Def; run: () => { said: string[]; fwd: string[]; res: ReturnType<typeof toLoop> } } {
   const [xs, k, x, t] = [fresh(u, "xs", LIST), fresh(u, "k", U32), fresh(u, "x", U32), fresh(u, "t", LIST)];
   const body: Node = { $: "Match", on: ref(xs), arms: [{ pat: { k: "ctor", ctor: "Nil", fields: [] }, body: end }, { pat: { k: "default" }, body: lets(x, field(0, xs), lets(t, field(1, xs), step(x, t, xs, k))) }], ty: ret };
-  const d: Def = { id: "f", module: "m", params: [{ v: xs, mode: "strict" }, { v: k, mode: "strict" }], ret, body, loop: [], inline: "no", open: false, origin: { def: "f", file: "m.bend", line: 1, variant: null } };
+  const d: Def = { id: "f", module: "m", params: [{ v: xs, mode: "strict" }, { v: k, mode: "strict" }], ret, body, loop: [], inline: "no", origin: { def: "f", file: "m.bend", line: 1, variant: null } };
   u.defs.set("f", d);
   u.defs.set("g", { ...d, id: "g", body: null, params: [{ v: fresh(u, "a", U32), mode: "strict" }, { v: fresh(u, "b", LIST), mode: "lazy" }] });
   return {

@@ -1,16 +1,14 @@
-import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { C } from "../context.ts";
 import { die, memo } from "../emit-cl.ts";
 import type { Name, Scope } from "../emit-cl.ts";
-import { ctr_live, fun_runs, intr_of, tld_of } from "../frontend/terms.ts";
+import { ctr_live, tld_of } from "../frontend/terms.ts";
 import { CL_LOCKED_SYMBOLS } from "../lower/dup-check.ts";
 import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "../lower/intrinsics.ts";
 import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS } from "../opt/forward-string.ts";
 import { CL_RUNTIME } from "../runtime/runtime.ts";
-import * as Bend from "../../vendor/bend/bend2/bend.ts";
 // ---- Naming Helpers (Case-Insensitive Safe for Common Lisp) ----
 
 export function name_clean(k: string): string {
@@ -46,119 +44,7 @@ export function clCtorSym(tag: string): string {
   return tag.replace(/[_.]/g, "-").toLowerCase();
 }
 
-// With --iface <dir>, every Bend module is one Lisp package, emitted once. A
-// core's imports are not emitted with it: each was emitted before, and left
-// its interface in <dir>, one JSON file per package. An importer reads from
-// there the package and the Lisp symbol of every function (with its lazy
-// parameters), constructor and data type of the module, since a module
-// chooses its symbols for itself. Bend keys a name from an imported module as
-// "<module>:<name>", the module path relative to the root file without
-// ".bend" ("../../route/adapt/core:Route"); an interface is found by the
-// absolute path of that file. Base's data types and functions have the
-// interface --base writes, under the source "Base".
-export interface Iface {
-  package: string;
-  source: string;
-  fingerprint?: IfaceFingerprint; // absent in interfaces written before versioning
-  // f32: whether the function can reach F32 work (see F32 Traps); an interface
-  // without it is read as true
-  // closed: the module was emitted with --exports and the function is not in its list; no other
-  // module may refer to it
-  fns: Record<string, { sym: string; lazy: boolean[]; f32?: boolean; closed?: boolean }>;
-  ctors: Record<string, string>;
-  types: Record<string, string>;
-  pubs: Record<string, string>; // the public defun of each of the module's own functions
-  uses: Record<string, string[]>; // by interface source, the functions of other modules this one refers to
-}
-export const IFACE_SCHEMA = 2;
-
-type IfaceOptions = {
-  runtimePackage: string | null;
-  basePackage: string | null;
-  arena?: boolean;
-};
-type IfaceFingerprint = {
-  schema: number;
-  emitter: string;
-  options: IfaceOptions;
-  source: string;
-  imports: { source: string; hash: string }[];
-};
-const IFACES = new Map<string, { iface: Iface; hash: string }>();
-
-function contentHash(bytes: Buffer): string {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
 export const BEND_VERSION_FILE = new URL("../../BEND_VERSION", import.meta.url);
-
-// Hash every TypeScript source under src/ in path order, then the Bend checker and version file.
-export function emitterHash(): string {
-  const src = fs.readdirSync(new URL("../", import.meta.url), { recursive: true, withFileTypes: true })
-    .filter((p) => p.isFile() && p.name.endsWith(".ts"))
-    .map((p) => path.join(p.parentPath, p.name))
-    .sort();
-  const files = [...src, new URL("../../vendor/bend/bend2/bend.ts", import.meta.url), BEND_VERSION_FILE];
-  return contentHash(Buffer.from(files.map((p) => contentHash(fs.readFileSync(p))).join("\n")));
-}
-
-export function ifaceOptions(base: boolean): IfaceOptions {
-  const options: IfaceOptions = { runtimePackage: C.RUNTIME_PKG, basePackage: C.BASE_PKG };
-  // Reusing a caller's heap cell can store a pointer into its arena. Base has no
-  // non-parameterized linear record eligible for reuse, so it serves either mode.
-  if (!base) options.arena = C.ARENA;
-  return options;
-}
-
-export function sourceHash(source: string): string | undefined {
-  try {
-    return contentHash(fs.readFileSync(source === "Base" ? Bend.BASE_BEND : source));
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw e;
-  }
-}
-
-function checkIface(it: Iface, emit: NonNullable<typeof C.IFACE_EMIT>): void {
-  const show = (v: unknown) => JSON.stringify(v) ?? "missing";
-  const same = (field: string, recorded: unknown, current: unknown) => {
-    if (recorded !== current) {
-      die(`stale interface for ${it.package} (${it.source}): ${field}: recorded ${show(recorded)}, current ${show(current)}; emit ${it.source} again`);
-    }
-  };
-  const fp = it.fingerprint;
-  if (!fp) {
-    same("fingerprint", undefined, `schema ${IFACE_SCHEMA}`);
-    return;
-  }
-  same("schema", fp.schema, IFACE_SCHEMA);
-  same("emitter", fp.emitter, emit.emitter);
-  const options = ifaceOptions(it.source === "Base");
-  for (const key of ["runtimePackage", "basePackage", "arena"] as const) {
-    same(`options.${key}`, fp.options?.[key], options[key]);
-  }
-  same("source", fp.source, sourceHash(it.source));
-  for (const dep of fp.imports) {
-    same(`imports[${dep.source}]`, dep.hash, IFACES.get(dep.source)?.hash);
-  }
-}
-
-export function ifaceDir(dir: string): void {
-  C.IFACE_DIR = path.resolve(dir);
-  fs.mkdirSync(C.IFACE_DIR, { recursive: true });
-}
-
-export function ifaceLoad(): void {
-  if (C.NAMES) return; // the names of an image are read once, by namesLoad
-  IFACES.clear();
-  if (!C.IFACE_DIR) return;
-  for (const name of fs.readdirSync(C.IFACE_DIR)) {
-    if (!name.endsWith(".iface.json")) continue;
-    const bytes = fs.readFileSync(path.join(C.IFACE_DIR, name));
-    const iface = JSON.parse(bytes.toString("utf8")) as Iface;
-    IFACES.set(iface.source, { iface, hash: contentHash(bytes) });
-  }
-}
 
 // ---- The names of an image ----
 // --image writes NAMES.json beside the files: for Base and for each module its package, its source, and the symbols
@@ -174,12 +60,9 @@ export const NAMES_FILE = "NAMES.json";
 /** Read the names of the image in dir: ctorName and typeName then answer for a module described alone as they do in the image. */
 export function namesLoad(dir: string): Names {
   const names = JSON.parse(fs.readFileSync(path.join(dir, NAMES_FILE), "utf8")) as Names;
-  IFACES.clear();
-  for (const m of names.modules) {
-    IFACES.set(m.source, { iface: { package: m.package, source: m.source, fns: {}, ctors: m.ctors, types: m.types, pubs: m.pubs, uses: {} }, hash: "" });
-  }
-  C.IFACE_DIR = null;
-  C.NAMES = true;
+  C.NAMES = new Map(names.modules.map((m) => [m.source, m]));
+  C.RUNTIME_PKG = names.runtime.package;
+  C.BASE_PKG = names.modules[0]!.package;
   return names;
 }
 
@@ -191,58 +74,17 @@ function moduleFile(mod: string): string {
   return /^0x[0-9a-f]+\//.test(mod) ? path.join(BEND_LIB, mod + ".bend") : path.resolve(C.ROOT_DIR, mod + ".bend");
 }
 
-// The interface of the module a key names ("<module>:<name>"), or of Base for
-// one of Base's shared data types or functions; null for a name this file emits itself.
-// A key is asked about as what it names there: Bend keeps constructors apart from data types
-// and definitions, so a core's own type can have the name of one of Base's constructors.
-type Kind = "ctor" | "type" | "def";
-export function ifaceOf(k: Name, kind: Kind): Iface | null {
-  if (!C.IFACE_DIR && !C.NAMES) return null;
+// Look up the image names for an imported module or Base data.
+function namesOf(k: Name, kind: "ctor" | "type"): Names["modules"][number] | null {
+  if (!C.NAMES) return null;
   const i = k.indexOf(":");
-  const source = i >= 0 ? moduleFile(k.slice(0, i)) : baseShared(k, kind) ? "Base" : null;
+  const source = i >= 0 ? moduleFile(k.slice(0, i)) : C.BASE_PKG && isBaseData(k, kind) ? "Base" : null;
   if (source === null) return null;
-  const it = IFACES.get(source);
-  if (!it) die(C.NAMES ? `${source} is imported and is no module of the image whose names were read` : `${source} is imported and has no interface in ${C.IFACE_DIR}: emit it first`);
-  if (C.IFACE_EMIT && !C.IFACE_EMIT.imports.has(source)) {
-    checkIface(it.iface, C.IFACE_EMIT);
-    C.IFACE_EMIT.imports.set(source, it.hash);
-  }
-  return it.iface;
+  const names = C.NAMES.get(source);
+  if (!names) die(`${source} is imported and is no module of the image whose names were read`);
+  return names;
 }
 
-// A function of an imported module or of Base: its symbol in that package and its lazy parameters.
-export function externFn(k: Name): { sym: string; lazy: boolean[] } | null {
-  const it = ifaceOf(k, "def");
-  if (!it) return null;
-  const name = k.slice(k.indexOf(":") + 1);
-  const fn = it.fns[name];
-  if (!fn) die(`${it.package} (${it.source}) does not emit ${name}, which this core calls`);
-  if (fn.closed) die(`${it.package} (${it.source}) keeps ${name} to itself, and this core calls it: ${name} is not in the export table (--exports) ${it.source} was emitted with; make the table again and emit ${it.source} again`);
-  if (C.IFACE_EMIT) {
-    const used = C.IFACE_EMIT.uses.get(it.source) ?? new Set<string>();
-    C.IFACE_EMIT.uses.set(it.source, used.add(name));
-  }
-  return { sym: `${it.package}::${fn.sym}`, lazy: fn.lazy };
-}
-
-// True for what --base-package shares of Base, when this file is not Base itself: a data type,
-// a constructor of one, and, with --iface, a function that runs (the runtime has the others).
-function baseShared(k: Name, kind: Kind): boolean {
-  if (!C.BASE_PKG || C.BASE_SELF) return false;
-  if (kind === "def") {
-    if (!C.IFACE_DIR || k.includes(":")) return false;
-    const t = C.FL.book.tlds[k];
-    // A template (x > 0) is no function; an instance of one ("List.map~3", made at the
-    // arguments of one call) is the caller's, and Bend does not mark it as Base's.
-    return fun_runs(t) && t.x === 0 && Boolean(t.b) && !intr_of(k);
-  }
-  return baseData(k, kind);
-}
-
-// True for a data type of Base, or a constructor of one, that lives in the --base-package.
-export function baseData(k: Name, kind: "ctor" | "type"): boolean {
-  return Boolean(C.BASE_PKG) && isBaseData(k, kind);
-}
 /** True for a data type of Base, or a constructor of one, that is a structure of its own: not one the runtime has or a native value. */
 export function isBaseData(k: Name, kind: "ctor" | "type"): boolean {
   const adt = kind === "ctor" ? C.FL.book.ctrs[k]?.f : k;
@@ -297,13 +139,6 @@ export function runtimeFile(pkg: string): string {
     "  (sb-ext:lock-package *package*))",
     "",
   ].join("\n");
-}
-
-// Ownership follows from the name. Looking at an imported declaration while
-// deciding what to emit does not need that module's interface.
-export function isExtern(k: Name, kind: Kind): boolean {
-  if (C.IMAGE) return false;
-  return k.includes(":") ? C.IFACE_DIR !== null : baseShared(k, kind);
 }
 
 // The symbol fmt makes of constructor or type k's name, in k's package.
@@ -370,7 +205,7 @@ export function symtab() {
     const last = parts.at(-1) === "core" ? parts.at(-2) : parts.at(-1);
     return clCtorSym(last ?? "mod");
   };
-  const keys = Object.keys(C.FL.book.ctrs).filter((k) => !isExtern(k, "ctor") && !isBuiltinCtr(k));
+  const keys = Object.keys(C.FL.book.ctrs).filter((k) => !isBuiltinCtr(k));
   C.SYMTAB = { fl: C.FL, ...symtabOf(keys, stemOf) };
   return C.SYMTAB;
 }
@@ -482,7 +317,7 @@ export function imageTwin(id: Name, of: Name, flat: string): void {
 /** The symbol written for a call of the def k: in an image its name in its module, with the package from another module. */
 export function fnSym(k: Name): string {
   const im = C.IMAGE;
-  if (!im) return externFn(k)?.sym ?? name_id("$", k);
+  if (!im) return name_id("$", k);
   const mod = im.owner.get(k);
   const s = im.short.get(k);
   if (mod === undefined || s === undefined) return die(`bend-emit-cl: ${k} has no module in the image`);
@@ -516,28 +351,26 @@ function imageData(k: Name, kind: "ctor" | "type", fmt: (s: string) => string): 
 
 export function typeName(k: Name): string {
   if (C.IMAGE) return imageData(k, "type", (s) => s);
-  const it = ifaceOf(k, "type");
+  const it = namesOf(k, "type");
   if (it) {
     const s = it.types[js_tag(k)];
     if (!s) die(`${it.package} (${it.source}) does not emit the data type ${js_tag(k)}`);
     return `${it.package}::${s}`;
   }
   const s = symtab().type.get(k) ?? clCtorSym(js_tag(k));
-  const pkg = baseShared(k, "type") ? C.BASE_PKG : null;
-  return pkg ? `${pkg}::${s}` : s;
+  return s;
 }
 
 export function ctorName(k: Name, fmt: (s: string) => string = (s) => s): string {
   if (C.IMAGE) return imageData(k, "ctor", fmt);
-  const it = ifaceOf(k, "ctor");
+  const it = namesOf(k, "ctor");
   if (it) {
     const s = it.ctors[js_tag(k)];
     if (!s) die(`${it.package} (${it.source}) does not emit the constructor ${js_tag(k)}`);
     return `${it.package}::${fmt(s)}`;
   }
   const s = fmt(symtab().ctor.get(k) ?? clCtorSym(js_tag(k)));
-  const pkg = baseShared(k, "ctor") ? C.BASE_PKG : null;
-  return pkg ? `${pkg}::${s}` : s;
+  return s;
 }
 
 export function clSlotSym(field: string): string {

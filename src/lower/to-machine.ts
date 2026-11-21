@@ -1,4 +1,4 @@
-import { externFn, name_id, name_local } from "../codegen/naming.ts";
+import { name_id, name_local } from "../codegen/naming.ts";
 import { show, showTail } from "../codegen/print.ts";
 import { C } from "../context.ts";
 import type { Name, Scope } from "../emit-cl.ts";
@@ -11,7 +11,7 @@ import type { Def, Node, Var } from "../ir/node.ts";
 import { CHEAP_MAX, argKind, stepsSeen } from "../pass/strict.ts";
 import { STRICT_OPS } from "../pass/strict-ops.ts";
 import type { StrictCx } from "../pass/strict.ts";
-import { TWINS, headExtern } from "./heads.ts";
+import { TWINS } from "./heads.ts";
 import { CL_OPTIMIZED } from "./intrinsics.ts";
 import { LITS_TABLE_MIN, lits_const, lits_spare, lits_table } from "./match.ts";
 import { P, bare, unsupported } from "./to-values.ts";
@@ -56,7 +56,7 @@ export function bodyMachine(k: Name, head: Def, body: Node, over: Var[], names: 
 // and total computed before the call; anything else a thunk, its body in a scope of its own.
 // At a round of the def's own loop, an argument that reads the parameter it is for (acc) is
 // computed now: kept lazy, each round would wrap the last round's thunk.
-function lazyArg(sc: MScope, a: Node, env: Env, callee: Name | null, at: number, acc?: Var): Node {
+function lazyArg(sc: MScope, a: Node, env: Env, callee: Name, at: number, acc?: Var): Node {
   const cx: StrictCx = {
     ops: STRICT_OPS,
     lazy: (d) => C.LAZY.get(d) ?? [],
@@ -240,12 +240,10 @@ function expr(sc: MScope, n: Node, env: Env): Node {
       return out;
     }
     case "Call": {
-      const ext = externFn(n.def);
-      if (ext) headExtern(n.def, ext.lazy);
-      const lz = ext?.lazy ?? C.LAZY.get(n.def) ?? [];
-      const out: Node = { ...n, args: n.args.map((a, i) => (lz[i] ? lazyArg(sc, a, env, ext ? null : n.def, i) : go(a))) };
+      const lz = C.LAZY.get(n.def) ?? [];
+      const out: Node = { ...n, args: n.args.map((a, i) => (lz[i] ? lazyArg(sc, a, env, n.def, i) : go(a))) };
       // the def's Lisp name is taken here, after its arguments' names, not where the printer comes to it
-      return ext ? out : (name_id("$", n.def), typed(n, out));
+      return (name_id("$", n.def), typed(n, out));
     }
     case "Jump": {
       const d = sc.d.loop[n.to]!;

@@ -15,8 +15,8 @@ const tree = (files: Record<string, string>): string => {
 
 const A =
   [
-    "eager mark.put [$mark_put]: declined: parameter cur may hold a thunk: with --iface a core of another module may call mark.put and pass one",
-    "eager carry [$carry]: declined: parameter dir may hold a thunk: with --iface a core of another module may call carry and pass one",
+    "eager Nat.divmod.go [$nat_divmod_go]: declined: parameter r is held as one that may hold a thunk: the analysis met a thunk for it at a call in Nat.divmod.go before it settled",
+    "eager u32.width [$hub_0x632652e3c1c0183f12728faf3870bb68_bytes_u32_width]: declined: parameter n is held as one that may hold a thunk: the analysis met a thunk for it at a call in u32.width before it settled",
     "pairs last_of [$last_of]: declined: parameter h: no call passes it a record made at the call",
     "pairs go [$go]: applied",
     "pick f [$f]: applied, its call of Bool.pick is an if",
@@ -36,8 +36,8 @@ test("an applied line whose detail says declined stays applied", () => {
 });
 
 test("the names in a condition are replaced", () => {
-  expect(reasonOf("parameter cur may hold a thunk: with --iface a core of another module may call mark.put and pass one")).toBe(
-    "parameter _ may hold a thunk: with --iface a core of another module may call _ and pass one",
+  expect(reasonOf("parameter r is held as one that may hold a thunk: the analysis met a thunk for it at a call in Nat.divmod.go before it settled")).toBe(
+    "parameter _ is held as one that may hold a thunk: the analysis met a thunk for it at a call in Nat.divmod.go before it settled",
   );
   expect(reasonOf("parameter h: it is used whole, passed to encode_asst")).toBe("parameter _: it is used whole, passed to _");
   const plain = "the string it steps through is not a parameter of its loop that never holds a thunk";
@@ -60,7 +60,8 @@ test("the three tables count the same lines", () => {
     ["turn/loop", "pick", "1", "0"],
   ]);
   expect(byReason(lines)).toEqual([
-    ["eager", "2", "parameter _ may hold a thunk: with --iface a core of another module may call _ and pass one"],
+    ["eager", "1", "parameter _ is held as one that may hold a thunk: the analysis met a thunk for it at a call in Nat.divmod.go before it settled"],
+    ["eager", "1", "parameter _ is held as one that may hold a thunk: the analysis met a thunk for it at a call in u32.width before it settled"],
     ["pairs", "1", "parameter _: it is used whole, in the Lisp form _"],
     ["pairs", "1", "parameter _: no call passes it a record made at the call"],
   ]);

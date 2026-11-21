@@ -19,7 +19,7 @@ Dependent type checking, proof verification, termination checks, Quant=0 erasure
   ▼  [Middle-end optimizer: bend-emit-cl]
 Reachability pruning -> strictness & thunk elimination -> tail loops & heap frames
 -> product unboxing into values -> in-place record reuse -> string cursors & buffers
--> dense lookup tables -> typed CL emission & package hygiene -> .lisp + .iface.json
+-> dense lookup tables -> typed CL emission & package hygiene -> .lisp
   │
   ▼  [Native backend & live runtime: SBCL]
 Type propagation, unboxing, register allocation, native x86-64/ARM64 machine code (.fasl)
@@ -45,17 +45,13 @@ Type propagation, unboxing, register allocation, native x86-64/ARM64 machine cod
 
 ## Many cores in one image
 
-By default an emitted file stands alone: it carries the runtime, Base's data types, and every module it imports, in one package. For many cores loaded together in a single SBCL image, three options share what they have in common:
-
-- `--runtime-package <pkg>`: the core uses the runtime of that package and carries no copy; `--runtime <outdir>` writes it once as `runtime.lisp`. The runtime's package is locked after loading.
-- `--base-package <pkg>`: Base's data types and functions are that package's; `--base <outdir>` writes it once as `base.lisp`. It needs `--iface`: a core reads the names of Base's constructors from Base's interface.
-- `--iface <dir>`: an imported module is not emitted again but referred to in its own package. Each emitted package leaves its interface in `<dir>` (the symbol and lazy parameters of every function, the symbol of every constructor and type), and an importer reads it, so a module is emitted after the modules it imports.
-
-`test/conformance.ts --modules <dir>` tests a core as it is in such a directory, or as it is in the image of `--image` when the directory has a `NAMES.json`.
+By default an emitted file stands alone: it carries the runtime, Base's data types, and every module it imports, in one package.
 
 ### The whole image in one run
 
-`--image <manifest> <outdir>` emits every module of an image at once. The files and packages are those of the three options above, a file for each module and one for Base, but the passes see every module's defs: an argument for another module's parameter is delayed only where that def may not read it, a pair or a record another module's def returns comes back in values, and a small def of another module is inline. No interface is read or written.
+`test/conformance.ts --modules <dir>` tests a core as emitted in the image at `<dir>`, using its `NAMES.json`.
+
+`--image <manifest> <outdir>` emits every module of an image at once. It writes a file and package for each module, one for Base, and a shared runtime. The passes see every module's defs: an argument for another module's parameter is delayed only where that def may not read it, a pair or a record another module's def returns comes back in values, and a small def of another module is inline. No interface is read or written.
 
 The manifest is a JSON file:
 
@@ -72,7 +68,7 @@ The manifest is a JSON file:
 
 - **`modules`** is in load order: a module comes after every module it imports, and every imported file is a module of the manifest. A `source` is relative to the manifest's directory.
 - **`id`** names the module's file, `<outdir>/<id>.lisp`, and its defs in the report. No two files of the image are one, `runtime.lisp` and Base's among them.
-- **`runtime`** is the package of the runtime, written apart with `--runtime`.
+- **`runtime`** is the package of the runtime, written to `runtime.lisp`.
 
 Every public function of every module is emitted with its public entry, and every def of Base, called or not: nothing is left out because nothing in the image calls it. A def is written in its module's file; an instance of a template (`List.contains` for one type and one function) is written in the file of the first module, in load order, whose defs reach it; a twin a pass makes is written after its def.
 
@@ -105,28 +101,17 @@ usage: bend-emit-cl <core.bend> <outdir> [options]
 
 Options:
   --package <pkg>         Lisp package name (default: bend.<stem> or parent dir for core.bend)
-  --base-package <pkg>    Base's data types and functions are this Lisp package's (with --iface)
-  --runtime-package <pkg> Use the runtime of this Lisp package; the core carries no copy
-  --runtime <outdir>      Write that package as <outdir>/runtime.lisp and stop (with --runtime-package)
-  --iface <dir>           One package per Bend module: read the imports' interfaces from <dir>, write this core's there
-  --base <outdir>         Write Base's data types and functions as <outdir>/base.lisp and stop (with --base-package, --iface)
   --image <manifest>      Emit every module the manifest names in one run, each into <outdir>/<id>.lisp in its own
                           package, with Base, the runtime (runtime.lisp) and the names of it all (NAMES.json)
-  --exports <file>        With --iface: the export table, JSON { <source>: [<def>, ...] }; a def of this module that
-                          is not listed is closed to other modules, and its parameters are freed of thunks
   --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;
                           default: all of eager, pairs, reuse, build, fwd, rebuild, frames, pick, peel):
                           whether the pass applied, or what stopped it
   --arena                 Run each public function in an arena (SBCL), where its types allow it
   --debug                 Compile for tracing a failure back to Bend: safety 3, debug 2, speed 1, every
-                          pass as without it; with --runtime, a runtime for such cores
+                          pass as without it
   -V, --version           Print tool and pinned Bend version
   -h, --help              Show this help text
 ```
-
-With `--iface`, a module cannot know which of its defs other modules call, so every parameter the strictness pass makes lazy stays one that may hold a thunk. `--exports <file>` tells it: the file is JSON, `{ <interface source>: [<def>, ...] }`, the defs of each module that another module refers to (a module's source is the absolute path of its file, Base's is `Base`). Each interface lists what its module refers to under `uses`, so the table is made by emitting every module once without `--exports` and joining those lists; every module is then emitted again with it. A def that is not listed is marked `closed` in the interface, and an emit that refers to a closed def is refused: the table is older than the sources, and has to be made again.
-
-With `--iface`, each interface records the schema version, a content hash of the emitter and vendored checker (including `BEND_VERSION`), the runtime and Base package names, the arena mode for regular modules, and SHA-256 hashes of the module source and the interfaces it used. An emit refuses a used interface if its fingerprint is absent, its schema, emitter or options differ, or its source or any recorded import interface no longer matches. The error names the module to emit again. Unused stale interfaces are ignored. This is a validation check, not a build cache.
 
 Environment variables:
 
@@ -143,7 +128,7 @@ Environment variables:
 
 where `<Bend def>` is the def as its file names it (as in the `;; bend:` origin lines) and `<Lisp name>` the defun's name in the `.lisp`. The lines come in a fixed order, and the emitted `.lisp` and `.map.json` are identical with and without `--report`.
 
-- `eager` (eager arguments): each parameter the strictness pass makes lazy. Applied: no call passes it a thunk, so it is read as a value. Declined: the first call that passes one (and why its argument is not cheap), or `--iface` when another module may call the def (every def without `--exports`, a listed def with it).
+- `eager` (eager arguments): each parameter the strictness pass makes lazy. Applied: no call passes it a thunk, so it is read as a value. Declined: the first call that passes one (and why its argument is not cheap).
 - `pairs` (pairs and `is Data` records taken apart): each pair or single-constructor `is Data` record parameter and result. Applied: a twin made, and what it takes apart or returns as values. Declined: parameter used whole, non-constructed loop update, no matching caller/consumer, or cap of 8 twins per def.
 - `reuse` (record reuse): each parameter of an `is Type` record type of a def that reads fields and returns a record of that type. Applied: cell filled in and maker twin used. Declined: fields not read at head, no returning end makes one, another parameter already filled in, `@unsafe` def present, or `--arena`.
 - `build` (string builder loops): loop parameters updated by prepending characters in tail position. Applied: characters written into a buffer.
@@ -159,8 +144,6 @@ A pass that reads a def's Lisp back (`pairs`, `reuse`, `build`, `fwd`, `peel`) d
 
 `--debug` emits the same Lisp under `(declaim (optimize (speed 1) (safety 3) (debug 2)))` (including huge-body local declares). Every pass runs identically, so failures happen in the same code with the same `.map.json`, while SBCL retains call frames, shows arguments, and checks every declared type at run time.
 
-With `--runtime-package`, emit the runtime with `--runtime <outdir> --runtime-package <pkg> --debug` so the debug policy matches across load and compile time.
-
 `src/backtrace.ts` annotates SBCL backtraces and error messages with Bend origins using only the `.map.json` files (nothing added to the image):
 
 ```sh
@@ -172,7 +155,7 @@ bun src/backtrace.ts --frames out/ < backtrace.txt           # error + frames of
 3: (BEND.BASIC::$SUM_LIST_GO [bend: sum_list.go basic.bend:23] (140737488355328 140737488355328) 140737488355328)
 ```
 
-> Imported `.bend` modules are bundled into the emitted `.lisp` package unless `--iface` is given; see [Many cores in one image](#many-cores-in-one-image).
+> Standalone emission bundles imported `.bend` modules into the emitted `.lisp` package; see [Many cores in one image](#many-cores-in-one-image).
 
 ## Library API
 
@@ -251,7 +234,7 @@ bun test/conformance.ts --repro <record dir>
 
 ### Generated variants
 
-In addition to fixed fixtures, `test/templates.ts` generates well-typed Bend programs across 8 templates (`untaken`, `pairs`, `once`, `module`, `build`, `reuse`, `rebuild`, `frames`) to stress-test pass interactions and cross-module (`--iface` / `--modules`) boundaries, shrinking failing template settings first and inputs second:
+In addition to fixed fixtures, `test/templates.ts` generates well-typed Bend programs across 8 templates (`untaken`, `pairs`, `once`, `module`, `build`, `reuse`, `rebuild`, `frames`) to stress-test pass interactions and cross-module (`--modules`) boundaries, shrinking failing template settings first and inputs second:
 
 ```sh
 ./variants.sh [--seed S] [--count N] [--template untaken,pairs,once,module,build,reuse,rebuild,frames] [--jobs J] [--cases C] [--keep]

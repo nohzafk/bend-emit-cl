@@ -34,7 +34,6 @@ test("an image has a file and a package for Base and for each module, under the 
     expect(file(m)).toContain(`(defpackage #:${pkg}\n  (:use #:cl #:bend.runtime)`);
     expect(JSON.parse(fs.readFileSync(path.join(dir, m + ".map.json"), "utf8")).package).toBe(pkg);
   }
-  expect(fs.existsSync(path.join(dir, "bend.a.iface.json"))).toBe(false);
 });
 
 test("a module writes its own names bare and another module's with that module's package", () => {
@@ -213,10 +212,10 @@ test("a manifest whose module would be written over another file of the image is
   expect(refused((m) => { m.base.file = "../base.lisp"; })).toBe("manifest: base.file ../base.lisp: a file name under the output directory that ends in .lisp");
 });
 
-test("--image takes no option of the emission of one module", () => {
-  const r = run("--image", path.join(FIX, "image.json"), path.join(dir, "x"), "--iface", path.join(dir, "ifaces"));
+test("--image does not take --package", () => {
+  const r = run("--image", path.join(FIX, "image.json"), path.join(dir, "x"), "--package", "bend.custom");
   expect(r.code).toBe(1);
-  expect(r.err).toContain("an image is emitted without --iface");
+  expect(r.err).toContain("--image <manifest> takes an output directory, and no core or --package");
 });
 
 test("an image has its runtime's file, and NAMES.json says the files in load order and each module's names", () => {

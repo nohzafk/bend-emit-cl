@@ -1,4 +1,4 @@
-import { ifaceOf, isExtern, name_local } from "../codegen/naming.ts";
+import { name_local } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import type { HTerm, Name, Of, Scope } from "../emit-cl.ts";
 import { DEFPARAMS, thunkFree } from "../frontend/file.ts";
@@ -22,11 +22,10 @@ import * as Bend from "../../vendor/bend/bend2/bend.ts";
 // ---- @unsafe Duplication Check ----
 // Bend lets an @unsafe def use a value of any kind more than once: its +
 // binders form at any kind. The emitter updates a linear value in place
-// (Array.set; the Cell Reuse Pass, here and in every module compiled apart with
-// --iface), so a second use of a non-Data value could read what the first use
+// (Array.set; the Cell Reuse Pass), so a second use of a non-Data value could read what the first use
 // wrote. An @unsafe def that may use a non-Data variable more than once on one
 // path is refused; a def of Base that does is emitted as a function that
-// signals (DUP_STUBS), so --base still builds.
+// signals (DUP_STUBS).
 // A use is an occurrence of the variable, a match on it, or, in a match arm,
 // the variable rebuilt from the fields the arm bound: Bend's parser writes a
 // later mention of a matched variable that way, a constructor whose span is
@@ -487,9 +486,8 @@ function f32Prim(k: Name): boolean {
 }
 
 // The defs among ks that can reach F32 work, through the calls and function
-// values in their bodies: a def that does an F32 operation, that calls one of
-// another package whose interface says it can (or does not say), or that
-// calls one of these. Found by the least fixpoint over the call graph.
+// values in their bodies: a def that does an F32 operation or calls a def that
+// can reach one. Found by the least fixpoint over the call graph.
 export function f32Work(ks: Name[]): Set<Name> {
   const own = new Set(ks);
   const work = new Set<Name>();
@@ -504,8 +502,6 @@ export function f32Work(ks: Name[]): Set<Name> {
         const cs = callers.get(s.k) ?? [];
         cs.push(k);
         callers.set(s.k, cs);
-      } else if (isExtern(s.k, "def")) {
-        if (ifaceOf(s.k, "def")?.fns[s.k.slice(s.k.indexOf(":") + 1)]?.f32 !== false) direct = true;
       }
       return false;
     });

@@ -4,11 +4,8 @@
 //
 //   bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--modules <dir>] [--no-record] [--variant <json>] [--debug]
 //
-// With --modules, the core is not emitted here: <dir> holds the source tree the core is in,
-// emitted with --runtime-package bend.runtime --base-package bend.base --iface <dir>/.iface,
-// one package bend.<id with dots> for each core, and a file ORDER: runtime, base, then every
-// core's id in load order, each emitted to <dir>/<id>.lisp; the core is tested as
-// it is there, loaded after the cores it imports.
+// With --modules, the core is tested as emitted in the image at <dir>. NAMES.json
+// gives its package and the files to load, in order through the core itself.
 //
 // For every public function of the core whose parameters and result are data
 // the harness can build and print (Nat, U32, Char, Bool, String, Cmp, F32,
@@ -132,11 +129,14 @@ const coreFile = path.basename(corePath);
 
 // ---- the core's functions and data ----
 // With --modules: the core's package and public names, and the files to load, every file up
-// to the core's own. An image says them in NAMES.json; a directory of packages emitted one
-// by one says them in its interfaces and ORDER.
+// to the core's own, from NAMES.json.
 let modulePubs: Record<string, string> | null = null;
 let moduleFiles: string[] = [];
-if (MODULES && fs.existsSync(path.join(MODULES, NAMES_FILE))) {
+if (MODULES) {
+  if (!fs.existsSync(path.join(MODULES, NAMES_FILE))) {
+    console.error(`--modules: ${MODULES} has no ${NAMES_FILE}`);
+    process.exit(2);
+  }
   const names = JSON.parse(fs.readFileSync(path.join(MODULES, NAMES_FILE), "utf8")) as Names;
   const at = names.modules.findIndex((m) => m.source === corePath);
   if (at < 0) {
@@ -144,27 +144,10 @@ if (MODULES && fs.existsSync(path.join(MODULES, NAMES_FILE))) {
     process.exit(2);
   }
   const own = names.modules[at]!;
-  configure({ runtimePackage: names.runtime.package, basePackage: names.modules[0]!.package, names: MODULES });
+  configure({ names: MODULES });
   PKG = own.package;
   modulePubs = own.pubs;
   moduleFiles = [names.runtime.file, ...names.modules.slice(0, at + 1).map((m) => m.file)].map((f) => f.replace(/\.lisp$/, ""));
-} else if (MODULES) {
-  const ifaceDir = path.join(MODULES, ".iface");
-  configure({ runtimePackage: "bend.runtime", basePackage: "bend.base", iface: ifaceDir });
-  const own = fs
-    .readdirSync(ifaceDir)
-    .filter((n) => n.endsWith(".iface.json"))
-    .map((n) => JSON.parse(fs.readFileSync(path.join(ifaceDir, n), "utf8")))
-    .find((it) => it.source === corePath);
-  if (!own) {
-    console.error(`${corePath} is not among the cores emitted in ${MODULES}`);
-    process.exit(2);
-  }
-  PKG = own.package;
-  modulePubs = own.pubs;
-  const order = fs.readFileSync(path.join(MODULES, "ORDER"), "utf8").split("\n").filter(Boolean);
-  const at = order.findIndex((id) => `bend.${id.replaceAll("/", ".")}` === PKG);
-  moduleFiles = order.slice(0, at + 1);
 }
 const { fns, adts } = await describe(corePath);
 // A symbol the emitter gave: in the core's package, unless it names its own.

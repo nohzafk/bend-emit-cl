@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { clExactSym, clSlotSym, ctorName, ifaceLoad, js_tag } from "../codegen/naming.ts";
+import { clExactSym, clSlotSym, ctorName, js_tag } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import { DUMMY } from "../emit-cl.ts";
 import type { HTerm, Name } from "../emit-cl.ts";
@@ -45,8 +45,6 @@ export interface FnD {
 }
 
 export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Record<string, AdtD> }> {
-  C.IFACE_EMIT = null;
-  ifaceLoad();
   C.ROOT_DIR = path.dirname(path.resolve(corePath));
   const book = Bend.book_nil();
   try {

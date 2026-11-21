@@ -46,8 +46,6 @@ export interface StrictOps {
   reads: (n: Op, i: number) => boolean;
   /** The steps of the operation or constructor alone, when it is cheap and total; else why it is not. */
   steps: (n: Op) => number | string;
-  /** A def of another unit: for each parameter, whether it is lazy. Else null. */
-  extern: (d: DefId) => readonly boolean[] | null;
   /** Testing a value for the constructor is cheap and total. */
   test: (c: CtorId) => boolean;
   /** Reading field `at` of a value of the constructor is cheap and total. */
@@ -66,12 +64,12 @@ export interface StrictCx {
   self?: { def: DefId; loop: readonly DefId[]; params: readonly Var[] };
 }
 
-const lazyOf = (n: Extract<Node, { $: "Call" }>, cx: StrictCx): readonly boolean[] => cx.ops.extern(n.def) ?? cx.lazy(n.def);
+
 
 /** The node reads v somewhere, other than to pass it on as it is to a lazy parameter. */
 export function reads(n: Node, v: Var, cx: StrictCx): boolean {
   if (n.$ === "Var") return n.v === v;
-  const lz = n.$ === "Call" ? lazyOf(n, cx) : n.$ === "Jump" && cx.self ? cx.lazy(cx.self.loop[n.to]!) : null;
+  const lz = n.$ === "Call" ? cx.lazy(n.def) : n.$ === "Jump" && cx.self ? cx.lazy(cx.self.loop[n.to]!) : null;
   if (lz && (n.$ === "Call" || n.$ === "Jump")) return n.args.some((a, i) => !(lz[i] && a.$ === "Var") && reads(a, v, cx));
   return children(n).some((c) => reads(c, v, cx));
 }
@@ -102,7 +100,7 @@ export function always(n: Node, p: Var, cx: StrictCx): boolean {
     case "Apply":
       return go(n.f) || n.args.some(go);
     case "Call": {
-      const lz = lazyOf(n, cx);
+      const lz = cx.lazy(n.def);
       return n.args.some((a, i) => !lz[i] && go(a));
     }
     case "Jump": {
@@ -165,7 +163,6 @@ export function cheap(n: Node, b: Budget, cx: StrictCx): boolean {
     case "Apply":
       return no(b, "it calls a closure");
     case "Call": {
-      if (cx.ops.extern(n.def)) return no(b, "it calls a def of another module");
       const steps = cx.steps(n.def);
       if (steps === undefined) return no(b, `it calls ${n.def}`);
       if (!take(b, steps + 1)) return false;
@@ -193,13 +190,12 @@ export function argKind(a: Node, cx: StrictCx, acc?: Var, b: Budget = { n: CHEAP
   return cheap(a, b, cx) ? "now" : "thunk";
 }
 
-/** A def of the unit for the analysis: its value-phase body over its parameters. open: another unit may call it. */
+/** A def of the unit for the analysis: its value-phase body over its parameters. */
 export interface DefIn {
   id: DefId;
   params: readonly Var[];
   body: Node;
   loop: readonly DefId[];
-  open: boolean;
   /** Which parameters are lazy, where that is known and not to be found out: a twin's, and its def's as they were. */
   fixed?: readonly boolean[];
 }
@@ -263,7 +259,7 @@ export function settle(defs: readonly DefIn[], ops: StrictOps, maxRounds: number
         lazy: (x) => lazy.get(x) ?? none,
         thunk: (v) => {
           const i = d.params.indexOf(v);
-          return i >= 0 && lz[i]! && (d.open || th[i]!);
+          return i >= 0 && lz[i]! && th[i]!;
         },
         steps: stepsSeen({ steps, order }, d.id),
         ...selfOf(d),
@@ -271,7 +267,7 @@ export function settle(defs: readonly DefIn[], ops: StrictOps, maxRounds: number
       // every call, also inside an argument or a function value: the lowering lowers them all
       const walk = (n: Node): void => {
         children(n).forEach(walk);
-        const callee = n.$ === "Call" ? (ops.extern(n.def) ? null : n.def) : n.$ === "Jump" ? d.loop[n.to]! : null;
+        const callee = n.$ === "Call" ? n.def : n.$ === "Jump" ? d.loop[n.to]! : null;
         if (callee === null || (n.$ !== "Call" && n.$ !== "Jump")) return;
         const clz = lazy.get(callee) ?? none;
         const cth = thunked.get(callee);

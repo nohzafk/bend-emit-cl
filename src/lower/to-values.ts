@@ -262,7 +262,7 @@ function call(k: Name, args: HTerm[], all: HTerm[] | undefined, live: boolean[] 
           : tld?.$ !== "Def"
             ? "Bool.pick is not a def here"
             : def_foreign(tld)
-              ? "Bool.pick is another package's (--iface), so the call goes there"
+              ? "Bool.pick is a foreign Bend def"
               : !fun_runs(tld)
                 ? "Bool.pick has no body here to run"
                 : null,

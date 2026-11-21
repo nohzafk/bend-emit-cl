@@ -8,14 +8,12 @@ import type { Budget, DefIn, StrictCx, StrictOps } from "../src/pass/strict.ts";
 
 // The operations of these tests: and, or, if, delay as their names say; div reads its second argument first and
 // may not read its first; slow is not cheap; every other operation reads all its arguments and takes one step.
-// A value is tested for SCon, and an SCon's fields are read, at a cost; ext is a def of another unit, its
-// parameter lazy.
+// A value is tested for SCon, and an SCon's fields are read, at a cost.
 const ops: StrictOps = {
   bare: (n) => n.$ === "Var" || n.$ === "Lit",
   shape: (n) => (n.op === "and" || n.op === "or" ? "and" : n.op === "if" ? "pick" : n.op === "delay" ? "delay" : null),
   reads: (n, i) => !(n.$ === "Prim" && n.op === "div" && i === 0),
   steps: (n) => (n.$ === "Prim" && n.op === "slow" ? "it is slow" : 1),
-  extern: (d) => (d === "ext" ? [true] : null),
   test: (c) => c !== "SCon",
   field: (c) => c !== "SCon",
 };
@@ -48,7 +46,6 @@ test("always: a variable, a call's arguments for the parameters that are not laz
   expect(always(call("g", lit(0), ref(p)), p, cx)).toBe(false);
   // not a thunk for a lazy parameter either: what is cheap does not decide what is read
   expect(always(call("g", lit(0), prim("add", ref(p), lit(1))), p, cx)).toBe(false);
-  expect(always(call("ext", prim("add", ref(p), lit(1))), p, cx)).toBe(false);
   expect(always({ $: "Make", ctor: "Pair", args: [lit(0), ref(p)], ty: U32 }, p, cx)).toBe(true);
   expect(always({ $: "Apply", f: ref(q), args: [ref(p)], ty: U32 }, p, cx)).toBe(true);
 });
@@ -132,7 +129,6 @@ test("cheap: what is not, and the first reason", () => {
   expect(why({ $: "Fail", ty: U32 })).toBe("it may stop the program");
   expect(why({ $: "Apply", f: ref(p), args: [], ty: U32 })).toBe("it calls a closure");
   expect(why(call("g", ref(p)))).toBe("it calls g");
-  expect(why(call("ext", ref(p)))).toBe("it calls a def of another module");
   expect(why(call("g", ref(p)), { steps: { g: 5 } })).toBeUndefined();
   // an argument for a lazy parameter that is not cheap is a thunk, and a thunk is cheap to make
   expect(why(call("g", prim("slow", ref(p))), { steps: { g: 5 }, lazy: { g: [true] } })).toBeUndefined();
@@ -173,10 +169,10 @@ test("cheap: a match by what its tests and the fields it reads cost", () => {
 // f(a, b) = if a then b else 0: b is lazy.
 function defs(more: (f: DefIn) => DefIn[]): DefIn[] {
   const [a, b] = [v("a"), v("b")];
-  const f: DefIn = { id: "f", params: [a, b], body: prim("if", ref(a), ref(b), lit(0)), loop: [], open: false };
+  const f: DefIn = { id: "f", params: [a, b], body: prim("if", ref(a), ref(b), lit(0)), loop: [] };
   return [f, ...more(f)];
 }
-const def = (id: string, params: Var[], body: Node, rest: Partial<DefIn> = {}): DefIn => ({ id, params, body, loop: [], open: false, ...rest });
+const def = (id: string, params: Var[], body: Node, rest: Partial<DefIn> = {}): DefIn => ({ id, params, body, loop: [], ...rest });
 
 test("settle: a parameter not always read is lazy; thunked only where a call passes a thunk", () => {
   const x = v("x");
@@ -199,10 +195,8 @@ test("settle: a variable that may hold a thunk, passed on, makes the next parame
   expect(r.lazy.get("h")).toEqual([false, true]);
   expect(r.thunked.get("h")).toEqual([false, true]);
   expect(r.thunked.get("f")).toEqual([false, true]);
-  // without k nobody passes a thunk; when another unit may call h, its lazy parameter may hold one
+  // without k nobody passes a thunk
   expect(settle(all.slice(0, 2), ops, 10).thunked.get("f")).toEqual([false, false]);
-  const open = settle([all[0]!, { ...all[1]!, open: true }], ops, 10);
-  expect(open.thunked.get("f")).toEqual([false, true]);
 });
 
 test("settle: the defs that are cheap to call: no loop, no def that calls itself, none that reads what may be a thunk", () => {

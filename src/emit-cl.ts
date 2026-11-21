@@ -6,7 +6,6 @@
 
 import { appendFileSync } from "node:fs";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as Bend from "../vendor/bend/bend2/bend.ts";
 import { C } from "./context.ts";
@@ -20,18 +19,18 @@ import { bodyLowered, settle } from "./pass/strict.ts";
 import { decide } from "./pass/inline.ts";
 import { STRICT_OPS } from "./pass/strict-ops.ts";
 import { headOf, reachTy } from "./lower/heads.ts";
-import { BEND_VERSION_FILE, CL_RUNTIME_SYMBOLS, DEBUG_MARK, HUGE_UNIT_DEFS, IFACE_SCHEMA, POLICY, POLICY_DEBUG, NAMES_FILE, baseData, clCtorSym, fnSym, imageDef, namesLoad, imageFlat, imageNew, isBaseData, keyModule, clExactSym, clPublicSym, clRuntime, clSlotSym, ctorName, emitterHash, ifaceDir, ifaceLoad, ifaceOptions, isBuiltinCtr, isExtern, js_tag, name_id, runtimeFile, sourceHash, symtab, typeName } from "./codegen/naming.ts";
-import type { Iface, Names } from "./codegen/naming.ts";
+import { BEND_VERSION_FILE, CL_RUNTIME_SYMBOLS, DEBUG_MARK, HUGE_UNIT_DEFS, POLICY, POLICY_DEBUG, NAMES_FILE, fnSym, imageDef, namesLoad, imageFlat, imageNew, isBaseData, keyModule, clExactSym, clPublicSym, clRuntime, clSlotSym, ctorName, isBuiltinCtr, js_tag, name_id, runtimeFile, typeName } from "./codegen/naming.ts";
+import type { Names } from "./codegen/naming.ts";
 import { imageLoad, manifestRead } from "./frontend/load.ts";
 import type { Manifest } from "./frontend/load.ts";
-import { DEFPARAMS, openAbi, thunkFree } from "./frontend/file.ts";
+import { DEFPARAMS, thunkFree } from "./frontend/file.ts";
 import { file_book, loop_of } from "./frontend/reach.ts";
 import { ctr_live, done_live, fun_of, fun_runs, intr_of, isIOType, term_any, tld_of } from "./frontend/terms.ts";
 import { arenaBar, clSlotDefault } from "./lower/arena.ts";
 import type { Var } from "./ir/node.ts";
 import { products } from "./pass/products.ts";
 import { cursors } from "./pass/cursor.ts";
-import { externFn, slotDeclared } from "./codegen/naming.ts";
+import { slotDeclared } from "./codegen/naming.ts";
 import { TWINS } from "./lower/heads.ts";
 import { children } from "./ir/node.ts";
 import type { Node } from "./ir/node.ts";
@@ -46,7 +45,7 @@ import { CL_LOCKED_SYMBOLS, cl_def, dup_check, f32Entry, f32Work, host_in, host_
 import { clTypeOf } from "./lower/emit.ts";
 import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "./lower/intrinsics.ts";
 import { REPORT_PASSES, REPORT_REF, file_new, report, reportLocal, reportPicks, reportRef } from "./report.ts";
-export { TUPLE, clSlotSym, ctorName, isBuiltinCtr, isExtern, js_tag, name_id, typeName } from "./codegen/naming.ts";
+export { TUPLE, clSlotSym, ctorName, isBuiltinCtr, js_tag, name_id, typeName } from "./codegen/naming.ts";
 export type { PairParts, ProdKind } from "./codegen/naming.ts";
 export { describe } from "./frontend/describe.ts";
 export type { AdtD, CtorD, FnD, Ty } from "./frontend/describe.ts";
@@ -239,9 +238,8 @@ function writeOriginMap(lispPath: string, pkg: string, fns: Map<string, Origin>)
   fs.writeFileSync(lispPath.replace(/\.lisp$/, ".map.json"), JSON.stringify(map, null, 1) + "\n");
 }
 
-// With a --runtime-package: the core's own policy, since a declaim ends with the file it is
-// in and the runtime's does not reach the core. With --debug as well, a stop when the runtime
-// was not written with --debug, whose functions would keep no frames and check nothing.
+// The image runtime's policy does not reach the module file. With --debug,
+// refuse a runtime whose functions keep no frames and check nothing.
 function debugRuntimeCheck(pkg: string): string[] {
   if (!C.DEBUG) return [POLICY, ``];
   const rt = C.RUNTIME_PKG!.toUpperCase();
@@ -249,28 +247,18 @@ function debugRuntimeCheck(pkg: string): string[] {
     POLICY_DEBUG,
     `(eval-when (:compile-toplevel :load-toplevel :execute)`,
     `  (unless (find-symbol "${DEBUG_MARK.toUpperCase()}" "${rt}")`,
-    `    (error "bend: ${pkg} was emitted with --debug and its runtime ${C.RUNTIME_PKG} was not: write it with --runtime <outdir> --runtime-package ${C.RUNTIME_PKG} --debug")))`,
+    `    (error "bend: ${pkg} was emitted with --debug and its runtime ${C.RUNTIME_PKG} was not: the image (or the core) and its runtime were not emitted together with --debug; emit them again with --debug")))`,
     ``,
   ];
 }
 
 export { NAMES_FILE, type Names } from "./codegen/naming.ts";
 
-export function configure(o: { runtimePackage?: string; basePackage?: string; iface?: string; names?: string }): void {
-  C.RUNTIME_PKG = o.runtimePackage ?? null;
-  C.BASE_PKG = o.basePackage ?? null;
-  C.IFACE_DIR = null;
-  C.NAMES = false;
-  if (o.iface) ifaceDir(o.iface);
-  // names: the directory of an emitted image, for describing one of its modules
+export function configure(o: { names?: string }): void {
+  C.RUNTIME_PKG = null;
+  C.BASE_PKG = null;
+  C.NAMES = null;
   if (o.names) namesLoad(o.names);
-  basePackageCheck();
-}
-
-// A core names Base's constructors as Base's interface has them: base.lisp renames those whose
-// names Lisp has taken (make-bend-some), and without the interface the core would call the others.
-function basePackageCheck(): void {
-  if (C.BASE_PKG && !C.IFACE_DIR && !C.NAMES) die("--base-package needs --iface <dir>: a core reads the names of Base's constructors from Base's interface");
 }
 
 export async function emitCl(
@@ -290,12 +278,6 @@ export async function emitCl(
   const fullPath = path.resolve(corePath);
   // an image: the modules of a manifest, each into its own file (emitImage)
   const image = opts?.image ?? null;
-  if (image && (C.IFACE_DIR || C.BASE_PKG || C.BASE_SELF || C.EXPORTS || C.NAMES)) die("an image is emitted without --iface, --exports, --base-package and --base");
-  const ifaceSource = C.BASE_SELF ? "Base" : fullPath;
-  C.EXPORTED = C.EXPORTS ? new Set(C.EXPORTS[ifaceSource] ?? []) : null;
-  ifaceLoad();
-  const source = C.IFACE_DIR ? sourceHash(ifaceSource) : undefined;
-  C.IFACE_EMIT = C.IFACE_DIR ? { emitter: emitterHash(), imports: new Map(), uses: new Map() } : null;
   C.ROOT_DIR = path.dirname(fullPath);
   const book = Bend.book_nil();
   const seen = new Map<string, string | null>();
@@ -318,25 +300,12 @@ export async function emitCl(
   C.IMAGE = image ? imageNew(image.base.package, image.modules) : null;
 
   // Collect all public non-IO, non-Base definitions
-  // (for Base itself: every function of Base that runs and the runtime does not have)
   const outs = [...new Set(C.FL.book.order)].filter((k) => {
     const t = tld_of(k);
-    if (isExtern(k, "def")) return false;
-    if (C.BASE_SELF) return false;
     if (!done_live(t) || t.b || t.x !== 0) return false;
     if (isIOType(t.T)) return false;
     return true;
   });
-  if (C.BASE_SELF) {
-    // the book holds Base and nothing else: its data types, and with --iface every function
-    // that runs and the runtime does not have
-    for (const k of Object.keys(C.FL.book.tlds)) {
-      const t = C.FL.book.tlds[k];
-      if (t?.$ === "ADT" && t.c.length > 0 && baseData(k, "type")) C.FL.usedAdts.add(k);
-      if (C.IFACE_DIR && fun_runs(t) && t.x === 0 && !intr_of(k) && !isIOType(t.T)) outs.push(k);
-    }
-  }
-
   if (image) {
     // Base is the image's first module: its data types, and every function of it that runs and the runtime does not have
     const base: Name[] = [];
@@ -360,9 +329,8 @@ export async function emitCl(
     }
   }
 
-  // Standalone, the file carries only what the entry module's public functions reach. With
-  // --iface a module's package is the same for every importer, so it keeps every function.
-  file_book(C.IFACE_DIR || image ? outs : outs.filter((k) => !k.includes(":")));
+  // Standalone, the file carries only what the entry module's public functions reach.
+  file_book(image ? outs : outs.filter((k) => !k.includes(":")));
 
   // Emit all reachable defs in topological post-order (callees before callers)
   // so SBCL can inline `(declaim (inline ...))` leaf helpers into loops.
@@ -464,7 +432,7 @@ export async function emitCl(
       if (intr_of(k) || !bodyLowered((d) => C.DUP_STUBS.has(d), k, loop_of(k))) return [];
       const h = headOf(k);
       const body = valuesOf(k);
-      return [{ id: k, params: h.params.map((q) => q.v), body, loop: h.loop, open: h.open }];
+      return [{ id: k, params: h.params.map((q) => q.v), body, loop: h.loop }];
     });
     const facts = settle(ins, STRICT_OPS, maxRounds);
     C.LAZY = facts.lazy;
@@ -475,8 +443,8 @@ export async function emitCl(
     const PAIR_PRIMS = new Set(["array_get", "array_get_unchecked", "array_swap", "nat_divmod"]);
     const pr = products(
       C.UNIT,
-      // may hold a thunk: lazy, and some call passes one or another unit may
-      ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop, lazy: (facts.lazy.get(d.id) ?? []).map((lz, i) => lz && (d.open || facts.thunked.get(d.id)?.[i] === true)) })),
+      // may hold a thunk: lazy, and some call passes one
+      ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop, lazy: (facts.lazy.get(d.id) ?? []).map((lz, i) => lz && (facts.thunked.get(d.id)?.[i] === true)) })),
       { pairPrim: (n) => n.$ === "Prim" && PAIR_PRIMS.has(n.op), pick: (n) => n.$ === "Prim" && n.op === P.if, safe: (a, thunks, self) => cheap(a, { n: CHEAP_MAX }, scx(thunks, self)), fn: (d, sig) => name_id("$", d) + (sig ? suffix(sig) : ""), local: (v) => reportLocal(v.hint) },
     );
     if (C.REPORTING) for (const x of pr.notes) report("pairs", name_id("$", x.def), x.text);
@@ -498,12 +466,12 @@ export async function emitCl(
       C.PAIRS_REPORT.push(fname);
       C.FL.ids.set("$" + t.id, fname);
       C.FL.taken.add(fname);
-      headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v, mode: "strict" })), ret: t.ret, body: null, values: t.body, loop: h.loop.length > 0 ? [t.id] : [], inline: "no", open: false, origin: { ...h.origin, variant: suffix(t.sig) } }, fname, t.of);
+      headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v, mode: "strict" })), ret: t.ret, body: null, values: t.body, loop: h.loop.length > 0 ? [t.id] : [], inline: "no", origin: { ...h.origin, variant: suffix(t.sig) } }, fname, t.of);
       (TWINS_OF.get(t.of) ?? TWINS_OF.set(t.of, []).get(t.of)!).push(t.id);
     }
     // the same parameters are lazy; which of them a call passes a thunk, and what a def costs, are found again
-    const twinIns = [...pr.twins.values()].map((t) => ({ id: t.id, params: t.params, body: t.body, loop: headOf(t.id).loop, open: false, fixed: t.lazy }));
-    const held = (d: (typeof ins)[number]) => (facts.lazy.get(d.id) ?? []).map((lz, i) => lz && (d.open || facts.thunked.get(d.id)?.[i] === true));
+    const twinIns = [...pr.twins.values()].map((t) => ({ id: t.id, params: t.params, body: t.body, loop: headOf(t.id).loop, fixed: t.lazy }));
+    const held = (d: (typeof ins)[number]) => (facts.lazy.get(d.id) ?? []).map((lz, i) => lz && (facts.thunked.get(d.id)?.[i] === true));
     // a twin's parameter may hold a thunk where the def's parameter it is of may
     const heldOf = new Map(ins.map((d) => [d.id, held(d)]));
     const rootOf = new Map<Name, Name>([...pr.twins.values()].map((t) => [t.id, t.of]));
@@ -513,7 +481,7 @@ export async function emitCl(
         ...ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop, lazy: facts.lazy.get(d.id) ?? [], held: held(d) })),
         ...[...pr.twins.values()].map((t) => ({ id: t.id, params: t.params, ret: t.ret, body: t.body, loop: headOf(t.id).loop, lazy: t.lazy, held: t.lazy.map((lz, i) => lz && heldOf.get(t.of)?.[t.from[i]!] !== false) })),
       ],
-      { span: P.curSpan, end: P.idxEnd, head: P.curHead, next: P.idxNext, slice: P.curSlice, len: "string_length", curLen: P.curLen, pick: P.if, extern: (d) => externFn(d)?.lazy ?? null, fn: (d, sig) => name_id("$", d) + (sig ? suffix(sig) : ""), local: (v) => reportLocal(v.hint), ...(process.env.BEND_EMIT_CUR_LOG ? { log: (l: string) => appendFileSync(process.env.BEND_EMIT_CUR_LOG!, l + "\n") } : {}) },
+      { span: P.curSpan, end: P.idxEnd, head: P.curHead, next: P.idxNext, slice: P.curSlice, len: "string_length", curLen: P.curLen, pick: P.if, fn: (d, sig) => name_id("$", d) + (sig ? suffix(sig) : ""), local: (v) => reportLocal(v.hint), ...(process.env.BEND_EMIT_CUR_LOG ? { log: (l: string) => appendFileSync(process.env.BEND_EMIT_CUR_LOG!, l + "\n") } : {}) },
     );
     if (C.REPORTING) for (const x of cr.notes) report("peel", name_id("$", x.def), x.text);
     const twinInOf = new Map(twinIns.map((t) => [t.id, t]));
@@ -533,10 +501,10 @@ export async function emitCl(
       C.FL.ids.set("$" + t.id, fname);
       C.FL.taken.add(fname);
       const loops = wasLoop.get(t.of)!;
-      headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v, mode: "strict" })), ret: t.ret, body: null, values: t.body, loop: loops ? [t.id] : [], inline: "no", open: false, origin: { ...h.origin, variant: (h.origin.variant ?? "") + suffix(t.sig) } }, fname, t.of);
+      headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v, mode: "strict" })), ret: t.ret, body: null, values: t.body, loop: loops ? [t.id] : [], inline: "no", origin: { ...h.origin, variant: (h.origin.variant ?? "") + suffix(t.sig) } }, fname, t.of);
       const root = rootOf.get(t.of) ?? t.of;
       (TWINS_OF.get(root) ?? TWINS_OF.set(root, []).get(root)!).push(t.id);
-      twinIns.push({ id: t.id, params: t.params, body: t.body, loop: loops ? [t.id] : [], open: false, fixed: t.lazy });
+      twinIns.push({ id: t.id, params: t.params, body: t.body, loop: loops ? [t.id] : [], fixed: t.lazy });
     }
     // a twin is given right after its def, as it is printed: a def given later sees what a call of it costs
     const twinIn = new Map(twinIns.map((t) => [t.id, t]));
@@ -606,10 +574,7 @@ export async function emitCl(
       if (!lz[i]) return;
       const fn = name_id("$", k);
       if (thunkFree(k, i)) return report("eager", fn, `applied, parameter ${p} never holds a thunk`);
-      const why =
-        openAbi(k)
-          ? `parameter ${p} may hold a thunk: with --iface a core of another module may call ${reportRef(fn)} and pass one`
-          : (C.THUNK_WHY.get(k)?.[i] ?? found(k, i) ?? `parameter ${p} may hold a thunk: a call passed one`);
+      const why = C.THUNK_WHY.get(k)?.[i] ?? found(k, i) ?? `parameter ${p} may hold a thunk: a call passed one`;
       report("eager", fn, `declined: ${why}`);
     });
   }
@@ -686,13 +651,13 @@ export async function emitCl(
   // constructors are emitted before `(deftype <adt> '(or ...))`.
   for (const ck of u.at === null ? C.FL.usedCtrs : []) {
     const ctr = C.FL.book.ctrs[ck];
-    if (ctr && !isExtern(ck, "ctor") && !CL_OPTIMIZED[ctr.f] && !WORDS[ctr.f] && !RUNTIME_BUILTINS.has(ctr.f)) {
+    if (ctr && !CL_OPTIMIZED[ctr.f] && !WORDS[ctr.f] && !RUNTIME_BUILTINS.has(ctr.f)) {
       usedAdts.add(ctr.f);
     }
   }
   // The types a host needs for the arguments and results of the public functions, after those the code uses.
   // With interfaces each module defines its own types, and a type of another module is not looked up for this.
-  for (const k of C.IFACE_DIR || u.at !== null ? [] : rootOuts) {
+  for (const k of u.at !== null ? [] : rootOuts) {
     const h = headOf(k);
     for (const p of h.params) reachTy(p.v.ty);
     reachTy(h.ret);
@@ -707,7 +672,7 @@ export async function emitCl(
   }
 
   for (const ck of ctrs) {
-    if (isExtern(ck, "ctor") || isBuiltinCtr(ck) || emittedTags.has(ck)) continue;
+    if (isBuiltinCtr(ck) || emittedTags.has(ck)) continue;
     emittedTags.add(ck);
 
     const ctr = C.FL.book.ctrs[ck];
@@ -874,16 +839,13 @@ export async function emitCl(
     ...originLines(pubLines, origin, origins),
   ].join("\n");
 
-  if (C.IFACE_DIR && (source === undefined || source !== sourceHash(ifaceSource))) {
-    die(`${ifaceSource} changed during emit: emit it again`);
-  }
   const lispPath = u.lispPath;
   fs.mkdirSync(path.dirname(lispPath), { recursive: true });
   fs.writeFileSync(lispPath, lisp);
   writeOriginMap(lispPath, pkgName, origins);
-  return { lispPath, pkgName, exportSyms, pubName, emittedTags, usedAdts, origin: resolve };
+  return { lispPath, exportSyms, pubName, emittedTags, usedAdts, origin: resolve };
   };
-  const BASE_HEADER = `;;;; Generated by bend-emit-cl: Base's data types${C.IFACE_DIR || image ? " and functions" : ""}, the same to every emitted core. Do not edit; rebuild.`;
+  const BASE_HEADER = `;;;; Generated by bend-emit-cl: Base's data types and functions, the same to every emitted core. Do not edit; rebuild.`;
   let out: ReturnType<typeof writeUnit> | null = null;
   const names: Names = { runtime: { package: C.RUNTIME_PKG!, file: "runtime.lisp" }, modules: [] };
   if (image) {
@@ -922,41 +884,16 @@ export async function emitCl(
   } else {
     out = writeUnit({
       at: null,
-      rootOuts: C.BASE_SELF ? [] : outs.filter((k) => !k.includes(":")),
+      rootOuts: outs.filter((k) => !k.includes(":")),
       defTexts,
       pkgName: pkgOverride ?? `bend.${stem === "core" ? path.basename(path.dirname(fullPath)) : stem}`,
       lispPath: path.join(path.resolve(outDir), `${stem}.lisp`),
-      header: C.BASE_SELF ? BASE_HEADER : `;;;; Generated by bend-emit-cl from ${path.basename(corePath)}. Do not edit; rebuild.`,
+      header: `;;;; Generated by bend-emit-cl from ${path.basename(corePath)}. Do not edit; rebuild.`,
       adts: [],
     });
   }
-  const { pkgName, exportSyms, pubName, emittedTags, usedAdts, origin } = out!;
+  const { exportSyms, pubName, origin } = out!;
   const lispPath = image ? path.resolve(outDir) : out!.lispPath;
-  if (C.IFACE_DIR && C.IFACE_EMIT && source !== undefined) {
-    const st = symtab();
-    const iface: Iface = { package: pkgName, source: ifaceSource, fns: {}, ctors: {}, types: {}, pubs: pubName, uses: {} };
-    for (const [k] of reachableDefs) {
-      const lz = C.LAZY.get(k) ?? [];
-      iface.fns[k] = { sym: name_id("$", k), lazy: fun_of(k).live.map((_, i) => Boolean(lz[i])), f32: C.F32_WORK.has(k) };
-      if (C.EXPORTED && !C.EXPORTED.has(k)) iface.fns[k].closed = true;
-    }
-    for (const from of [...C.IFACE_EMIT.uses.keys()].sort()) iface.uses[from] = [...C.IFACE_EMIT.uses.get(from)!].sort();
-    for (const k of emittedTags) iface.ctors[k] = st.ctor.get(k) ?? clCtorSym(js_tag(k));
-    for (const k of usedAdts) {
-      const adt = tld_of(k);
-      if (adt?.$ === "ADT" && adt.c.length > 0) iface.types[k] = st.type.get(k) ?? clCtorSym(js_tag(k));
-    }
-    const imports = [...C.IFACE_EMIT.imports].map(([source, hash]) => ({ source, hash }));
-    imports.sort((a, b) => a.source < b.source ? -1 : a.source > b.source ? 1 : 0);
-    iface.fingerprint = {
-      schema: IFACE_SCHEMA, emitter: C.IFACE_EMIT.emitter, options: ifaceOptions(C.BASE_SELF), source, imports,
-    };
-    // Emitters run side by side and each reads every interface in the directory: the file
-    // gets its name only when it is whole.
-    const to = path.join(C.IFACE_DIR, `${pkgName}.iface.json`);
-    fs.writeFileSync(`${to}.${process.pid}.tmp`, JSON.stringify(iface, null, 1) + "\n");
-    fs.renameSync(`${to}.${process.pid}.tmp`, to);
-  }
   const reportOut = reportLines(wanted, origin);
   C.REPORT = [];
   C.REPORTING = false;
@@ -1009,21 +946,14 @@ function cliHelp(): string {
     "",
     "Options:",
     "  --package <pkg>         Lisp package name (default: bend.<stem> or parent dir for core.bend)",
-    "  --base-package <pkg>    Base's data types and functions are this Lisp package's (with --iface)",
-    "  --runtime-package <pkg> Use the runtime of this Lisp package; the core carries no copy",
-    "  --runtime <outdir>      Write that package as <outdir>/runtime.lisp and stop (with --runtime-package)",
-    "  --iface <dir>           One package per Bend module: read the imports' interfaces from <dir>, write this core's there",
-    "  --base <outdir>         Write Base's data types and functions as <outdir>/base.lisp and stop (with --base-package, --iface)",
     "  --image <manifest>      Emit every module the manifest names in one run, each into <outdir>/<id>.lisp in its own",
     "                          package, with Base, the runtime (runtime.lisp) and the names of it all (NAMES.json)",
-    "  --exports <file>        With --iface: the export table, JSON { <source>: [<def>, ...] }; a def of this module that",
-    "                          is not listed is closed to other modules, and its parameters are freed of thunks",
     "  --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;",
     "                          default: all of eager, pairs, reuse, build, fwd, rebuild, frames, pick, peel):",
     "                          whether the pass applied, or what stopped it",
     "  --arena                 Run each public function in an arena (SBCL), where its types allow it",
     "  --debug                 Compile for tracing a failure back to Bend: safety 3, debug 2, speed 1, every",
-    "                          pass as without it; with --runtime, a runtime for such cores",
+    "                          pass as without it",
     "  -V, --version           Print tool and pinned Bend version",
     "  -h, --help              Show this help text",
     "",
@@ -1050,8 +980,6 @@ if (import.meta.main) {
   };
   let arena = false;
   let debug = false;
-  let runtimeOut: string | undefined;
-  let baseOut: string | undefined;
   let imageFile: string | undefined;
   const pos: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -1068,29 +996,6 @@ if (import.meta.main) {
     } else if (a === "--package") {
       if (i + 1 >= args.length) die("--package requires an argument");
       pkg = args[++i];
-    } else if (a === "--base-package") {
-      if (i + 1 >= args.length) die("--base-package requires an argument");
-      C.BASE_PKG = args[++i];
-    } else if (a === "--runtime-package") {
-      if (i + 1 >= args.length) die("--runtime-package requires an argument");
-      C.RUNTIME_PKG = args[++i];
-    } else if (a === "--runtime") {
-      if (i + 1 >= args.length) die("--runtime requires an output directory");
-      runtimeOut = args[++i];
-    } else if (a === "--iface") {
-      if (i + 1 >= args.length) die("--iface requires a directory");
-      ifaceDir(args[++i]);
-    } else if (a === "--exports") {
-      if (i + 1 >= args.length) die("--exports requires a file");
-      const file = args[++i]!;
-      try {
-        C.EXPORTS = JSON.parse(fs.readFileSync(file, "utf8"));
-      } catch (e) {
-        die(`--exports ${file}: ${(e as Error).message}`);
-      }
-    } else if (a === "--base") {
-      if (i + 1 >= args.length) die("--base requires an output directory");
-      baseOut = args[++i];
     } else if (a === "--image") {
       if (i + 1 >= args.length) die("--image requires a manifest file");
       imageFile = args[++i];
@@ -1116,32 +1021,6 @@ if (import.meta.main) {
       pos.push(a);
     }
   }
-  basePackageCheck();
-  if (runtimeOut !== undefined) {
-    if (!C.RUNTIME_PKG || pos.length > 0) die("--runtime <outdir> needs --runtime-package <pkg> and no core");
-    C.DEBUG = debug;
-    fs.mkdirSync(runtimeOut, { recursive: true });
-    const file = path.join(path.resolve(runtimeOut), "runtime.lisp");
-    fs.writeFileSync(file, runtimeFile(C.RUNTIME_PKG));
-    writeOriginMap(file, C.RUNTIME_PKG, new Map());
-    console.log(`wrote ${file}`);
-    process.exit(0);
-  }
-  if (baseOut !== undefined) {
-    if (!C.BASE_PKG || !C.IFACE_DIR || pos.length > 0) die("--base <outdir> needs --base-package <pkg>, --iface <dir> and no core");
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bend-base-"));
-    fs.writeFileSync(path.join(tmp, "base.bend"), "import Base\n");
-    C.BASE_SELF = true;
-    try {
-      const res = await emitCl(path.join(tmp, "base.bend"), baseOut, C.BASE_PKG, { debug, report: reportPasses ?? [] });
-      console.log(`wrote ${res.lispPath} (${res.exports.length} exported symbols)`);
-      for (const l of res.report) console.log(l);
-    } catch (err) {
-      console.error(err instanceof Error ? err.message : String(err));
-      process.exit(1);
-    }
-    process.exit(0);
-  }
   if (imageFile !== undefined) {
     if (pos.length !== 1 || pkg !== undefined) die("--image <manifest> takes an output directory, and no core or --package");
     try {
@@ -1162,7 +1041,7 @@ if (import.meta.main) {
   // one argument too many, the word after --report among them: a pass name misspelt
   if (pos.length === 3 && afterReport !== null && pos.includes(afterReport)) passList(afterReport);
   if (!core || !out || pos.length > 2) {
-    console.error("usage: bend-emit-cl <core.bend> <outdir> [--package <pkg>] [--iface <dir>] [--exports <file>] [--base-package <pkg>] [--runtime-package <pkg>] [--report [<passes>]] [--arena] [--debug]");
+    console.error("usage: bend-emit-cl <core.bend> <outdir> [--package <pkg>] [--report [<passes>]] [--arena] [--debug]");
     process.exit(2);
   }
   try {

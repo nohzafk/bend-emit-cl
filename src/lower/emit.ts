@@ -1,4 +1,4 @@
-import { clSlotSym, ctorName, imageFlat, isBuiltinCtr, isExtern, symBare, typeName } from "../codegen/naming.ts";
+import { clSlotSym, ctorName, imageFlat, isBuiltinCtr, symBare, typeName } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import type { HTerm, Scope } from "../emit-cl.ts";
 import { ctr_live, tele_fill, tele_unbind, term_force, term_spine, tld_of, ty_adt, ty_erased_wnf, ty_wnf } from "../frontend/terms.ts";
@@ -238,7 +238,7 @@ export function clTypeOf(A: HTerm | null, publicBoundary: boolean): string {
       default: {
         const tld = tld_of(adt.k);
         if (!CL_OPTIMIZED[adt.k] && !WORDS[adt.k] && !RUNTIME_BUILTINS.has(adt.k) && tld?.$ === "ADT" && tld.c.length > 0) {
-          if (!isExtern(adt.k, "type")) C.FL.usedAdts.add(adt.k);
+          C.FL.usedAdts.add(adt.k);
           return typeName(adt.k);
         }
         return "t";

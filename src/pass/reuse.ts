@@ -1,4 +1,4 @@
-import { ctorName, externFn, isExtern, js_tag, name_id } from "../codegen/naming.ts";
+import { ctorName, js_tag, name_id } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import type { Name } from "../emit-cl.ts";
 import { children, clone, fresh, reads, ref, uses, withChildren } from "../ir/node.ts";
@@ -30,7 +30,7 @@ function reuseTypes(defs: Name[]): { types: Map<string, ReuseType>; off: string 
   for (const t of C.UNIT.types.values()) {
     if (t.params !== 0 || t.ctors.length !== 1 || t.kind !== "type") continue;
     const c = C.UNIT.ctors.get(t.ctors[0]!);
-    if (!c || c.rep !== "struct" || isExtern(c.id, "ctor") || c.fields.length === 0) continue;
+    if (!c || c.rep !== "struct" || c.fields.length === 0) continue;
     out.set(t.id, { ctor: c.id, sym: ctorName(c.id), bend: js_tag(t.id) });
   }
   return { types: out, off };
@@ -56,10 +56,7 @@ function some(n: Node, test: (n: Node) => boolean): boolean {
 
 function useAt(n: Node | null): string {
   switch (n?.$) {
-    case "Call": {
-      const ext = externFn(n.def);
-      return ext ? "in the Lisp form " + ext.sym : "passed to " + reportRef(name_id("$", n.def));
-    }
+    case "Call": return "passed to " + reportRef(name_id("$", n.def));
     case "Make": return C.UNIT.ctors.get(n.ctor)?.rep === "native" && js_tag(n.ctor) === "Tuple" ? "put into a pair" : "stored in a record";
     case "Values": return "in the Lisp form values";
     case "Lam": return "inside a closure";
@@ -241,7 +238,7 @@ export function reuseCells(keys: Name[], reachable: Name[] = keys): Map<Name, Na
     const params = f.d.params.map((p) => ({ ...p, v: fresh(C.UNIT, p.v.hint, p.v.ty) }));
     const ren = new Map(f.d.params.map((p, i) => [p.v, params[i]!.v]));
     const body = reuseEnds(clone(C.UNIT, f.body!, ren), t.ctor, cell, new Map(), request(t))!;
-    headTwin({ id: twin, module: f.d.module, params: [{ v: cell, mode: "strict" }, ...params], ret: f.d.ret, body, loop: [], inline: f.d.inline, open: false, origin: { ...f.d.origin, variant: (f.d.origin.variant ?? "") + "$r" } }, f.fn + "$r", id);
+    headTwin({ id: twin, module: f.d.module, params: [{ v: cell, mode: "strict" }, ...params], ret: f.d.ret, body, loop: [], inline: f.d.inline, origin: { ...f.d.origin, variant: (f.d.origin.variant ?? "") + "$r" } }, f.fn + "$r", id);
     if (C.INLINE.inline.has(id)) C.INLINE.inline.add(twin);
     const exp = C.INLINE.exp.get(id);
     if (exp !== undefined) C.INLINE.exp.set(twin, exp);

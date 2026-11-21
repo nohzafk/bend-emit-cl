@@ -25,7 +25,7 @@ function unit(): Unit {
   return u;
 }
 function def(u: Unit, id: string, params: Param[], ret: Ty, body: Node | null, more: Partial<Def> = {}): Def {
-  const d: Def = { id, module: "kit/hash/hash", params, ret, body, loop: [], inline: "no", open: false, origin: { def: id, file: "hash.bend", line: 13, variant: null }, ...more };
+  const d: Def = { id, module: "kit/hash/hash", params, ret, body, loop: [], inline: "no", origin: { def: id, file: "hash.bend", line: 13, variant: null }, ...more };
   u.defs.set(id, d);
   return d;
 }

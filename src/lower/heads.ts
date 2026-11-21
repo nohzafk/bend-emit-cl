@@ -1,8 +1,7 @@
-import { imageTwin, isExtern, keyModule, name_id, typeName } from "../codegen/naming.ts";
+import { imageTwin, keyModule, name_id, typeName } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import { DUMMY, die } from "../emit-cl.ts";
 import type { HTerm, Name } from "../emit-cl.ts";
-import { openAbi } from "../frontend/file.ts";
 import { loop_of } from "../frontend/reach.ts";
 import { ctr_doms, ctr_live, fun_of, tele_fill, tele_unbind, tld_of, ty_adt, ty_erased_wnf, ty_wnf } from "../frontend/terms.ts";
 import { fresh, unitNew } from "../ir/node.ts";
@@ -153,30 +152,11 @@ export function headOf(k: Name): Def {
     body: null,
     loop: loop_of(k),
     inline: "no",
-    open: openAbi(k),
     origin: { def: k, file: "", line: 0, variant: null },
   };
   u.defs.set(k, d);
   DEFS.set(fname, d);
   return d;
-}
-
-/** The head of a def of another unit that this one calls, made at the first call: no body, and lazy as its interface says. */
-export function headExtern(k: Name, lazy: boolean[]): void {
-  const u = C.UNIT;
-  if (u.defs.has(k)) return;
-  const { live, ret } = fun_of(k);
-  u.defs.set(k, {
-    id: k,
-    module: C.IMAGE?.owner.get(k) ?? "",
-    params: live.map(([, x, A], i) => ({ v: fresh(u, x, tyOf(A)), mode: lazy[i] ? "lazy" : "strict" })),
-    ret: tyOf(ret),
-    body: null,
-    loop: [],
-    inline: "no",
-    open: true,
-    origin: { def: k, file: "", line: 0, variant: null },
-  });
 }
 
 /** The def's parameters as its emitted body names them, and how each is passed in this round. */
@@ -241,7 +221,7 @@ export function clTy(ty: Ty): string {
       if (Object.hasOwn(own, ty.id)) return own[ty.id]!;
       const t = C.UNIT.types.get(ty.id);
       if (!t || t.ctors.length === 0 || CL_OPTIMIZED[ty.id] || WORDS[ty.id] || RUNTIME_BUILTINS.has(ty.id)) return "t";
-      if (!isExtern(ty.id, "type")) C.FL.usedAdts.add(ty.id);
+      C.FL.usedAdts.add(ty.id);
       return typeName(ty.id);
     }
   }

@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 function def(u: Unit, id: string, params: Param[], ret: Ty, body: Node, loop: string[] = []): Def {
-  const d: Def = { id, module: "", params, ret, body, loop, inline: "no", open: false, origin: { def: id, file: "", line: 0, variant: null } };
+  const d: Def = { id, module: "", params, ret, body, loop, inline: "no", origin: { def: id, file: "", line: 0, variant: null } };
   u.defs.set(id, d);
   return d;
 }

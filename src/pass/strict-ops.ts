@@ -4,7 +4,6 @@
 // how many forms it is. The answers depend on the operation, its element type and how many
 // arguments it has, so they are kept by those.
 import { formOf } from "../codegen/form.ts";
-import { externFn } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import type { Node } from "../ir/node.ts";
 import { cheapSx } from "../lower/emit.ts";
@@ -46,7 +45,6 @@ export const STRICT_OPS: StrictOps = {
   // F32.read is no form of the tables: the lowering writes a call that reads the whole string
   reads: (n, i) => (n.$ === "Prim" && n.op === "f32_read") || sx_strict(alone(n).form, `$${i}`),
   steps: (n) => (n.$ === "Prim" && n.op === "f32_read" ? "it reads a number out of a string" : alone(n).steps),
-  extern: (d) => externFn(d)?.lazy ?? null,
   // a struct's test is its predicate, a field its accessor
   test: (c) => template(native(c)?.cond),
   field: (c, at) => template(native(c)?.elim?.[at]),

@@ -39,7 +39,7 @@ type In = { id: string; params: Var[]; ret: Ty; body: Node; loop?: boolean; lazy
 // The pass over the defs; its bodies and twins as defs of the unit, validated. What each def and twin became, and the notes.
 function run(u: Unit, ins: In[], unsafe: (a: Node) => boolean = () => false): { show: (id: string) => string; twins: string[]; notes: string[] } {
   const defs: ProdDef[] = ins.map((d) => ({ id: d.id, params: d.params, ret: d.ret, body: d.body, loop: d.loop ? [d.id] : (d.with ?? []), lazy: d.lazy ?? d.params.map(() => false) }));
-  const def = (k: string, ps: Var[], lazy: readonly boolean[], ret: Ty, b: Node, loop: readonly string[]): Def => ({ id: k, module: "m", params: ps.map((v, i) => ({ v, mode: lazy[i] ? "lazy" : "strict" })), ret, body: b, loop: [...loop], inline: "no", open: false, origin: { def: k, file: "m.bend", line: 1, variant: null } });
+  const def = (k: string, ps: Var[], lazy: readonly boolean[], ret: Ty, b: Node, loop: readonly string[]): Def => ({ id: k, module: "m", params: ps.map((v, i) => ({ v, mode: lazy[i] ? "lazy" : "strict" })), ret, body: b, loop: [...loop], inline: "no", origin: { def: k, file: "m.bend", line: 1, variant: null } });
   const pr = products(u, defs, { pairPrim: (n) => n.$ === "Prim" && n.op === "divmod", pick: (n) => n.$ === "Prim" && n.op === "if", safe: (a) => !unsafe(a), fn: (d, sig) => d + (sig ? suffix(sig) : ""), local: (v) => v.hint });
   for (const d of defs) u.defs.set(d.id, def(d.id, [...d.params], d.lazy, d.ret, pr.bodies.get(d.id)!, d.loop));
   for (const t of pr.twins.values()) u.defs.set(t.id, def(t.id, t.params, t.lazy, t.ret, t.body, defs.find((d) => d.id === t.of)!.loop.length > 0 ? [t.id] : []));
