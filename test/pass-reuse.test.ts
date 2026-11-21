@@ -76,7 +76,7 @@ test("reuse: declines whole, forced, passed, stored and delayed uses, and needs 
 test("reuse: only the first parameter is filled, through a twin calling another twin", () => {
   const prev = { ...C };
   C.FL = file_new({ tlds: {}, ctrs: {}, order: [], hols: 0, tmps: {} });
-  C.INLINE = { inline: new Set(["maker"]), exp: new Map([["via", LIMITS.caller + 1]]), size: new Map([["maker", LIMITS.huge + 1]]), single: new Set(), kept: new Set(), takes: new Map() };
+  C.INLINE = { inline: new Set(["maker"]), exp: new Map([["via", LIMITS.caller + 1]]), size: new Map([["maker", LIMITS.huge + 1]]), single: new Set(), kept: new Set(), takes: new Map(), full: new Map() };
   C.INLINE_FNS = new Set(["$maker"]);
   C.ARENA = false;
   C.REPORTING = false;

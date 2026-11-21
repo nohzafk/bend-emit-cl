@@ -153,10 +153,47 @@ test("round inline: the round limit uses expansion weight, not body weight", () 
   expectRounds(r, [], []);
 });
 
-test("round inline: a loop also names the heavy defs reached through a kept loop", () => {
+test("round inline: only the kept loop itself is named by the outer loop", () => {
   const inner = def("inner", jump(prim("add", ops(5), call("heavy"))), { loop: ["inner"] });
   const r = decide([heavy, inner, loop(jump(call("inner")))], false, limits);
-  expectRounds(r, [["inner", ["heavy"]], ["loop", ["heavy", "inner"]]], ["heavy", "inner"]);
+  expectRounds(r, [["inner", ["heavy"]], ["loop", ["inner"]]], ["heavy", "inner"]);
+});
+
+test("round inline: a named loop contributes its own full weight", () => {
+  const inner = def("inner", jump(prim("add", ops(5), call("heavy"))), { loop: ["inner"] });
+  const r = decide([heavy, inner, loop(jump(call("inner")))], false, limits);
+  // Inner: jump 2 + add 1 + ops 5 + call 2 + heavy 5. Outer: jump 2 + call 2 + inner 15.
+  expect(r.full.get("inner")).toBe(15);
+  expect(r.full.get("loop")).toBe(19);
+});
+
+test("round inline: full counts each named call and drops names over the caller limit", () => {
+  const small = def("small", ops(1));
+  const run = (n: number) => decide([heavy, small, loop(jump(call("small"), ...Array.from({ length: n }, () => call("heavy"))))], false, limits);
+  const under = run(2);
+  expectRounds(under, [["loop", ["heavy"]]], ["heavy"]);
+  // Jump 2 + inline call (2 + 1) + two named calls (2 + 5 each) = 19.
+  expect(under.full.get("loop")).toBe(19);
+  const over = run(3);
+  expectRounds(over, [], []);
+  expect(over.full.has("loop")).toBe(false);
+});
+
+test("round inline: a later non-inline def cannot lead to an earlier candidate", () => {
+  const forward = def("forward", prim("add", ops(2), call("heavy")), { forward: true });
+  const r = decide([heavy, loop(jump(call("forward"))), forward], false, limits);
+  expect(r.inline.has("forward")).toBe(false);
+  expectRounds(r, [], []);
+});
+
+test("round inline: loops name the same shared helper in either order", () => {
+  const small = def("small", call("heavy"));
+  const a = loop(jump(call("small")));
+  const b = def("other", jump(call("heavy")), { loop: ["other"] });
+  const ab = decide([heavy, small, a, b], false, limits);
+  const ba = decide([heavy, small, b, a], false, limits);
+  expect(ab.takes).toEqual(ba.takes);
+  expectRounds(ab, [["loop", ["heavy"]], ["other", ["heavy"]]], ["heavy"]);
 });
 
 test("round inline: a size-inline def called in every round is not kept", () => {
@@ -166,6 +203,24 @@ test("round inline: a size-inline def called in every round is not kept", () => 
 });
 
 const pick = { pick: (n: Node) => n.$ === "Prim" && n.op === "if" };
+
+test.each(["and", "or"])("round inline: only the first operand of %s is surely evaluated", (op) => {
+  const other = def("other", ops(5));
+  const r = decide([heavy, other, loop(jump(prim(op, call("heavy"), call("other"))))], false, limits, {
+    ...pick,
+    first: (n) => n.$ === "Prim" && n.op === op,
+  });
+  expectRounds(r, [["loop", ["heavy"]]], ["heavy"]);
+});
+
+test("round inline: calls in delayed children do not count", () => {
+  const delayed = prim("delay", call("heavy"), call("heavy"));
+  const r = decide([heavy, loop(jump(delayed))], false, limits, {
+    ...pick,
+    delay: (n) => n.$ === "Prim" && n.op === "delay",
+  });
+  expectRounds(r, [], []);
+});
 
 test.each([
   ["the selector", call("heavy"), ref(p), ref(q), true],

@@ -608,9 +608,10 @@ export async function emitCl(
       // a module of an image is counted as the unit it is when it is emitted alone
       C.IMAGE ? (d: Name) => (C.IMAGE!.mods.get(C.IMAGE!.owner.get(d) ?? "")?.defs ?? 0) > HUGE_UNIT_DEFS : reachableDefs.length > HUGE_UNIT_DEFS,
       LIMITS,
-      { pick: (n) => n.$ === "Prim" && n.op === P.if },
+      { pick: (n) => n.$ === "Prim" && n.op === P.if, first: (n) => n.$ === "Prim" && (n.op === P.and || n.op === P.or), delay: (n) => n.$ === "Prim" && n.op === P.eager },
     );
     if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, twinInline.map((d) => [name_id("$", d.id), C.INLINE.size.get(d.id), C.INLINE.exp.get(d.id), C.INLINE.inline.has(d.id), C.INLINE.single.has(d.id), d.forward, d.loop.length, d.refs, C.INLINE.kept.has(d.id) ? "kept" : "", (C.INLINE.takes.get(d.id) ?? []).map((k) => name_id("$", k)).join(",")].join("\t") + "\n").join(""));
+    if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, [...C.INLINE.full].map(([k, w]) => `full\t${name_id("$", k)}\t${w}\t${C.INLINE.takes.get(k)!.length}\n`).join(""));
     if (process.env.BEND_EMIT_INLINE_LOG)
       appendFileSync(process.env.BEND_EMIT_INLINE_LOG, ins.map((d) => [name_id("$", d.id), C.INLINE.size.get(d.id), C.INLINE.exp.get(d.id), C.INLINE.inline.has(d.id), C.INLINE.single.has(d.id), C.NO_INLINE.has(d.id), d.loop.length].join("\t") + "\n").join(""));
   }

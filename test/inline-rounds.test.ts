@@ -44,7 +44,15 @@ describe("rounds fixture", () => {
     expect(lisp).not.toContain("(declaim (notinline $sometimes_step))");
   });
 
-  test("SBCL compiles without warnings and each public def agrees with Bend", () => {
+  test("a string that spells a later call gets no notinline declaration", () => {
+    const literal = defun("$literal");
+    const later = defun("$later");
+    expect(literal.text).toContain('"($later 1)"');
+    expect(literal.text).not.toContain("(declare (notinline $later))");
+    expect(lisp.slice(literal.end, later.start)).toContain("(declaim (inline $later))");
+  });
+
+  test("SBCL compiles without warnings and agrees with Bend on the rounds and array gather", () => {
     const sbcl = Bun.spawnSync(["sh", path.join(ROOT, "tools/check-sbcl.sh")]);
     expect(sbcl.exitCode, sbcl.stderr.toString()).toBe(0);
     const args = [sbcl.stdout.toString().trim(), "--noinform", "--non-interactive"];
@@ -59,13 +67,13 @@ describe("rounds fixture", () => {
 
     // Compile-file installs macros; load in a fresh image to avoid redefining them.
     const r = Bun.spawnSync([
-      ...args, "--load", fasl, "--eval", '(format t "~&RESULT ~D ~D ~D ~D~%"' +
+      ...args, "--load", fasl, "--eval", '(format t "~&RESULT ~D ~D ~D ~D ~D~%"' +
         ' (bend.rounds:every-step 8) (bend.rounds:sometimes-step 8)' +
-        ' (bend.rounds:every-go 3 8) (bend.rounds:sometimes-go 3 0 8))',
+        ' (bend.rounds:every-go 3 8) (bend.rounds:sometimes-go 3 0 8) (bend.rounds:gathered 8))',
     ], { timeout: 30_000 });
     expect(r.exitCode, r.stderr.toString()).toBe(0);
     expect(r.stderr.toString()).not.toMatch(/\b(?:STYLE-)?WARNING\b/);
-    // Bend calling every.step(8), sometimes.step(8), every.go(3n, 8), sometimes.go(3n, 0, 8).
-    expect(r.stdout.toString().trim().split("\n").at(-1)).toBe("RESULT 61820205 61865468 31098253 2648217091");
+    // Bend calling every.step(8), sometimes.step(8), every.go(3n, 8), sometimes.go(3n, 0, 8), gathered(8).
+    expect(r.stdout.toString().trim().split("\n").at(-1)).toBe("RESULT 61820205 61865468 31098253 2648217091 17");
   }, 30_000);
 });

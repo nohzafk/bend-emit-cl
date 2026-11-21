@@ -86,10 +86,15 @@ export interface Inline {
   single: Set<DefId>;
   kept: Set<DefId>; // not inline, but its expansion is kept: a def that names it inline gets it
   takes: Map<DefId, DefId[]>; // a loop: the kept defs it names inline, as every round of it calls them
+  full: Map<DefId, number>; // such a loop: its nodes with the inline defs and the defs it names put in
 }
 export interface InlineOps {
   /** A node that evaluates its first child and then one of the others. */
   pick: (n: Node) => boolean;
+  /** A node that evaluates its first child and then, perhaps, the others (and, or). */
+  first?: (n: Node) => boolean;
+  /** A node that evaluates none of its children where it stands. */
+  delay?: (n: Node) => boolean;
 }
 
 /** The decision for the defs, given callees first. manyDefs: the unit is one of very many defs. */
@@ -121,7 +126,7 @@ export function decide(defs: readonly InlineIn[], manyDefs: boolean | ((d: DefId
         changed = true;
       }
     }
-    if (!changed) return { size: sizes, exp, inline, single, ...taken(defs, by, exp, inline, single, limits, ops) };
+    if (!changed) return { size: sizes, exp, inline, single, ...taken(defs, by, sizes, calls, exp, inline, single, limits, ops) };
   }
 }
 
@@ -133,64 +138,79 @@ export function decide(defs: readonly InlineIn[], manyDefs: boolean | ((d: DefId
 // So such a def is not inline. Its expansion is kept (declaim inline before it, notinline after it), and a loop
 // names it inline in its own body when every path of the body that jumps back calls it. SBCL takes that
 // declaration into the expansions of the inline defs the loop calls, so the loop names every kept def its rounds
-// reach through them, and through the kept defs themselves (a kept loop: what its own rounds call).
-// What counts as called: an argument for a lazy parameter is not computed at the call, and the body of a function
-// value runs when the value is applied; neither is a call of the round.
+// reach through them, and through the kept defs that are no loops. A kept loop is named and no more: a call of
+// it may run no round, and its expansion brings the names of its own rounds with it.
+// What counts as called: an argument for a lazy parameter is not computed at the call, the body of a function
+// value runs when the value is applied, and the second operand of and/or only after the first; none of these is
+// a call of the round.
+// A call is followed only to a def given before the def that makes it: the expansion of a later def is not there
+// where the caller is compiled. So what a def reaches is settled by the defs before it, whatever loop asks, and
+// the defs are answered in the order they are given.
+// What a loop names is expanded wherever its expansion calls it, and a named def's expansion calls the next: a
+// round of AES names the S-box, which is called 16 times and calls what the loop names 8 times each. So the
+// loop's weight with all of it put in (full) is held to the limit of a caller; past it the loop names nothing.
 const own = (d: InlineIn): boolean => d.loop.length === 1 && d.loop[0] === d.id;
 
-function taken(defs: readonly InlineIn[], by: Map<DefId, InlineIn>, exp: Map<DefId, number>, inline: Set<DefId>, single: Set<DefId>, limits: Limits, ops: InlineOps): Pick<Inline, "kept" | "takes"> {
-  const kept = new Set<DefId>();
+function taken(defs: readonly InlineIn[], by: Map<DefId, InlineIn>, sizes: Map<DefId, number>, calls: Map<DefId, DefId[]>, exp: Map<DefId, number>, inline: Set<DefId>, single: Set<DefId>, limits: Limits, ops: InlineOps): Pick<Inline, "kept" | "takes" | "full"> {
   const takes = new Map<DefId, DefId[]>();
+  const full = new Map<DefId, number>();
   const at = new Map(defs.map((d, i) => [d.id, i]));
-  // the defs a loop may name: here kept holds the candidates, and what is returned only those some loop names
+  // the loop's nodes with the inline defs and the named ones put in, each as often as it is called
+  const weigh = (d: InlineIn, i: number, named: ReadonlySet<DefId>): number => {
+    const put = (k: DefId, from: number): boolean => (at.get(k) ?? from) < from && (inline.has(k) || named.has(k));
+    const need = new Set<DefId>();
+    const todo = (calls.get(d.id) ?? []).filter((k) => put(k, i));
+    for (let k = todo.pop(); k !== undefined; k = todo.pop()) {
+      if (need.has(k)) continue;
+      need.add(k);
+      // a named loop comes with what it names itself: its own full weight
+      if (!full.has(k)) for (const c of calls.get(k) ?? []) if (put(c, at.get(k)!)) todo.push(c);
+    }
+    const w = new Map<DefId, number>();
+    const sum = (k: DefId, from: number): number => sizes.get(k)! + (calls.get(k) ?? []).reduce((t, c) => t + (put(c, from) ? (w.get(c) ?? 0) : 0), 0);
+    for (const k of [...need].sort((a, b) => at.get(a)! - at.get(b)!)) w.set(k, full.get(k) ?? sum(k, at.get(k)!));
+    return sum(d.id, i);
+  };
+  // the defs a loop may name
+  const cand = new Set<DefId>();
   for (const d of defs) {
     if (inline.has(d.id) || single.has(d.id) || (d.loop.length > 0 && !own(d))) continue;
-    if (exp.get(d.id)! <= limits.round) kept.add(d.id);
+    if (exp.get(d.id)! <= limits.round) cand.add(d.id);
   }
   const none: ReadonlySet<DefId> = new Set();
   const union = (xs: readonly ReadonlySet<DefId>[]): ReadonlySet<DefId> => (xs.length === 1 ? xs[0]! : new Set(xs.flatMap((x) => [...x])));
   const meet = (xs: readonly ReadonlySet<DefId>[]): ReadonlySet<DefId> => (xs.length === 0 ? none : new Set([...xs[0]!].filter((k) => xs.every((x) => x.has(k)))));
-  // what a call of the def reaches: the def when it is kept, and what its body calls every time (a loop: in every round)
-  const memo = new Map<DefId, ReadonlySet<DefId>>();
-  const open = new Set<DefId>();
-  const through = (k: DefId): ReadonlySet<DefId> => {
-    const d = by.get(k);
-    if (d === undefined || open.has(k) || !(kept.has(k) || inline.has(k))) return none;
-    let r = memo.get(k);
-    if (r === undefined) {
-      open.add(k);
-      const inner = own(d) ? (round(d, d.body) ?? none) : must(d.body);
-      r = kept.has(k) ? union([new Set([k]), inner]) : inner;
-      open.delete(k);
-      memo.set(k, r);
-    }
-    return r;
-  };
+  // what a call of the def reaches: the def when it is a candidate, and, of a def that is no loop, what its body calls every time
+  const reach = new Map<DefId, ReadonlySet<DefId>>();
+  // from: the place of the def the tree is of
+  const call = (k: DefId, from: number): ReadonlySet<DefId> => ((at.get(k) ?? from) < from ? (reach.get(k) ?? none) : none);
   const lazyOf = (k: DefId): readonly boolean[] => by.get(k)?.lazy ?? [];
-  const args = (as: readonly Node[], lazy: readonly boolean[]): ReadonlySet<DefId>[] => as.filter((_, i) => !lazy[i]).map(must);
-  // the kept defs called whenever the tree is evaluated
-  const must = (n: Node): ReadonlySet<DefId> => {
+  const args = (as: readonly Node[], lazy: readonly boolean[], from: number): ReadonlySet<DefId>[] => as.filter((_, i) => !lazy[i]).map((a) => must(a, from));
+  // the candidates called whenever the tree is evaluated
+  const must = (n: Node, from: number): ReadonlySet<DefId> => {
     switch (n.$) {
       case "Var":
       case "Lit":
       case "Lam":
         return none;
       case "Call":
-        return union([through(n.def), ...args(n.args, lazyOf(n.def))]);
+        return union([call(n.def, from), ...args(n.args, lazyOf(n.def), from)]);
       case "Match":
-        return union([must(n.on), meet(n.arms.map((a) => must(a.body)))]);
+        return union([must(n.on, from), meet(n.arms.map((a) => must(a.body, from)))]);
       default: {
         const kids = children(n);
-        if (ops.pick(n)) return union([must(kids[0]!), meet(kids.slice(1).map(must))]);
-        return union(kids.map(must));
+        if (ops.delay?.(n)) return none;
+        if (ops.first?.(n)) return must(kids[0]!, from);
+        if (ops.pick(n)) return union([must(kids[0]!, from), meet(kids.slice(1).map((c) => must(c, from)))]);
+        return union(kids.map((c) => must(c, from)));
       }
     }
   };
-  // the kept defs called whenever the tree is evaluated and ends in a jump of d; null: the tree has no jump
-  const round = (d: InlineIn, n: Node): ReadonlySet<DefId> | null => {
+  // the candidates called whenever the tree is evaluated and ends in a jump of d; null: the tree has no jump
+  const round = (d: InlineIn, n: Node, from: number): ReadonlySet<DefId> | null => {
     const alts = (first: Node, rest: readonly Node[]): ReadonlySet<DefId> | null => {
-      const rs = rest.map((x) => round(d, x)).filter((x): x is ReadonlySet<DefId> => x !== null);
-      return rs.length === 0 ? null : union([must(first), meet(rs)]);
+      const rs = rest.map((x) => round(d, x, from)).filter((x): x is ReadonlySet<DefId> => x !== null);
+      return rs.length === 0 ? null : union([must(first, from), meet(rs)]);
     };
     switch (n.$) {
       case "Var":
@@ -198,25 +218,33 @@ function taken(defs: readonly InlineIn[], by: Map<DefId, InlineIn>, exp: Map<Def
       case "Lam":
         return null;
       case "Jump":
-        return union(args(n.args, d.lazy ?? []));
+        return union(args(n.args, d.lazy ?? [], from));
       case "Match":
         return alts(n.on, n.arms.map((a) => a.body));
       default: {
         const kids = children(n);
-        if (ops.pick(n)) return alts(kids[0]!, kids.slice(1));
-        const rs = kids.map((c) => round(d, c));
+        if (ops.delay?.(n)) return null;
+        if (ops.pick(n) || ops.first?.(n)) return alts(kids[0]!, kids.slice(1));
+        const rs = kids.map((c) => round(d, c, from));
         if (rs.every((x) => x === null)) return null;
-        return union(kids.map((c, i) => rs[i] ?? must(c)));
+        return union(kids.map((c, i) => rs[i] ?? must(c, from)));
       }
     }
   };
-  for (const d of defs) {
-    if (!own(d) || exp.get(d.id)! > limits.caller) continue;
-    // a def given further down has no expansion yet where the loop is compiled
-    const ks = [...(round(d, d.body) ?? none)].filter((k) => k !== d.id && at.get(k)! < at.get(d.id)!);
-    if (ks.length > 0) takes.set(d.id, ks);
-  }
+  defs.forEach((d, i) => {
+    if (own(d)) {
+      if (exp.get(d.id)! <= limits.caller) {
+        const ks = [...(round(d, d.body, i) ?? none)];
+        const w = ks.length > 0 ? weigh(d, i, new Set(ks)) : 0;
+        if (ks.length > 0 && w <= limits.caller) {
+          takes.set(d.id, ks);
+          full.set(d.id, w);
+        }
+      }
+      if (cand.has(d.id)) reach.set(d.id, new Set([d.id]));
+    } else if (cand.has(d.id)) reach.set(d.id, union([new Set([d.id]), must(d.body, i)]));
+    else if (inline.has(d.id)) reach.set(d.id, must(d.body, i));
+  });
   // only a def some loop names has its expansion kept
-  const used = new Set([...takes.values()].flat());
-  return { kept: used, takes };
+  return { kept: new Set([...takes.values()].flat()), takes, full };
 }

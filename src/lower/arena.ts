@@ -69,9 +69,13 @@ export function arenaBar(A: HTerm | null, param: boolean, seen = new Set<string>
   return null;
 }
 
+// A call is found in the body's code: what a string or a character of it spells is no call.
+const codeOf = (body: string): string => body.replace(/#\\.|"(?:[^"\\]|\\.)*"/g, '""');
+
 /** The defs declared inline that the body's text calls, each once, in the order it names them. */
 export function inlineCallsIn(body: string): string[] {
   const callees = new Set<string>();
+  body = codeOf(body);
   // in an image a call is written with the def's name in its module, and with the package from another module
   for (const m of body.matchAll(/\(((?:[a-z0-9._-]+::)?\$[a-z0-9_$]+)(?=[\s)])/g)) if (C.INLINE_FNS.has(C.IMAGE ? imageFlat(m[1]!) : m[1]!)) callees.add(m[1]!);
   return [...callees];
@@ -80,6 +84,7 @@ export function inlineCallsIn(body: string): string[] {
 /** The defs the body's text calls that are declared inline only further down: SBCL has to be told that these calls are not inlined. */
 export function lateInlineCallsIn(body: string): string[] {
   const callees = new Set<string>();
+  body = codeOf(body);
   for (const m of body.matchAll(/\(((?:[a-z0-9._-]+::)?\$[a-z0-9_$]+)(?=[\s)])/g)) {
     const flat = C.IMAGE ? imageFlat(m[1]!) : m[1]!;
     if (C.INLINE_ALL.has(flat) && !C.INLINE_FNS.has(flat)) callees.add(m[1]!);
