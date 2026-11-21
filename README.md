@@ -51,7 +51,7 @@ By default an emitted file stands alone: it carries the runtime, Base's data typ
 - `--base-package <pkg>`: Base's data types and functions are that package's; `--base <outdir>` writes it once as `base.lisp`. It needs `--iface`: a core reads the names of Base's constructors from Base's interface.
 - `--iface <dir>`: an imported module is not emitted again but referred to in its own package. Each emitted package leaves its interface in `<dir>` (the symbol and lazy parameters of every function, the symbol of every constructor and type), and an importer reads it, so a module is emitted after the modules it imports.
 
-`test/conformance.ts --modules <dir>` tests a core as it is in such a directory.
+`test/conformance.ts --modules <dir>` tests a core as it is in such a directory, or as it is in the image of `--image` when the directory has a `NAMES.json`.
 
 ### The whole image in one run
 
@@ -101,7 +101,7 @@ sbcl --noinform --non-interactive \
 
 ```text
 usage: bend-emit-cl <core.bend> <outdir> [options]
-       bend-emit-cl --image <manifest> <outdir> [--report [<passes>]] [--debug]
+       bend-emit-cl --image <manifest> <outdir> [--report [<passes>]] [--arena] [--debug]
 
 Options:
   --package <pkg>         Lisp package name (default: bend.<stem> or parent dir for core.bend)
@@ -111,7 +111,7 @@ Options:
   --iface <dir>           One package per Bend module: read the imports' interfaces from <dir>, write this core's there
   --base <outdir>         Write Base's data types and functions as <outdir>/base.lisp and stop (with --base-package, --iface)
   --image <manifest>      Emit every module the manifest names in one run, each into <outdir>/<id>.lisp in its own
-                          package, and Base into the file the manifest names; the runtime is the manifest's package
+                          package, with Base, the runtime (runtime.lisp) and the names of it all (NAMES.json)
   --exports <file>        With --iface: the export table, JSON { <source>: [<def>, ...] }; a def of this module that
                           is not listed is closed to other modules, and its parameters are freed of thunks
   --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;

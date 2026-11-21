@@ -49,7 +49,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import "./setup-env.ts";
-import { configure, describe, emitCl, type AdtD, type CtorD, type FnD, type Ty } from "../src/emit-cl.ts";
+import { NAMES_FILE, configure, describe, emitCl, type AdtD, type CtorD, type FnD, type Names, type Ty } from "../src/emit-cl.ts";
 import { emittedFrames, readMap, readMaps, type OriginMap } from "../src/backtrace.ts";
 import * as Bend from "../vendor/bend/bend2/bend.ts";
 
@@ -131,11 +131,24 @@ const coreDir = path.dirname(corePath);
 const coreFile = path.basename(corePath);
 
 // ---- the core's functions and data ----
-// With --modules: the core's package and public names as its interface gives them, and the
-// files to load, every file in ORDER up to the core's own.
+// With --modules: the core's package and public names, and the files to load, every file up
+// to the core's own. An image says them in NAMES.json; a directory of packages emitted one
+// by one says them in its interfaces and ORDER.
 let modulePubs: Record<string, string> | null = null;
 let moduleFiles: string[] = [];
-if (MODULES) {
+if (MODULES && fs.existsSync(path.join(MODULES, NAMES_FILE))) {
+  const names = JSON.parse(fs.readFileSync(path.join(MODULES, NAMES_FILE), "utf8")) as Names;
+  const at = names.modules.findIndex((m) => m.source === corePath);
+  if (at < 0) {
+    console.error(`${corePath} is not among the modules of the image in ${MODULES}`);
+    process.exit(2);
+  }
+  const own = names.modules[at]!;
+  configure({ runtimePackage: names.runtime.package, basePackage: names.modules[0]!.package, names: MODULES });
+  PKG = own.package;
+  modulePubs = own.pubs;
+  moduleFiles = [names.runtime.file, ...names.modules.slice(0, at + 1).map((m) => m.file)].map((f) => f.replace(/\.lisp$/, ""));
+} else if (MODULES) {
   const ifaceDir = path.join(MODULES, ".iface");
   configure({ runtimePackage: "bend.runtime", basePackage: "bend.base", iface: ifaceDir });
   const own = fs

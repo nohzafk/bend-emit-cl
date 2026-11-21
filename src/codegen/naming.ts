@@ -149,6 +149,7 @@ export function ifaceDir(dir: string): void {
 }
 
 export function ifaceLoad(): void {
+  if (C.NAMES) return; // the names of an image are read once, by namesLoad
   IFACES.clear();
   if (!C.IFACE_DIR) return;
   for (const name of fs.readdirSync(C.IFACE_DIR)) {
@@ -157,6 +158,28 @@ export function ifaceLoad(): void {
     const iface = JSON.parse(bytes.toString("utf8")) as Iface;
     IFACES.set(iface.source, { iface, hash: contentHash(bytes) });
   }
+}
+
+// ---- The names of an image ----
+// --image writes NAMES.json beside the files: for Base and for each module its package, its source, and the symbols
+// of its public functions, constructors and data types. The emitter does not read it. The conformance harness
+// does, to call a module as it is in the image and to build the values it takes.
+export interface Names {
+  runtime: { package: string; file: string }; // loaded first
+  // Base, then the modules in load order; a file is under the image's directory
+  modules: { id: string; file: string; package: string; source: string; pubs: Record<string, string>; ctors: Record<string, string>; types: Record<string, string> }[];
+}
+export const NAMES_FILE = "NAMES.json";
+/** Read the names of the image in dir: ctorName and typeName then answer for a module described alone as they do in the image. */
+export function namesLoad(dir: string): Names {
+  const names = JSON.parse(fs.readFileSync(path.join(dir, NAMES_FILE), "utf8")) as Names;
+  IFACES.clear();
+  for (const m of names.modules) {
+    IFACES.set(m.source, { iface: { package: m.package, source: m.source, fns: {}, ctors: m.ctors, types: m.types, pubs: m.pubs, uses: {} }, hash: "" });
+  }
+  C.IFACE_DIR = null;
+  C.NAMES = true;
+  return names;
 }
 
 // BendHub's package cache, where Bend reads a "0x<hash>/<path>" module from.
@@ -173,12 +196,12 @@ function moduleFile(mod: string): string {
 // and definitions, so a core's own type can have the name of one of Base's constructors.
 type Kind = "ctor" | "type" | "def";
 export function ifaceOf(k: Name, kind: Kind): Iface | null {
-  if (!C.IFACE_DIR) return null;
+  if (!C.IFACE_DIR && !C.NAMES) return null;
   const i = k.indexOf(":");
   const source = i >= 0 ? moduleFile(k.slice(0, i)) : baseShared(k, kind) ? "Base" : null;
   if (source === null) return null;
   const it = IFACES.get(source);
-  if (!it) die(`${source} is imported and has no interface in ${C.IFACE_DIR}: emit it first`);
+  if (!it) die(C.NAMES ? `${source} is imported and is no module of the image whose names were read` : `${source} is imported and has no interface in ${C.IFACE_DIR}: emit it first`);
   if (C.IFACE_EMIT && !C.IFACE_EMIT.imports.has(source)) {
     checkIface(it.iface, C.IFACE_EMIT);
     C.IFACE_EMIT.imports.set(source, it.hash);

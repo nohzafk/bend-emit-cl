@@ -86,6 +86,16 @@ one unit. An image has one for Base and one for each module, with `at` set to it
 `C.REUSED` holds the constructors whose cells are written, not their symbols: a symbol is one
 module's.
 
+## What an image leaves beside its files
+
+- **`runtime.lisp`**: the runtime in the manifest's package, as `--runtime` writes it.
+- **`NAMES.json`**: the runtime's package and file; then Base and each module in load order,
+  with its file, package, source, and the symbols of its public functions, constructors and
+  data types. The emitter does not read it back. `test/conformance.ts --modules <dir>` does:
+  it finds the module by its source, loads the files up to the module's own, and
+  `namesLoad` makes `ctorName` and `typeName` answer for the module described alone as they
+  do in the image.
+
 ## Budgets and switches that were one unit's
 
 - **`HUGE_UNIT_DEFS`.** A unit with more defs than this keeps a def called once out of line.

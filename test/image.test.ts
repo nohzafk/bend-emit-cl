@@ -20,8 +20,6 @@ const run = (...args: string[]) => {
 
 beforeAll(() => {
   dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bend-image-")));
-  const rt = run("--runtime-package", "bend.runtime", "--runtime", dir);
-  if (rt.code !== 0) throw new Error(rt.err);
   const im = run("--image", path.join(FIX, "image.json"), dir, "--report", "reuse");
   if (im.code !== 0) throw new Error(im.err);
   fs.writeFileSync(path.join(dir, "report.txt"), im.out);
@@ -173,3 +171,29 @@ test("--image takes no option of the emission of one module", () => {
   expect(r.code).toBe(1);
   expect(r.err).toContain("an image is emitted without --iface");
 });
+
+test("an image has its runtime's file, and NAMES.json says the files in load order and each module's names", () => {
+  expect(fs.readFileSync(path.join(dir, "runtime.lisp"), "utf8")).toContain("(defpackage #:bend.runtime");
+  const names = JSON.parse(fs.readFileSync(path.join(dir, "NAMES.json"), "utf8"));
+  expect(names.runtime).toEqual({ package: "bend.runtime", file: "runtime.lisp" });
+  expect(names.modules.map((m: any) => [m.id, m.file, m.package])).toEqual([
+    ["base", "base.lisp", "bend.base"],
+    ["a", "a.lisp", "bend.a"],
+    ["lib/b", "lib/b.lisp", "bend.lib.b"],
+    ["c", "c.lisp", "bend.c"],
+  ]);
+  const c = names.modules[3];
+  expect(c.source).toBe(path.join(FIX, "c.bend"));
+  expect(c.pubs.total).toBe("total");
+  // each of the two records named Out is in its own module's table
+  expect(names.modules[1].ctors.Out).toBe("out");
+  expect(names.modules[2].ctors.Out).toBe("out");
+});
+
+test("the conformance harness tests a module as it is in the image", () => {
+  const r = Bun.spawnSync([process.execPath, path.join(ROOT, "test/conformance.ts"), path.join(FIX, "b.bend"), "--modules", dir, "--cases", "10", "--no-record"]);
+  const out = r.stdout.toString() + r.stderr.toString();
+  // Bend's own runner may leave a deep case out; none may differ
+  expect(out).toMatch(/6 functions, 6 compared, 0 skipped; 60 cases, (60|59) equal, 0 differ/);
+  expect(r.exitCode).toBe(0);
+}, 120_000);

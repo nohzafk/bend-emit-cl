@@ -7,6 +7,8 @@ import type { ReportRec, file_new } from "./report.ts";
 export const C = {
   // The image being emitted, when the emission is of every module of one (codegen/naming.ts, Image); null for one program.
   IMAGE: null as Image | null,
+  // True when the names of an emitted image were read (namesLoad): a describe of one of its modules takes symbols from them.
+  NAMES: false,
   FL: undefined! as ReturnType<typeof file_new>,
   // Laziness. bend computes an argument only when the callee needs it; the
   // emitted Lisp evaluates arguments before the call. A parameter that its def's
