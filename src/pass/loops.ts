@@ -25,18 +25,13 @@
 // what every end below it ends in. A def whose call is read anywhere else is no buffer loop.
 import { formOf } from "../codegen/form.ts";
 import { name_id } from "../codegen/naming.ts";
-import { showBufferLoop, showFrameLoop } from "../codegen/print-frames.ts";
-import { showLoop } from "../codegen/print.ts";
 import { C } from "../context.ts";
 import { children, clone, freeVars, fresh, ref, subst, uses, withChildren } from "../ir/node.ts";
 import type { Def, Frames, LoopArm, Node, Piece, Unit, Var } from "../ir/node.ts";
 import { BSTR, IDX } from "../ir/types.ts";
 import { headOf, unitCheck } from "../lower/heads.ts";
 import { P, bare } from "../lower/to-values.ts";
-import { sx_call_head, sx_flat } from "../opt/frames.ts";
-import { readBackWhy } from "../opt/pairs.ts";
-import { sx_parse } from "../opt/strictness.ts";
-import type { Sx } from "../opt/strictness.ts";
+import { sx_call_head } from "../opt/frames.ts";
 import { report, reportDefSyms, reportLocal, reportParam } from "../report.ts";
 
 type Loop = Extract<Node, { $: "Loop" }>;
@@ -523,64 +518,29 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
   return own === 0 ? null : { ...loop, arms: [{ params, body }], inits, own };
 }
 
-// The def's text with its loop written again when the loop builds a string from the back.
-function builderCl(def: string, key: string, d: Def): string {
-  if (d.body?.$ !== "Loop") return def;
-  const loop = d.body;
+// Build a string from the back in the loop's own slots.
+function builderCl(key: string, d: Def): void {
+  if (d.body?.$ !== "Loop") return;
   const fn = name_id("$", key);
   const syms: ReturnType<typeof reportDefSyms> = C.REPORTING ? reportDefSyms() : new Map();
-  const name = (k: number, v: Var | null): string => (v && C.FL.locals.has(v.hint) ? reportLocal(v.hint) : reportParam(syms, fn, k, `$${k}`));
-  const res = toBuilder(C.UNIT, loop, (text) => report("build", fn, text), name);
-  if (!res) return def;
-  const old = showLoop(loop);
-  if (!def.includes(old)) throw new Error(`bend-emit-cl: ${fn}: its loop is not in its text as the printer writes it`);
-  d.body = res;
-  return def.replace(old, () => showLoop(res));
+  const name = (k: number, v: Var | null): string => (v && C.FL.locals.has(v.hint) ? reportLocal(v.hint) : reportParam(syms, fn, k, "$" + k));
+  const res = toBuilder(C.UNIT, d.body, (text) => report("build", fn, text), name);
+  if (res) d.body = res;
 }
 
-/**
- * The def texts with each def the pass makes a loop written again: the declaims in front of the defun stay, and the
- * defun takes the loop's slots. keys[i] is the def of defTexts[i].
- */
-export function loopsCl(defTexts: string[], keys: string[]): string[] {
+/** Turn recursive calls in the machine-phase defs into loops. */
+export function loopsCl(keys: string[]): void {
   C.FWD_USED = false;
-  const out = defTexts.map((def, i) => {
-    const d = headOf(keys[i]!);
-    if (!d.body) return def;
-    if (selfCalls(d.body, d.id) === 0) return builderCl(def, keys[i]!, d);
-    const fn = name_id("$", keys[i]!);
+  for (const key of keys) {
+    const d = headOf(key);
+    if (!d.body) continue;
+    const fn = name_id("$", key);
     const say = (pass: "fwd" | "frames", text: string) => report(pass, fn, text);
-    const no = (why: string): string => (say("frames", `declined: ${why}`), def);
-    const at = def.search(/^\(defun /m);
-    if (at < 0) return def;
-    if (def.indexOf("\n(defun ", at + 1) >= 0) return no(readBackWhy.several(def));
-    const forms = sx_parse(def.slice(at));
-    const form = forms[0];
-    if (forms.length !== 1 || typeof form === "string" || form![1] !== fn || typeof form![2] === "string") return no(readBackWhy.name);
-    const params = form![2] as Sx[];
-    if (!params.every((p) => typeof p === "string" && !p.startsWith("&"))) return no(readBackWhy.lambdaList);
-    let decls: Sx[] = [];
-    let rest = form!.slice(3);
-    while (rest.length > 1 && typeof rest[0] !== "string" && rest[0]![0] === "declare") {
-      decls.push(rest[0]!);
-      rest = rest.slice(1);
-    }
-    if (rest.length !== 1) return no(readBackWhy.body);
     const res = toLoop(C.UNIT, d, say);
-    if (!res) return builderCl(def, keys[i]!, d);
-    if (!res.was) {
-      // the defun's parameters are the loop's slots now
-      const slot = new Map((params as string[]).map((p, j) => [p, `$${j}`]));
-      const rename = (x: Sx): Sx => (typeof x === "string" ? (slot.get(x) ?? x) : x.map(rename));
-      decls = decls.map(rename);
-    }
-    const text = res.loop.buffer ? showBufferLoop(res.loop) : res.loop.frames ? showFrameLoop(res.loop) : showLoop(res.loop);
-    d.body = res.loop;
-    builderCl(def, keys[i]!, d); // only says why not: the loop is this pass's now
-    if (res.kind === "buffer") C.FWD_USED = true;
-    else say("frames", `applied, calls of itself: ${res.jumps} on the heap, ${res.calls} on the stack`);
-    return `${def.slice(0, at)}(defun ${fn} (${params.map((_, j) => `$${j}`).join(" ")})\n${decls.map((x) => `  ${sx_flat(x)}\n`).join("")}  ${text})\n`;
-  });
+    if (res) d.body = res.loop;
+    builderCl(key, d);
+    if (res?.kind === "buffer") C.FWD_USED = true;
+    else if (res) say("frames", `applied, calls of itself: ${res.jumps} on the heap, ${res.calls} on the stack`);
+  }
   unitCheck();
-  return out;
 }

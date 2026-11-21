@@ -10,7 +10,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as Bend from "../vendor/bend/bend2/bend.ts";
 import { C } from "./context.ts";
-import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS, forceTypesCl, loopTypesCl } from "./opt/forward-string.ts";
+import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS, forceTypesCl } from "./opt/forward-string.ts";
+import { showDef } from "./codegen/print-def.ts";
 import { loopsCl } from "./pass/loops.ts";
 import { reportNotes } from "./pass/values.ts";
 import { unitCheck, unitReset } from "./lower/heads.ts";
@@ -529,19 +530,14 @@ export async function emitCl(
     if (process.env.BEND_EMIT_INLINE_LOG)
       appendFileSync(process.env.BEND_EMIT_INLINE_LOG, ins.map((d) => [name_id("$", d.id), C.INLINE.size.get(d.id), C.INLINE.exp.get(d.id), C.INLINE.inline.has(d.id), C.INLINE.single.has(d.id), C.NO_INLINE.has(d.id), d.loop.length].join("\t") + "\n").join(""));
   }
-  // every def is lowered and printed once
+  // lower every def before turning recursive calls into loops
   C.INLINE_FNS = new Set();
   C.LITS_TABLES = new Map();
   C.THUNK_WHY = new Map();
-  const rawDefTexts: string[] = [];
-  const rawDefKeys: Name[] = []; // the def of each text
+  const rawDefKeys: Name[] = [];
   for (const [k] of reachableDefs) {
     for (const d of [k, ...(TWINS_OF.get(k) ?? [])]) {
-      const def = cl_def(d);
-      if (def) {
-        rawDefTexts.push(def);
-        rawDefKeys.push(d);
-      }
+      if (cl_def(d)) rawDefKeys.push(d);
     }
   }
   reportPicks(reachableDefs.map(([k]) => k));
@@ -569,8 +565,13 @@ export async function emitCl(
   // each def's body is the machine-phase node of the last round
   C.UNIT.phase = "machine";
   unitCheck();
-  const loops = loopsCl(rawDefTexts, rawDefKeys);
-  const defTexts = forceTypesCl(loopTypesCl(reuseCells(loops, rawDefKeys, reachableDefs.map(([k]) => k))));
+  loopsCl(rawDefKeys);
+  const rawDefTexts = rawDefKeys.map((k) => {
+    const text = showDef(headOf(k));
+    if (C.INLINE.inline.has(k) && !C.DUP_STUBS.has(k)) C.INLINE_FNS.add(name_id("$", k));
+    return text;
+  });
+  const defTexts = forceTypesCl(reuseCells(rawDefTexts, rawDefKeys, reachableDefs.map(([k]) => k)));
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
   // (Base has no public functions: a core calls Base's by their own symbols)

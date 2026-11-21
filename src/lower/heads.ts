@@ -244,6 +244,13 @@ export function clTy(ty: Ty): string {
   }
 }
 
+/** The types of the def's Lisp signature, marking its data types as used. */
+export function defClTypes(d: Def): { params: string[]; results: string[] } {
+  const params = d.params.map((p) => (p.mode === "lazy" ? "t" : clTy(p.v.ty)));
+  const results = d.ret.k === "values" ? d.ret.of.map(clTy) : [clTy(d.ret)];
+  return { params, results };
+}
+
 /**
  * Of the defun with the name, the Lisp type of what each lazy parameter holds once forced, by
  * the parameter's name in the body; a name two arms of a loop give different types has null.

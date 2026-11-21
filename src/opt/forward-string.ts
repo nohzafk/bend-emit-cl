@@ -69,18 +69,3 @@ export function forceTypesCl(defTexts: string[]): string[] {
       .join(""),
   );
 }
-
-export function loopTypesCl(defTexts: string[]): string[] {
-  const re = /\(declaim \(ftype \(function \(([^()]*)\) \(values [^\n]*\)\) (\S+)\)\)\n(?:\(declaim \(inline \S+\)\)\n)?\(defun (\S+) \(([^()]*)\)\n/g;
-  return defTexts.map((text) => {
-    if (!text.includes("(cl:go :loop)") || text.includes("($pc ")) return text;
-    return text.replace(re, (whole, types: string, declared: string, name: string, params: string) => {
-      const ts = types.split(/\s+/).filter(Boolean);
-      const ps = params.split(/\s+/).filter(Boolean);
-      if (declared !== name || ts.length !== ps.length) return whole;
-      const decls = ps.flatMap((q, i) => (ts[i] === "t" ? [] : [`(type ${ts[i]} ${q})`]));
-      return decls.length === 0 ? whole : `${whole}  (declare ${decls.join(" ")})\n`;
-    });
-  });
-}
-

@@ -69,13 +69,48 @@ test("prints a single-arm loop with slot parameters and its ftype", () => {
 `);
 });
 
+test("declares non-t parameter types immediately after a single-arm loop's defun", () => {
+  const u = unitNew();
+  const [x, a] = [fresh(u, "x", U32), fresh(u, "a", U32)];
+  const [y, b] = [fresh(u, "y", NAT), fresh(u, "b", NAT)];
+  const d = def(u, "print_typed_loop", [{ v: x, mode: "strict" }, { v: y, mode: "lazy" }], U32, {
+    $: "Loop", entry: 0, ty: U32,
+    inits: [ref(x), { $: "Pass", v: y, ty: NAT }],
+    arms: [{ params: [{ v: a, mode: "strict" }, { v: b, mode: "lazy" }], body: { $: "Jump", to: 0, args: [ref(a), { $: "Pass", v: b, ty: NAT }], ty: U32 } }],
+  }, ["print_typed_loop"]);
+  expect(showDef(d).split("\n").slice(0, 3)).toEqual([
+    "(declaim (ftype (function (bend-u32 t) (values bend-u32 &optional)) $print_typed_loop))",
+    "(defun $print_typed_loop ($0 $1)",
+    "  (declare (type bend-u32 $0))",
+  ]);
+});
+
+test("keeps a plain def's ignorable parameters under slot names in a frame loop", () => {
+  const u = unitNew();
+  const [x, y, a, b, r] = ["x", "y", "a", "b", "$r"].map((hint) => fresh(u, hint, U32));
+  const d = def(u, "print_frame_loop", [{ v: x!, mode: "strict" }, { v: y!, mode: "strict" }], U32, {
+    $: "Loop", entry: 0, ty: U32, inits: [ref(x!), ref(y!)],
+    frames: { r: r!, sites: [{ saved: [a!], hole: ref(a!) }] },
+    arms: [{ params: [{ v: a!, mode: "strict" }, { v: b!, mode: "strict" }], body: {
+      $: "Jump", to: 0, frame: 0, args: [1, 2].map((value): Node => ({ $: "Lit", value, ty: U32 })), ty: U32,
+    } }],
+  });
+  const text = showDef(d);
+  expect(text.split("\n").slice(1, 4)).toEqual([
+    "(defun $print_frame_loop ($0 $1)",
+    "  (declare (type bend-u32 $0) (type bend-u32 $1))",
+    "  (declare (ignorable $1))",
+  ]);
+  expect(text).toContain("(cl:push a $k)");
+});
+
 test("prints a loop shared by several defs without an ftype", () => {
   const u = unitNew();
   const x = fresh(u, "_x_0", U32);
   const a = fresh(u, "_x_0", U32);
   const b = fresh(u, "_y_0", U32);
   const arms = [
-    { params: [{ v: a, mode: "strict" }], body: ref(a) },
+    { params: [{ v: a, mode: "strict" }], body: { $: "Jump", to: 1, args: [ref(a)], ty: U32 } },
     { params: [{ v: b, mode: "strict" }], body: ref(b) },
   ] satisfies Extract<Node, { $: "Loop" }>["arms"];
   const d = def(u, "print_mutual", [{ v: x, mode: "strict" }], U32,
@@ -87,7 +122,7 @@ test("prints a loop shared by several defs without an ftype", () => {
       (cl:ecase $pc
       (0
        (let* ((_x_0 $0))
-        (cl:return _x_0)))
+        (cl:progn (cl:psetq $0 _x_0 $pc 1) (cl:go :loop))))
       (1
        (let* ((_y_0 $0))
         (cl:return _y_0)))))))

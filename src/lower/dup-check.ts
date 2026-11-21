@@ -1,11 +1,10 @@
-import { ifaceOf, isExtern, name_id, name_local } from "../codegen/naming.ts";
+import { ifaceOf, isExtern, name_local } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import type { HTerm, Name, Of, Scope } from "../emit-cl.ts";
 import { DEFPARAMS, thunkFree } from "../frontend/file.ts";
 import { ctr_flds, fun_of, intr_of, op_name, term_any, term_force, term_spine, term_strip, tld_of, ty_adt, ty_ann } from "../frontend/terms.ts";
-import { TWINS, headOf, headParams } from "./heads.ts";
+import { TWINS, defClTypes, headOf, headParams } from "./heads.ts";
 import { show, showArm } from "../codegen/print.ts";
-import { showDef } from "../codegen/print-def.ts";
 import { formOf, formRead, formSame } from "../codegen/form.ts";
 import { sx_parse, sx_strict } from "../opt/strictness.ts";
 import { bodyMachine } from "./to-machine.ts";
@@ -236,9 +235,9 @@ export function formCheck(k: Name, node: Node, text: string): void {
   if (read.length !== 1 || !formSame(formOf(node), formRead(read[0]!))) die(`${Bend.name_key(k)}: the form of a node is not what its text reads as: ${text}`);
 }
 
-export function cl_def(k: Name): string {
+export function cl_def(k: Name): boolean {
   // a twin has a head and a value-phase body, and nothing in Bend's book
-  if (!TWINS.has(k) && intr_of(k)) return "";
+  if (!TWINS.has(k) && intr_of(k)) return false;
   const head = headOf(k);
   const sc = scope_new(k);
   const srcNames = (d: Name): string[] => (TWINS.has(d) ? headOf(d).params.map((p) => p.v.hint) : fun_of(d).live.map(([, x]) => x));
@@ -255,14 +254,14 @@ export function cl_def(k: Name): string {
     const params = live.map((x) => name_local(sc, x));
     headParams(k, params, modes(k));
     DEFPARAMS.set(k, params);
-    if (stub) return showDef(head);
-
-    const node = bodyOf(k, sc);
-    head.body = node;
-    if (process.env.BEND_EMIT_IR_CHECK) formCheck(k, node, show(node));
-    const text = showDef(head);
-    if (C.INLINE.inline.has(k)) C.INLINE_FNS.add(name_id("$", k));
-    return text;
+    if (!stub) {
+      const node = bodyOf(k, sc);
+      head.body = node;
+      if (process.env.BEND_EMIT_IR_CHECK) formCheck(k, node, show(node));
+    }
+    // The file emits data types in the order they are first seen during lowering.
+    defClTypes(head);
+    return true;
   }
 
   // Each def of a loop holds the whole loop, so an arm's parameters are variables of this def's copy of it.
@@ -288,7 +287,8 @@ export function cl_def(k: Name): string {
   const whole: Extract<Node, { $: "Loop" }> = { $: "Loop", arms: loop.map((_, i) => ({ params: armParams[i]!, body: bodies[i]! })), entry: loop.indexOf(k), inits: head.params.map((p) => (p.mode === "lazy" ? { $: "Pass", v: p.v, ty: p.v.ty } : ref(p.v))), ty: head.ret };
 
   head.body = whole;
-  return showDef(head);
+  defClTypes(head);
+  return true;
 }
 
 // ANSI Common Lisp external symbols (package-locked in SBCL)
