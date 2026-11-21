@@ -74,33 +74,54 @@ export const CL_RUNTIME = `
       (multiple-value-bind (q r) (truncate a b)
         (make-tuple q r))))
 
-;; A delayed argument (see LAZY in the emitter): its value is %pending until a bforce has run fn.
-;; A closure that holds one may be called by several threads of a host. Threads that force one
-;; thunk at once may each run fn, which is a pure computation; the value of the first to finish
-;; is published by compare-and-swap and every thread returns that one. fn is cleared only after,
-;; so a thread that finds it cleared reads the value again.
+;; A delayed argument (see LAZY in the emitter). val is +unforced+, an object that nothing else
+;; holds, until its value is there. fn is the function that computes it, then the thread that
+;; runs it, then nil.
+;; Closures that hold one delayed argument may be called by different threads of a host, so
+;; threads may force one thunk at once. fn runs once: its body may consume a value in place (a
+;; reused cell, an array), and a second run would compute from what the first left. A thread
+;; claims fn by compare-and-swap and the others wait for val. A run that leaves without a value
+;; puts a function that signals in fn, so every later force signals and none waits.
+(sb-ext:define-load-time-global +unforced+ (make-symbol "UNFORCED"))
 (defstruct (bthunk (:constructor make-bthunk (fn)) (:copier nil))
   (fn nil)
-  (val '%pending))
+  (val +unforced+))
+
+(defun bthunk-failed ()
+  (error "bend: a delayed argument is read after its computation failed"))
 
 (declaim (ftype (function (bthunk) (values t &optional)) bforce-run))
 (defun bforce-run (x)
-  (let ((f (bthunk-fn x)))
-    (if f
-        (let* ((v (funcall (the function f)))
-               (old (sb-ext:compare-and-swap (bthunk-val x) '%pending v)))
-          (setf (bthunk-fn x) nil)
-          (if (eq old '%pending) v old))
-        (loop
-          (sb-thread:barrier (:read))
-          (let ((v (bthunk-val x)))
-            (unless (eq v '%pending) (return v)))))))
+  (let ((me sb-thread:*current-thread*) (waits 0))
+    (declare (type fixnum waits))
+    (loop
+      (let ((f (bthunk-fn x)))
+        (if (functionp f)
+            (when (eq (sb-ext:compare-and-swap (bthunk-fn x) f me) f)
+              (let ((done nil))
+                (unwind-protect
+                     (let ((v (funcall f)))
+                       ;; the compare-and-swap is the store that other threads may read through
+                       (sb-ext:compare-and-swap (bthunk-val x) +unforced+ v)
+                       (setq done t)
+                       (setf (bthunk-fn x) nil)
+                       (return v))
+                  (unless done (setf (bthunk-fn x) #'bthunk-failed)))))
+            (progn
+              (sb-thread:barrier (:read))
+              (let ((v (bthunk-val x)))
+                (unless (eq v +unforced+) (return v)))
+              (when (eq f me)
+                (error "bend: a delayed argument is read by its own computation"))
+              (if (< waits 200)
+                  (progn (incf waits) (sb-thread:thread-yield))
+                  (sleep 0.0005))))))))
 
 (declaim (inline bforce bpass))
 (defun bforce (x)
   (if (bthunk-p x)
       (let ((v (bthunk-val x)))
-        (if (eq v '%pending) (bforce-run x) v))
+        (if (eq v +unforced+) (bforce-run x) v))
       x))
 
 ;; A variable passed to a lazy parameter: the value, or the thunk, as it is.
