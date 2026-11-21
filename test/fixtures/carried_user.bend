@@ -13,3 +13,8 @@ def count(w: Wrap) -> Nat:
       n
     case Two{i, j, n}:
       (n + 1n : Nat)
+
+# A type named only under a function type: the host builds a K.Only to call the function it
+# gets back, though this core neither makes one nor reads one.
+def later(g: Nat -> K.Only -> Nat, n: Nat) -> K.Only -> Nat:
+  g(n)

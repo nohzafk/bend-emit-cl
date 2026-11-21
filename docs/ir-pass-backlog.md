@@ -146,12 +146,14 @@ with `-slot` after it; a field that is such a name with `_slot` after it takes o
 get one slot name, which is two fields that differ by case, are refused when the structure is
 written, with the two fields named. No name of host-app's image changed.
 
-## Whole-program emission: a type only under a function type
+## Whole-program emission: a type only under a function type (done)
 
 A whole-program emission defines the data types under the argument and result types of the
-public functions (`reachTy`, src/lower/heads.ts). A function type in the IR keeps no domain
-and no result, so a type that a public signature names only there (`f: K.R -> Nat`) is not
-defined when the code neither makes nor reads it.
+public functions (`reachTy`, src/lower/heads.ts). A function type now keeps its parameter and
+its result (`tyOf`), and `reachTy` goes through them: a host builds the argument of a function
+it is given back and reads the result of one it passes, so a type that a public signature
+names only there (`g: Nat -> K.Only -> Nat`) is defined (test/fixtures/carried_user.bend,
+`later`). The validator does not compare the parameter and result of two function types.
 
 ## A Nat past 2^48-1 that the program only tests
 

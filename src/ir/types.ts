@@ -67,7 +67,7 @@ export function tyFits(a: Ty, b: Ty): boolean {
     case "adt":
       return a.id === (b as typeof a).id && a.args.every((x, i) => tyFits(x, (b as typeof a).args[i] ?? ANY));
     case "fn":
-      return true; // a function's own type is not lowered
+      return true; // a function's parameter and result are there for the types under them, not to be compared
     case "values":
       return a.of.length === (b as typeof a).of.length && a.of.every((x, i) => tyFits(x, (b as typeof a).of[i]!));
     default:

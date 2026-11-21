@@ -29,7 +29,17 @@ export function tyOf(A: HTerm | null, depth = 0): Ty {
   if (A === null || depth > TY_DEPTH) return ANY;
   try {
     const adt = ty_adt(A);
-    if (!adt) return ty_erased_wnf(A)?.$ === "All" ? { k: "fn", params: [], ret: ANY } : ANY; // a function's own type is not lowered yet
+    if (!adt) {
+      const w = ty_erased_wnf(A);
+      if (w?.$ !== "All") return ANY;
+      // a function type shows its parameter and its result, so the data types under it are found;
+      // a result that depends on the argument shows as far as it does without one
+      let ret: Ty = ANY;
+      try {
+        ret = tyOf(w.B(DUMMY), depth + 1);
+      } catch {}
+      return { k: "fn", params: [tyOf(w.A, depth + 1)], ret };
+    }
     const named = NAMED[adt.k];
     if (named) return named;
     const arg = (i: number): Ty => (i < adt.x.length ? tyOf(adt.x[i]!, depth + 1) : ANY);
@@ -176,10 +186,12 @@ export function headParams(k: Name, names: string[], modes: Mode[]): void {
 // definition of every data type in them, also of one the code itself neither makes nor reads
 // (a record of another module that the core only carries along).
 const REACHED = new Set<string>();
-/** Marks for emission the data types under the type: through lists, arrays, pairs, type arguments and the fields of constructors. */
+/** Marks for emission the data types under the type: through lists, arrays, pairs, function types, type arguments and the fields of constructors. */
 export function reachTy(ty: Ty): void {
   if (ty.k === "list" || ty.k === "array") return reachTy(ty.e);
   if (ty.k === "pair") return void (reachTy(ty.a), reachTy(ty.b));
+  // the host builds the argument of a function it is given back, and reads the result of one it passes
+  if (ty.k === "fn") return void (ty.params.forEach(reachTy), reachTy(ty.ret));
   if (ty.k !== "adt") return;
   ty.args.forEach(reachTy);
   if (REACHED.has(ty.id)) return;

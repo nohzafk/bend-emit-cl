@@ -1780,6 +1780,25 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(err).toContain("fields ab and aB get one slot name, ab");
   });
 
+  test("a data type that a public function names only under a function type is defined: the host builds one", async () => {
+    const out = path.join(tmpDir, "carried");
+    fs.mkdirSync(out, { recursive: true });
+    const r0 = await emitCl(path.join(FIXTURES, "carried_user.bend"), out);
+    const src = fs.readFileSync(r0.lispPath, "utf8");
+    // the core neither makes an Only nor reads one
+    expect(src).not.toMatch(/\(make-only [^(]/);
+    expect(src).toContain("(defstruct (only (:constructor make-only (a))");
+    const script = [
+      "(setf *compile-verbose* nil)",
+      `(load (compile-file ${JSON.stringify(r0.lispPath)} :verbose nil))`,
+      "(assert (= 7 (funcall (bend.carried_user:later (lambda (n) (lambda (o) (+ n (bend.carried_user:only-a o)))) 2) (bend.carried_user:make-only 5))))",
+      '(write-line "ONLY_OK")',
+    ];
+    const r = await sbclEvalForms(script);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("ONLY_OK");
+  });
+
   test("higher-order erased-param functions, closures, deep self-recursion, and cross-module imports", async () => {
     const hoFasl = emitted.higher_order.faslPath;
     const muFasl = emitted.module_user.faslPath;
