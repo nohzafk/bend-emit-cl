@@ -27,7 +27,7 @@ try {
       Buffer.byteLength(text.replace(/^;; bend: .*\n/gm, "")),
       text.match(/(?:^|\n)\(defun /g)?.length ?? 0,
       text.match(/\(bforce /g)?.length ?? 0,
-      text.match(/\(make-bthunk /g)?.length ?? 0,
+      text.match(/\(make-bthunk\s/g)?.length ?? 0,
       text.match(/ecase \$pc/g)?.length ?? 0,
       calls.length,
       calls.filter((call) => call[1] === basePackage).length,

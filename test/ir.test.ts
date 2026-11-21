@@ -10,6 +10,7 @@ import type { Def, Node, Param, Pat, Unit, Var } from "../src/ir/node.ts";
 import { BOOL, NAT, U32, tyFits } from "../src/ir/types.ts";
 import type { Ty } from "../src/ir/types.ts";
 import { validate } from "../src/ir/validate.ts";
+import { readTy } from "../src/lower/heads.ts";
 
 const W64: Ty = { k: "adt", id: "W64", args: [] };
 const prim = (op: string, ty: Ty, ...args: Node[]): Node => ({ $: "Prim", op, args, ty });
@@ -632,4 +633,20 @@ test("a Force says the type of what the parameter holds once forced, unless it i
   expect(formOf(force(p))).toEqual(["the", "bend-u32", ["bforce", "p"]]);
   expect(show(force(q))).toBe("(bforce q)");
   expect(formOf(force(q))).toEqual(["bforce", "q"]);
+});
+
+test("a read is told a scalar, a list, a vector, a pair or a record of one constructor, not a string or one of several structs", () => {
+  const u = unit();
+  const prev = C.UNIT;
+  C.UNIT = u;
+  try {
+    u.types.set("Sum", { id: "Sum", module: "", kind: "data", params: 0, ctors: ["A", "B"] });
+    expect(readTy(U32)).toBe("bend-u32");
+    expect(readTy({ k: "list", e: U32 })).toBe("list");
+    expect(readTy({ k: "string" })).toBe(null);
+    expect(readTy({ k: "any" })).toBe(null);
+    expect(readTy({ k: "adt", id: "Sum", args: [] })).toBe(null);
+  } finally {
+    C.UNIT = prev;
+  }
 });

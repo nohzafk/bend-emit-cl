@@ -429,3 +429,11 @@ export function clExactSym(name: string): string {
   return name.replace(/\./g, "-").toLowerCase();
 }
 
+
+/** A struct slot is declared with its Lisp type when its default value is of that type: the scalars, the strings, a list, or t. */
+export function slotDeclared(ty: string): boolean {
+  return ty === "bend-nat" || ty === "bend-u32" || ty === "single-float" || ty === "string" || ty === "bend-str" || ty === "bend-string-val" || ty === "list" || ty === "boolean" || ty === "t";
+}
+
+/** A native field read whose result SBCL knows nothing of: the cell or the vector holds anything. */
+export const READS_ANY = /^\((?:car|cdr|aref|svref|tuple-fst|tuple-snd) /;

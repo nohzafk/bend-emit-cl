@@ -5,9 +5,9 @@ import type { Node } from "../ir/node.ts";
 import { clF32, clQuoteString, identSet, ignorableBinds } from "../lower/emit.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
 import { cl_lits_cond } from "../lower/match.ts";
-import { clTy } from "../lower/heads.ts";
+import { clTy, readTy } from "../lower/heads.ts";
 import { CUR_FORMS, P, PAIR_VALUES } from "../lower/to-values.ts";
-import { clSlotSym, ctorName, externFn, name_id } from "./naming.ts";
+import { READS_ANY, clSlotSym, ctorName, externFn, name_id, slotDeclared } from "./naming.ts";
 // ---- The Printer ----
 // A machine-phase node as Lisp text. It decides nothing: each node has one form.
 
@@ -191,10 +191,17 @@ function print(n: Node, sub: (n: Node) => string = show): string {
     case "Fail":
       return `(error "bend: runtime fail-stop")`;
     case "Field": {
+      // A read from a cell, a pair, or a slot that is not declared says the field's type: SBCL has none for it.
+      const ty = readTy(n.ty);
+      const typed = (read: string, any: boolean): string => (any && ty !== null ? `(the ${ty} ${read})` : read);
       const native = CL_OPTIMIZED[C.FL.book.ctrs[n.ctor]!.f];
-      if (native) return tpl(native[n.ctor]!.elim![n.index]!, [show(n.of)]);
-      const slot = clSlotSym(C.UNIT.ctors.get(n.ctor)!.fields[n.index]!.name);
-      return `(${ctorName(n.ctor, (s) => `${s}-${slot}`)} ${show(n.of)})`;
+      if (native) {
+        const elim = native[n.ctor]!.elim![n.index]!;
+        return typed(tpl(elim, [show(n.of)]), READS_ANY.test(elim));
+      }
+      const field = C.UNIT.ctors.get(n.ctor)!.fields[n.index]!;
+      const slotTy = clTy(field.ty);
+      return typed(`(${ctorName(n.ctor, (s) => `${s}-${clSlotSym(field.name)}`)} ${show(n.of)})`, !slotDeclared(slotTy) || slotTy !== ty);
     }
     case "Match": {
       const s = show(n.on);

@@ -29,7 +29,7 @@ import { arenaBar, clSlotDefault } from "./lower/arena.ts";
 import type { Var } from "./ir/node.ts";
 import { products } from "./pass/products.ts";
 import { cursors } from "./pass/cursor.ts";
-import { externFn } from "./codegen/naming.ts";
+import { externFn, slotDeclared } from "./codegen/naming.ts";
 import { TWINS } from "./lower/heads.ts";
 import { children } from "./ir/node.ts";
 import type { Node } from "./ir/node.ts";
@@ -663,17 +663,7 @@ export async function emitCl(
           // Only attach :type when the default initform satisfies the type or when
           // the type is a built-in scalar/list/string type.
           const init = clSlotDefault(s.ty);
-          const hasValidInit =
-            s.ty === "bend-nat" ||
-            s.ty === "bend-u32" ||
-            s.ty === "single-float" ||
-            s.ty === "string" ||
-            s.ty === "bend-str" ||
-            s.ty === "bend-string-val" ||
-            s.ty === "list" ||
-            s.ty === "boolean" ||
-            s.ty === "t";
-          const typeSpec = hasValidInit ? ` :type ${s.ty}` : "";
+          const typeSpec = slotDeclared(s.ty) ? ` :type ${s.ty}` : "";
           return `  (${s.name} ${init}${typeSpec}${C.REUSED.has(sym) ? "" : " :read-only t"})`;
         })
         .join("\n");

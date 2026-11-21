@@ -1,11 +1,11 @@
 import { C } from "../context.ts";
 import type { Node } from "../ir/node.ts";
-import { clTy } from "../lower/heads.ts";
+import { clTy, readTy } from "../lower/heads.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
 import { CUR_FORMS, P, PAIR_VALUES } from "../lower/to-values.ts";
 import { sx_parse } from "../opt/strictness.ts";
 import type { Sx } from "../opt/strictness.ts";
-import { clSlotSym, ctorName, externFn, name_id } from "./naming.ts";
+import { READS_ANY, clSlotSym, ctorName, externFn, name_id, slotDeclared } from "./naming.ts";
 import { show } from "./print.ts";
 // ---- The Form of a Node ----
 // The Lisp form the printer writes for a machine-phase node, as a tree and without its
@@ -143,10 +143,16 @@ function form(n: Node): Sx {
       // a round of the loop: the slots' names and the def it goes to are not in the form
       return ["cl:progn", ["cl:psetq", ...n.args.map(formOf)], ["cl:go", ":loop"]];
     case "Field": {
+      const ty = readTy(n.ty);
+      const typed = (read: Sx, any: boolean): Sx => (any && ty !== null ? ["the", ty, read] : read);
       const native = CL_OPTIMIZED[C.FL.book.ctrs[n.ctor]!.f];
-      if (native) return tpl(native[n.ctor]!.elim![n.index]!, [formOf(n.of)]);
-      const slot = clSlotSym(C.UNIT.ctors.get(n.ctor)!.fields[n.index]!.name);
-      return [ctorName(n.ctor, (s) => `${s}-${slot}`), formOf(n.of)];
+      if (native) {
+        const elim = native[n.ctor]!.elim![n.index]!;
+        return typed(tpl(elim, [formOf(n.of)]), READS_ANY.test(elim));
+      }
+      const field = C.UNIT.ctors.get(n.ctor)!.fields[n.index]!;
+      const slotTy = clTy(field.ty);
+      return typed([ctorName(n.ctor, (s) => `${s}-${clSlotSym(field.name)}`), formOf(n.of)], !slotDeclared(slotTy) || slotTy !== ty);
     }
     case "Match": {
       const s = formOf(n.on);

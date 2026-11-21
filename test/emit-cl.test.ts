@@ -705,6 +705,17 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.out).toContain("NESTED_PAIRS_OK");
   });
 
+  test("a field read from a list cell, a pair or a slot that is not declared says its type", () => {
+    const text = (k: keyof typeof emitted) => fs.readFileSync(emitted[k].lispPath, "utf8");
+    expect(text("frames")).toContain("(let* ((_x_0 (the bend-u32 (car _xs_0))) (_t_0 (the list (cdr _xs_0))))");
+    expect(text("lazy")).toContain("(_a_0 (the bend-u32 (tuple-fst _p_0)))");
+    // a slot that holds a vector or a record has no declared type
+    expect(text("reuse")).toContain("(_buf_0 (the simple-vector (c-buf _o_0)))");
+    expect(text("rebuild")).toContain("(_t_0 (the p (box-p-slot _o_0)))");
+    // a slot declared with its type is read as it is
+    expect(text("reuse")).not.toMatch(/\(the bend-u32 \(c-[a-z0-9]+ /);
+  });
+
   test("loops: a loop's parameters keep their types in every round, and a Bool.pick its value's type", async () => {
     const lispSrc = fs.readFileSync(emitted.loops.lispPath, "utf8");
     // psetq loses a proclaimed ftype's types after the first round; a declaration keeps them

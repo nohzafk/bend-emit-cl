@@ -251,3 +251,14 @@ export function defClTypes(d: Def): { params: string[]; results: string[] } {
   return { params, results };
 }
 
+
+/**
+ * The Lisp type a read from untyped storage is told, or null. A type that is one of several structs is not told:
+ * the check walks them all, and SBCL gains nothing the tests of a match do not give it.
+ */
+export function readTy(ty: Ty): string | null {
+  if (ty.k === "string" || ty.k === "any" || ty.k === "values") return null;
+  if (ty.k === "adt" && (C.UNIT.types.get(ty.id)?.ctors.length ?? 0) !== 1) return null;
+  const t = clTy(ty);
+  return t === "t" ? null : t;
+}
