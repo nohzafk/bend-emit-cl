@@ -22,7 +22,7 @@
   │
   ▼  [中端优化器：bend-emit-cl]
 可达性裁剪 → 严格性/惰性推断 → 尾循环/堆帧 → 积类型多值拆包 → 记录就地复用
-→ 字符串游标剥离/缓冲构建 → 稠密查表 → 静态类型声明与包隔离 → .lisp + .iface.json
+→ 字符串游标剥离/缓冲构建 → 稠密查表 → 静态类型声明与包隔离 → .lisp
   │
   ▼  [原生后端与活镜像运行时：SBCL]
 类型传播、去装箱、寄存器分配、原生 x86-64/ARM64 机器码 (.fasl) + 分代 GC + 活镜像热加载
@@ -55,15 +55,13 @@
 
 ## 多核心共存于同一镜像（Many cores in one image）
 
-默认情况下，每个输出 `.lisp` 都是自包含的单文件（内含运行时、Base 数据类型与全部导入模块）。当需要在**同一个 SBCL 镜像中加载数十个 Bend 核心**并让它们共享类型与数值身份时，使用以下三个分离编译选项：
+默认情况下，每个输出 `.lisp` 都是自包含的单文件（内含运行时、Base 数据类型与全部导入模块）。当需要在**同一个 SBCL 镜像中加载数十个 Bend 核心**并让它们共享类型与数值身份时，用 `--image <manifest> <outdir>` 一次发射整个镜像：
 
-- `--runtime-package <pkg>`：核心直接 `:use` 指定运行时包，不再携带运行时副本；配合 `--runtime <outdir>` 一次性写出 `runtime.lisp`（加载后自动锁定运行时包）。
-- `--base-package <pkg>`：所有核心共享同一份 Base 数据类型；配合 `--iface` 时同时共享 Base 函数；配合 `--base <outdir>` 一次性写出 `base.lisp`。
-- `--iface <dir>`：一个 Bend 模块对应一个独立 Lisp 包。每个模块生成时向 `<dir>` 原子写入 `<pkg>.iface.json`（记录函数符号、惰性掩码、构造器/类型符号与完整指纹），导入方直接跨包引用而不再重复发射。
+- **输出**：每个模块一个文件、一个 Lisp 包；另有 Base 的文件、共享的 `runtime.lisp`，以及 `NAMES.json`（各模块的文件、包名和公开函数、构造器、类型的符号）。
+- **分析**：清单里的所有模块在一次运行中一起分析。各优化 Pass 看得见别的模块的定义：跨模块的实参只在被调用方可能不读它时才延迟求值，别的模块返回的二元组或记录以多值传回，别的模块的小定义可以内联。
+- **清单**：一个 JSON 文件，给出运行时包名、Base 的包名与文件名，以及按导入顺序排列的模块（`id`、`package`、`source`）。格式见英文 README 的 “The whole image in one run”。
 
-每个 `.iface.json` 均记录了 schema 版本、编译器与 `vendor/bend` 内容哈希（含 `BEND_VERSION`）、运行时/Base 包名、arena 模式、以及模块源码与全部上游接口的 SHA-256 哈希。只要上游源码、选项或编译器发生变更，编译器会自动拒绝过期接口并精确指明需要重新编译的模块（校验机制，非构建缓存）。
-
-可使用 `test/conformance.ts --modules <dir>` 对分包目录中的任意核心执行端到端一致性验证。
+可使用 `test/conformance.ts --modules <dir>` 对镜像目录中的任意模块执行端到端一致性验证，它读取该目录的 `NAMES.json`。
 
 ---
 
@@ -94,19 +92,17 @@ sbcl --noinform --non-interactive \
 
 ```text
 usage: bend-emit-cl <core.bend> <outdir> [options]
+       bend-emit-cl --image <manifest> <outdir> [--report [<passes>]] [--arena] [--debug]
 
 Options:
   --package <pkg>         指定 Lisp 包名（默认 bend.<stem>，core.bend 取父目录名）
-  --base-package <pkg>    共享 Base 数据类型的包名；配合 --iface 时同时共享 Base 函数
-  --runtime-package <pkg> 共享运行时的包名，核心文件不再携带运行时副本
-  --runtime <outdir>      写出 <outdir>/runtime.lisp 并退出（需配合 --runtime-package）
-  --iface <dir>           一模块一包模式：从 <dir> 读取依赖接口，并写出当前模块接口
-  --base <outdir>         写出 <outdir>/base.lisp 并退出（需配合 --base-package 与 --iface）
+  --image <manifest>      一次发射清单里的全部模块：每个模块写到 <outdir>/<id>.lisp 并有自己的包，
+                          同时写出 Base、运行时（runtime.lisp）和各模块的名字（NAMES.json）
   --report [<passes>]     写出后逐候选打印优化决策（逗号分隔，默认全部：
                           eager, pairs, reuse, build, fwd, rebuild, frames, pick, peel）
   --arena                 对类型允许的公开入口启用 SBCL Arena 执行
   --debug                 生成可回溯调试版本（safety 3, debug 2, speed 1，其余优化 Pass 不变；
-                          配合 --runtime 生成配套调试运行时）
+                          --image 下运行时一并按调试策略写出）
   -V, --version           输出编译器版本与锁定的 Bend 版本
   -h, --help              显示帮助信息
 ```
@@ -128,7 +124,7 @@ Options:
 
 ### 调试构建（`--debug`）与回溯翻译
 
-`--debug` 仅将文件优化策略从 `(speed 3) (safety 1) (debug 0)` 切为 `(speed 1) (safety 3) (debug 2)`，保持全部优化 Pass 一致，使运行时栈帧完整保留、声明类型全部在运行时校验（配合 `--runtime-package` 时需同步使用 `--runtime ... --debug`）。
+`--debug` 仅将文件优化策略从 `(speed 3) (safety 1) (debug 0)` 切为 `(speed 1) (safety 3) (debug 2)`，保持全部优化 Pass 一致，使运行时栈帧完整保留、声明类型全部在运行时校验（`--image` 下模块与运行时一起按调试策略写出；调试模块遇到非调试的运行时会在加载时报错）。
 
 生成的每个 `defun` 上方均附带 `;; bend: <def> <file>:<line>` 注释，并在同目录生成 `<stem>.map.json`。使用 `src/backtrace.ts` 可直接把 SBCL 回溯翻译回 Bend 源码位置（不向镜像注入额外元数据）：
 

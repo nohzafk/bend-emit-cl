@@ -55,7 +55,7 @@ export function file_book(roots: Name[]): void {
           C.FL.usedCtrs.add("None");
           C.FL.usedCtrs.add("Some");
         }
-        // a def of an imported module that has its own package is called there, not emitted here
+        // a def that is no intrinsic is emitted, the root module's or an imported one's
         if (!intr_of(s.k)) {
           C.FL.srcs.add(s.k);
         }

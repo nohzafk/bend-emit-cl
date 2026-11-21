@@ -46,6 +46,7 @@ export interface FnD {
 
 export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Record<string, AdtD> }> {
   C.ROOT_DIR = path.dirname(path.resolve(corePath));
+  C.ROOT_FILE = path.resolve(corePath);
   const book = Bend.book_nil();
   try {
     await Bend.book_load(book, path.resolve(corePath), "", new Map());

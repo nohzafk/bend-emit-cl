@@ -61,8 +61,6 @@ export const NAMES_FILE = "NAMES.json";
 export function namesLoad(dir: string): Names {
   const names = JSON.parse(fs.readFileSync(path.join(dir, NAMES_FILE), "utf8")) as Names;
   C.NAMES = new Map(names.modules.map((m) => [m.source, m]));
-  C.RUNTIME_PKG = names.runtime.package;
-  C.BASE_PKG = names.modules[0]!.package;
   return names;
 }
 
@@ -74,12 +72,19 @@ function moduleFile(mod: string): string {
   return /^0x[0-9a-f]+\//.test(mod) ? path.join(BEND_LIB, mod + ".bend") : path.resolve(C.ROOT_DIR, mod + ".bend");
 }
 
-// Look up the image names for an imported module or Base data.
+// The image's names of the module that has k: an imported module, Base, or the module described itself.
+// Null where the image's names were not read, or the module described has no such name there.
 function namesOf(k: Name, kind: "ctor" | "type"): Names["modules"][number] | null {
   if (!C.NAMES) return null;
   const i = k.indexOf(":");
-  const source = i >= 0 ? moduleFile(k.slice(0, i)) : C.BASE_PKG && isBaseData(k, kind) ? "Base" : null;
-  if (source === null) return null;
+  if (i < 0 && !isBaseData(k, kind)) {
+    // the module's own: the image named it beside Base's and the other modules', so a symbol made
+    // for the module alone can differ (a constructor Bend_some, where Base's Some is bend-some)
+    const own = C.NAMES.get(C.ROOT_FILE);
+    const table = kind === "ctor" ? own?.ctors : own?.types;
+    return own && table![js_tag(k)] !== undefined ? own : null;
+  }
+  const source = i >= 0 ? moduleFile(k.slice(0, i)) : "Base";
   const names = C.NAMES.get(source);
   if (!names) die(`${source} is imported and is no module of the image whose names were read`);
   return names;

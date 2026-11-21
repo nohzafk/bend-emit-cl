@@ -256,7 +256,6 @@ export { NAMES_FILE, type Names } from "./codegen/naming.ts";
 
 export function configure(o: { names?: string }): void {
   C.RUNTIME_PKG = null;
-  C.BASE_PKG = null;
   C.NAMES = null;
   if (o.names) namesLoad(o.names);
 }
@@ -279,6 +278,7 @@ export async function emitCl(
   // an image: the modules of a manifest, each into its own file (emitImage)
   const image = opts?.image ?? null;
   C.ROOT_DIR = path.dirname(fullPath);
+  C.ROOT_FILE = fullPath;
   const book = Bend.book_nil();
   const seen = new Map<string, string | null>();
   try {

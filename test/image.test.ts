@@ -29,6 +29,31 @@ afterAll(() => {
   if (dir) fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("an image is these files and no other", () => {
+  const all: string[] = [];
+  const walk = (d: string) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(path.join(d, e.name));
+      else all.push(path.relative(dir, path.join(d, e.name)));
+    }
+  };
+  walk(dir);
+  // report.txt is this file's; a .fasl is of a test that loaded the image
+  expect(all.filter((f) => f !== "report.txt" && !f.endsWith(".fasl")).sort()).toEqual([
+    "NAMES.json",
+    "a.lisp",
+    "a.map.json",
+    "base.lisp",
+    "base.map.json",
+    "c.lisp",
+    "c.map.json",
+    "lib/b.lisp",
+    "lib/b.map.json",
+    "runtime.lisp",
+    "runtime.map.json",
+  ]);
+});
+
 test("an image has a file and a package for Base and for each module, under the module's id", () => {
   for (const [m, pkg] of [["base", "bend.base"], ["a", "bend.a"], ["lib/b", "bend.lib.b"], ["c", "bend.c"]] as const) {
     expect(file(m)).toContain(`(defpackage #:${pkg}\n  (:use #:cl #:bend.runtime)`);
@@ -254,3 +279,50 @@ test("the conformance harness compiles a module again when its compiled file is 
   expect(out).toMatch(/6 functions, 6 compared, 0 skipped; 18 cases, 18 equal, 0 differ/);
   expect(r.exitCode).toBe(0);
 }, 120_000);
+
+
+test("the conformance harness names a module's own constructor as the image does, where the module alone would name it otherwise", () => {
+  // Base's Some is bend-some in Lisp; alone, a module's own Bend_some would give way to it
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bend-image-own-")));
+  try {
+    const core = path.join(tmp, "local.bend");
+    fs.writeFileSync(core, ["import Base", "", "type Local is Data:", "  Bend_some{n: Nat}", "", "def read(v: Local) -> Nat:", "  match v:", "    case Bend_some{n}:", "      n", ""].join("\n"));
+    fs.writeFileSync(path.join(tmp, "image.json"), JSON.stringify({ runtime: "bend.runtime", base: { package: "bend.base", file: "base.lisp" }, modules: [{ id: "local", package: "bend.local", source: "local.bend" }] }));
+    const out = path.join(tmp, "out");
+    const im = run("--image", path.join(tmp, "image.json"), out);
+    expect(im.code, im.err).toBe(0);
+    expect(JSON.parse(fs.readFileSync(path.join(out, "NAMES.json"), "utf8")).modules[1].ctors.Bend_some).toBe("bend-some");
+    const r = Bun.spawnSync([process.execPath, path.join(ROOT, "test/conformance.ts"), core, "--modules", out, "--cases", "3", "--no-record"]);
+    const text = r.stdout.toString() + r.stderr.toString();
+    expect(text).toMatch(/1 functions, 1 compared, 0 skipped; 3 cases, 3 equal, 0 differ/);
+    expect(r.exitCode, text).toBe(0);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test("an @unsafe def of a module that uses another module's record twice is refused", () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bend-image-unsafe-")));
+  try {
+    const safe = ["import Base", "", "type R is Type:", "  R{n: U32, w: U32}", "", "def bump(o: R) -> R:", "  R{+n, +w} = o", "  R{(n + 1 : U32), w}", "", "def val(o: R) -> U32:", "  R{+n, +w} = o", "  n", ""];
+    fs.writeFileSync(path.join(tmp, "safe.bend"), safe.join("\n"));
+    fs.writeFileSync(path.join(tmp, "safe_pair.bend"), [...safe, "def copy(o: R) -> R & U32:", "  R{+n, +w} = o", "  (R{n, w}, 0)", ""].join("\n"));
+    const tail = ["def run(+n: U32) -> U32:", "  during(S.R{n, 0})", ""];
+    const cores: [string, string, string[]][] = [
+      // bump fills in o's cell, so val(o) would read the bumped field
+      ["c", "safe", ["@unsafe", "def during(+o: S.R) -> U32:", "  +z = S.val(S.bump(o))", "  (S.val(o) + (z * 100 : U32) : U32)", "", ...tail]],
+      ["during", "safe", ["@unsafe", "def during(+o: S.R) -> U32:", "  S.R{+n, +w} = o", "  +z = S.val(S.bump(o))", "  r = {S.R{n, w} : S.R}", "  (S.val(r) + (z * 100 : U32) : U32)", "", ...tail]],
+      ["outer", "safe_pair", ["def use(r: S.R & U32, o: S.R) -> U32:", "  (x, ignored) = r", "  +a = S.val(S.bump(x))", "  +b = S.val(o)", "  (a + (b * 100 : U32) : U32)", "", "@unsafe", "def during(+o: S.R) -> U32:", "  use(S.copy(o), o)", "", ...tail]],
+    ];
+    for (const [core, lib, body] of cores) {
+      fs.writeFileSync(path.join(tmp, `${core}.bend`), ["import Base", `import ./${lib}.bend as S`, "", ...body].join("\n"));
+      const manifest = path.join(tmp, `${core}.json`);
+      fs.writeFileSync(manifest, JSON.stringify({ runtime: "bend.runtime", base: { package: "bend.base", file: "base.lisp" }, modules: [{ id: lib, package: `unsafe.${lib}`, source: `${lib}.bend` }, { id: core, package: `unsafe.${core}`, source: `${core}.bend` }] }));
+      const r = run("--image", manifest, path.join(tmp, `out-${core}`));
+      expect(r.code, core).toBe(1);
+      expect(r.err, core).toMatch(/@unsafe def \S*during uses o \(S\.R\) more than once: duplicating a non-Data value is not supported/);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}, 60_000);

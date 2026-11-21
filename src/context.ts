@@ -45,8 +45,8 @@ export const C = {
   // through the frames as two values]
   // The directory of the core being emitted: module keys are relative to it.
   ROOT_DIR: "",
+  ROOT_FILE: "", // the root module's file, absolute
   // Base's package in the image read by the harness.
-  BASE_PKG: null as string | null,
   // The runtime package in an image; a standalone core carries its own runtime.
   RUNTIME_PKG: null as string | null,
   // --arena: an eligible public function runs in an arena (see the Arena section).
