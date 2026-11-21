@@ -697,6 +697,11 @@ export async function emitCl(
     } else {
 
       const slotNames = slots.map((s) => s.name);
+      const twice = slotNames.findIndex((s, i) => slotNames.indexOf(s) !== i);
+      if (twice >= 0) {
+        const same = flds.filter(([, f]) => clSlotSym(f) === slotNames[twice]).map(([, f]) => f);
+        die(`constructor ${ck}: fields ${same.join(" and ")} get one slot name, ${slotNames[twice]} (a Lisp symbol does not tell upper case from lower); rename one`);
+      }
       const slotDefs = slots
         .map((s) => {
           // Only attach :type when the default initform satisfies the type or when

@@ -380,8 +380,10 @@ export function ctorName(k: Name, fmt: (s: string) => string = (s) => s): string
 
 export function clSlotSym(field: string): string {
   const s = field.replace(/[_.]/g, "-").toLowerCase();
-  // Avoid predicate collision (`<ctor>-p`) and CL constants/specials (`t`, `nil`, `pi`, ...).
-  return s === "p" || CL_LOCKED_SYMBOLS.has(s) ? `${s}-slot` : s;
+  // Avoid predicate collision (`<ctor>-p`) and CL constants/specials (`t`, `nil`, `pi`, ...). A field that is such
+  // a name with -slot after it takes one more -slot, so that it and the field of that name get two slots.
+  const base = s.replace(/(?:-slot)+$/, "");
+  return base === "p" || CL_LOCKED_SYMBOLS.has(base) ? `${s}-slot` : s;
 }
 
 export function clPublicSym(name: string): string {

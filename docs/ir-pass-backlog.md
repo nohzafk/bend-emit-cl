@@ -141,10 +141,11 @@ is filled in place until a module reaches `Array.fork`.
 
 ## Two fields whose slots get one name
 
-`clSlotSym` names the slot of a field `p` `p-slot`, which is also the slot of a field `p_slot`:
-a record with both gives a structure with two slots of one name, and SBCL refuses it. The same
-for a field named as a symbol of COMMON-LISP and that name with `_slot`. A review of the image
-emission found it; it is as old as the slot names. No module of host-app has such a record.
+Done. `clSlotSym` names the slot of a field `p`, or of a field named as a symbol of COMMON-LISP,
+with `-slot` after it; a field that is such a name with `_slot` after it takes one more `-slot`
+(`p_slot` is `p-slot-slot`), so the two get two slots. Two fields of one constructor that still
+get one slot name, which is two fields that differ by case, are refused when the structure is
+written, with the two fields named. No name of host-app's image changed.
 
 ## Whole-program emission: a type only under a function type
 

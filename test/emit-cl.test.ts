@@ -1732,6 +1732,47 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.out).toContain("SYMBOLS_OK");
   });
 
+  test("slot names: a field p and a field p_slot of one record get two slots; two fields that differ by case are refused", async () => {
+    const dir = path.join(tmpDir, "slots");
+    fs.mkdirSync(dir, { recursive: true });
+    const emitOne = async (name: string, body: string[]) => {
+      const file = path.join(dir, `${name}.bend`);
+      fs.writeFileSync(file, ["import Base", "", ...body, ""].join("\n"));
+      const out = path.join(dir, name);
+      fs.mkdirSync(out, { recursive: true });
+      return emitCl(file, out);
+    };
+    const both = await emitOne("both", [
+      "type Two is Data:",
+      "  Two{p: Nat, p_slot: Nat, count: Nat, count_slot: Nat, p_slot_slot: Nat}",
+      "",
+      "def mk(a: Nat, b: Nat, c: Nat, d: Nat, e: Nat) -> Two:",
+      "  Two{a, b, c, d, e}",
+      "",
+      "def sum(t: Two) -> Nat:",
+      "  match t:",
+      "    case Two{p, p_slot, count, count_slot, p_slot_slot}:",
+      "      ((((p + p_slot : Nat) + count : Nat) + count_slot : Nat) + p_slot_slot : Nat)",
+    ]);
+    const script = [
+      "(setf *compile-verbose* nil)",
+      `(load (compile-file ${JSON.stringify(both.lispPath)} :verbose nil))`,
+      [
+        "(let ((v (bend.both:mk 10 11 12 13 14)))",
+      "  (assert (equal (list (bend.both:two-p-slot v) (bend.both:two-p-slot-slot v) (bend.both:two-count-slot v) (bend.both:two-count-slot-slot v) (bend.both:two-p-slot-slot-slot v)) (list 10 11 12 13 14)))",
+        "  (assert (= (bend.both:sum v) 60)))",
+      ].join("\n"),
+      '(write-line "SLOTS_OK")',
+    ];
+    const r = await sbclEvalForms(script);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("SLOTS_OK");
+
+    let err = "";
+    await emitOne("cased", ["type Cs is Data:", "  Cs{ab: Nat, aB: Nat}", "", "def mk(a: Nat, b: Nat) -> Cs:", "  Cs{a, b}"]).catch((e: Error) => (err = e.message));
+    expect(err).toContain("fields ab and aB get one slot name, ab");
+  });
+
   test("higher-order erased-param functions, closures, deep self-recursion, and cross-module imports", async () => {
     const hoFasl = emitted.higher_order.faslPath;
     const muFasl = emitted.module_user.faslPath;
