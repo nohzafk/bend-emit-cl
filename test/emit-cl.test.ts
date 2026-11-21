@@ -1428,11 +1428,12 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const lispSrc = fs.readFileSync(emitted.arena.lispPath, "utf8");
     const wrapped = (lisp: string) => new RegExp(`\\(defun ${lisp} \\([^)]*\\)\\n(?:.*\\n){0,2}?.*\\(if \\(arena-idle-p\\)`).test(lispSrc);
     // adder's returned function is eta-expanded into a second parameter
-    for (const k of ["build", "names", "text", "drop-n", "keep", "initial", "second-ch", "bend-fill", "bump", "pair-up", "cube", "adder"]) {
+    for (const k of ["build", "names", "text", "drop-n", "keep", "initial", "second-ch", "bend-fill", "bump", "pair-up", "cube", "adder", "chain-sum"]) {
       expect(wrapped(k), `${k} runs in an arena`).toBe(true);
     }
-    // a function parameter, a type parameter, an array of pointers updated in place, a function in a record
-    for (const k of ["apply", "head-or", "put", "bend-step"]) {
+    // a function parameter, a type parameter, an array of pointers updated in place, a function in a record,
+    // a function in a type met before at another index
+    for (const k of ["apply", "head-or", "put", "bend-step", "both"]) {
       expect(wrapped(k), `${k} stays on the heap`).toBe(false);
     }
 

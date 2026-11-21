@@ -17,9 +17,26 @@ import * as Bend from "../../vendor/bend/bend2/bend.ts";
 // Everything else is data the call only reads. One exception: a concatenation
 // keeps its flat string at the first read, and bstr-flatten sees to that.
 const ARENA_SCALARS = new Set(["Nat", "U32", "Char", "F32", "Bool", "Cmp"]);
-function arenaKey(A: HTerm | null, depth = 0): string {
+/** What tells this type at these arguments from the same type at others, or null when it cannot be written. */
+function arenaKey(A: HTerm | null, depth = 0): string | null {
   const adt = depth > 20 ? null : ty_adt(A);
-  return adt ? `${adt.k}<${adt.x.map((x) => arenaKey(x, depth + 1)).join(",")}>` : "?";
+  if (!adt) return A === null || depth > 20 ? null : termKey(Bend.term_wnf(C.FL.book, A), 0);
+  const xs = adt.x.map((x) => arenaKey(x, depth + 1));
+  return xs.includes(null) ? null : `${adt.k}<${xs.join(",")}>`;
+}
+// An argument that is no data type (an index, a quantity) as its term is written: two that are
+// written alike are the same. A term with a binder in it is not written.
+function termKey(t: unknown, depth: number): string | null {
+  if (depth > 40 || typeof t === "function") return null;
+  if (t === null || typeof t !== "object") return JSON.stringify(t) ?? null;
+  const parts: string[] = [];
+  for (const [k, v] of Object.entries(t as object)) {
+    if (k === "s") continue; // where the term was written
+    const s = termKey(v, depth + 1);
+    if (s === null) return null;
+    parts.push(`${k}:${s}`);
+  }
+  return `{${parts.join(",")}}`;
 }
 export function arenaBar(A: HTerm | null, param: boolean, seen = new Set<string>(), depth = 0): string | null {
   if (depth > 20) return "a type too deep to check";
@@ -35,9 +52,13 @@ export function arenaBar(A: HTerm | null, param: boolean, seen = new Set<string>
   }
   const tld = tld_of(adt.k);
   if (tld?.$ !== "ADT") return `the type ${adt.k}`;
+  // a type met again at the same arguments is checked where it was met first; one whose arguments
+  // cannot be written is checked each time, down to the depth above
   const key = arenaKey(A);
-  if (seen.has(key)) return null;
-  seen.add(key);
+  if (key !== null) {
+    if (seen.has(key)) return null;
+    seen.add(key);
+  }
   for (const c of tld.c) {
     if (adt.r.includes(c.k)) continue;
     for (const [, , T] of ctr_live(c, adt.x)) {

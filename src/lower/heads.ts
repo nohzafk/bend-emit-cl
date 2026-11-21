@@ -36,7 +36,8 @@ export function tyOf(A: HTerm | null, depth = 0): Ty {
       // a result that depends on the argument shows as far as it does without one
       let ret: Ty = ANY;
       try {
-        ret = tyOf(w.B(DUMMY), depth + 1);
+        // the result of a function type is no deeper than the function: one of many parameters is as deep as its last
+        ret = tyOf(w.B(DUMMY), depth);
       } catch {}
       return { k: "fn", params: [tyOf(w.A, depth + 1)], ret };
     }

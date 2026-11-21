@@ -148,3 +148,36 @@ type Step is Type:
 def step(s: Step, x: Nat) -> Nat:
   Step{run, by} = s
   run((x + by : Nat))
+
+# Left on the heap: one type at two indices, a number at the first and a function at the
+# second. The second is checked though the type was met before, at another index.
+def Slot(n: Nat) -> Type:
+  match n:
+    case 0n:
+      U32
+    case 1n+p:
+      U32 -> List<U32>
+
+type Held<-n: Nat> is Type:
+  Hold{x: Slot(n)}
+
+type Both is Type:
+  Both{plain: Held<0n>, later: Held<1n>}
+
+def both(b: Both) -> List<U32>:
+  Both{p, l} = b
+  Hold{n} = p
+  Hold{k} = l
+  k(n)
+
+# Runs in an arena: a type that holds itself at the same index is checked once.
+type Chain<-n: Nat> is Data:
+  End{}
+  Link{v: U32, rest: Chain<n>}
+
+def chain_sum(c: Chain<3n>, acc: U32) -> U32:
+  match c:
+    case End{}:
+      acc
+    case Link{v, rest}:
+      chain_sum(rest, (acc + v : U32))
