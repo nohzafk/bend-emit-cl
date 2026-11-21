@@ -1,12 +1,10 @@
 # bend-emit-cl 重构计划
 
-> Proved in Bend 2. Run natively in the SBCL image.
-
-- **目标**：把 bend-emit-cl 从“先拼出 Lisp 文本，再由 8 个 pass 把文本读回去改写”的发射器，改成以带类型的 IR 为中心的中端优化器。机器码仍由 SBCL 生成。
+- **目标**：用带类型的 IR 表示和优化函数体，由打印器生成 Common Lisp，由 SBCL 生成机器码。
 - **服务对象**：host-app 的镜像。它的所有模块都用 `--iface` 构建，载入同一个 SBCL 镜像。
 - **代码基线**：`main` @ `0e3ba61`。代码与 `8fdb94f` 相同，`src/emit-cl.ts` 有 8,629 行，本文的行号都指这个版本。
 - **读者**：维护者，以及执行任务的编码 agent。
-- **状态**：顺序已定（第 3 节）。阶段 0、阶段 1 和 A1 已做；A2 的 RFC 是草稿。
+- **状态**：带类型的 IR 和按定义打印已完成。待处理的优化见第 7 节和 [IR pass 待办](ir-pass-backlog.md)。
 
 本文每条关于影响的说法都标了来源：
 
@@ -21,7 +19,7 @@
 
 1. **语义不变。** 不改变 Bend 2 的按需求值、线性类型（`is Type`、`Array`）的安全性、`F32` 的 IEEE-754 行为、`Nat` 超过 `2^48-1` 时的报错。按需求值包括“一个实参只在用到它的路径上求值”：提前求值会改变代价，也会改变 `Nat` 上限报错出现的时机。
 2. **先量后改。** 每个任务开始前和结束后各跑一次记分牌（阶段 0），在合入说明里给出差值。没有记分牌数字的优化不合入。
-3. **单一切点。** IR 迁移期间，pass 链上只有一个切点：切点之前读写 IR，切点之后读写 Lisp 文本。每迁完一个 pass，切点后移一步。不维护文本和 IR 两套并行的权威。
+3. **IR 与打印的边界。** Pass 读写 IR，打印器一次生成每个 def 的 Lisp。
 4. **判行为，不判输出文本。** 一步改动的判据是：生成的代码算出同样的结果，并且不变慢。具体四项：emitter 的测试（`bun test ./test`，含对 Bend 自己运行结果的一致性测试 `test/conformance.ts`）；host-app 的 `check.sh`；记分牌上分配量不升、时间在噪声内、各 lane 答案一致；每个 pass 在 IR 上有自己的测试，其中写明它必须改写哪些 def。`bench/gen-same.ts` 留作工具：它列出哪些 def 的输出变了，供阅读，不作判据。A1 和 IR 的第 1 到 4 步是纯搬运，当时按“输出不变”判；从 IR 第 5 步起不再要求。
 5. **一个任务一个分支。** 在 `.worktrees/<分支名>` 里做，独立验证，独立合入。并发和就地改写类的改动在合入前过一次独立评审。
 6. **非目标。**
@@ -39,13 +37,13 @@
 HTerm (Checked Book)
   │  值阶段：严格性、记录重建，积和游标孪生，内联决定
   ▼
-机器阶段：循环、反向字符串 builder、就地填写
-  │  打印 IR 函数体，保留 Lisp 外壳
+机器阶段：循环、反向字符串缓冲区、就地填写
+  │  按 def 顺序打印函数头、声明和函数体
   ▼
-Lisp：loopTypesCl ─▶ forceTypesCl ─▶ SBCL compile-file -> .fasl
+Lisp 文件
 ```
 
-变量、调用、记录类型和字段读取都在 IR 树上。机器阶段 pass 改写树，由打印器重新写函数体；循环和强制求值的声明整理仍以 Lisp 文本为输入。
+变量、调用、记录类型和字段读取都在 IR 树上。`loopsCl` 和 `reuseCells` 改写 def 的函数体；打印器按 def 顺序调用 `showDef`，每个复用孪生紧跟对应的制造者。Pass 不接收或返回 def 的 Lisp 文本。
 
 ### 2.2 镜像里实际有什么
 
@@ -65,7 +63,7 @@ Lisp：loopTypesCl ─▶ forceTypesCl ─▶ SBCL compile-file -> .fasl
 
 `bend.base` 里被调用最多的小函数（`$char_is_eq` 278 处、`$nat_is_eq` 178 处、`$bool_not` 119 处）已经 `declaim inline`，`base.lisp` 先于各 core 载入，所以 SBCL 能跨文件内联它们。**已核对。**
 
-### 2.3 问题表
+### 2.3 基线问题与测量
 
 | 编号 | 问题 | 位置 | 状态 |
 |---|---|---|---|
@@ -78,7 +76,7 @@ Lisp：loopTypesCl ─▶ forceTypesCl ─▶ SBCL compile-file -> .fasl
 | B7 | `cons` 递归没有 TRMC；`unwindCl` 不认 `let*` 里的自调用。 | `emit-cl.ts:4950` | **未核对**。 |
 | B8 | `sx_strict` 把 `let` 的别名绑定当成严格使用。 | `emit-cl.ts:3768` | **已核对**。与 `turn/cover` 的差异有没有关系：**未核对**。 |
 | B9 | 跨模块调用不能内联、不能传拆开的值、不能传游标。 | `emit-cl.ts:483-530`、`8290-8330` | 对 `bend.base` 的小函数不成立（见 2.2）。剩下非 base 的调用点约 173 处（**已测**），影响小。 |
-| B10 | 单文件、全局可变状态、文本往返，使 pass 之间不能共享事实；每个新 pass 都要重写一遍作用域追踪。 | 全文 | **已核对**。这是本计划的主线。 |
+| B10 | 函数体分析需要共享绑定和类型信息。 | 值阶段和机器阶段的 IR | Pass 直接读写 IR；打印器负责生成 Lisp。 |
 | B11 | 带 `--runtime-package` 的 core 不发优化策略行。SBCL 的 `compile-file` 和 `load` 都重新绑定策略，`runtime.lisp` 的 declaim 出了文件就失效，所以这些 core 按默认策略（`speed 1`）编译。 | `emit-cl.ts:636-649`、`8302` | **已测**：83 个模块里 81 个如此；生产的 fasl 合计 33,172,902 字节，与默认策略下编出的相等，全局 `speed 3` 下是 27,924,865。note 是 84 条对 10,108 条。**运行速度测了一类负载**：regex 上全局 `speed 3` 比现状快 8–9%，单个模式最多 25%，分配量相同（T0.4，host-app 的 `tools/image-bench`）；hash 快 27–29%；toml 和 wire 的差别在噪声之内。独立发射的基准（`tools/regex-go`）有策略行，所以基准和生产不是同一种代码。 |
 
 ---
@@ -89,14 +87,14 @@ Lisp：loopTypesCl ─▶ forceTypesCl ─▶ SBCL compile-file -> .fasl
 |---|---|---|
 | 0 | 记分牌和基线 | T0.1–T0.5 |
 | 1 | 不依赖架构的修复 | T1.1–T1.5 |
-| 2 | 架构：拆分、IR、切点后移 | A1–A4 |
+| 2 | 架构：拆分、IR、打印 | A1–A4 |
 | 3 | 写在 IR 上的优化 | O1–O8 |
 
 理由：
 
 - 阶段 0 先行，因为第 2.3 节里多数“影响”还是推断。
 - 阶段 1 的修复都是局部改动，不会被 IR 迁移推翻。
-- 新的 pass（TRMC、互尾递归、跨模块 ABI、高阶函数特化）放在阶段 3。如果先写在文本上，阶段 2 要把它们再迁一遍，而 B10 说的正是文本 pass 的重复劳动。
+- TRMC、互尾递归、跨模块 ABI 和高阶函数特化在现有 IR 上实现。
 - 例外：O1 和 O2 很小，不依赖 IR，记分牌给出理由后可以提前。
 
 ---
@@ -200,8 +198,8 @@ Lisp：loopTypesCl ─▶ forceTypesCl ─▶ SBCL compile-file -> .fasl
 
 逐条先在 T0.2 的原始表里复现，再改：
 
-1. `List` 解构的 `(car s)` 加 `(the <元素类型> …)`，`(cdr s)` 加 `(the list …)`。
-2. `(bforce k)` 加 `(the <类型> …)`。同时检查 `sx_strict`、`pairCl`、`peelCl` 里认 `(bforce x)` 的地方能穿过 `the`。
+1. **已完成。** `Field` 读取 `car` 或 `cdr` 时，打印器用 `the` 写出 `readTy` 提供的结果类型。
+2. **已完成。** `Force` 使用自身变量的类型。
 3. `defstruct` 的非标量槽位加 `:type`。注意两点：互递归 ADT 的前向引用；`safety 1` 下每次构造多出来的类型检查要测，不能直接算作收益。
 4. `bstr-store` 里 `(* 4 (- len pos))` 的范围声明，避免 128 位移位。
 5. `nat-chk` 的返回类型收紧为 `bend-nat`；统一 `nat-in`（上限 `2^53`）和公共 wrapper 的 `bend-nat`（上限 `2^48-1`）。后一条改变宿主契约，改之前要问。
@@ -209,7 +207,7 @@ Lisp：loopTypesCl ─▶ forceTypesCl ─▶ SBCL compile-file -> .fasl
 已完成的两条（emitter `0f77d80`、`9a595aa`）：
 
 - 第 4 条：`bstr-store` 的 `4*n < l` 写成 `n < ceiling(l/4)`。同一提交把 `str-in` 的 `coerce` 移到不内联的 `str-in-copy`：它原来被内联进每个调用点，816 条 note 来自它。
-- 第 2 条：最后一个 pass `forceTypesCl` 把 `(bforce p)` 写成 `(the T (bforce p))`。它排在所有按文本认 `(bforce p)` 的 pass 之后，所以那些 pass 不用改。`the` 在 `safety 1` 下带检查；检查的代价没有单独量。
+- 强制求值：`clTy` 从 `Force` 的变量取类型。类型为 `t` 时只写 `bforce`；否则用 `the` 标明结果类型。
 
 | 指标 | T1.2 之后 | 第 4 条 | 第 2 条 |
 |---|---:|---:|---:|
@@ -219,7 +217,7 @@ Lisp：loopTypesCl ─▶ forceTypesCl ─▶ SBCL compile-file -> .fasl
 
 note 数和时间的对应很弱：第 4 条去掉 2,378 条，时间不变。其余负载在两步之后都在噪声之内。
 
-未做：第 1、3、5 条。剩下的 1,093 条里，主因是从 `tuple` 和 `List` 取出的值没有类型（`regex` 一个模块 516 条），其次是元素类型未知的数组（74 条）和 `turn/foldtime` 溢出到 128 位的乘法（64 条）。它们留给 IR 阶段：IR 的节点带 Bend 类型，绑定处的类型届时是现成的。
+待处理项见 IR pass 待办表。表中的 1,093 条是本组测量的计数，主要来自对和列表的字段读取（其中 regex 模块 516 条），其次是元素类型未知的数组（74 条）和 turn/foldtime 需要 128 位运算的乘法（64 条）。
 
 ### T1.4 note 门禁
 
@@ -245,7 +243,7 @@ note 数和时间的对应很弱：第 4 条去掉 2,378 条，时间不变。�
 - 代价：SBCL 在构建时多印约 1,100 条 note。
 - `file` 和 `speed3` 两条 lane 从此是同一种构建。
 
-T1.1b、T1.4、T1.5 和 T1.3 剩下的字段类型没有做，留到 IR 之后：它们改的都是 A4 要换掉的文本层。T1.1b 已核对的事实：镜像的 704 个 thunk 体内没有就地写入，重复求值无害。
+镜像的 704 个 thunk 体内没有就地写入；在这组输出中，重复求值不重复写入记录。
 
 ---
 
@@ -255,26 +253,7 @@ T1.1b、T1.4、T1.5 和 T1.3 剩下的字段类型没有做，留到 IR 之后�
 
 **已做**（`main@1091a3d`）。`src/emit-cl.ts` 从 8,712 行降到 922 行，只留入口、出处表和命令行；43 个模块级变量收进 `src/context.ts` 的对象 `C`。镜像 83 个模块的输出逐字节一致。
 
-```text
-src/
-├── emit-cl.ts, context.ts, report.ts
-├── frontend/   terms、reach、file、describe
-├── lower/      emit、match、arena、intrinsics、dup-check
-├── pass/       IR 上的 pass：values（甲上 pass 的接口）、rebuild
-├── opt/        文本 pass：strictness、forward-string、frames、cursor、pairs、reuse、string-builder、string-peel
-├── codegen/    naming
-└── runtime/    runtime
-```
-
-拆分按原文件的分节头机械搬移，文本未改。分节的名字和内容有几处对不上，留给 A3、A4 重写时整理：
-
-- `codegen/naming.ts` 里混着接口文件、编译策略和内联表。
-- `cl_def` 在 `lower/dup-check.ts`，`file_new` 在 `report.ts`。
-- `loopTypesCl`、`forceTypesCl` 在 `opt/forward-string.ts`；`opt/loop-types.ts` 只有一行注释。
-
-emitter 的指纹（`.iface.json` 里的 `emitter`）现在覆盖 `src/` 下全部 `.ts` 文件。
-
-A3、A4 之后的布局：
+源文件布局：
 
 ```text
 src/
@@ -282,20 +261,23 @@ src/
 ├── frontend/   terms、reach、file、describe
 ├── ir/         types、node、validate、dump
 ├── lower/      to-values（HTerm→甲）、to-machine（甲→乙）、heads、dup-check、emit、match、arena、intrinsics
-├── pass/       IR 上的 pass：values（接口）、rebuild、normal、sig、twin、products、cursor、strict、strict-ops、inline、loops
-├── opt/        仍读文本的 pass：reuse、forward-string（loopTypesCl、forceTypesCl）；辅助：frames、pairs、strictness
-├── codegen/    print、print-frames、form、naming
+├── pass/       IR pass：values、rebuild、normal、sig、twin、products、cursor、strict、strict-ops、inline、loops、reuse
+├── opt/
+│   ├── forward-string.ts  Lisp 缓冲区运行时和导出符号
+│   ├── frames.ts          Lisp 形式的排版及识别辅助函数
+│   └── strictness.ts      Lisp 形式的解析和严格性判断
+├── codegen/    print、print-def、print-frames、form、naming
 └── runtime/    runtime
 ```
 
 ### A2 IR 的 RFC
 
-**已定并在落地**：[ir-rfc.md](ir-rfc.md)。它定四件事：
+[IR RFC](ir-rfc.md) 说明表示和各阶段的边界：
 
-1. **两个阶段。** 阶段甲是擦除之后的 Bend，没有 thunk、循环和赋值；严格性、“便宜”判断和内联计数在甲上算，只更新 def 的头，不重发文本。阶段乙有显式的 `Thunk`/`Force`、循环、多值和就地写入。校验器知道当前在哪个阶段。
+1. **两个阶段。** 值阶段描述擦除后的 Bend；尾调用可用 `Jump`，但没有 `Loop` 或显式 thunk。严格性、便宜程度和内联开销在值阶段计算。机器阶段表示强制求值、延迟计算、循环和就地写入；校验器按阶段检查节点。
 2. **类型。** 自己的一小组 `Ty`，下降时从 Bend 类型算一次，保留元素类型和分量类型；CL 类型在打印时算出。
-3. **绑定。** 变量是对象，引用指向对象；Lisp 名字在打印时才取。
-4. **模块归属。** 每个 def 有所属模块，发到哪个包由打印器决定。发射形状（`emit-shape-rfc.md`）在 IR 落地之后做；它的 X 和 Y，RFC 建议 X，届时再定。
+3. **绑定。** 引用指向变量对象。机器下降分配 Lisp 局部变量名，打印器读取变量的名字提示。
+4. **模块归属。** 单元的模块表用一个空键占位。发射入口选择输出文件的 Lisp 包，外部调用的符号由接口确定。
 
 决定者：Randall。落地步骤在 RFC 第 6 节，A3 是它的第 1、2 步，A4 是第 3 到 5 步；判据见规则 4。pass 怎样分族和排序在 [pass-pipeline-rfc.md](pass-pipeline-rfc.md)，每一步的状态在它的 3.6 节。
 
@@ -303,13 +285,11 @@ src/
 
 **已做。** `Unit` 持有类型表、构造器表、类型实例和 def 表（参数、返回类型、求值模式、所在循环）。边表 `PAIR_PARTS`、`RECORD_KINDS`、`FORCE_TYPES` 已删。IR 的转储用 `BEND_EMIT_IR_DUMP=<文件>`。
 
-### A4 函数体 IR 和切点后移
+### A4 函数体 IR 与打印
 
-1. **已做。** 函数体走 `HTerm → 甲 → 乙 → 文本`，旧的文本下降已删。
-2. 切点越过的顺序与原计划不同，按 pass-pipeline-rfc.md：
-   - **已做**：记录重建（甲）、递归的循环和堆帧与前向字符串（乙）、严格性和内联（甲，不再多轮重发）、积和字符串游标（甲）。对应的文本 pass 都已删。
-   - 机器阶段的反向 String Builder 在 `pass/loops.ts`（`toBuilder`），就地填写在 `pass/reuse.ts`（`reuseCells`）。
-3. **未做。** `loopTypesCl`、`forceTypesCl` 并进打印器。
+1. **已完成。** 函数体从 `HTerm` 下降至值阶段和机器阶段，再打印为 Lisp。
+2. **已完成。** 严格性、内联、记录重建、积和游标在值阶段处理。循环、堆帧、两种字符串缓冲循环和记录复用在机器阶段处理。
+3. **已完成。** `showDef` 为含 `Jump` 的单臂循环声明类型不是 `t` 的入口参数；节点打印器根据 `Force` 自身变量的类型标注 `bforce` 的结果。
 
 校验器每次发射都跑，甲和乙的函数体都查：变量先绑定后使用、实参个数、多值的个数、类型相容。就地填写的目标必须是与构造器同类型的线性变量，且写入不能在闭包或 thunk 内。
 
