@@ -65,7 +65,7 @@ Done: value-phase strictness, inlining by IR size, typed value-phase nodes, patt
 1. Add a validator check for linear use.
 2. Declarations:
    - Done: the printer emits loop parameter declarations and typed force reads directly from IR.
-   - Open: frame-loop result types, freezing struct types, and unchecked type assertions.
+   - Open: freezing struct types, and unchecked type assertions.
 3. Additions: accumulator rule at non-tail self-calls; cons loops; a rest of a string returned
    in a pair, as an index.
 
@@ -77,7 +77,7 @@ The printer supplies types that SBCL cannot derive from the Lisp forms. The tabl
 |---|---|---|
 | List reads (`car`, `cdr`) | A cons holds anything | Done. The `Field` printer wraps the read in `the` when `readTy` supplies a type (for a scalar, list, vector, pair, function or single-constructor record, not a string or a type with several constructors). The same rule applies to `aref`, `svref`, pair accessors and struct slots that do not already declare the read type. On host-app’s image at speed 3: compiler notes 1460 to 257, fasl +0.15%, bench median 1.00 (0.90 to 1.08). |
 | Force read (`bforce`) | A thunk’s value slot has type `t` | `Force` uses the type of its own variable, even if another arm prints a variable with the same name. The printer wraps the call in `the` unless the type is `t`. |
-| Single-arm loop slots and frame-loop results | A function type describes parameters at entry; it does not declare the types of reassigned slots | `showDef` declares non-`t` parameter slots if the arm contains a `Jump`. For a plain loop’s own slots, `showLoop` declares each from its variable’s type. Frame-loop result variables still have no type declaration. |
+| Single-arm loop slots and frame-loop results | A function type describes parameters at entry; it does not declare the types of reassigned slots | `showDef` declares non-`t` parameter slots if the arm contains a `Jump`. For a plain loop’s own slots, `showLoop` declares each from its variable’s type. A frame loop's result variables start as nil and its saved variables come off a list, so neither is declared: `showFrameLoop` wraps the read of a result variable in a hole, and of a saved variable taken off the list, in `the` (by `readTy`, not for a variable that may hold a thunk). On host-app's image that took 9 speed 3 notes away (194 to 185) and moved no time of `tools/image-bench`. |
 | Multi-def loop slots | Different arms can use a slot for different types | Done another way: the slots stay untyped, and each arm's read of a slot is wrapped in `the` (by `readTy`, not for a parameter that may hold a thunk); the defs of such a loop have their `ftype`. It took the speed 3 notes of host-app's `base` from 103 to 40. Slots allotted by position and Lisp type would save the check of each read, once per turn of the loop; they need a first value of each type, which a record type does not have. |
 | `nat-chk` | its parameter is `integer` and only the upper bound is tested, so the result may be negative for SBCL | `(the bend-nat n)` in the branch that returns, or the parameter as `(integer 0 *)` |
 

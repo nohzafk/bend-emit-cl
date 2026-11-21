@@ -1157,7 +1157,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(defOf(lispSrc, "$total_con$s1").match(/make-tuple/g)?.length).toBe(1);
     // $chain's hole hands the pair on to a def that takes its parts: the rounds run in the twin that gives two values
     expect(defOf(lispSrc, "$chain")).toContain("(multiple-value-bind (_t_0 _t_1) ($chain$mv _p_0) ($step$s0 _t_0 _t_1))");
-    expect(defOf(lispSrc, "$chain$mv")).toContain("(cl:multiple-value-setq ($ra $rb) ($step$s0$mv $ra $rb))");
+    // the hole reads the two results under their types: the loop's variables start as nil
+    expect(defOf(lispSrc, "$chain$mv").replace(/\s+/g, " ")).toContain("(cl:multiple-value-setq ($ra $rb) (cl:let (($ra (the function $ra)) ($rb (the bend-u32 $rb))) ($step$s0$mv $ra $rb)))");
     expect(defOf(lispSrc, "$chain$mv")).toContain("(cl:return (values $ra $rb))");
   });
 

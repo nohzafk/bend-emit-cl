@@ -1,5 +1,6 @@
-import { children } from "../ir/node.ts";
+import { children, readsVar } from "../ir/node.ts";
 import type { Node, Var } from "../ir/node.ts";
+import { readTy } from "../lower/heads.ts";
 import { FWD_PROG } from "../opt/forward-string.ts";
 import { sx_show } from "../opt/frames.ts";
 import { sx_parse } from "../opt/strictness.ts";
@@ -11,6 +12,9 @@ import { show, showArm, showSub } from "./print.ts";
 // to :loop. A round that ends in a value sets $r and goes to :unwind, which returns $r when $k is empty, and else
 // pops the newest frame: the site's number, the saved variables under their own names, and sets $r to the hole.
 // A loop that gives several values keeps them in the frames' result variables, and sets them together.
+// $k holds anything and a result variable starts as nil, so SBCL has no type for what is read from them: a saved
+// variable taken off $k, and a result variable read in a hole, are told their types there (readTy), unless the
+// variable may hold a thunk.
 
 const one = (text: string): Sx => {
   const read = sx_parse(text);
@@ -25,6 +29,18 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
   if (!fr || !arm || loop.arms.length !== 1 || fr.r.hint !== "$r") throw new Error("bend-emit-cl: showFrameLoop takes a loop of one arm with frames, its result variable named $r");
   const sites = fr.sites;
   const many = sites.length > 1;
+  const res = [fr.r, ...(fr.rs ?? [])];
+  // May hold a thunk: a lazy parameter, a variable bound to a thunk, and whatever is forced or passed on.
+  const thunky = new Set<Var>(arm.params.filter((p) => p.mode === "lazy").map((p) => p.v));
+  const mark = (x: Node): void => {
+    if (x.$ === "Pass" || x.$ === "Force") thunky.add(x.v);
+    if (x.$ === "Let" && (x.val.$ === "Thunk" || x.val.$ === "Pass")) thunky.add(x.v);
+    children(x).forEach(mark);
+  };
+  mark(arm.body);
+  for (const s of sites) mark(s.hole);
+  // a result variable holds a value of the loop, whatever passes it on
+  const tyOf = (v: Var): string | null => (thunky.has(v) && !res.includes(v) ? null : readTy(v.ty));
   // several values: they are kept in the variables rs, and set together
   const rs = fr.rs?.map((v) => v.hint);
   const setAll = (x: Node): string => (x.$ === "Values" ? `(cl:psetq ${x.vals.map((v, i) => `${rs![i]} ${show(v)}`).join(" ")})` : `(cl:multiple-value-setq (${rs!.join(" ")}) ${show(x)})`);
@@ -64,12 +80,17 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
     walk(h, false);
     return [...out];
   };
-  // the hole's value, computed under those bindings; the loop's variables are set outside them
+  // the hole's value, computed under those bindings, and under one for each result variable it reads that has a
+  // type to say; the loop's variables are set outside them
   const own = (h: Node): string | null => {
-    const vs = held(h);
-    if (vs.length === 0) return null;
+    const hs = new Set(held(h));
+    const binds = res.flatMap((v) => {
+      const ty = readsVar(h, v) ? tyOf(v) : null;
+      return ty !== null ? [`(${v.hint} (the ${ty} ${v.hint}))`] : hs.has(v.hint) ? [`(${v.hint} ${v.hint})`] : [];
+    });
+    if (binds.length === 0) return null;
     const value = h.$ === "Values" ? `(values ${h.vals.map(show).join(" ")})` : show(h);
-    return `(cl:let (${vs.map((v) => `(${v} ${v})`).join(" ")}) ${value})`;
+    return `(cl:let (${binds.join(" ")}) ${value})`;
   };
   const texts = sites.map((s) => {
     const o = own(s.hole);
@@ -78,9 +99,13 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
 
   const step = (i: number): Sx => {
     const fill: Sx = rs ? texts[i]! : ["cl:setq", "$r", texts[i]!];
-    const names = sites[i]!.saved.map((v) => v.hint);
-    if (names.length === 0) return many ? fill : ["cl:progn", ["cl:pop", "$k"], fill];
-    return ["let*", [...names].reverse().map((v) => [v, ["cl:pop", "$k"]]), fill];
+    const saved = sites[i]!.saved;
+    if (saved.length === 0) return many ? fill : ["cl:progn", ["cl:pop", "$k"], fill];
+    const pop = (v: Var): Sx => {
+      const ty = tyOf(v);
+      return ty === null ? ["cl:pop", "$k"] : ["the", one(ty), ["cl:pop", "$k"]];
+    };
+    return ["let*", [...saved].reverse().map((v) => [v.hint, pop(v)]), fill];
   };
   const unwind: Sx = many ? ["cl:case", ["cl:pop", "$k"], ...sites.map((_, i) => [i === sites.length - 1 ? "cl:t" : String(i), step(i)])] : step(0);
   const vars: Sx[] = [["$k", "nil"], ...(rs ?? ["$r"]).map((v): Sx => [v, "nil"])];
