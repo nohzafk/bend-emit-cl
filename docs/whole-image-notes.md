@@ -104,8 +104,11 @@ module's.
   In an image the count is per module (`decide` takes a test of a def).
 - **Cell reuse and `@unsafe`.** Reuse is off for the whole image if any module can reach an
   emitted `@unsafe` def (`reached` in `emitCl`). A Base def like `Array.fork` does not
-  count when no module calls it. An intrinsic like `Array.get_unchecked` does not count:
-  the emitter supplies a template that uses its array once.
+  count when no module calls it. An `@unsafe` def that runs as a template of the emitter does
+  not count: `Array.get_unchecked` is the only one. Its element type is `Data`, and its
+  template gives the array back and reads one element, so no non-`Data` value is used twice;
+  `@unsafe` there is for the index the caller promises is in range. An `@unsafe` def that
+  gets a template and is not in `UNSAFE_TEMPLATES` (src/emit-cl.ts) stops the emit.
 - **Arenas.** `--arena` applies to the whole image. Eligible public entries dispatch through
   the shared runtime's arena support, and cell reuse is off for the whole image.
 

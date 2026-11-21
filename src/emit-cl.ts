@@ -260,6 +260,11 @@ export function configure(o: { names?: string }): void {
   if (o.names) namesLoad(o.names);
 }
 
+// The @unsafe defs of Base that run as a template:
+// Array.get_unchecked: its elements are Data (-T: Data), and the template gives the array back
+// and reads one element of it; @unsafe is for the index, which the caller promises is in range.
+const UNSAFE_TEMPLATES = new Set(["Array.get_unchecked"]);
+
 export async function emitCl(
   corePath: string,
   outDir: string,
@@ -389,6 +394,14 @@ export async function emitCl(
   // An @unsafe def that may use a non-Data value twice is refused; one of Base's
   // is emitted as a function that signals, so Base still builds.
   C.DUP_STUBS = new Map();
+  // An @unsafe def of Base that runs as a template of the emitter is not among the defs, so it is
+  // neither checked nor a reason to turn cell reuse off: its template is what runs, and it is
+  // listed in UNSAFE_TEMPLATES with why that template uses no non-Data value twice.
+  for (const k of Object.keys(C.FL.book.tlds)) {
+    const t = C.FL.book.tlds[k];
+    if (t?.$ === "Def" && t.u === true && intr_of(k) && !UNSAFE_TEMPLATES.has(Bend.name_key(k)))
+      die(`@unsafe def ${Bend.name_key(k)} has a template, and nothing says that the template uses no non-Data value twice (UNSAFE_TEMPLATES)`);
+  }
   for (const [k, d] of reachableDefs) {
     if (d.u !== true || intr_of(k)) continue;
     const why = dup_check(k);
