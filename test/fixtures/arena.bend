@@ -139,3 +139,12 @@ def head_or(-A: Data, xs: List<&2, A>, d: A) -> A:
 
 def put(a: Array<String>, +i: U32, s: String) -> Array<String>:
   Array.set(String, a, i, s)
+
+# Left on the heap: a function comes in inside a record. A closure made on the heap may hold
+# a delayed argument, and its value, computed in an arena, would stay in that heap object.
+type Step is Type:
+  Step{run: Nat -> Nat, by: Nat}
+
+def step(s: Step, x: Nat) -> Nat:
+  Step{run, by} = s
+  run((x + by : Nat))

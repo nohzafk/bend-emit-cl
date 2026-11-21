@@ -1431,8 +1431,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     for (const k of ["build", "names", "text", "drop-n", "keep", "initial", "second-ch", "bend-fill", "bump", "pair-up", "cube", "adder"]) {
       expect(wrapped(k), `${k} runs in an arena`).toBe(true);
     }
-    // a function parameter, a type parameter, an array of pointers updated in place
-    for (const k of ["apply", "head-or", "put"]) {
+    // a function parameter, a type parameter, an array of pointers updated in place, a function in a record
+    for (const k of ["apply", "head-or", "put", "bend-step"]) {
       expect(wrapped(k), `${k} stays on the heap`).toBe(false);
     }
 
