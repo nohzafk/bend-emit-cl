@@ -97,3 +97,17 @@ in the round, in 7 files. Against the rule before, on tools/image-bench: every a
 times the same (median 1.00 to 1.01 over three runs of the first form, single rows 0.93 to 1.17
 either way); the two regex batches allocate 1.5% and 0.5% more, toml 1.6% more, the rest the
 same; the fasls 0.7% more (bforce is inline, and has one more branch).
+
+## An operation that reads more than its definition
+
+`always` asks the operation table whether an operation reads an operand, and the table is the Lisp the emitter
+writes for it. Three Base functions give `0n` for a first operand of `0n` without reading the second, while their
+Lisp reads both: `Nat.sub`, `Nat.mul`, `Nat.min`. A second operand that fails, or a lazy parameter read only
+there, was computed where Bend does not compute it. So a call of one is lowered to a test of the first operand
+around the operation (lower/to-values.ts, ZERO_FIRST): `(if (< a 1) 0 (max 0 (- a b)))`. No test where the second
+operand is a number; where the first is a number the test is decided there. The image has 18 such tests in 8 files;
+times and allocation on tools/image-bench are the same (median 1.00).
+
+The other operations of the table were compared the same way (each Base definition asked with `always`, each
+template with `sx_strict`): no other reads an operand its definition skips. The F32 operations have no Bend
+body to ask.

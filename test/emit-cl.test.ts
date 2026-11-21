@@ -263,6 +263,9 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(assert (= (bend.lazy:round-i 5) 7))",
       "(assert (= (bend.lazy:round-p 5) 7))",
       "(assert (= (bend.lazy:round-q 3) 5))",
+      // Nat.sub, Nat.mul, Nat.min of 0n do not read their second operand
+      "(assert (= (bend.lazy:zero-first 0) 0))",
+      "(assert (= (bend.lazy:round-s 3) 0))",
       // two accumulators, each made from the other: one worklist forces both chains
       "(assert (= (bend.lazy:round-x 1000000) 1000001))",
       "(assert (= (bend.lazy:round-y 1000000) 1000001))",

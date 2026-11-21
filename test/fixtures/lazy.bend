@@ -283,3 +283,18 @@ def round_y.go(n: Nat, f: Bool, a: U32, b: U32) -> U32:
 
 def round_y(n: Nat) -> U32:
   round_y.go(n, True{}, one(1n), one(1n))
+
+# Nat.sub, Nat.mul and Nat.min give 0n for a first operand of 0n and do not read the second:
+# zero_first(0n) never computes 2^60, and round_s's accumulator never reads the one it began as.
+def zero_first(+a: Nat) -> Nat:
+  Nat.add(Nat.sub(a, pow2(60n)), Nat.add(Nat.mul(a, pow2(60n)), Nat.min(a, pow2(60n))))
+
+def round_s.go(n: Nat, acc: Nat) -> Nat:
+  match n:
+    case 0n:
+      acc
+    case 1n+p:
+      round_s.go(p, Nat.sub(0n, acc))
+
+def round_s(n: Nat) -> Nat:
+  round_s.go(Succ{n}, pow2(60n))
