@@ -1,13 +1,14 @@
 ;; sbcl --script thunk-race.lisp <runtime.lisp>
 ;; Threads force the same thunks at once, as the threads of a host do that call closures which
-;; hold one delayed argument. Three lines:
+;; hold one delayed argument. Four lines:
 ;;   "rounds R threads T thunks K errors E wrong W apart A again G": E forces that signalled, W
 ;;   that gave another value than the thunk's, A thunks whose threads did not all get one and the
 ;;   same object, G thunks whose function did not run exactly once.
 ;;   "failing thunks K forces F signalled S again G": thunks whose function signals; S of the F
 ;;   forces signalled, the one after the threads included.
 ;;   "own signalled": a thunk whose function forces the thunk itself signals; it does not wait.
-;; Exit 1 unless E, W, A and both G are 0, S is F, and the last line is that one.
+;;   "marker INTERNAL": the runtime's package does not export the marker of an unforced thunk.
+;; Exit 1 unless E, W, A and both G are 0, S is F, and the last two lines are those.
 (let ((*error-output* (make-broadcast-stream)))
   (load (compile-file (second sb-ext:*posix-argv*))))
 (in-package :bend.runtime)
@@ -81,7 +82,12 @@
               (handler-case (progn (bforce th) "returned") (error () "signalled")))))
     (format t "own ~a~%" r)
     (equal r "signalled")))
+(defun marker-run ()
+  (let ((how (nth-value 1 (find-symbol "+UNFORCED+" :bend.runtime))))
+    (format t "marker ~a~%" how)
+    (eq how :internal)))
 (let* ((a (values-run 12 2000 16))
        (b (failing-run 12 200 16))
-       (c (own-run)))
-  (sb-ext:exit :code (if (and a b c) 0 1) :abort t))
+       (c (own-run))
+       (d (marker-run)))
+  (sb-ext:exit :code (if (and a b c d) 0 1) :abort t))

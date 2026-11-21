@@ -29,10 +29,11 @@ test("threads that read one unflattened concatenation at once all read its strin
 test("threads that force one thunk at once all get one value, and its function runs once, also when it signals", async () => {
   const proc = Bun.spawn([SBCL, "--script", path.join(ROOT, "test/fixtures/thunk-race.lisp"), path.join(tmpDir, "runtime.lisp")], { stdout: "pipe", stderr: "pipe", timeout: 120_000 });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  expect(out.trim().split("\n").slice(-3), err + out).toEqual([
+  expect(out.trim().split("\n").slice(-4), err + out).toEqual([
     "rounds 2000 threads 12 thunks 16 errors 0 wrong 0 apart 0 again 0",
     "failing thunks 3200 forces 41600 signalled 41600 again 0",
     "own signalled",
+    "marker INTERNAL",
   ]);
   expect(code).toBe(0);
 }, 120_000);

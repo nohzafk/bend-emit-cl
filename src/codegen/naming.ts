@@ -116,7 +116,8 @@ export const clRuntime = (): string => CL_RUNTIME.replace(POLICY, policy());
 
 // The runtime as a file of its own. It exports every name it defines (a
 // function, a macro, a variable, a type), found by asking the image and not
-// kept as a list here, and locks the package: a core that would define one of
+// kept as a list here, but for the marker of an unforced thunk, which no host
+// is to hold as a value, and locks the package: a core that would define one of
 // those names again fails to compile and cannot change the runtime of another.
 export function runtimeFile(pkg: string): string {
   return [
@@ -136,6 +137,7 @@ export function runtimeFile(pkg: string): string {
     "(eval-when (:load-toplevel :execute)",
     "  (do-symbols (s *package*)",
     "    (when (and (eq (symbol-package s) *package*)",
+    "               (not (eq s '+unforced+))",
     "               (or (fboundp s) (boundp s) (find-class s nil)",
     "                   ;; a DEFTYPE name; VALID-TYPE-SPECIFIER-P would have the compilation unit",
     "                   ;; report every other symbol as an undefined type",
