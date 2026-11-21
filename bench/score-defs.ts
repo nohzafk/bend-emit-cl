@@ -20,8 +20,10 @@
 //   --check     nothing when every line of <file> holds; else the lines that do not, and exit 1.
 //               A line: module <tab> def <tab> conditions, each <count><op><number> with op one
 //               of = <= >=, separated by spaces; a condition holds when every variant meets it,
-//               some:<condition> when one of them does, and loop:<condition> when every variant
-//               that is a loop does. Empty lines and lines that start with # are skipped.
+//               some:<condition> when one of them does, loop:<condition> when every variant
+//               that is a loop does, and cur:<condition> when every variant that walks a string
+//               by a cursor (a $cur in its name) does and there is one. Empty lines and lines
+//               that start with # are skipped.
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { sx_parse, type Sx } from "../src/opt/strictness.ts";
@@ -129,13 +131,17 @@ export function check(defuns: Defun[], text: string): string[] {
     const ds = by.get(`${module}\t${def}`);
     if (!ds) return void bad.push(`${at}: no such def`);
     for (const cond of conds.split(" ").filter((x) => x !== "")) {
-      const m = /^(some:|loop:)?([a-z]+)(<=|>=|=)(\d+)$/.exec(cond);
+      const m = /^(some:|loop:|cur:)?([a-z]+)(<=|>=|=)(\d+)$/.exec(cond);
       if (!m || !(COUNTS as readonly string[]).includes(m[2]!)) {
         bad.push(`${at}: not a condition: ${cond}`);
         continue;
       }
       const [k, op, n] = [m[2] as Count, m[3]!, Number(m[4])];
-      const of = m[1] === "loop:" ? ds.filter((d) => d.counts.loop > 0) : ds;
+      const of = m[1] === "loop:" ? ds.filter((d) => d.counts.loop > 0) : m[1] === "cur:" ? ds.filter((d) => d.defun.includes("$cur")) : ds;
+      if (m[1] === "cur:" && of.length === 0) {
+        bad.push(`${at}: ${cond} fails: no variant walks by a cursor`);
+        continue;
+      }
       const fails = of.filter((d) => !(op === "=" ? d.counts[k] === n : op === "<=" ? d.counts[k] <= n : d.counts[k] >= n));
       if (m[1] === "some:" ? fails.length === of.length : fails.length > 0) bad.push(`${at}: ${cond} fails: ${fails.map((d) => `${d.defun} has ${k}=${d.counts[k]}`).join(", ")}`);
     }

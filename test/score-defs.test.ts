@@ -100,3 +100,21 @@ test("a call it cannot read: exit 2", () => {
   expect(run(join(dir, "none")).code).toBe(2);
   expect(run(dir, "--check", join(dir, "none.tsv")).code).toBe(2);
 });
+
+test("--check: cur: is every variant that walks by a cursor, and there has to be one", () => {
+  const zero = { loop: 0, self: 0, lazyself: 0, span: 0, tail: 0, slice: 0, strnode: 0, cons: 0, make: 0, thunk: 0, lambda: 0, bforce: 0 };
+  const d = (defun: string, counts: Partial<typeof zero>) => ({ module: "m", def: "$go", defun, counts: { ...zero, ...counts } });
+  // the entry is itself a loop that makes one slice and calls the twin its rounds run in
+  const kept = [d("$go", { loop: 1, self: 1, tail: 1 }), d("$go$s1", { self: 1, span: 1 }), d("$go$s1$cur0", { loop: 1 })];
+  const line = "m\t$go\tsome:span>=1 cur:loop=1 cur:tail=0 cur:self=0 tail<=1 self<=1\n";
+  expect(check(kept, line)).toEqual([]);
+  const sliced = [kept[0]!, kept[1]!, d("$go$s1$cur0", { loop: 1, tail: 1 })];
+  expect(check(sliced, line)).toEqual(["line 1: m $go: cur:tail=0 fails: $go$s1$cur0 has tail=1"]);
+  // what loop: and some: do not tell apart: the entry is a loop too, and another variant makes no slice
+  expect(check(sliced, "m\t$go\tsome:tail=0 tail<=1 self<=1\n")).toEqual([]);
+  expect(check([kept[0]!, kept[1]!], line)).toEqual([
+    "line 1: m $go: cur:loop=1 fails: no variant walks by a cursor",
+    "line 1: m $go: cur:tail=0 fails: no variant walks by a cursor",
+    "line 1: m $go: cur:self=0 fails: no variant walks by a cursor",
+  ]);
+});
