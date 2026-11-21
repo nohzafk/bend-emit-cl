@@ -108,27 +108,30 @@ test("roundVars: the parameters whose value the rounds make from a parameter's; 
   const lazy = [false, true, true, true, true];
   const go = (...args: Node[]) => ({ id: "go", params: [n, a, b, k, d], loop: ["go"], body: match(n, [row(0, ref(a)), row(1, jump(0, ref(n), ...args))]) });
   const world = cxOf({ lazy: { go: lazy, keep: [true] } });
-  const names = (d0: ReturnType<typeof go>) => roundVars(d0, lazy, world).map((vs) => vs.map((x) => x.hint));
+  const names = (d0: ReturnType<typeof go>) => roundVars(d0, lazy).map((vs) => vs.map((x) => x.hint));
   // a from b, b from k as it is, k from a; d from a, and nothing from d
   const ring = go(prim("add", ref(b), lit(1)), ref(k), prim("add", ref(a), lit(1)), prim("add", ref(a), lit(1)));
   // d is made from a, so from b and k too; nothing is made from d but d
   expect(names(ring)).toEqual([[], ["a", "b", "k", "d"], ["b", "a", "k", "d"], ["k", "a", "b", "d"], ["d"]]);
-  const [, forA, , , forD] = roundVars(ring, lazy, world);
+  const [, forA, , , forD] = roundVars(ring, lazy);
   const may = cxOf({ lazy: { go: lazy }, thunk: [a, b, k, d], self: { def: "go", loop: ["go"], params: [n, a, b, k, d] } });
   // a's next value names b, whose value two rounds on is made from a's
   expect(argKind(prim("add", ref(b), lit(1)), may, forA)).toBe("round");
   // d's next value names a, and nothing a is made from comes from d: a thunk on a value some round computed
   expect(argKind(prim("add", ref(a), lit(1)), may, forD)).toBe("thunk");
-  // a parameter passed on as it is to a lazy parameter of a call is not read: the call may never read it
+  // a parameter passed on as it is to a lazy parameter of a call is named there: the call may read it
   const kept = go(call("keep", ref(a)), call("keep", ref(k)), call("keep", ref(b)), ref(d));
-  expect(names(kept)).toEqual([[], ["a"], ["b"], ["k"], ["d"]]);
-  expect(argKind(call("keep", ref(a)), cxOf({ lazy: { go: lazy, keep: [true] }, thunk: [a], steps: {} }), roundVars(kept, lazy, world)[1])).not.toBe("round");
+  expect(names(kept)).toEqual([[], ["a"], ["b", "k"], ["k", "b"], ["d"]]);
+  const mayA = cxOf({ lazy: { go: lazy, keep: [true] }, thunk: [a], steps: {} });
+  expect(argKind(call("keep", ref(a)), mayA, roundVars(kept, lazy)[1])).toBe("round");
+  // and one that names no such parameter is not
+  expect(argKind(call("keep", ref(d)), mayA, roundVars(kept, lazy)[1])).not.toBe("round");
   // a parameter that is not lazy is a value every round: nothing is made from a thunk through it
   const strict = [false, true, false, true, true];
-  expect(roundVars(ring, strict, world).map((vs) => vs.map((x) => x.hint))).toEqual([[], ["a", "k", "d"], [], ["k"], ["d"]]);
+  expect(roundVars(ring, strict).map((vs) => vs.map((x) => x.hint))).toEqual([[], ["a", "k", "d"], [], ["k"], ["d"]]);
   // a call of another def of the loop is no round of this one
   const other = { ...ring, loop: ["other", "go"] };
-  expect(roundVars(other, lazy, world).map((vs) => vs.map((x) => x.hint))).toEqual([[], ["a"], ["b"], ["k"], ["d"]]);
+  expect(roundVars(other, lazy).map((vs) => vs.map((x) => x.hint))).toEqual([[], ["a"], ["b"], ["k"], ["d"]]);
 });
 
 test("argKind: a constant, a variable, a cheap value, a thunk and why", () => {

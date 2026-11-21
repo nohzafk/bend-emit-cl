@@ -49,7 +49,7 @@ class Env extends Map<Var, Var> {
 export function bodyMachine(k: Name, head: Def, body: Node, over: Var[], names: Scope): Node {
   const d: DefCx = { self: k, over, params: head.params.map((p) => p.v), lazy: new Set(head.params.filter((p) => p.mode === "lazy").map((p) => p.v)), loop: head.loop, round: [] };
   const lazy = (x: Name) => C.LAZY.get(x) ?? [];
-  if (head.loop.length > 0) d.round = roundVars({ id: k, params: over, body, loop: head.loop }, lazy(k), { ops: STRICT_OPS, lazy, thunk: () => false, steps: () => undefined });
+  if (head.loop.length > 0) d.round = roundVars({ id: k, params: over, body, loop: head.loop }, lazy(k));
   const env = new Env(over.flatMap((v, i): [Var, Var][] => (v === d.params[i] ? [] : [[v, d.params[i]!]])));
   return scoped({ names, binds: [], d }, (sc) => expr(sc, body, env));
 }
@@ -57,8 +57,8 @@ export function bodyMachine(k: Name, head: Def, body: Node, over: Var[], names: 
 // An argument for a lazy parameter (parameter `at` of `callee`, a def of this unit, or null):
 // a constant as it is; a variable passed on as it is, thunk or value; a value that is cheap
 // and total computed before the call; anything else a thunk, its body in a scope of its own.
-// At a round of the def's own loop, an argument that reads a parameter whose value is made from
-// the one it is for (accs: roundVars) is computed now: kept lazy, each round's thunk would read
+// At a round of the def's own loop, an argument that names a parameter whose value is made from
+// the one it is for (accs: roundVars) is computed now: kept lazy, each round's thunk would hold
 // the thunk of a round before.
 function lazyArg(sc: MScope, a: Node, env: Env, callee: Name, at: number, accs?: readonly Var[]): Node {
   const cx: StrictCx = {

@@ -266,6 +266,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(assert (= (bend.lazy:round-x 1000000) 1000001))",
       "(assert (= (bend.lazy:round-y 1000000) 1000001))",
       "(assert (= (bend.lazy:round-w 1000000) 666668))",
+      // an accumulator passed on as it is to a lazy parameter of a call that reads it
+      "(assert (= (bend.lazy:round-z 1000000) 1000001))",
       // a million rounds, each computing the count from the last, on the stack SBCL starts with
       "(assert (= (bend.lazy:round-j 1000000) 1000002))",
       "(assert (= (bend.lazy:tail-acc nil 1000000 100) 1000100))",
@@ -282,7 +284,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(jump("$late_k_go")).toContain("$2 (nat-chk (+ (the bend-nat (bforce _acc_0)) _k_0))");
     expect(jump("$round_j_go")).not.toContain("make-bthunk");
     // so is one that reads another accumulator the rounds make from the one it is for
-    for (const f of ["$round_y_go", "$round_w_go"]) expect(jump(f), f).not.toContain("make-bthunk");
+    for (const f of ["$round_y_go", "$round_w_go", "$round_z_go"]) expect(jump(f), f).not.toContain("make-bthunk");
     // one that reads an accumulator nothing of which comes back to it is a thunk
     expect(jump("$round_v_go")).toContain("$3 (make-bthunk");
     // half of an Array is copied in the arm that reads it, after the test of c
@@ -885,10 +887,12 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(assert (= (bend.eager:guard3 t 1000) 1001))",
       "(assert (= (bend.eager:g t nil (expt 10 12)) 0))",
       "(assert (= (bend.eager:g t t 1000) 1001))",
-      // a lazy accumulator handed to another def's lazy parameter: deep(4*10^9) never runs
-      "(assert (= (bend.eager:acc-lp 1 nil 4000000000 0) 0))",
+      // a lazy accumulator handed to another def's lazy parameter is computed in the round, as any
+      // accumulator's next value is: the call runs each round, read or not
+      "(assert (= (bend.eager:acc-lp 1 nil 9 0) 0))",
+      "(assert (= (bend.eager:acc-lp 1000000 t 5 7) 7))",
       "(assert (= (bend.eager:acc-lp 3 t 5 7) 7))",
-      "(assert (= (bend.eager:acc-main 1 4000000000) 0))",
+      "(assert (= (bend.eager:acc-main 1 9) 0))",
       // a comparison with a NaN is not run when keepb does not need it
       "(assert (eq (bend.eager:fcmp nil (sb-kernel:make-single-float #x7fc00000)) nil))",
       "(assert (eq (bend.eager:fcmp t 0.5f0) t))",

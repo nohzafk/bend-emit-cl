@@ -107,12 +107,13 @@ The own-Jump rule is there for the stack and the heap: a thunk made each round w
   stack, where Bend's native binary gives the value. An argument that reads a parameter nothing of which comes
   back to its own stays a thunk (round_v): it is on a value a round computed.
   host-app's image has no such ring, and its output is the same with the wider rule.
-- The rule does not reach an argument that passes the accumulator on, as it is, to a lazy parameter of a call
-  (`go(p, keep(acc, 2n))`): `reads` does not count that, since the call may never read it (eager.bend's acc_lp
-  and acc_main rest on it: a `deep(4*10^9)` the call would run is never run). When the call does read it, each
-  round's thunk is on the last, and the end of a million rounds exhausts the default stack; Bend's native binary
-  computes the call every round and gives the value. The two cases have one shape, so a rule takes both or
-  neither. A loop of several defs (only `@unsafe` defs make one: Bend allows no mutual recursion) has no such rule
+- The rule reaches an argument that passes the accumulator on, as it is, to a lazy parameter of a call
+  (`go(p, keep(acc, 2n))`, lazy.bend's round_z): naming the parameter is enough. Kept a thunk when the call
+  reads it, each round's thunk held the last, and the end of a million rounds exhausted the default stack, where
+  Bend's native binary computes the call every round and gives the value. The price: the call runs every round
+  also where nothing reads its value (eager.bend's acc_lp and acc_main ran no `deep(m)` before and run it now),
+  which is what the boundary already says of an accumulator's next value.
+  A loop of several defs (only `@unsafe` defs make one: Bend allows no mutual recursion) has no such rule
   for a Jump from one def to another.
 - The rule starts only once the parameter may hold a thunk, and the first thing that makes it one is that same
   argument, as a thunk, in the round before (lazy.bend, late_k.go's acc). So such a parameter is read through

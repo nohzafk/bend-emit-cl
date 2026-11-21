@@ -15,13 +15,14 @@
 //   an argument for a lazy parameter is evaluated by nobody here, cheap or not: always must
 //     not depend on what is cheap, or the two questions would wait on each other;
 //   a Jump to the def's own arm, for a lazy parameter, is computed in that round where the
-//     argument reads a parameter that may hold a thunk and whose value, any number of rounds
+//     argument names a parameter that may hold a thunk and whose value, any number of rounds
 //     back, is made from the parameter the argument is for: that parameter itself, or another
 //     the rounds make from it (argKind: round, roundVars; kept lazy, each round's thunk would
-//     read the thunk of a round before, and a read after n rounds would be n thunks deep).
+//     hold the thunk of a round before, and a read after n rounds would be n thunks deep).
+//     Naming is enough: an argument that passes the parameter on as it is to a lazy parameter
+//     of a call holds it all the same, and the call may read it.
 //     That is the emitter's doing, not the source's: always does not count it as a read of
-//     anything. An argument that only passes such a parameter on, as it is, to a lazy
-//     parameter of a call stays a thunk: the call may never read it;
+//     anything;
 //   and, or evaluate their first argument; if its test; a Match what it is on, then one arm,
 //     also a Match of one arm whose fields nothing reads;
 //   a pattern's field is a value: reading one evaluates nothing, and where an arm reads one it is read out of the
@@ -69,14 +70,6 @@ export interface StrictCx {
 }
 
 
-
-/** The node reads v somewhere, other than to pass it on as it is to a lazy parameter. */
-export function reads(n: Node, v: Var, cx: StrictCx): boolean {
-  if (n.$ === "Var") return n.v === v;
-  const lz = n.$ === "Call" ? cx.lazy(n.def) : n.$ === "Jump" && cx.self ? cx.lazy(cx.self.loop[n.to]!) : null;
-  if (lz && (n.$ === "Call" || n.$ === "Jump")) return n.args.some((a, i) => !(lz[i] && a.$ === "Var") && reads(a, v, cx));
-  return children(n).some((c) => reads(c, v, cx));
-}
 
 /** Evaluating n reads the value of p on every path. */
 export function always(n: Node, p: Var, cx: StrictCx): boolean {
@@ -191,25 +184,25 @@ export type ArgKind = "const" | "pass" | "round" | "now" | "thunk";
  *  thunk, why it is not cheap. */
 export function argKind(a: Node, cx: StrictCx, accs?: readonly Var[], b: Budget = { n: CHEAP_MAX }): ArgKind {
   if (cx.ops.bare(a)) return a.$ === "Var" ? "pass" : "const";
-  if (accs?.some((v) => cx.thunk(v) && reads(a, v, cx))) return "round";
+  if (accs?.some((v) => cx.thunk(v) && readsVar(a, v))) return "round";
   return cheap(a, b, cx) ? "now" : "thunk";
 }
 
 /**
  * For each parameter of a def that goes round by calls of itself: the lazy parameters whose value is made, any number
  * of rounds back, from that parameter's value; the parameter itself is the first of them. An argument for the
- * parameter that reads one of them and stays a thunk reads what an earlier round made the same way: a thunk for
- * every round. cx: the def's, for `reads`.
+ * parameter that names one of them and stays a thunk holds what an earlier round made the same way: a thunk for
+ * every round.
  */
-export function roundVars(d: Pick<DefIn, "id" | "params" | "body" | "loop">, lazy: readonly boolean[], cx: StrictCx): Var[][] {
-  // from[i]: the parameters that an argument for the lazy parameter i reads, at some call of the def by itself. A
+export function roundVars(d: Pick<DefIn, "id" | "params" | "body" | "loop">, lazy: readonly boolean[]): Var[][] {
+  // from[i]: the parameters that an argument for the lazy parameter i names, at some call of the def by itself. A
   // parameter that is not lazy has none: it is a value every round, and nothing is made from a thunk through it.
   const from: Set<number>[] = d.params.map(() => new Set());
   const walk = (n: Node): void => {
     children(n).forEach(walk);
     if (n.$ !== "Jump" || d.loop[n.to] !== d.id) return;
     n.args.forEach((a, i) => {
-      if (lazy[i]) d.params.forEach((p, j) => reads(a, p, cx) && from[i]!.add(j));
+      if (lazy[i]) d.params.forEach((p, j) => readsVar(a, p) && from[i]!.add(j));
     });
   };
   if (d.loop.includes(d.id)) walk(d.body);
@@ -297,7 +290,7 @@ export function settle(defs: readonly DefIn[], ops: StrictOps, maxRounds: number
         steps: stepsSeen({ steps, order }, d.id),
         ...selfOf(d),
       };
-      const accs = d.loop.length > 0 ? roundVars(d, lz, cx) : [];
+      const accs = d.loop.length > 0 ? roundVars(d, lz) : [];
       // every call, also inside an argument or a function value: the lowering lowers them all
       const walk = (n: Node): void => {
         children(n).forEach(walk);

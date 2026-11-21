@@ -78,9 +78,9 @@ def keep4(d: Bool, x: U32) -> U32:
 def g(c: Bool, d: Bool, n: Nat) -> U32:
   keep4(d, bump(c, deep(n)))
 
-# acc is lazy (unused when c fails) and only ever gets values. Its round
-# argument is no cheap expression: it stays a thunk, deep(m) runs only if
-# acc_h's x is needed, and acc is read through bforce from then on.
+# acc is lazy (unused when c fails). Its round argument passes acc on to acc_h's
+# lazy x: it names acc, so it is computed in the round, and deep(m) runs each
+# round that c fails, read or not.
 def acc_h(c: Bool, x: U32, m: Nat) -> U32:
   match c:
     case True{}:
@@ -106,7 +106,8 @@ def acc_h5(c: Bool, x: U32, k: U32) -> U32:
     case False{}:
       k
 
-# k is unused when n is 0 and c fails: lazy, so acc_main's deep(m) is not run.
+# k is unused when n is 0 and c fails: lazy. The round's argument for acc names acc and is
+# computed in the round; with c failing it reads k, and acc_main's deep(m) runs.
 def acc_lp2(n: Nat, +c: Bool, +k: U32, acc: U32) -> U32:
   match n:
     case 0n:

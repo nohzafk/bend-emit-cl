@@ -274,6 +274,33 @@ def round_w.go(n: Nat, f: Bool, a: U32, b: U32, c: U32) -> U32:
 def round_w(n: Nat) -> U32:
   round_w.go(n, True{}, one(1n), one(1n), one(1n))
 
+# The accumulator goes on as it is to a lazy parameter of a call, which reads it at the
+# end: the argument names it, and is computed in the round.
+def round_keep(x: U32, n: Nat) -> U32:
+  match n:
+    case 0n:
+      0
+    case 1n+p:
+      match p:
+        case 0n:
+          (x + 1 : U32)
+        case 1n+q:
+          round_keep(x, p)
+
+def round_z.go(n: Nat, stop: Bool, acc: U32) -> U32:
+  match n:
+    case 0n:
+      acc
+    case 1n+p:
+      match stop:
+        case True{}:
+          0
+        case False{}:
+          round_z.go(p, stop, round_keep(acc, 2n))
+
+def round_z(n: Nat) -> U32:
+  round_z.go(n, False{}, one(1n))
+
 # d is made from a each round, and a from itself only: a thunk for d holds a value a round
 # computed, not a thunk of a round before.
 def round_v.go(n: Nat, f: Bool, +a: U32, d: U32) -> U32:
