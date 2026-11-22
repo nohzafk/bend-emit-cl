@@ -104,3 +104,12 @@ allocated. The table gives, per type, the count of objects, their bytes, and
 their share of the bytes; a closure is told apart by the function it was made
 in, a simple vector by its length. The arena walk reads SBCL's internal block
 layout (`sb-vm::map-objects-in-range`) and is tested with SBCL 2.6.10.
+
+## BendHub's pure packages
+
+`bench/hub-sweep.py <work-dir>` emits every pure package of the hub and compiles
+the output in SBCL. It needs the network the first time: what it fetches stays in
+`<work-dir>` (about 60 MB), and a unit that has a result is not run again. The
+header of the script lists the outcomes; the last run is in
+[`docs/techniques.md`](../docs/techniques.md), section 9. It exits 1 when a unit
+fails in the emitter or in SBCL.

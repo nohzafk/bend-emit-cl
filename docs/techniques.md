@@ -301,3 +301,21 @@ Measured with bend 2.0.40, SBCL 2.6.10 and Bun 1.4.5 on an Apple M3 Max.
 | CSV build (77-byte blocks) | 13,000 (1 MB) | 10 | 2 | 0 |
 | `csv` (77-byte blocks, built and parsed) | 13,000 (1 MB) | 20 | 84 | 25 |
 | `csv` (77-byte blocks, built and parsed) | 130,000 (10 MB) | 190 | 649 | 267 |
+
+### BendHub's Pure Packages
+
+[`bench/hub-sweep.py`](../bench/hub-sweep.py) fetches every package of the hub that carries no native code, itself or through an import, at its latest version, emits it, and compiles and loads the Lisp in SBCL. Nothing is run: the sweep says the output compiles, not that it computes what bend does. A package with an entry file is one unit; one without is emitted file by file, without its laws, proofs, tests, benchmarks and examples.
+
+Run on 2026-11-22 with bend 2.0.40 and SBCL 2.6.10: 147 pure packages of the hub's 234 names, one of them with law files only; 573 units of 146 packages, 146 MB of Lisp, 192,081 defuns. A package counts as its worst unit.
+
+| outcome | packages | units |
+| :--- | ---: | ---: |
+| compiled and loaded, no warning | 136 | 548 |
+| style warnings only | 1 | 1 |
+| the emitter does not take the core, and says why | 3 | 3 |
+| bend itself rejects the source | 6 | 21 |
+
+- **Style warning:** `bend-ml-bpe-tokenizer`: a `Unit{}` in a branch that cannot be reached, against the pair the def declares.
+- **Not taken:** `bend-ml-tensor-gpu` and `bendtorch-gpu` (an `@unsafe` def uses an array twice), `bend-visgraph` (a live call into `Array.atomic.add`).
+- **Rejected by bend 2.0.40:** `bend-anthropic-sdk`, `bend-openai-sdk`, `minebender-game` (a constructor declared twice), `bend-datetime`, `bend-encoding` (a name with a numeric part), `bend-lawful-stdlib` (a proof that does not check). The other files of the first five compile clean.
+- **What it found on the way:** two values of different types that print the same (`False{}`, `Nil{}`) bound to one variable, which the emitter's own validator refused in 8 files; and a loop that named every def its rounds reach, whose expansion SBCL could not compile in 8 GB (AES). Both are fixed and have a test.
