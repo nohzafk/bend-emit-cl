@@ -85,6 +85,7 @@ export function sinkCalls(u: Unit, d: SinkIn, defs: ReadonlyMap<DefId, SinkIn>, 
     const self = next.every((c, i) => c === kids[i]) ? n : withChildren(n, next);
     if (self.$ !== "Call" || self.declared) return self;
     const e = defs.get(self.def);
+    // within: two @unsafe defs may call each other, and neither body goes into its own
     if (!e || e.id === d.id || within.includes(e.id) || self.args.length !== e.params.length) return self;
     const lz = lazy(e.id);
     if (!self.args.some((a, i) => lz[i] === true && a.$ !== "Var" && !ops.constant(a)) || !open(e) || left <= 0) return self;

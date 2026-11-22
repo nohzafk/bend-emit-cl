@@ -112,6 +112,8 @@ describe("sink fixture", () => {
       "sink made.apart [$made_apart]: applied, in place of a call: the body of made.pick",
       "sink made [$made]: applied, in place of a call: the body of made.apart, made.pick",
       "sink steps [$steps]: applied, in place of a call: the body of steps.then; a call of itself now ends a path, so it is a loop",
+      "sink any_zero [$any_zero]: applied, in place of a call: the body of any_zero.or; a call of itself now ends a path, so it is a loop",
+      "sink none_zero [$none_zero]: applied, in place of a call: the body of none_zero.and; a call of itself now ends a path, so it is a loop",
     ]);
   });
 
@@ -152,6 +154,13 @@ describe("sink fixture", () => {
       "(assert (= (bend.sink:made-of nil t 60) 0))",
       '(assert (search "a Nat past the largest immediate" (handler-case (progn (bend.sink:made-of t nil 60) "no signal") (error (e) (princ-to-string e)))))',
       "(assert (bend.sink:steps-of 20))",
+      "(assert (bend.sink:any-zero '(3 0 4)))",
+      "(assert (not (bend.sink:any-zero '(3 4))))",
+      "(assert (not (bend.sink:any-zero nil)))",
+      "(assert (bend.sink:none-zero '(3 4)))",
+      "(assert (not (bend.sink:none-zero '(3 0 4))))",
+      "(assert (bend.sink:none-zero nil))",
+      "(assert (bend.sink:none-zero (make-list 999999 :initial-element 1)))",
       '(write-line "SINK_OK")',
     ].join("\n");
     // Compile-file installs macros; load in a fresh image to avoid redefining them.

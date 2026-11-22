@@ -175,5 +175,27 @@ def steps.of(n: Nat) -> Bool:
   Bool.and(steps(20n, Opt{'a'} <> One{'b'} <> Opt{'c'} <> [], "bc"),
     Bool.and(steps(20n, Opt{'a'} <> One{'b'} <> Opt{'c'} <> [], "abc"), Bool.not(steps(n, Opt{'a'} <> One{'b'} <> [], "ac"))))
 
+# The helper is Bool.or and Bool.and themselves: the def's own call is the operand read once the first
+# decides, so it ends a path and each is a loop.
+def any_zero.or(hit: Bool, rest: Bool) -> Bool:
+  Bool.or(hit, rest)
+
+def any_zero(xs: List<&2, U32>) -> Bool:
+  match xs:
+    case []:
+      False{}
+    case h <> t:
+      any_zero.or(U32.is_eq(h, 0), any_zero(t))
+
+def none_zero.and(hit: Bool, rest: Bool) -> Bool:
+  Bool.and(Bool.not(hit), rest)
+
+def none_zero(xs: List<&2, U32>) -> Bool:
+  match xs:
+    case []:
+      True{}
+    case h <> t:
+      none_zero.and(U32.is_eq(h, 0), none_zero(t))
+
 # Keep the generated recursion cheap and every generated power within the Nat cap.
 # conformance: nat-max 12

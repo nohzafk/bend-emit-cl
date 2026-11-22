@@ -124,6 +124,10 @@ The own-Jump rule is there for the stack and the heap: a thunk made each round w
   in_round_of_two: 7n before, the Nat cap now, as Bend's native binary), and one read after a million
   rounds no longer exhausts the stack (merge.bend's late: the default stack before, 999999n now). In the
   image this is Base's Nat.read.go and U32.show.go, a thunk a round before.
+  The same of a def that comes to call itself at the end of a path because a helper's body took its call's
+  place (pass/sink.ts): it is a loop from then on, and what it passes itself is the round's accumulator
+  (boundary.bend's in_round_of_sunk: 7n with BEND_EMIT_SINK=0, the Nat cap with the pass, as Bend's native
+  binary).
   A def of the old loop that no longer runs it is called, not jumped to, and takes its arguments as any
   call does: one that is cheap and total is computed before the call.
 - The state rule: an argument at the def's own Jump that reads a variable which a match on the parameter it is
