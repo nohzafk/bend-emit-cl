@@ -303,7 +303,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const lisp = fs.readFileSync(emitted.boundary.lispPath, "utf8");
     expect(defText(lisp, "$in_arg")).toContain("($in_arg_choose nil ($pow2 _k_0))");
     expect(defText(lisp, "$past_lambda")).toContain("($past_lambda_choose 0 (lambda ");
-    const computed = ["in-let", "in-field", "in-apply", "in-arg", "in-round", "in-round-of-two", "in-round-of-sunk", "in-round-of-fields", "in-round-of-other"];
+    const computed = ["in-let", "in-field", "in-apply", "in-arg", "in-round", "in-round-of-two", "in-round-of-sunk", "in-round-of-fields", "in-round-of-other", "in-piece"];
     const notReached = ["past-arm", "past-pick", "past-and", "past-or", "past-lambda"];
     const script = [
       ...computed.flatMap((f) => [
@@ -311,6 +311,12 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
         natCapSignal(`(bend.boundary:${f} 60)`),
       ]),
       ...notReached.flatMap((f) => [3, 60].map((k) => `(assert (= (bend.boundary:${f} ${k}) 7))`)),
+      // the Bool that decides is a parameter: the side or operand is skipped one way and computed the other
+      ...[["past-pick-of", "nil", "t"], ["past-and-of", "nil", "t"], ["past-or-of", "t", "nil"]].flatMap(([f, skip, take]) => [
+        `(assert (= (bend.boundary:${f} ${skip} 60) 7))`,
+        `(assert (= (bend.boundary:${f} ${take} 3) 7))`,
+        natCapSignal(`(bend.boundary:${f} ${take} 60)`),
+      ]),
       '(write-line "BOUNDARY_OK")',
     ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [emitted.boundary.faslPath]);

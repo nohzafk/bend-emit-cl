@@ -478,9 +478,9 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
     return null;
   }
   const arm = loop.arms[0]!;
-  // A piece bound to a name whose one read is an argument of a Jump is that piece in the Jump: the product pass
-  // binds the arguments ahead of one that gives several values, to keep their order, and a piece computes nothing
-  // but its character, which the buffer takes in the same round.
+  // A piece bound to a name whose one read is an argument of the Jump its bindings lead to is that piece in the
+  // Jump: the product pass binds the arguments ahead of one that gives several values, to keep their order. Only
+  // bindings are between the name and the Jump, so the piece is computed whenever it was, in the same round.
   const unbind = (n: Node): Node => {
     if (n.$ === "Let" && front(n.val) && reads(n.body, n.v) === 1) {
       let put = false;
@@ -489,10 +489,9 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
           put = true;
           return { ...x, args: x.args.map((a) => (a.$ === "Var" && a.v === n.v ? n.val : a)) };
         }
-        if (x.$ === "Lam" || x.$ === "Thunk" || x.$ === "Loop") return x;
-        const kids = children(x);
-        const next = kids.map(at);
-        return next.every((c, i) => c === kids[i]) ? x : withChildren(x, next);
+        if (x.$ !== "Let" && x.$ !== "BindValues") return x;
+        const body = at(x.body);
+        return body === x.body ? x : { ...x, body };
       };
       const body = at(n.body);
       if (put) return unbind(body);

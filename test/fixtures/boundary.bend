@@ -135,6 +135,32 @@ def in_arg.choose(c: Bool, +x: Nat) -> Nat:
 def in_arg(k: Nat) -> Nat:
   in_arg.choose(False{}, pow2(k))
 
+# A binding's initializer whose one read is in a call that is not reached: the loop stops before it recurs.
+def in_piece.of(n: Nat) -> Char:
+  match n:
+    case 0n:
+      'a'
+    case 1n+p:
+      'b'
+
+def in_piece.choose(stop: Bool, rest: Nat) -> Nat:
+  match stop:
+    case True{}:
+      7n
+    case False{}:
+      rest
+
+def in_piece.go(+n: Nat, +k: Nat, acc: String) -> Nat:
+  match n:
+    case 0n:
+      String.length(acc)
+    case 1n+p:
+      next : String = SCon{in_piece.of(pow2(k)), acc}
+      in_piece.choose(Nat.is_eq(p, 0n), in_piece.go(p, k, next))
+
+def in_piece(k: Nat) -> Nat:
+  in_piece.go(1n, k, "")
+
 # A match with an untaken arm.
 def past_arm.choose(c: Bool, k: Nat) -> Nat:
   match c:
@@ -146,17 +172,27 @@ def past_arm.choose(c: Bool, k: Nat) -> Nat:
 def past_arm(k: Nat) -> Nat:
   past_arm.choose(False{}, k)
 
-# The untaken side of Bool.pick.
+# The side Bool.pick does not take. The test calls past_pick.of with c both ways: with True it takes the side
+# that computes 2^k.
+def past_pick.of(c: Bool, k: Nat) -> Nat:
+  Bool.pick(Nat, c, Nat.min(pow2(k), 7n), 7n)
+
 def past_pick(k: Nat) -> Nat:
-  Bool.pick(Nat, False{}, pow2(k), 7n)
+  past_pick.of(False{}, k)
 
-# The second operand of Bool.and after False.
+# The second operand of Bool.and after False; after True it is computed.
+def past_and.of(c: Bool, k: Nat) -> Nat:
+  Bool.pick(Nat, Bool.and(c, Nat.is_eq(pow2(k), 0n)), 0n, 7n)
+
 def past_and(k: Nat) -> Nat:
-  Bool.pick(Nat, Bool.and(False{}, Nat.is_eq(pow2(k), 0n)), 0n, 7n)
+  past_and.of(False{}, k)
 
-# The second operand of Bool.or after True.
+# The second operand of Bool.or after True; after False it is computed.
+def past_or.of(c: Bool, k: Nat) -> Nat:
+  Bool.pick(Nat, Bool.or(c, Nat.is_eq(pow2(k), 0n)), 7n, 7n)
+
 def past_or(k: Nat) -> Nat:
-  Bool.pick(Nat, Bool.or(True{}, Nat.is_eq(pow2(k), 0n)), 7n, 0n)
+  past_or.of(True{}, k)
 
 # A function value is passed to a helper whose selected arm does not call it.
 def past_lambda.choose(n: Nat, f: Nat -> Nat) -> Nat:
