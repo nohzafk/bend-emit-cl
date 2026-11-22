@@ -1,0 +1,137 @@
+import "./setup-env.ts";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { emitCl } from "../src/emit-cl.ts";
+
+const ROOT = path.resolve(import.meta.dir, "..");
+const FIXTURE = path.join(import.meta.dir, "fixtures", "sink.bend");
+const CLI = path.join(ROOT, "src", "emit-cl.ts");
+
+function defun(lisp: string, name: string): string {
+  const start = lisp.indexOf("\n(defun " + name + " ");
+  if (start < 0) throw new Error("missing defun " + name);
+  const end = lisp.indexOf("\n(", start + 1);
+  return lisp.slice(start, end < 0 ? lisp.length : end);
+}
+
+describe("sink fixture", () => {
+  let tmp = "";
+  let lispPath: string;
+  let lisp: string;
+
+  beforeAll(async () => {
+    const variants = path.join(ROOT, ".variants");
+    fs.mkdirSync(variants, { recursive: true });
+    tmp = fs.mkdtempSync(path.join(variants, "sink-test-"));
+    ({ lispPath } = await emitCl(FIXTURE, tmp));
+    lisp = fs.readFileSync(lispPath, "utf8");
+  });
+  afterAll(() => {
+    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  test("the search ends in a jump without a thunk", () => {
+    const body = defun(lisp, "$find");
+    expect(body).toContain("(cl:go :loop)");
+    expect(body).not.toContain("make-bthunk");
+  });
+
+  test("a function the helper calls is called where it is written: its body is there, and the search is a loop", () => {
+    const body = defun(lisp, "$held");
+    expect(body).toContain("(cl:go :loop)");
+    expect(body).not.toContain("(lambda ");
+    expect(body).not.toContain("funcall");
+    expect(body).not.toContain("$held_else");
+  });
+
+  test("the twice-read argument stays a thunk at the helper call", () => {
+    const body = defun(lisp, "$twice");
+    expect(body).toContain("($twice_pick ");
+    expect(body).toContain("(make-bthunk ");
+  });
+
+  test("the helper call stays when it reads the argument inside a function value", () => {
+    expect(defun(lisp, "$captured_pick")).toMatch(/\(lambda\s+\([^)]*\)[^\n]*_value_\d+/);
+    expect(defun(lisp, "$captured")).toContain("($captured_pick ");
+  });
+
+  test("always-read arguments are bound in argument order before the match; the other stays in its arm", () => {
+    const body = defun(lisp, "$ordered");
+    const match = body.indexOf("(cond");
+    expect(match).toBeGreaterThan(0);
+    const ahead = body.slice(0, match);
+    expect(ahead).toMatch(/\(let\*\s+\(\(_a_\d+ \(logand #xffffffff \(\+ _x_\d+ 1\)\)\)\s+\(_b_\d+ \(logand #xffffffff \(\* _y_\d+ 2\)\)\)\)/);
+    const late = /\(- _z_\d+ 3\)/;
+    expect(ahead).not.toMatch(late);
+    const arms = body.slice(match);
+    const other = arms.indexOf("(t\n");
+    expect(other).toBeGreaterThan(0);
+    expect(arms.slice(0, other)).toMatch(late);
+    expect(arms.slice(other)).not.toMatch(late);
+  });
+
+  test("a self call in an always-read argument leaves the defun unchanged", () => {
+    const body = defun(lisp, "$collect");
+    expect(body).toContain("($collect_join ");
+    const out = path.join(tmp, "disabled");
+    const r = Bun.spawnSync(["bun", CLI, FIXTURE, out], {
+      env: { ...process.env, BEND_NO_TELEMETRY: "1", BEND_EMIT_SINK: "0" },
+    });
+    expect(r.exitCode, r.stderr.toString()).toBe(0);
+    expect(body).toBe(defun(fs.readFileSync(path.join(out, "sink.lisp"), "utf8"), "$collect"));
+  });
+
+  test("the sink report lists exactly the applied rewrites", () => {
+    const r = Bun.spawnSync(["bun", CLI, FIXTURE, path.join(tmp, "report"), "--report", "sink"], {
+      env: { ...process.env, BEND_NO_TELEMETRY: "1" },
+    });
+    expect(r.exitCode, r.stderr.toString()).toBe(0);
+    expect(r.stdout.toString().split("\n").filter((line) => line && !line.startsWith("wrote "))).toEqual([
+      "sink find [$find]: applied, in place of a call: the body of find.pick; a call of itself now ends a path, so it is a loop",
+      "sink held [$held]: applied, in place of a call: the body of held.else; a call of itself now ends a path, so it is a loop",
+      "sink check [$check]: applied, in place of a call: the body of fail_if",
+      "sink ordered [$ordered]: applied, in place of a call: the body of ordered.pick",
+    ]);
+  });
+
+  test("SBCL compiles the fixture and returns the expected values on both paths", () => {
+    const sbcl = Bun.spawnSync(["sh", path.join(ROOT, "tools/check-sbcl.sh")]);
+    expect(sbcl.exitCode, sbcl.stderr.toString()).toBe(0);
+    const args = [sbcl.stdout.toString().trim(), "--noinform", "--non-interactive"];
+    const fasl = path.join(tmp, "sink.fasl");
+    const compiled = Bun.spawnSync([
+      ...args, "--eval", '(multiple-value-bind (fasl warnings failure) (compile-file ' +
+        JSON.stringify(lispPath) + ' :output-file ' + JSON.stringify(fasl) + ')' +
+        ' (declare (ignore fasl)) (when (or warnings failure) (sb-ext:exit :code 1)))',
+    ], { timeout: 30_000 });
+    expect(compiled.exitCode, compiled.stderr.toString()).toBe(0);
+    expect(compiled.stderr.toString()).not.toMatch(/\b(?:STYLE-)?WARNING\b/);
+
+    const script = [
+      "(assert (not (bend.sink:bend-find 99 nil t)))",
+      "(assert (not (bend.sink:bend-find 99 '(0 99) nil)))",
+      "(let ((misses (make-list 999999 :initial-element 0)))",
+      "  (assert (bend.sink:held 99 (cons 99 misses)))",
+      "  (assert (not (bend.sink:held 98 misses)))",
+      "  (assert (bend.sink:bend-find 99 (cons 99 misses) t))",
+      "  (assert (bend.sink:bend-find 99 (nconc misses (list 99)) t)))",
+      "(assert (= (bend.sink:check nil 60 7) 7))",
+      '(assert (search "a Nat past the largest immediate" (handler-case (progn (bend.sink:check t 60 7) "no signal") (error (e) (princ-to-string e)))))',
+      "(assert (= (bend.sink:check t 3 7) 8))",
+      "(assert (= (bend.sink:twice nil 3) 7))",
+      "(assert (= (bend.sink:twice t 3) 16))",
+      "(assert (= (bend.sink:captured nil 4 8) 8))",
+      "(assert (= (bend.sink:captured t 4 8) 13))",
+      "(assert (= (bend.sink:ordered nil 4 5 12) 15))",
+      "(assert (= (bend.sink:ordered t 4 5 12) 24))",
+      "(assert (= (bend.sink:collect 3 nil 4) 7))",
+      "(assert (= (bend.sink:collect 3 t 4) 22))",
+      '(write-line "SINK_OK")',
+    ].join("\n");
+    // Compile-file installs macros; load in a fresh image to avoid redefining them.
+    const r = Bun.spawnSync([...args, "--load", fasl, "--eval", `(progn ${script})`], { timeout: 30_000 });
+    expect(r.exitCode, r.stderr.toString()).toBe(0);
+    expect(r.stdout.toString()).toContain("SINK_OK");
+  }, 30_000);
+});

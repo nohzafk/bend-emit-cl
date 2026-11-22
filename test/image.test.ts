@@ -81,20 +81,22 @@ test("the passes see the bodies of other modules: a twin is its def's module's, 
   // a.halve returns a pair that lib/b takes apart at once
   expect(a).toContain("(defun $halve$mv (_n_0)");
   expect(b).toContain("(multiple-value-bind (_t_0 _t_1) (bend.a::$halve$mv _n_0) ($sum_of$s0 _t_0 _t_1))");
-  // a.pick reads y on one path: the caller in lib/b delays it, and passes x, which is a value, as it is
-  expect(b).toMatch(/\(bend\.a::\$pick _yes_0 \(bpass _n_0\) \(make-bthunk \(lambda \(\) /);
+  // a.pick reads y on one path: its body is at the call in lib/b, and the square is computed on that path only
+  expect(b).toMatch(/\(defun \$lazy \(_yes_0 _n_0\)\n\s+\(the bend-nat \(if _yes_0 _n_0 [^\n]*\(\* _n_0 _n_0\)/);
+  expect(b).not.toContain("bend.a::$pick");
 });
 
 test("an instance of a template is the module's whose defs reach it first", () => {
   const [base, b, c] = [file("base"), file("lib/b"), file("c")];
-  expect(b).toContain("(defun $list_contains_0 (_xs_0 _x_0)");
+  expect(b).toContain("(defun $list_contains_0 ($0 $1)");
   expect(b).toContain(", template instance\n(defun $list_contains_0");
   expect(c).toContain("(bend.lib.b::$list_contains_0 ");
   expect(c).not.toContain("(defun $list_contains");
   expect(base).not.toContain("(defun $list_contains_0");
-  // the template's helper is Base's
+  // the template's helper is Base's, and its body is at the instance's call of it: the instance is a loop
   expect(base).toContain("(defun $list_any_if ");
-  expect(b).toContain("(bend.base::$list_any_if ");
+  expect(b).not.toContain("$list_any_if");
+  expect(b).toMatch(/\(defun \$list_contains_0 \(\$0 \$1\)[^]*?\(cl:go :loop\)/);
 });
 
 test("a record is filled in place unless a module's defs reach an @unsafe def: Base's own, which no module calls, do not count", () => {

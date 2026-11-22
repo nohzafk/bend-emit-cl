@@ -281,29 +281,38 @@ export const stepsSeen =
   };
 
 /** The facts where they stop changing. First which parameters are lazy: that depends on nothing else, and a parameter
- *  only turns lazy. Then, in rounds, the steps of each def (anew each round, the defs in order) and which parameters
+ *  only turns lazy (unreadOnSomePath). Then, in rounds, the steps of each def (anew each round, the defs in order) and which parameters
  *  are passed a thunk (kept from round to round); the last round changes nothing, so every argument has, under the
  *  tables returned, the kind the round gave it. */
-export function settle(defs: readonly DefIn[], ops: StrictOps, maxRounds: number): Facts {
+const selfOf = (d: DefIn) => (d.loop.length > 0 ? { self: { def: d.id, loop: d.loop, params: d.params } } : {});
+
+/** Of each def, which parameters not every path of its body reads. It depends on nothing else, and a parameter only
+ *  turns into one. */
+export function unreadOnSomePath(defs: readonly DefIn[], ops: StrictOps, maxRounds: number): Map<DefId, boolean[]> {
   const lazy = new Map<DefId, boolean[]>(defs.map((d) => [d.id, d.fixed ? [...d.fixed] : d.params.map(() => false)]));
-  const thunked = new Map<DefId, boolean[]>(defs.map((d) => [d.id, d.params.map(() => false)]));
-  const why = new Map<DefId, (Witness | undefined)[]>(defs.map((d) => [d.id, []]));
-  const order = new Map<DefId, number>(defs.map((d, i) => [d.id, i]));
   const none: readonly boolean[] = [];
-  const selfOf = (d: DefIn) => (d.loop.length > 0 ? { self: { def: d.id, loop: d.loop, params: d.params } } : {});
   for (let round = 0; ; round++) {
     let changed = false;
     for (const d of defs) {
       const lz = lazy.get(d.id)!;
       const cx: StrictCx = { ops, lazy: (x) => lazy.get(x) ?? none, thunk: () => false, steps: () => undefined, ...selfOf(d) };
       d.params.forEach((p, i) => {
-        if (process.env.BEND_EMIT_ALL_STRICT === "1" || d.fixed || lz[i] || always(d.body, p, cx)) return;
+        if (d.fixed || lz[i] || always(d.body, p, cx)) return;
         lz[i] = changed = true;
       });
     }
-    if (!changed) break;
+    if (!changed) return lazy;
     if (round > maxRounds) throw new Error(`bend-emit-cl: lazy parameters did not settle in ${maxRounds} rounds`);
   }
+}
+
+/** allStrict: no parameter is lazy but a twin's fixed ones (an experiment's switch, docs/eval-timing-checks.md). */
+export function settle(defs: readonly DefIn[], ops: StrictOps, maxRounds: number, allStrict = false): Facts {
+  const lazy = allStrict ? new Map<DefId, boolean[]>(defs.map((d) => [d.id, d.fixed ? [...d.fixed] : d.params.map(() => false)])) : unreadOnSomePath(defs, ops, maxRounds);
+  const thunked = new Map<DefId, boolean[]>(defs.map((d) => [d.id, d.params.map(() => false)]));
+  const why = new Map<DefId, (Witness | undefined)[]>(defs.map((d) => [d.id, []]));
+  const order = new Map<DefId, number>(defs.map((d, i) => [d.id, i]));
+  const none: readonly boolean[] = [];
   for (let round = 0; ; round++) {
     let changed = false;
     const steps = new Map<DefId, number>();

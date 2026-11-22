@@ -59,6 +59,9 @@ const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record
 const FIXTURE_NAMES = ["basic", "lazy", "boundary", "strings", "cursor", "cursor_cap", "cursor_suffix", "cursor_spans", "cursor_refused", "cursor_capture", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "rebuild", "f32", "pipe", "records", "lits", "tails"] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
+// Fixtures emitted with the sink pass off: eager.bend is about arguments of lazy parameters, and its helpers
+// are small enough for sink to put at their calls, which leaves no argument to pass.
+const NO_SINK_FIXTURES: ReadonlySet<string> = new Set(["eager"]);
 
 beforeAll(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bend-emit-cl-test-"));
@@ -77,7 +80,9 @@ beforeAll(async () => {
 
   for (const name of FIXTURE_NAMES) {
     const corePath = path.join(FIXTURES, `${name}.bend`);
+    if (NO_SINK_FIXTURES.has(name)) process.env.BEND_EMIT_SINK = "0";
     const res = await emitCl(corePath, distDir, undefined, ARENA_FIXTURES.has(name) ? { arena: true } : undefined);
+    delete process.env.BEND_EMIT_SINK;
     const faslPath = res.lispPath.replace(/\.lisp$/, ".fasl");
     emitted[name] = { ...res, faslPath };
   }
@@ -344,9 +349,10 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(defun("$find_go$cur0")).toMatch(/\(\$found_at \S+ \(let \(\(cur-i .*\(make-bstr-slice /);
     expect(defun("$tails_go$cur1")).toMatch(/\(cons \(bstr-store \(let \(\(cur-i .*\(make-bstr-slice /);
     expect(defun("$after_go")).toMatch(/\(let \(\(cur-i \(\$after_go\$cur1\$suf1 .*\(make-bstr-slice /);
-    // the thunk holds the slice, made before it: not the string the cursor is in
-    expect(defun("$flip_go$cur1")).toMatch(/make-bstr-slice [^\n]*\n[^]*\(make-bthunk /);
-    expect(defun("$flip_go$cur1")).not.toMatch(/\(make-bthunk \(lambda \(\) [^\n]*make-bstr-slice/);
+    // choose's body is at its call: the slice is made in the arm that reads it, and no thunk holds the cursor
+    expect(defun("$flip_go$cur1")).toMatch(/\(_b_0\n[^]*\(make-bstr-slice [^]*\(t\n\s+"="\)/);
+    expect(defun("$flip_go$cur1")).not.toContain("make-bthunk");
+    expect(defun("$flip_go$cur1")).not.toContain("$choose");
 
     const fasl = emitted.cursor.faslPath;
     const P = "bend.cursor";
@@ -2039,9 +2045,9 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(help.out).toContain("--report");
 
     const customOut = path.join(tmpDir, "cli_out");
-    const custom = await runCmd(["bun", CLI, path.join(FIXTURES, "lazy.bend"), customOut, "--package", "custom.lazy.pkg", "--report", "eager"]);
+    const custom = await runCmd(["bun", CLI, path.join(FIXTURES, "lazy.bend"), customOut, "--package", "custom.lazy.pkg", "--report", "sink"]);
     expect(custom.code).toBe(0);
-    expect(custom.out).toContain("eager lazy_choice [$lazy_choice]: applied, parameter n never holds a thunk");
+    expect(custom.out).toContain("sink lazy_choice [$lazy_choice]: applied, in place of a call: the body of pick_nat");
     expect(fs.readFileSync(path.join(customOut, "lazy.lisp"), "utf8")).toContain("(defpackage #:custom.lazy.pkg");
 
     const badBend = path.join(tmpDir, "bad_atomic.bend");

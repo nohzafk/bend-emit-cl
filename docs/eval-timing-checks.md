@@ -86,6 +86,34 @@ The review's licence covers the remedy: put the helper's body at the call, and t
 at the one place the body reads it. `find` is then a loop that makes neither thunks nor
 frames. `src/pass/merge.ts` already does this for a jump between the defs of one loop.
 
+## After the remedy (`src/pass/sink.ts`)
+
+The pass is in: a small def's body takes the place of a call that passes a computed argument
+to a parameter the def does not read on every path, the argument where the body reads it
+(docs/techniques.md, "A Small Def's Body At Its Call"). The image again, four ways:
+
+| | thunk places | defs that are loops | wire, 9,212 events | toml parse |
+|---|---:|---:|---|---|
+| as it was | 416 | 455 | 0.55 ms, 1.00 MB | 10.11 ms, 50.7 MB |
+| as it was, with the variable | 0 | 505 | 0.85 ms, 1.85 MB | 9.06 ms, 45.3 MB |
+| with the pass | 270 | 516 | 0.56 ms, 1.00 MB | 9.62 ms, 46.5 MB |
+| with the pass and the variable | 0 | 516 | 0.61 ms, 1.10 MB | 8.59 ms, 44.5 MB |
+
+- With the pass, no def stops being a loop, with or without the variable.
+- Three of the wire run's four places are gone. The fourth, the argument `tool_raws(es, i)`,
+  is passed to a def too heavy to put at the call; with the variable it is computed on every
+  reply, which is the 0.05 ms left.
+- Of the defs whose own recursion was inside a thunk, four are left with the pass: regex's
+  `required` and `required_prefix`, and `merge_node` and `find_node` of the host's cover
+  core. Each walks a tree: `join(go(left), go(right))`, where `join` need not read the second.
+  The first call is an argument every path of `join` reads, so the call of `join` is left as
+  it is. With the variable the second call runs on the stack, as deep as the tree, and runs
+  where `join` would have skipped it.
+- With the pass and the variable against the pass alone, the bench's 30 rows have equal
+  answers and median 0.98. The wire rows are 1.07 and 1.09; one regex row of 4 ms is 1.12 in
+  this run and its neighbours 0.93 to 1.06.
+- The times are one run each; the toml row moves by 5% between runs of one emitter.
+
 ## 3. Erased positions
 
 A def with an erased parameter, a type parameter and an erased `let`, each given

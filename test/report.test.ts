@@ -24,12 +24,12 @@ afterAll(() => {
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-async function cli(args: string[]): Promise<{ out: string; err: string; code: number }> {
+async function cli(args: string[], env: Record<string, string> = {}): Promise<{ out: string; err: string; code: number }> {
   const proc = Bun.spawn(["bun", CLI, ...args], {
     cwd: ROOT,
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env, BEND_NO_TELEMETRY: "1" },
+    env: { ...process.env, BEND_NO_TELEMETRY: "1", ...env },
   });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { out, err, code };
@@ -38,8 +38,33 @@ async function cli(args: string[]): Promise<{ out: string; err: string; code: nu
 // the report's lines of a run: stdout past the wrote line (and the arena's lines)
 const reportOf = (out: string): string[] => out.split("\n").filter((l) => l !== "" && !l.startsWith("wrote ") && !l.startsWith("arena:"));
 
+// report.bend's eager defs pass their arguments to helpers small enough for sink to put at the call, which
+// leaves eager nothing to decide there. BEND_EMIT_SINK=0 leaves the calls as the source has them.
+const NO_SINK = { BEND_EMIT_SINK: "0" };
+const SINK_LINES = [
+  "sink e.ok [$e_ok]: applied, in place of a call: the body of keep.ok",
+  "sink e.call [$e_call]: applied, in place of a call: the body of keep.call",
+  "sink e.nat [$e_nat]: applied, in place of a call: the body of keep.nat",
+  "sink e.str [$e_str]: applied, in place of a call: the body of keep.str",
+  "sink e.arr [$e_arr]: applied, in place of a call: the body of keep.arr",
+  "sink e.f32 [$e_f32]: applied, in place of a call: the body of keep.f32",
+  "sink pass.force [$pass_force]: applied, in place of a call: the body of keep.force",
+  "sink e.force [$e_force]: applied, in place of a call: the body of pass.force, keep.force",
+  "sink e.var [$e_var]: applied, in place of a call: the body of pass.var, keep.var",
+  "sink e.big [$e_big]: applied, in place of a call: the body of keep.big",
+  "sink e.div [$e_div]: applied, in place of a call: the body of keep.div",
+  "sink e.clo.of [$e_clo_of]: applied, in place of a call: the body of keep.clo",
+  "sink e.clo [$e_clo]: applied, in place of a call: the body of e.clo.of, keep.clo",
+];
+
+test("report: sink's lines for report.bend", async () => {
+  const r = await cli([path.join(FIXTURES, "report.bend"), path.join(tmp, "sink"), "--report", "sink"]);
+  expect(r.code, r.err).toBe(0);
+  expect(reportOf(r.out)).toEqual(SINK_LINES);
+});
+
 test("report: every line for report.bend, all passes", async () => {
-  const r = await cli([path.join(FIXTURES, "report.bend"), path.join(tmp, "all"), "--report"]);
+  const r = await cli([path.join(FIXTURES, "report.bend"), path.join(tmp, "all"), "--report"], NO_SINK);
   expect(r.code, r.err).toBe(0);
   expect(r.out.split("\n")[0]).toStartWith("wrote ");
   expect(reportOf(r.out)).toEqual([

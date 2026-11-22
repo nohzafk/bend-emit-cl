@@ -49,7 +49,7 @@ export function mostReads(n: Node, v: Var, ops: MergeOps): number {
 }
 
 /** The tree with the node `a` where it reads v. Each place gets its own copy of `a`. */
-function put(u: Unit, n: Node, v: Var, a: Node, used: { n: number }): Node {
+export function put(u: Unit, n: Node, v: Var, a: Node, used: { n: number }): Node {
   const copy = (): Node => (used.n++ === 0 ? a : clone(u, a));
   if (n.$ === "Var") return n.v === v ? copy() : n;
   if (n.$ === "Match" && n.on.$ === "Var" && n.on.v === v) {

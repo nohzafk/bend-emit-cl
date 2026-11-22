@@ -16,7 +16,7 @@ import { loopsCl } from "./pass/loops.ts";
 import { reportNotes } from "./pass/values.ts";
 import { unitCheck, unitReset } from "./lower/heads.ts";
 import { reuseCells } from "./pass/reuse.ts";
-import { bodyLowered, settle } from "./pass/strict.ts";
+import { bodyLowered, settle, unreadOnSomePath } from "./pass/strict.ts";
 import { LIMITS, decide } from "./pass/inline.ts";
 import { STRICT_OPS } from "./pass/strict-ops.ts";
 import { headOf, reachTy } from "./lower/heads.ts";
@@ -32,6 +32,10 @@ import type { Var } from "./ir/node.ts";
 import { products } from "./pass/products.ts";
 import { cursors } from "./pass/cursor.ts";
 import { mergeLoop } from "./pass/merge.ts";
+import { sinkCalls } from "./pass/sink.ts";
+import { mapTails } from "./pass/twin.ts";
+import { size } from "./pass/inline.ts";
+import { bare } from "./lower/to-values.ts";
 import { slotDeclared } from "./codegen/naming.ts";
 import { TWINS } from "./lower/heads.ts";
 import { children } from "./ir/node.ts";
@@ -492,6 +496,46 @@ export async function emitCl(
   }
   const paramCount = reachableDefs.reduce((n, [k]) => n + fun_of(k).live.length, 0);
   const maxRounds = Math.max(100, (reachableDefs.length + 2 * paramCount) * 2 + 20);
+  // A small def's body at a call that passes a computed argument to a parameter not every path reads, the
+  // argument where the body reads it (pass/sink.ts). A call of the def itself that a path now ends in is a Jump.
+  if (process.env.BEND_EMIT_SINK !== "0") {
+    const ins = reachableDefs.flatMap(([k]) => {
+      if (intr_of(k) || !bodyLowered((d) => C.DUP_STUBS.has(d), k, loop_of(k))) return [];
+      const h = headOf(k);
+      return [{ id: k, params: h.params.map((q) => q.v), body: valuesOf(k), loop: h.loop }];
+    });
+    const unread = unreadOnSomePath(ins, STRICT_OPS, maxRounds);
+    const byId = new Map(ins.map((d) => [d.id, d]));
+    const pick = (n: Node) => n.$ === "Prim" && n.op === P.if;
+    for (const d of ins) {
+      const r = sinkCalls(C.UNIT, d, byId, (x) => unread.get(x) ?? [], { pick, constant: (n) => n.$ !== "Var" && bare(n), size });
+      if (r === null) continue;
+      const h = headOf(d.id);
+      const at = h.loop.indexOf(d.id);
+      let jumps = 0;
+      // or and and give their second operand's value when they evaluate it: a call of the def there ends the path too
+      const bool = (value: boolean): Node => ({ $: "Make", ctor: value ? "True" : "False", args: [], ty: { k: "bool" } });
+      const ends = (n: Node): Node =>
+        mapTails(
+          n,
+          (t) => {
+            if (t.$ === "Call" && t.def === d.id && !t.declared) return jumps++, { $: "Jump", to: Math.max(at, 0), args: t.args, ty: t.ty };
+            if (t.$ !== "Prim" || (t.op !== P.or && t.op !== P.and) || t.args.length !== 2) return t;
+            const before = jumps;
+            const rest = ends(t.args[1]!);
+            if (jumps === before) return t;
+            return { $: "Prim", op: P.if, args: t.op === P.or ? [t.args[0]!, bool(true), rest] : [t.args[0]!, rest, bool(false)], ty: t.ty };
+          },
+          pick,
+        );
+      h.values = ends(r.body);
+      if (jumps > 0 && at < 0) {
+        h.loop = [d.id];
+        C.FL.loops.set(d.id, h.loop);
+      }
+      report("sink", name_id("$", d.id), `applied, in place of a call: the body of ${r.took.map((e) => reportRef(name_id("$", e))).join(", ")}` + (jumps > 0 && at < 0 ? "; a call of itself now ends a path, so it is a loop" : ""));
+    }
+  }
   {
     const ins = reachableDefs.flatMap(([k]) => {
       // a def the file does not emit, or whose body it does not lower: its parameters stay strict
@@ -500,7 +544,7 @@ export async function emitCl(
       const body = valuesOf(k);
       return [{ id: k, params: h.params.map((q) => q.v), body, loop: h.loop }];
     });
-    const facts = settle(ins, STRICT_OPS, maxRounds);
+    const facts = settle(ins, STRICT_OPS, maxRounds, process.env.BEND_EMIT_ALL_STRICT === "1");
     C.LAZY = facts.lazy;
     C.THUNKFREE = new Map([...facts.thunked].map(([k, v]) => [k, v.map((x) => !x)]));
     C.STEPS = facts;
@@ -1025,7 +1069,7 @@ function cliHelp(): string {
     "  --image <manifest>      Emit every module the manifest names in one run, each into <outdir>/<id>.lisp in its own",
     "                          package, with Base, the runtime (runtime.lisp) and the names of it all (NAMES.json)",
     "  --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;",
-    "                          default: all of eager, pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop):",
+    "                          default: all of eager, pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop, sink):",
     "                          whether the pass applied, or what stopped it",
     "  --arena                 Run each public function in an arena (SBCL), where its types allow it",
     "  --debug                 Compile for tracing a failure back to Bend: safety 3, debug 2, speed 1, every",

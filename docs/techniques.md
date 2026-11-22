@@ -161,6 +161,26 @@ The machine loop pass follows the ends of a definition through lets, match arms 
 - **Where:** csv's `Bytes.concat.total`, 26 sites in markdown (17 of them in multiple-value twins).
 - **Result:** csv's big input conses 119.578 MB. The Rebuild Pass, which runs first, gives the hole the `Bytes` itself, not its two fields: one value a frame.
 
+### A Small Def's Body At Its Call (`pass/sink.ts`)
+
+Bend chooses with `match` only, so a choice between a value and a longer computation is a helper def that matches on a `Bool`: `find.pick(String.eq(n, m), h, find(n, t))`. The helper does not read its last parameter on every path, and the argument there is what the caller would rather not compute: the rest of a search, the text of an error. As a call, that argument is a thunk (or, computed where written, a search that walks the whole list before it looks at the first element).
+
+`sinkCalls` runs on the value phase before the strictness analysis. Where a call passes a computed argument to a parameter the callee does not read on every path, and the callee is small (weight 24 at most), is no loop and does not call itself, the callee's body takes the call's place:
+
+- an argument that is a variable takes the parameter's place by name, and a constant is written at each read;
+- a computed argument of a parameter every path reads is bound ahead of the body, in the order of the arguments;
+- a computed argument of any other parameter is put at the body's read of it, so it is evaluated only if that read is reached.
+
+The call is left as it is when a run of the body reads such a parameter twice or reads it in a function value (the argument would be computed twice), and when an argument every path reads calls the def being rewritten (the helper's call is where the loop passes read what the def does with that call's value). A def takes 16 bodies at most. Nothing is computed that the call would not compute, and each argument is computed once at most, so the pass holds whether parameters are lazy or not.
+
+A helper may take the longer computation as a function and call it: `List.any.if(u => List.any(f, t), f(h))`. With the helper's body at the call, the function is called where it is written; `applied` replaces that call with the function's body, its arguments bound first. No closure is made.
+
+A call of the def itself that now ends a path, also as the second operand of `Bool.and` or `Bool.or`, is a jump: the searches above are loops that make no thunk and keep no frame.
+
+- **Where (the host project's image, 81 modules):** 271 defs; in 44 of them a call of the def itself now ends a path.
+- **Result:** places that make a thunk 416 → 270, places that make a closure 55 → 38, defs that are loops 455 → 516 with none lost; `toml parse` allocates 50.7 → 46.5 MB; fasl bytes −2.6%. The image benchmark's 29 rows, in alternating runs, have median 1.00 and range 0.88 (`toml parse`) to 1.08; the three rows past 1.04 are 4 ms regex searches whose loop is the same text in both images.
+- **Not done:** where the helper's selector is a constant at the call, the arm not taken is still written, and SBCL notes that it deletes it (32 notes in the image).
+
 ### Tail Calls SBCL Keeps (`pass/tails.ts`)
 
 A call that a function ends in is a jump in SBCL only when nothing is left to do after it. The ftype of a definition says its result, and SBCL checks a value against that where it cannot tell: the value of a call of a function value (its type, and that it is one value), or of a definition whose own declaration says less. That check runs after the call returns, so the call leaves a frame. A program in continuation-passing style, which Bend's native compiler runs in constant stack, would then exhaust the control stack: `test/fixtures/tails.bend` runs a million continuations.

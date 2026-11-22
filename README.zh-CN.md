@@ -99,7 +99,7 @@ Options:
   --image <manifest>      一次发射清单里的全部模块：每个模块写到 <outdir>/<id>.lisp 并有自己的包，
                           同时写出 Base、运行时（runtime.lisp）和各模块的名字（NAMES.json）
   --report [<passes>]     写出后逐候选打印优化决策（逗号分隔，默认全部：
-                          eager, pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop）
+                          eager, pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop, sink）
   --arena                 对类型允许的公开入口启用 SBCL Arena 执行
   --debug                 生成可回溯调试版本（safety 3, debug 2, speed 1，其余优化 Pass 不变；
                           --image 下运行时一并按调试策略写出）
@@ -120,7 +120,7 @@ Options:
 <pass> <Bend def> [<Lisp name>]: declined: <condition>
 ```
 
-支持的 10 个 Pass：`eager`（惰性参数去 thunk）、`pairs`（对与 `is Data` 记录拆为多值）、`reuse`（`is Type` 记录就地复用）、`build`（尾循环字符串缓冲）、`fwd`（前向字符串写入循环）、`rebuild`（消除原样重建）、`frames`（非尾递归堆帧）、`pick`（`Bool.pick` 下沉为 `if`）、`peel`（字符串就地索引与跨调用游标）、`loop`（多个 def 组成的循环由其中一个独自运行）。
+支持的 11 个 Pass：`eager`（惰性参数去 thunk）、`pairs`（对与 `is Data` 记录拆为多值）、`reuse`（`is Type` 记录就地复用）、`build`（尾循环字符串缓冲）、`fwd`（前向字符串写入循环）、`rebuild`（消除原样重建）、`frames`（非尾递归堆帧）、`pick`（`Bool.pick` 下沉为 `if`）、`peel`（字符串就地索引与跨调用游标）、`loop`（多个 def 组成的循环由其中一个独自运行）、`sink`（小 def 的函数体在调用处展开，实参放到函数体读它的地方）。
 
 ### 调试构建（`--debug`）与回溯翻译
 

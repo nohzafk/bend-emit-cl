@@ -185,7 +185,13 @@ function print(n: Node, sub: (n: Node) => string = show): string {
     case "Values":
       return `(values ${n.vals.map(show).join(" ")})`;
     case "BindValues":
-      return `(multiple-value-bind (${n.vars.map((v) => v.hint).join(" ")}) ${show(n.val)} ${sub(n.body)})`;
+      {
+        // a value no path of the body reads: SBCL would say the variable is never used
+        const body = sub(n.body);
+        const seen = identSet(body);
+        const unused = n.vars.map((v) => v.hint).filter((v) => !seen.has(v));
+        return `(multiple-value-bind (${n.vars.map((v) => v.hint).join(" ")}) ${show(n.val)} ${unused.length > 0 ? `(declare (ignorable ${unused.join(" ")})) ` : ""}${body})`;
+      }
     case "Force": {
       // SBCL knows nothing of what a thunk gives: the read says the parameter's type
       const ty = clTy(n.v.ty);
