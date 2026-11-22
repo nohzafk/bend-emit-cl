@@ -81,5 +81,26 @@ def in_round_of_fields.go(n: Nat, r: Nat & Nat) -> Nat:
 def in_round_of_fields(k: Nat) -> Nat:
   in_round_of_fields.go(1n, (k, 0n))
 
+# A round that takes one state apart and makes another from the pieces has not read that other one: by need,
+# as written. Here the round after overwrites it unread.
+def by_need_of_other.go(n: Nat, p: Nat & Nat, q: Nat & Nat) -> Nat:
+  match n:
+    case 0n:
+      7n
+    case 1n:
+      (a, b) = p
+      Nat.add(a, b)
+    case 2n:
+      by_need_of_other.go(1n, (3n, 4n), q)
+    case 3n:
+      (a, b) = q
+      by_need_of_other.go(2n, (pow2(a), b), (0n, 0n))
+    case 4n+k:
+      (a, b) = p
+      by_need_of_other.go(k, (0n, 0n), (a, b))
+
+def by_need_of_other(k: Nat) -> Nat:
+  by_need_of_other.go(3n, (0n, 0n), (k, 0n))
+
 def main() -> Nat:
   Nat.add(in_let(3n), Nat.add(in_field(3n), Nat.add(in_apply(3n), Nat.add(in_round(3n), Nat.add(in_round_of_two(3n), in_round_of_fields(3n))))))

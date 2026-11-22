@@ -308,6 +308,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
         // it is past the Nat cap: computed where it is written, it signals
         `(assert (search "a Nat past the largest immediate" (handler-case (progn (bend.boundary:${f} 60) "no signal") (error (e) (princ-to-string e)))))`,
       ])
+      // a state made from another state's pieces stays by need: overwritten unread, it is never computed
+      .concat(["(assert (= (bend.boundary:by-need-of-other 3) 7))", "(assert (= (bend.boundary:by-need-of-other 60) 7))"])
       .concat(['(write-line "BOUNDARY_OK")'])
       .join("\n");
     const r = await sbclEval(`(progn ${script})`, [emitted.boundary.faslPath]);

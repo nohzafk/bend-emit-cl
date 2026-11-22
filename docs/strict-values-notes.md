@@ -135,9 +135,14 @@ The own-Jump rule is there for the stack and the heap: a thunk made each round w
   69% of what parsing 1.36 MB allocated (bench/text, json `parse.bytes`: 108.9 MB and 17.4 ms before, 35.6 MB
   and 10.7 ms with the rule). With the rule the parameter holds no thunk unless a caller passes one, so it is
   typed and, where it is a pair, taken as its components.
-  The price is the boundary's: what is written after the last read of the parameter is computed though nobody
-  reads it (boundary.bend's in_round_of_fields: 7n from the runner; the Nat cap from the Lisp, as from Bend's
-  native binary). Only that: an argument can read a piece only in a round that read the parameter.
+  The price is the boundary's: a next state that no round reads, because the loop ends or a round writes the
+  parameter again first, is computed all the same (boundary.bend's in_round_of_fields: 7n from the runner; the
+  Nat cap from the Lisp, as from Bend's native binary). Each one is computed in a round that read the
+  parameter, since only such a round has a piece of it.
+  A piece of another lazy parameter does not count, on a ring with this one or not: the round has not read
+  this parameter, and a thunk that holds a field holds a value, not the thunk of a round before, so neither
+  rule has a reason. Such an argument stays a thunk (boundary.bend's by_need_of_other: 7n from the Lisp too,
+  where the next state is made from the other's pieces and overwritten unread).
   This rule does not wait for the parameter to hold a thunk, as the own-Jump rule does (next item): it is
   what keeps it from holding one.
   In host-app's image five defs lose their thunk by it (regex's lex, class.run, first and lits.seek, bytes'

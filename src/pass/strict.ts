@@ -21,12 +21,15 @@
 //     hold the thunk of a round before, and a read after n rounds would be n thunks deep).
 //     Naming is enough: an argument that passes the parameter on as it is to a lazy parameter
 //     of a call holds it all the same, and the call may read it.
-//     It is computed in that round too where it reads a variable that a match on such a
-//     parameter bound, a field of it or a field of a field (Round.parts): the round has read
-//     the parameter, and makes the next value from what it took out. That is a state the loop
-//     carries (a parser's, behind a fuel count whose last round does not read it); kept lazy,
-//     every round would make a thunk and the next one force it. Only what is written after
-//     the last read of the parameter is computed for nothing.
+//     It is computed in that round too where it reads a variable that a match on the parameter
+//     it is for bound, a field of it or a field of a field (Round.parts), whether or not the
+//     parameter may hold a thunk: the round has read the parameter, and makes the next value
+//     from what it took out. That is a state the loop carries (a parser's, behind a fuel count
+//     whose last round does not read it); kept lazy, every round would make a thunk and the
+//     next one force it. Each such value is computed in a round that read the parameter; it
+//     is computed for nothing when no round reads the parameter again before it is written
+//     again or the loop ends. A field of another parameter does not count: the round has not
+//     read this one, and a thunk that holds a field holds no thunk.
 //     That is the emitter's doing, not the source's: always does not count it as a read of
 //     anything;
 //   and, or evaluate their first argument; if its test; a Match what it is on, then one arm,
@@ -190,7 +193,7 @@ export type ArgKind = "const" | "pass" | "round" | "now" | "thunk";
 export interface Round {
   /** The lazy parameters whose value is made, any number of rounds back, from the parameter's; itself first. */
   made: readonly Var[];
-  /** The variables that a match on one of `made`, or on one of these, binds. */
+  /** The variables that a match on the parameter, or on one of these, binds. */
   parts: readonly Var[];
 }
 /** acc: at a Jump to the def's own arm, what roundVars gives for the parameter the argument is for. b.why: when a
@@ -206,8 +209,7 @@ export function argKind(a: Node, cx: StrictCx, acc?: Round, b: Budget = { n: CHE
  * For each parameter of a def that goes round by calls of itself: the lazy parameters whose value is made, any number
  * of rounds back, from that parameter's value; the parameter itself is the first of them. An argument for the
  * parameter that names one of them and stays a thunk holds what an earlier round made the same way: a thunk for
- * every round. With them, the variables the def's matches bind out of those parameters: an argument that reads one
- * is made from the parameter's value as much as one that names the parameter.
+ * every round. With them, parts: the variables the def's matches bind out of the parameter itself.
  */
 export function roundVars(d: Pick<DefIn, "id" | "params" | "body" | "loop">, lazy: readonly boolean[]): Round[] {
   // part: a variable bound by a match on a parameter, or by a match on such a variable -> the parameter's place
@@ -220,7 +222,6 @@ export function roundVars(d: Pick<DefIn, "id" | "params" | "body" | "loop">, laz
     children(n).forEach(parts);
   };
   if (d.loop.includes(d.id)) parts(d.body);
-  const readsPart = (a: Node, j: number): boolean => [...part].some(([v, k]) => k === j && readsVar(a, v));
   // from[i]: the parameters that an argument for the lazy parameter i names, at some call of the def by itself. A
   // parameter that is not lazy has none: it is a value every round, and nothing is made from a thunk through it.
   const from: Set<number>[] = d.params.map(() => new Set());
@@ -228,7 +229,7 @@ export function roundVars(d: Pick<DefIn, "id" | "params" | "body" | "loop">, laz
     children(n).forEach(walk);
     if (n.$ !== "Jump" || d.loop[n.to] !== d.id) return;
     n.args.forEach((a, i) => {
-      if (lazy[i]) d.params.forEach((p, j) => (readsVar(a, p) || readsPart(a, j)) && from[i]!.add(j));
+      if (lazy[i]) d.params.forEach((p, j) => readsVar(a, p) && from[i]!.add(j));
     });
   };
   if (d.loop.includes(d.id)) walk(d.body);
@@ -241,7 +242,7 @@ export function roundVars(d: Pick<DefIn, "id" | "params" | "body" | "loop">, laz
   };
   return d.params.map((p, i) => {
     const vs = lazy[i] ? [p, ...d.params.filter((_, j) => j !== i && lazy[j] && made(j, i, new Set()))] : [];
-    return { made: vs, parts: [...part].filter(([, k]) => vs.includes(d.params[k]!)).map(([v]) => v) };
+    return { made: vs, parts: lazy[i] ? [...part].filter(([, k]) => k === i).map(([v]) => v) : [] };
   });
 }
 

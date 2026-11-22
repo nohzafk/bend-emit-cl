@@ -156,17 +156,22 @@ test("round fields: a lazy parameter's own fields are computed in the round", ()
   expect(roundVars({ ...go, loop: [] }, [true])[0]!.parts).toEqual([]);
 });
 
-test("round fields: made follows a field from its owner to the parameter built from it", () => {
+test("round fields: a field of another parameter is a value at hand, on a ring with this one or not", () => {
   const [a, b, field] = [v("a"), v("b"), v("field")];
   const nextA = call("deep", ref(field));
-  const go = { id: "go", params: [a, b], loop: ["go"], body: match(b, [ctor("Pair", [field], jump(0, nextA, ref(b)))]) };
+  // a's next value reads a field of b; b's next value names a: a ring by names, a to b
+  const go = { id: "go", params: [a, b], loop: ["go"], body: match(b, [ctor("Pair", [field], jump(0, nextA, call("deep", ref(a))))]) };
   const [forA, forB] = roundVars(go, [true, true]);
-  // A is made from B because A's next value reads a field of B.
-  expect(forB!.made).toEqual([b, a]);
-  // B is not made from A: B's next value reads only B.
-  expect(forA!.made).toEqual([a]);
-  // A's next value reads an unrelated lazy parameter's field, not a part of its own round state.
+  // b's next value names a, so b is made from a; a's reads a field of b, which is no thunk: a thunk that
+  // holds one holds no thunk of a round before, and a is not made from b
+  expect(forA!.made).toEqual([a, b]);
+  expect(forB!.made).toEqual([b]);
+  // the parts of a parameter are the fields of that parameter only
+  expect(forA!.parts).toEqual([]);
+  expect(forB!.parts).toEqual([field]);
+  // the round has read b, not a: a's next value stays a thunk
   expect(argKind(nextA, cxOf({ thunk: [a, b] }), forA)).toBe("thunk");
+  expect(argKind(nextA, cxOf({ thunk: [] }), forA)).toBe("thunk");
 });
 
 test("argKind: a constant, a variable, a cheap value, a thunk and why", () => {
