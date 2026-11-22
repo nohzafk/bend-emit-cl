@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Speed of bend-kit's text packages in native Bend and emitted Common Lisp.
-#   bench/text/bench.sh [--reps N]
+#   bench/text/bench.sh [--reps N] [PACKAGE...]
+# With no PACKAGE, every package: each directory here that has an ops.txt.
 # KIT           a bend-kit checkout whose packages are measured, in place of the
 #               BendHub packages at the versions each core.bend imports
 # BEND          bend binary (default: the one BEND_VERSION names under
@@ -16,12 +17,13 @@ pinned=$BEND_TOOLCHAINS/bend-$(cat "$ROOT/BEND_VERSION" 2>/dev/null)/bin/bend
 if [ -n "${BEND:-}" ]; then bend=$BEND; elif [ -x "$pinned" ]; then bend=$pinned; else bend=bend; fi
 
 fail() { echo "$*" >&2; exit 2; }
-reps=7
+reps=7 only=()
 while [ $# -gt 0 ]; do
   case $1 in
     --reps) [ $# -ge 2 ] || fail "--reps needs a positive integer"; reps=$2; shift 2 ;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
-    *) fail "unknown argument $1" ;;
+    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    -*) fail "unknown argument $1" ;;
+    *) only+=("$1"); shift ;;
   esac
 done
 [[ $reps =~ ^[1-9][0-9]*$ ]] || fail "--reps needs a positive integer"
@@ -37,7 +39,15 @@ mkdir -p "$OUT"
 
 echo "lane native: $("$bend" version)" >&2
 echo "lane cl: $emit, $(sbcl --version)" >&2
-ops_files=("$HERE"/*/ops.txt)
+if [ ${#only[@]} -gt 0 ]; then
+  ops_files=()
+  for name in "${only[@]}"; do
+    [ -f "$HERE/$name/ops.txt" ] || fail "no package $name under $HERE"
+    ops_files+=("$HERE/$name/ops.txt")
+  done
+else
+  ops_files=("$HERE"/*/ops.txt)
+fi
 for ops in "${ops_files[@]}"; do
   [ -f "$ops" ] || fail "no packages found under $HERE"
   dir=$(dirname "$ops")
@@ -45,16 +55,16 @@ for ops in "${ops_files[@]}"; do
   work=$OUT/$name
   rm -rf "$work"
   mkdir -p "$work/src" "$work/cl" "$work/res"
-  cp "$dir/core.bend" "$dir/bench.bend" "$work/src/"
   if [ -n "$kit" ]; then
-    # The checkout's file takes the place of the package: the imports name it.
+    # The checkout's files take the place of the package: the imports name them.
     [ -f "$kit/$name/$name.bend" ] || fail "no $kit/$name/$name.bend: KIT is not a bend-kit checkout"
-    cp "$kit/$name/$name.bend" "$work/src/"
+    cp "$kit/$name/"*.bend "$work/src/"
     for f in core.bend bench.bend; do
       sed "s|^import bend-kit-$name@[0-9.]*/|import ./|" "$dir/$f" > "$work/src/$f"
     done
     version="$kit/$name $(cat "$kit/$name/VERSION")"
   else
+    cp "$dir/core.bend" "$dir/bench.bend" "$work/src/"
     version="$(sed -n "s|^import \(bend-kit-$name@[0-9.]*\)/.*|\1|p" "$dir/core.bend") of BendHub"
   fi
   python3 "$dir/input.py" "$work/input"
