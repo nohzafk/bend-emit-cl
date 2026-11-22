@@ -102,7 +102,7 @@ A value of a record declared `is Type` (one constructor, no type parameters) is 
 - A reused type's slots are emitted without `:read-only`. A record passed in by the host is filled in, as an `Array` passed to `Array.set` is: the host must not use a value after passing it in.
 - **Off:** with `--arena` (a heap cell must not come to point into an arena), or when a reachable emitted definition is `@unsafe` (it may use a Type value twice). In an image, only definitions reachable from the manifest modules count: a Base definition reached by none of them does not disable reuse. If one module reaches such a definition, reuse is off for the whole image.
 - **Report:** `--report reuse` prints a line per parameter of a reused type that its def reads a field of, where the def returns a record of that type it builds (makes one, or calls a def that returns one): the cell filled in, or the check that stopped the pass there. A type from another package is no candidate: the pass does not know it as a reused type.
-- **Effect:** the hub's json writer `W` would make a new record per byte written. For JSON `encode.bytes`, the fastest heap-mode CL call takes 6.462 ms and conses 6.3 MB. csv and markdown have no such type.
+- **Effect:** the hub's json writer `W` would make a new record per byte written. For JSON `encode.bytes`, the fastest heap-mode CL call takes 6.518 ms and conses 6.3 MB. csv and markdown have no such type.
 
 ### Products Kept in Their Parts
 
@@ -224,7 +224,7 @@ With that variable the emitter delays an argument for a parameter its def does n
 3. **Track which parameters can hold thunks.** The analysis follows argument kinds through calls and jumps. A lazy parameter can have value mode when no call passes a thunk and the ABI is not open to callers from another unit. After products and cursors change the call graph, the second analysis fixes the lazy masks and computes the thunk facts for the changed bodies and twins.
 4. **Lower with the same rules.** Machine lowering asks for the argument kind again using the settled facts. The printer writes a delayed computation as `make-bthunk`, a read of a possibly thunked parameter as `bforce`, a pass-through of a possibly delayed value as `bpass`, and a computed value passed to a lazy parameter with `beager`. Strict and thunk-free parameters can be read directly. Forcing an unforced thunk runs its function and stores the result for later forces.
 
-**Benchmark results:** the fastest heap-mode CL calls of `bench/text/bench.sh` take 8.908 ms and cons 21.7 MB for CSV `parse`, 14.251 ms and 31.2 MB for CSV `encode`, 10.745 ms and 35.6 MB for JSON `parse.bytes`, 6.462 ms and 6.3 MB for JSON `encode.bytes`, and 5.144 ms and 30.4 MB for Markdown `to_html`.
+**Benchmark results:** the fastest heap-mode CL calls of `bench/text/bench.sh` take 8.867 ms and cons 21.7 MB for CSV `parse`, 14.060 ms and 31.1 MB for CSV `encode`, 10.800 ms and 35.4 MB for JSON `parse.bytes`, 6.518 ms and 6.3 MB for JSON `encode.bytes`, and 4.025 ms and 21.2 MB for Markdown `to_html`.
 
 ---
 
@@ -261,7 +261,7 @@ A definition whose recursive ends put characters or strings in front of one self
 ```
 
 - **Where:** the Markdown benchmark and Base's `String.take`, `String.repeat`, `String.join.go`, `String.concat`, `String.from_list`, `String.to_upper`, `String.to_lower`.
-- **Result:** markdown runs with a 1 MiB SBCL control stack; the fastest heap-mode CL call of `to_html` (35,550 bytes) takes 5.144 ms and conses 30.4 MB.
+- **Result:** markdown runs with a 1 MiB SBCL control stack; the fastest heap-mode CL call of `to_html` (35,550 bytes) takes 4.025 ms and conses 21.2 MB.
 
 ### String Cursors
 
