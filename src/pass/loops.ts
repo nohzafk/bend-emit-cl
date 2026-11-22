@@ -482,6 +482,7 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
   // Jump: the product pass binds the arguments ahead of one that gives several values, to keep their order. Only
   // bindings are between the name and the Jump, and a character of the piece that is computed stays bound where
   // the name was, so everything is computed in the round and the order it was.
+  let chars = 0; // each kept character has its own name: one may be bound inside another's scope
   const unbind = (n: Node): Node => {
     const kept: [Var, Node][] = [];
     // the piece with each computed character a variable; null when what its characters are in front of is computed
@@ -490,7 +491,7 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
       const tail = rest!.$ === "Var" || rest!.$ === "Lit" ? rest! : ops.piece(rest!) === true ? still(rest!) : null;
       if (!tail) return null;
       if (c!.$ === "Var" || c!.$ === "Lit") return tail === rest ? p : withChildren(p, [c!, tail]);
-      const t = fresh(u, "ch", c!.ty);
+      const t = fresh(u, `ch$${chars++}`, c!.ty);
       kept.push([t, c!]);
       return withChildren(p, [ref(t), tail]);
     };
