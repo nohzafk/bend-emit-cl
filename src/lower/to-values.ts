@@ -243,10 +243,6 @@ function expr(tm: HTerm, ty0: HTerm | null, env: Env): Node {
   }
 }
 
-// Base functions whose definition gives 0n for a first operand of 0n without reading the second, while the
-// operation the emitter writes for them reads both: a call is a test of the first operand around the operation.
-const ZERO_FIRST: ReadonlySet<string> = new Set(["nat_sub", "nat_mul", "nat_min"]);
-
 function call(k: Name, args: HTerm[], all: HTerm[] | undefined, live: boolean[] | undefined, env: Env): Node {
   const tld = tld_of(k);
   if (tld?.$ === "ADT") return nil();
@@ -272,19 +268,6 @@ function call(k: Name, args: HTerm[], all: HTerm[] | undefined, live: boolean[] 
   }
   if (k === CLO_APPLY) return { $: "Apply", f: expr(args[0]!, null, env), args: [expr(args[1]!, null, env)], ty: ANY };
   const xs = args.map((a) => mark(expr(a, null, env), a));
-  if (intr && ZERO_FIRST.has(op)) {
-    // the test Bend's definition makes first: the operation itself reads both operands
-    const ty = retTy(k, all);
-    const plain: Node = { $: "Prim", op, args: xs, ty };
-    // a second operand that is a number costs nothing to read; a first one that is a number settles the test here
-    if (xs[1]!.$ === "Lit") return plain;
-    if (xs[0]!.$ === "Lit") return xs[0]!.value === 0 ? { $: "Lit", value: 0, ty: NAT } : plain;
-    const held = xs[0]!.$ === "Var" ? null : fresh(C.UNIT, "", NAT);
-    const first = held ? ref(held) : xs[0]!;
-    const zero: Node = { $: "Prim", op: "nat_is_lt", args: [first, { $: "Lit", value: 1, ty: NAT }], ty: { k: "bool" } };
-    const body: Node = { $: "Prim", op: P.if, args: [zero, { $: "Lit", value: 0, ty: NAT }, { $: "Prim", op, args: [first, xs[1]!], ty }], ty };
-    return held ? { $: "Let", v: held, val: xs[0]!, body, ty } : body;
-  }
   if (intr) {
     const elem = arrayElemType(all, live);
     return elem && (op === "array_get" || op === "array_get_unchecked" || op === "array_swap") ? { $: "Prim", op, args: xs, ty: retTy(k, all), elem } : { $: "Prim", op, args: xs, ty: retTy(k, all) };

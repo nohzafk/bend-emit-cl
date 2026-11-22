@@ -194,6 +194,13 @@ def in_order.let(k: Nat, i: Nat) -> Nat:
 def in_order.bind(k: Nat, i: Nat) -> Nat:
   String.length(in_order.bind_go(1n, k, "", (Array.new(Nat, 1n, 1n), i)))
 
+# The second operand of Nat.sub, Nat.mul and Nat.min when the first is 0n: an argument as any other.
+def in_operand.of(+z: Nat, +k: Nat) -> Nat:
+  Nat.add(7n, Nat.add(Nat.sub(z, pow2(k)), Nat.add(Nat.mul(z, pow2(k)), Nat.min(z, pow2(k)))))
+
+def in_operand(k: Nat) -> Nat:
+  in_operand.of(0n, k)
+
 # A match with an untaken arm.
 def past_arm.choose(c: Bool, k: Nat) -> Nat:
   match c:

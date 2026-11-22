@@ -322,9 +322,9 @@ def round_v.go(n: Nat, f: Bool, +a: U32, d: U32) -> U32:
 def round_v(n: Nat) -> U32:
   round_v.go(n, False{}, one(1n), one(1n))
 
-# The emitter lowers Nat.sub, Nat.mul and Nat.min with a zero-first branch.
+# Nat.sub, Nat.mul and Nat.min with a first operand that may be 0n.
 def zero_first(+a: Nat) -> Nat:
-  Nat.add(Nat.sub(a, pow2(60n)), Nat.add(Nat.mul(a, pow2(60n)), Nat.min(a, pow2(60n))))
+  Nat.add(Nat.sub(a, pow2(6n)), Nat.add(Nat.mul(a, pow2(6n)), Nat.min(a, pow2(6n))))
 
 def round_s.go(n: Nat, acc: Nat) -> Nat:
   match n:

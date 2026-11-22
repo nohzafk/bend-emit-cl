@@ -266,8 +266,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(assert (= (bend.lazy:late-half 7 t) 7))",
       "(assert (= (bend.lazy:late-half 7 nil) 0))",
       "(assert (= (bend.lazy:round-q 3) 5))",
-      // The lowered Nat operations take their zero-first branch.
       "(assert (= (bend.lazy:zero-first 0) 0))",
+      "(assert (= (bend.lazy:zero-first 70) 4550))",
       "(assert (= (bend.lazy:round-s 3) 0))",
       // two accumulators, each made from the other
       "(assert (= (bend.lazy:round-x 1000000) 1000001))",
@@ -303,7 +303,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const lisp = fs.readFileSync(emitted.boundary.lispPath, "utf8");
     expect(defText(lisp, "$in_arg")).toContain("($in_arg_choose nil ($pow2 _k_0))");
     expect(defText(lisp, "$past_lambda")).toContain("($past_lambda_choose 0 (lambda ");
-    const computed = ["in-let", "in-field", "in-apply", "in-arg", "in-round", "in-round-of-two", "in-round-of-sunk", "in-round-of-fields", "in-round-of-other", "in-piece"];
+    const computed = ["in-let", "in-field", "in-apply", "in-arg", "in-round", "in-round-of-two", "in-round-of-sunk", "in-round-of-fields", "in-round-of-other", "in-piece", "in-operand"];
     const notReached = ["past-arm", "past-pick", "past-and", "past-or", "past-lambda"];
     const script = [
       ...computed.flatMap((f) => [
