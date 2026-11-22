@@ -178,6 +178,28 @@ test("sink: each use clones the callee's binders and leaves its own body unchang
   expect(bound.body).toEqual(letIn(t, ref(selector), match(t, lit(0), ref(pending))));
 });
 
+test("sink: a body whose type is not the call's, or an argument whose type is not the parameter's, leaves the call in place", () => {
+  const u = unitNew();
+  const x = fresh(u, "x", U32);
+  const { helper } = choice(u);
+  const other: Ty = { k: "bool" };
+  // the def says U32 and its body is typed Bool: what is around the call reads U32
+  const odd = def("odd", [...helper.params], { ...helper.body, ty: other });
+  expect(rewrite(u, call(odd.id, ref(x), computed), [odd, [false, true]])).toBeNull();
+  // the argument is typed Bool and the parameter U32
+  expect(rewrite(u, call(helper.id, ref(x), { ...computed, ty: other }), [helper, [false, true]])).toBeNull();
+});
+
+test("sink: a constant the body matches on and reads in an arm is bound once, and the arm reads the binding", () => {
+  const u = unitNew();
+  const [k, p] = [fresh(u, "k", U32), fresh(u, "p", U32)];
+  const helper = def("on_k", [k, p], match(k, ref(p), add(ref(k), lit(1))));
+  const got = rewrite(u, call(helper.id, lit(7), computed), [helper, [false, true]])?.body;
+  expect(got?.$).toBe("Let");
+  const bound = (got as Extract<Node, { $: "Let" }>).v;
+  expect(got).toEqual(letIn(bound, lit(7), match(bound, computed, add(ref(bound), lit(1)))));
+});
+
 test("applied: a function value called where it is written is its body, the arguments bound first and in order", () => {
   const u = unitNew();
   const [a, b, f] = [fresh(u, "a", U32), fresh(u, "b", U32), fresh(u, "f", U32)];

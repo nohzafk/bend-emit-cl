@@ -402,7 +402,8 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
           let at = 0;
           const made = makeOf(u, n.v.ty, W, (path, ty) => {
             const a = f.args[at++]!;
-            if (a.$ === "Var" || a.$ === "Lit") return a;
+            // a parameter that may hold a thunk is read where the product was made: bound there, its value stands in the product
+            if (a.$ === "Lit" || (a.$ === "Var" && !cx.thunks.has(a.v))) return a;
             const v = fresh(u, n.v.hint + path, ty);
             lets.push({ v, val: a });
             return ref(v);

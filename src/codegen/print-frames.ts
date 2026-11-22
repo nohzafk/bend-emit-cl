@@ -1,11 +1,14 @@
 import { children, readsVar } from "../ir/node.ts";
 import type { Node, Var } from "../ir/node.ts";
 import { readTy } from "../lower/heads.ts";
+import { P } from "../lower/to-values.ts";
 import { FWD_PROG } from "../opt/forward-string.ts";
 import { sx_show } from "../opt/frames.ts";
 import { sx_parse } from "../opt/strictness.ts";
 import type { Sx } from "../opt/strictness.ts";
 import { show, showArm, showSub } from "./print.ts";
+
+const jumps = (n: Node): boolean => n.$ === "Jump" || children(n).some(jumps);
 // ---- The Printer: a Loop with Frames ----
 // The loop keeps its frames on a list, $k. A Jump with a frame pushes the site's saved variables (nil when it saves
 // none and the loop has one site), then the site's number when the loop has more than one, sets the slots and goes
@@ -63,6 +66,9 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
         return `(cl:progn ${steps.join(" ")})`;
       }
       default:
+        // a choice that goes round at one end, and a type said around one: each end is written as an end
+        if (x.$ === "Prim" && x.op === P.if && jumps(x)) return `(if ${show(x.args[0]!)} ${tail(x.args[1]!)} ${tail(x.args[2]!)})`;
+        if (x.$ === "Prim" && x.op === P.the && jumps(x.args[1]!)) return tail(x.args[1]!);
         return `(cl:progn ${rs ? setAll(x) : `(cl:setq $r ${show(x)})`} (cl:go :unwind))`;
     }
   };

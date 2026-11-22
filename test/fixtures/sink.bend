@@ -104,5 +104,76 @@ def collect(n: Nat, +yes: Bool, +x: U32) -> U32:
     case 1n+p:
       collect.join(collect(p, yes, x), yes, (x + 1 : U32))
 
+# A record made for a helper that takes it apart on every path: with the helper's body at the call the
+# record is bound and only read apart, so it is not made. near and far are read on one path of made, so
+# they may hold thunks: each is read where the record was made.
+type View is Data:
+  View{a: Nat, b: Nat}
+
+def made.pick(yes: Bool, x: Nat, y: Nat) -> Nat:
+  match yes:
+    case True{}:
+      x
+    case False{}:
+      y
+
+def made.apart(v: View, yes: Bool, extra: Nat) -> Nat:
+  View{a, b} = v
+  made.pick(yes, Nat.add(a, b), extra)
+
+def made(go: Bool, yes: Bool, +near: Nat, far: Nat) -> Nat:
+  match go:
+    case False{}:
+      0n
+    case True{}:
+      made.apart(View{near, far}, yes, Nat.add(near, 1n))
+
+def made.of(go: Bool, yes: Bool, +k: Nat) -> Nat:
+  made(go, yes, fail_if.pow2(k), fail_if.pow2(k))
+
+# A loop with a frame at one call of itself (Opt: with the character or without, the first call's value
+# read after it) and, where the string is read in place, a call of itself that ends the path (One: the
+# function steps.then calls is called where it is written).
+type Step is Data:
+  One{c: Char}
+  Opt{c: Char}
+
+def steps.then(rest: Unit -> Bool, hit: Bool) -> Bool:
+  match hit:
+    case False{}:
+      False{}
+    case True{}:
+      rest(Unit{})
+
+def steps.or(first: Bool, rest: Bool) -> Bool:
+  match first:
+    case True{}:
+      True{}
+    case False{}:
+      rest
+
+def steps(+fuel: Nat, ps: List<&2, Step>, +s: String) -> Bool:
+  match fuel:
+    case 0n:
+      False{}
+    case 1n+k:
+      match ps:
+        case []:
+          String.is_empty(s)
+        case Con{p, +rest}:
+          match p:
+            case One{c}:
+              match s:
+                case SNil{}:
+                  False{}
+                case SCon{x, +t}:
+                  steps.then(u => steps(k, rest, t), Char.is_eq(x, c))
+            case Opt{c}:
+              steps.or(steps(k, One{c} <> rest, s), steps(k, rest, s))
+
+def steps.of(n: Nat) -> Bool:
+  Bool.and(steps(20n, Opt{'a'} <> One{'b'} <> Opt{'c'} <> [], "bc"),
+    Bool.and(steps(20n, Opt{'a'} <> One{'b'} <> Opt{'c'} <> [], "abc"), Bool.not(steps(n, Opt{'a'} <> One{'b'} <> [], "ac"))))
+
 # Keep the generated recursion cheap and every generated power within the Nat cap.
 # conformance: nat-max 12

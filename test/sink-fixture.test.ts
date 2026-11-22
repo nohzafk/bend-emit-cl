@@ -82,6 +82,23 @@ describe("sink fixture", () => {
     expect(body).toBe(defun(fs.readFileSync(path.join(out, "sink.lisp"), "utf8"), "$collect"));
   });
 
+  test("a record made for a helper that takes it apart is not made; a parameter that may hold a thunk is read where it was", () => {
+    const body = defun(lisp, "$made");
+    expect(body).not.toContain("make-view");
+    expect(body).not.toContain("$made_apart");
+    // both are read before the choice, as making the record read them
+    expect(body).toMatch(/\(bforce _near_0\)[^]*\(bforce _far_0\)[^]*\(cond\n\s+\(_yes_0/);
+  });
+
+  test("a loop with frames ends a path in a jump under the test of a string read in place", () => {
+    const name = lisp.match(/\(defun (\$steps\$cur\d+) /)?.[1];
+    expect(name).toBeDefined();
+    const body = defun(lisp, name!);
+    expect(body).toContain("(cl:go :unwind)");
+    expect(body).toMatch(/\(if\s+\(>= \(the fixnum _s_i_0\) \(the fixnum _s_e_0\)\)[^]*?\(cl:go :loop\)/);
+    expect(body).not.toContain("funcall");
+  });
+
   test("the sink report lists exactly the applied rewrites", () => {
     const r = Bun.spawnSync(["bun", CLI, FIXTURE, path.join(tmp, "report"), "--report", "sink"], {
       env: { ...process.env, BEND_NO_TELEMETRY: "1" },
@@ -92,6 +109,9 @@ describe("sink fixture", () => {
       "sink held [$held]: applied, in place of a call: the body of held.else; a call of itself now ends a path, so it is a loop",
       "sink check [$check]: applied, in place of a call: the body of fail_if",
       "sink ordered [$ordered]: applied, in place of a call: the body of ordered.pick",
+      "sink made.apart [$made_apart]: applied, in place of a call: the body of made.pick",
+      "sink made [$made]: applied, in place of a call: the body of made.apart, made.pick",
+      "sink steps [$steps]: applied, in place of a call: the body of steps.then; a call of itself now ends a path, so it is a loop",
     ]);
   });
 
@@ -127,6 +147,11 @@ describe("sink fixture", () => {
       "(assert (= (bend.sink:ordered t 4 5 12) 24))",
       "(assert (= (bend.sink:collect 3 nil 4) 7))",
       "(assert (= (bend.sink:collect 3 t 4) 22))",
+      "(assert (= (bend.sink:made-of t t 3) 16))",
+      "(assert (= (bend.sink:made-of t nil 3) 9))",
+      "(assert (= (bend.sink:made-of nil t 60) 0))",
+      '(assert (search "a Nat past the largest immediate" (handler-case (progn (bend.sink:made-of t nil 60) "no signal") (error (e) (princ-to-string e)))))',
+      "(assert (bend.sink:steps-of 20))",
       '(write-line "SINK_OK")',
     ].join("\n");
     // Compile-file installs macros; load in a fresh image to avoid redefining them.

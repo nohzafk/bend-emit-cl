@@ -14,7 +14,7 @@
 //
 // Also left as it is: a loop that needs more than MOST bodies put in. A loop with a cycle that
 // does not pass through the def is one: its bodies would never end.
-import { children, clone, fresh, ref, withChildren } from "../ir/node.ts";
+import { children, clone, fresh, ref, subst, withChildren } from "../ir/node.ts";
 import type { DefId, Node, Unit, Var } from "../ir/node.ts";
 
 export interface MergeIn {
@@ -54,7 +54,8 @@ export function put(u: Unit, n: Node, v: Var, a: Node, used: { n: number }): Nod
   if (n.$ === "Var") return n.v === v ? copy() : n;
   if (n.$ === "Match" && n.on.$ === "Var" && n.on.v === v) {
     const w = fresh(u, v.hint, v.ty);
-    return { $: "Let", v: w, val: copy(), body: { ...n, on: ref(w) }, ty: n.ty };
+    // an arm that reads v reads the value bound here
+    return { $: "Let", v: w, val: copy(), body: subst(n, new Map([[v, ref(w)]])), ty: n.ty };
   }
   const kids = children(n);
   const next = kids.map((c) => put(u, c, v, a, used));
