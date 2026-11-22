@@ -874,7 +874,7 @@ say(`core ${path.relative(process.cwd(), corePath)}: ${fns.length} public functi
 if (tested.length === 0) {
   console.log(report.join("\n"));
   for (const s of skipped) console.log(`  skip ${s.fn}: ${s.why}`);
-  console.log(`summary ${path.relative(ROOT, corePath)}: ${fns.length} functions, 0 compared, ${skipped.length} skipped; 0 cases, 0 equal, 0 differ, 0 not run`);
+  console.log(`summary ${path.relative(ROOT, corePath)}: ${fns.length} functions, 0 compared, ${skipped.length} skipped; 0 cases, 0 equal, 0 differ, 0 not run, 0 limit`);
   console.log("NOTHING COMPARED: no public function of this core has parameters and a result the harness can build and print");
   process.exit(1);
 }
@@ -1262,6 +1262,7 @@ let limit = 0;
     const lost: [number, string][] = []; // a limit on a call the native build answers
     const met: [number, Limit, string][] = []; // a limit the native build does not answer either
     const blind: number[] = []; // an error on a case bend did not run
+    let unbuilt = 0; // a limit whose witness did not build: a failure, and no DIFF to shrink
     for (const j of cs.keys()) {
       const l = le[j];
       const k = l === null ? null : lispLimit(l);
@@ -1275,12 +1276,12 @@ let limit = 0;
         if (w.built === false) {
           say(`NATIVE BUILD FAILED for the witness of ${f.key}:\n${(w.out + w.err).slice(0, 2000)}`);
           fail = true;
-          bad.push(j);
+          unbuilt++;
         } else if (w.vals) lost.push([j, w.vals[0][0]]);
         else met.push([j, k, firstLine(w)]);
       }
     }
-    diff += bad.length + lost.length + blind.length;
+    diff += bad.length + lost.length + blind.length + unbuilt;
     limit += met.length;
     if (bad.length) {
       const j = bad[0];

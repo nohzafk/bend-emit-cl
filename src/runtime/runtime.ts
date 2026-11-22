@@ -540,6 +540,8 @@ export const CL_RUNTIME = `
         (return-from bstr-con (make-bstr-slice str (the fixnum (1- pos)) (bstr-slice-len s)))))
     (setf s (bstr-store s)))
   (when (>= (the fixnum (bstr-length s)) +bstr-link-min+)
+    (when (>= (the fixnum (bstr-length s)) (1- array-total-size-limit))
+      (error "bend: a String of ~d characters, more than this Lisp can allocate" (1+ (bstr-length s))))
     (return-from bstr-con
       (make-bstr-cat (if (< -1 c 128) (svref +ascii-strings+ c) (cl:string (bchar c))) s (the fixnum (1+ (the fixnum (bstr-length s)))))))
   (let ((str (bstr->string s)))
