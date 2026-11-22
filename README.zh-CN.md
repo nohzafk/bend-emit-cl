@@ -194,7 +194,7 @@ const info = await describe("src/core.bend");
 - **正则引擎热点分析与未决项**：[`docs/regex-open.md`](./docs/regex-open.md)
 - **SIMD 折叠实验结论**：[`docs/simd-fold-experiment.md`](./docs/simd-fold-experiment.md)
 - **将 Bend 库包装为 Common Lisp 库的设计**：[`docs/cl-library.md`](./docs/cl-library.md)
-- **JSON / Markdown / CSV 基准套件**：[`bench/README.md`](./bench/README.md)
+- **JSON / Markdown / CSV 基准套件**：[`bench/text/README.md`](./bench/text/README.md)
 
 ### 验证门禁与差分测试
 

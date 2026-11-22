@@ -1,15 +1,21 @@
-# Shared CSV operations, input preparation, and untimed checksums.
+# Shared CSV operations, input preparation, and untimed per-document checks.
 import Base
 import bend-kit-csv@0.3.0.0/csv.bend as Csv
 import bend-kit-bytes@0.3.3.0/bytes.bend as Bytes
 
+def Rows() -> Type:
+  List<&1, List<&1, Bytes.Bytes>>
+
+def Parsed() -> Type:
+  Result<&1, &1, U32, Rows>
+
 def input.bytes(s: String) -> Bytes.Bytes:
   Bytes.from_string(s)
 
-def parse(b: Bytes.Bytes) -> Result<&1, &1, U32, List<&1, List<&1, Bytes.Bytes>>>:
+def parse(b: Bytes.Bytes) -> Parsed:
   Csv.parse(b)
 
-def encode(rs: List<&1, List<&1, Bytes.Bytes>>) -> Bytes.Bytes:
+def encode(rs: Rows) -> Bytes.Bytes:
   Csv.encode(rs)
 
 # The package benchmark's checksum: wrapping h*31 + byte, then add the length.
@@ -27,7 +33,7 @@ def check.encode(b: Bytes.Bytes) -> String:
   Bytes.Bytes{len, buf} = b
   U32.show(hash.go(U32.to_nat(len), 0, (buf, 0), 0))
 
-def check.parse(r: Result<&1, &1, U32, List<&1, List<&1, Bytes.Bytes>>>) -> String:
+def check.parse(r: Parsed) -> String:
   match r:
     case Fail{at}:
       "failed at " ++ U32.show(at)

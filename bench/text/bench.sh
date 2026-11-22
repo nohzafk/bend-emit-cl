@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Speed of bend-kit's text packages in native Bend and emitted Common Lisp.
-#   bench/text/bench.sh [--reps N] [PACKAGE...]
+#   bench/text/bench.sh [--reps N] [--arena] [PACKAGE...]
 # With no PACKAGE, every package: each directory here that has an ops.txt.
+# --arena emits the Common Lisp lane with the emitter's --arena.
 # KIT           a bend-kit checkout whose packages are measured, in place of the
 #               BendHub packages at the versions each core.bend imports
 # BEND          bend binary (default: the one BEND_VERSION names under
@@ -17,11 +18,12 @@ pinned=$BEND_TOOLCHAINS/bend-$(cat "$ROOT/BEND_VERSION" 2>/dev/null)/bin/bend
 if [ -n "${BEND:-}" ]; then bend=$BEND; elif [ -x "$pinned" ]; then bend=$pinned; else bend=bend; fi
 
 fail() { echo "$*" >&2; exit 2; }
-reps=7 only=()
+reps=7 only=() mode=heap arena=()
 while [ $# -gt 0 ]; do
   case $1 in
     --reps) [ $# -ge 2 ] || fail "--reps needs a positive integer"; reps=$2; shift 2 ;;
-    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    --arena) mode=arena; arena=(--arena); shift ;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     -*) fail "unknown argument $1" ;;
     *) only+=("$1"); shift ;;
   esac
@@ -38,7 +40,7 @@ esac
 mkdir -p "$OUT"
 
 echo "lane native: $("$bend" version)" >&2
-echo "lane cl: $emit, $(sbcl --version)" >&2
+echo "lane cl: $emit, $(sbcl --version), $mode" >&2
 if [ ${#only[@]} -gt 0 ]; then
   ops_files=()
   for name in "${only[@]}"; do
@@ -71,22 +73,34 @@ for ops in "${ops_files[@]}"; do
   [ -f "$work/input" ] || fail "no generated input for $name"
   echo "$name: $version, $reps calls per op" >&2
 
-  (cd "$work/src" && "$bend" bench.bend -o "$work/bench")
-  [ -x "$work/bench" ] || fail "$name native: no executable produced"
-  "$work/bench" "$reps" "$work/input" > "$work/res/native.tsv"
+  # One native program an op, with a main that starts that op and nothing else:
+  # the code bend makes for an op changes with what else the program can reach,
+  # and a native call is slower the more its process holds.
+  : > "$work/res/native.tsv"
+  while read -r op || [ -n "$op" ]; do
+    printf 'import Base\nimport ./bench.bend as B\n\ndef main() -> IO(Unit):\n  B.start(~B.op.%s)\n' "$op" \
+      > "$work/src/main.bend"
+    rm -f "$work/bench"
+    (cd "$work/src" && "$bend" main.bend -o "$work/bench")
+    [ -x "$work/bench" ] || fail "$name native $op: no executable produced"
+    "$work/bench" "$reps" "$work/input" < /dev/null >> "$work/res/native.tsv"
+  done < "$ops"
 
-  (cd "$work/src" && bun "$emit/src/emit-cl.ts" core.bend "$work/cl" --package "bend.text-$name") \
+  (cd "$work/src" && bun "$emit/src/emit-cl.ts" core.bend "$work/cl" --package "bend.text-$name" ${arena[@]+"${arena[@]}"}) \
     > "$work/emit.log" 2>&1 || { cat "$work/emit.log" >&2; fail "$name cl: emit failed"; }
   (cd "$work/cl" && sbcl --non-interactive --eval '(compile-file "core.lisp")') \
     > "$work/compile.log" 2>&1 || { cat "$work/compile.log" >&2; fail "$name cl: compile failed"; }
   if [ ! -f "$work/cl/core.fasl" ] || grep -aq 'caught ERROR' "$work/compile.log"; then
     fail "$name cl: compile failed, see $work/compile.log"
   fi
-  sbcl --dynamic-space-size 4096 --script "$HERE/bench.lisp" "$work/cl/core.fasl" \
-    "$dir/bench.lisp" "$reps" "$work/input" > "$work/res/cl.tsv"
+  : > "$work/res/cl.tsv"
+  while read -r op || [ -n "$op" ]; do
+    sbcl --dynamic-space-size 4096 --script "$HERE/bench.lisp" "$work/cl/core.fasl" \
+      "$dir/bench.lisp" "$reps" "$work/input" "$op" < /dev/null >> "$work/res/cl.tsv"
+  done < "$ops"
 done
 
 status=0
-python3 "$HERE/report.py" "$OUT" "$reps" "${ops_files[@]}" > "$OUT/results.txt" || status=$?
+python3 "$HERE/report.py" "$OUT" "$reps" "$mode" "${ops_files[@]}" > "$OUT/results.txt" || status=$?
 cat "$OUT/results.txt"
 case $status in 0|1) exit "$status" ;; *) exit 2 ;; esac

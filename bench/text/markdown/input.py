@@ -18,5 +18,6 @@ def section(i):
 
 
 if __name__ == "__main__":
-    doc = "".join(section(i) for i in range(100))
-    Path(sys.argv[1]).write_bytes(doc.encode("ascii"))
+    parts = [section(i).encode("ascii") for i in range(100)]
+    Path(sys.argv[1]).write_bytes(b"".join(parts))
+    Path(sys.argv[1] + ".parts").write_bytes(b"\x1e".join(parts))

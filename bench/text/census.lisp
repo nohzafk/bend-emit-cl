@@ -1,22 +1,21 @@
-;;;; sbcl --script census.lisp <core.fasl> <workload> <tuples: t|nil> <rows>
-;;;; Runs one workload once inside an arena and counts, by type, the objects
-;;;; left in the arena: every object the workload allocated, since nothing in
-;;;; an arena is collected. census.sh calls this.
+;;;; sbcl --script census.lisp FASL ADAPTER INPUT PACKAGE OP TUPLES ROWS
+;;;; Runs one call of one op inside an arena and counts, by type, the objects
+;;;; left in the arena: every object the call allocated, since nothing in an
+;;;; arena is collected. The op's input is prepared outside the arena.
+;;;; census.sh calls this.
 
 (setf sb-impl::*default-external-format* :utf-8)
-(destructuring-bind (fasl workload tuples rows) (last sb-ext:*posix-argv* 4)
+(destructuring-bind (fasl adapter input package op tuples rows) (last sb-ext:*posix-argv* 7)
   (defparameter *fasl* fasl)
-  (defparameter *workload* workload)
+  (defparameter *adapter* adapter)
+  (defparameter *input* input)
+  (defparameter *package-name* package)
+  (defparameter *op* op)
   (defparameter *tuples* (string= tuples "t"))
   (defparameter *rows* (parse-integer rows)))
-(load (merge-pathnames "corpus.lisp" *load-truename*) :external-format :utf-8)
 (load *fasl*)
-
-(multiple-value-bind (w core) (find-workload *workload*)
-  (defparameter *name* (car w))
-  (defparameter *inputs* (cdr w))
-  (defparameter *fn* (core-function core))
-  (defparameter *package-of-core* (find-package (string-upcase (format nil "bend.~a" core)))))
+(defparameter *package-of-core*
+  (find-package (string-upcase (format nil "bend.text-~a" *package-name*))))
 
 ;; With *tuples*, a pair by what it holds: the type of each component.
 (defun component (x)
@@ -75,9 +74,22 @@
       (when (zerop (sb-sys:sap-int blk)) (return)))
     h))
 
-(dolist (x *inputs*) (funcall *fn* x))  ; warm up: what a first call caches goes to the heap
-(defvar *arena* (sb-vm:new-arena (* 512 1024 1024) (* 512 1024 1024) 16))
-(defvar *keep* (sb-vm:with-arena (*arena*) (mapcar *fn* *inputs*)))
+;; The adapter's TIMED: of the ops it names, the one asked for runs, once to
+;; warm up (what a first call caches goes to the heap) and once in the arena.
+(defvar *arena* nil)
+(defvar *keep* nil)
+(defun timed (name reps prepare op check)
+  (declare (ignore reps check))
+  (when (string= name *op*)
+    (funcall op (funcall prepare))
+    (let ((input (funcall prepare)))
+      (setf *arena* (sb-vm:new-arena (* 512 1024 1024) (* 512 1024 1024) 16))
+      (setf *keep* (sb-vm:with-arena (*arena*) (funcall op input))))))
+(load *adapter*)
+(funcall (symbol-function 'benchmark) 1 *input*)
+(unless *arena*
+  (format *error-output* "no op ~a in package ~a~%" *op* *package-name*)
+  (sb-ext:exit :code 2))
 
 (let ((h (funcall (compile nil '(lambda () (census *arena*)))))
       (rows nil) (count 0) (bytes 0))
@@ -85,8 +97,8 @@
                          (incf count (car v)) (incf bytes (cdr v)))
            h)
   (setf rows (sort rows #'> :key #'third))
-  (format t "~a: ~d call~:p, ~,1f MB in the arena, ~d objects~%~%"
-          *name* (length *inputs*) (/ (sb-vm:arena-bytes-used *arena*) 1d6) count)
+  (format t "~a ~a: ~,1f MB in the arena, ~d objects~%~%"
+          *package-name* *op* (/ (sb-vm:arena-bytes-used *arena*) 1d6) count)
   (format t "~10@a ~10@a ~6@a  ~a~%" "count" "MB" "share" "type")
   (flet ((row (text n b)
            (format t "~10d ~10,2f ~5,1f%  ~a~%" n (/ b 1d6) (* 100 (/ b (max bytes 1))) text)))

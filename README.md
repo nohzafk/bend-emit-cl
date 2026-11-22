@@ -212,7 +212,7 @@ const info = await describe("src/core.bend");
 - Open regex performance notes: [`docs/regex-open.md`](./docs/regex-open.md).
 - SIMD fold experiment conclusions: [`docs/simd-fold-experiment.md`](./docs/simd-fold-experiment.md).
 - Shipping a Bend library as a Common Lisp library: [`docs/cl-library.md`](./docs/cl-library.md).
-- Benchmarks (JSON, markdown, CSV): [`bench/README.md`](./bench/README.md).
+- Benchmarks (JSON, markdown, CSV): [`bench/text/README.md`](./bench/text/README.md).
 - Bend's source is the submodule `vendor/bend` (`github.com/nohzafk/bend`, one commit deep): `git submodule update --init` after a clone. To move to another Bend version, check out its commit in `vendor/bend`, update `BEND_VERSION`, and commit the new pin.
 
 Run the full verification gate (TypeScript check, SBCL zero-warning compilation, SBCL runtime semantics tests, Bend-vs-SBCL byte-for-byte conformance tests, and fixed generated variants):

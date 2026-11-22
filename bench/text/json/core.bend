@@ -44,3 +44,17 @@ def check.unique(r: Json.Val & Bool) -> String:
       "duplicate"
     case True{}:
       check.encode(encode.bytes(v))
+
+# Fold the base check's decimal answers with U32 wraparound.
+def check.parts.go(~R: Type, ~check: R -> String, rs: List<R>, sum: U32, answer: String, number: Maybe<&2, U32>) -> String:
+  match rs number:
+    case _ None{}:
+      answer
+    case Nil{} Some{n}:
+      U32.show((sum + n : U32))
+    case r <> rest Some{n}:
+      +next = check(r)
+      check.parts.go(~R, ~check, rest, (sum + n : U32), next, U32.read(next))
+
+def check.parts(~R: Type, ~check: R -> String, rs: List<R>) -> String:
+  check.parts.go(~R, ~check, rs, 0, "", Some{0})

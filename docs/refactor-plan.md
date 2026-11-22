@@ -146,7 +146,7 @@ Lisp 文件
 1. 读线程不会把 `nil` 子节点当作字符串用。
 2. `flat` 对其它线程可见时，它的内容已经写完（ARM64 是弱内存序）。
 3. 压平之后，子树仍然能被 GC 回收。
-4. 单线程的 `bench/run.sh` 不变慢。
+4. 单线程的 `bench/text/bench.sh` 不变慢。
 
 已做：旧 runtime 在 12 个线程、3,000 轮下报 `TYPE-ERROR` 并读出错串；`test/concurrency.test.ts` 是它的夹具。独立评审提出的两处已改（`bstr-head` 先走左子节点再看 `flat`）。
 

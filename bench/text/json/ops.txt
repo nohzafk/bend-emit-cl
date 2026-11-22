@@ -1,3 +1,5 @@
 parse.bytes
 unique.keys
 encode.bytes
+parse.parts
+encode.parts

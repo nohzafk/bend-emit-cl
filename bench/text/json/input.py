@@ -24,7 +24,8 @@ def record(i):
 
 if __name__ == "__main__":
     count = 4000
-    doc = json.dumps(
-        {"count": count, "items": [record(i) for i in range(count)]}, indent=2
-    )
+    records = [record(i) for i in range(count)]
+    doc = json.dumps({"count": count, "items": records}, indent=2)
     Path(sys.argv[1]).write_bytes(doc.encode("ascii"))
+    parts = (json.dumps(item, indent=2).encode("ascii") for item in records)
+    Path(sys.argv[1] + ".parts").write_bytes(b"\x1e".join(parts))

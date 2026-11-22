@@ -1,20 +1,20 @@
 # text
 
-The speed of bend-kit's text packages in two lanes on the same input: built natively
-by Bend and emitted to Common Lisp by bend-emit-cl. The packages are `json`, `csv`
-and `markdown`.
+The speed of bend-kit's JSON, CSV and Markdown packages on the same inputs in two
+lanes: native Bend and Common Lisp emitted by bend-emit-cl.
 
-```sh
-bench/text/bench.sh             # every package, 7 calls per op
-bench/text/bench.sh --reps 15
-bench/text/bench.sh csv         # one package
-```
+`bench/text/bench.sh [--reps N] [--arena] [PACKAGE...]` runs every package by
+default, with 7 calls per op. `--arena` emits the CL lane with the emitter's
+`--arena`.
 
-It prints the fastest call of each lane in ms, the CL lane as a multiple of native,
-the CL heap allocated during its fastest call in decimal MB, and the answer. It
-compares the answers of every call, not only the fastest ones. It exits 0 when the
-answers agree, 1 on a difference, and 2 when an input, build, or lane run fails.
-A lane that does not supply an op is shown as `-` for that op.
+`report.py` prints the column legend. `native` and `cl` give the fastest call
+in each lane in ms; `x` is `cl / native`; `mean` is the mean CL call time in
+ms; `MB` is the CL heap allocation of the fastest CL call in decimal MB; and
+`GC` is mean GC time per CL call in ms. With `--arena`, `arena MB` gives the
+mean arena allocation per CL call in decimal MB. The reporter compares answers
+from every call, not only the fastest ones. A lane that does not supply an op is
+shown as `-`. The runner exits 0 when the answers agree, 1 on a difference, and
+2 when an input, build, or lane run fails.
 
 The runner measures the BendHub package at the version its `core.bend` imports:
 
@@ -32,21 +32,23 @@ checkout's package files into the build directory and rewrites both imports ther
 The default Bend binary is `$BEND_TOOLCHAINS/bend-<v>/bin/bend` for the
 version in this repository's `BEND_VERSION`, else `bend` on `PATH`. Set
 `BEND=<binary>` to override it. The emitter defaults to the bend-emit-cl checkout
-containing `bench/`; `BEND_EMIT_CL=<checkout>` overrides it. The tool also needs
+containing `bench/`; `BEND_EMIT_CL=<checkout>` measures another checkout, one run at a time. The tool also needs
 Bun, SBCL, and Python 3. Build and run output stays under the ignored `bench-out/`
 directory.
 
 ## Ops and input
 
-The ops and the input of each package are those of the package's own bench in
-bend-kit (`<package>/bench`). `<package>/input.py` generates the input for both
-lanes.
+Each package lists its ops in `<package>/ops.txt`. The single-input fixtures
+come from the packages' own benches in bend-kit (`<package>/bench`).
+`<package>/input.py` generates the large file `input` and the small inputs in
+`input.parts` for both lanes. The small inputs are separated by byte `0x1E`.
+A `.parts` op makes one library call per small input inside one timed call.
 
-| Package | Input | Ops |
+| Package | Large input | Small inputs |
 |---|---|---|
-| `json` | 4,000 records in a pretty-printed ASCII document, 1,361,421 bytes | `parse.bytes`, `unique.keys`, `encode.bytes` |
-| `csv` | 20,000 rows of five fields, CRLF line ends, quotes only where needed, 664,194 bytes; the third field cycles through plain text, a comma, doubled quotes, an embedded CRLF and an empty field | `parse`, `encode` |
-| `markdown` | 100 copies of one section, numbered 0 to 99, 35,550 bytes: a heading, inline markup, a link with a title, entities, inline HTML, nested bullet and ordered lists, a block quote, fenced code and a thematic break | `to_html` |
+| `json` | 4,000 records in a pretty-printed ASCII document, 1,361,421 bytes | 4,000 individual records, 1,037,384 bytes |
+| `csv` | 20,000 rows of five fields, CRLF line ends, quotes only where needed, 664,194 bytes; the third field cycles through plain text, a comma, doubled quotes, an embedded CRLF and an empty field | 400 documents of 50 rows, 664,593 bytes |
+| `markdown` | 100 copies of one section, numbered 0 to 99, 35,550 bytes: a heading, inline markup, a link with a title, entities, inline HTML, nested bullet and ordered lists, a block quote, fenced code and a thematic break | 100 individual sections, 35,649 bytes |
 
 The answer of an op depends on every byte of its result:
 
@@ -58,32 +60,47 @@ The answer of an op depends on every byte of its result:
   parse, the check encodes the parsed rows; a parse failure is reported with its
   position.
 - **markdown**: FNV-1a over every byte of the HTML. The package's own bench states
-  the same checksum for this document, `1940336995`.
+  the same checksum for the large document, `1940336995`.
+
+For `.parts` ops, the check sums the individual answers with 32-bit wraparound
+or reports the first nonnumeric answer.
 
 ## Lanes
 
 | Lane | What runs |
 |---|---|
-| native | `<package>/bench.bend` built with `bend -o` calls `<package>/core.bend`. |
-| cl | `<package>/core.bend` emitted as a whole program and compiled by SBCL; `bench.lisp` times the calls made by `<package>/bench.lisp`. |
+| native | One program per op. `bench.sh` writes a `main.bend` that calls `B.start(~B.op.<op>)` and compiles it with `bend -o`. `<package>/bench.bend` defines `start` and one `op.<name>` per op, but no `main`. |
+| cl | `<package>/core.bend` is emitted as a whole program and compiled by SBCL. Each op runs in its own SBCL process: `bench.lisp` makes one untimed call through `<package>/bench.lisp`, runs a full GC, then times the remaining calls. |
 
-Both lanes time one call of the same pure Bend operation:
+With all five JSON ops in one native program, the fastest calls of `parse.bytes`,
+`unique.keys` and `encode.bytes` took 5.3, 4.3 and 3.5 ms, respectively. In separate
+programs they took 3.0, 2.2 and 2.7 ms. Adding one more reachable case to the program
+was enough to slow the other ops whether or not that case ran. The cause is unknown.
+CSV and Markdown showed no such difference.
+
+Both lanes time the same pure operations. In the signatures, `Rows` and `Parsed`
+are the CSV types `List<&1, List<&1, Bytes.Bytes>>` and `Result<&1, &1, U32, Rows>`.
 
 | Op | Signature |
 |---|---|
-| json `parse.bytes` | `Bytes -> Maybe<Val>` |
-| json `unique.keys` | `Val -> Val & Bool` |
-| json `encode.bytes` | `Val -> Bytes` |
-| csv `parse` | `Bytes -> Result<U32, List<List<Bytes>>>` |
-| csv `encode` | `List<List<Bytes>> -> Bytes` |
+| json `parse.bytes` | `Bytes.Bytes -> Maybe<&1, Json.Val>` |
+| json `unique.keys` | `Json.Val -> Json.Val & Bool` |
+| json `encode.bytes` | `Json.Val -> Bytes.Bytes` |
+| json `parse.parts` | `List<Bytes.Bytes> -> List<Maybe<&1, Json.Val>>` |
+| json `encode.parts` | `List<Json.Val> -> List<Bytes.Bytes>` |
+| csv `parse` | `Bytes.Bytes -> Parsed` |
+| csv `encode` | `Rows -> Bytes.Bytes` |
+| csv `parse.parts` | `List<Bytes.Bytes> -> List<Parsed>` |
+| csv `encode.parts` | `List<Rows> -> List<Bytes.Bytes>` |
 | markdown `to_html` | `String -> String` |
+| markdown `to_html.parts` | `List<&2, String> -> List<&2, String>` |
 
 The Lisp adapters pass the emitted structs, lists and tuples unchanged. A `String`
-crosses as a Lisp string: for `to_html` the CL timer includes taking the Lisp
-string in and handing a flat Lisp string back. Both lanes read the file before any
-timer starts. Each call gets freshly prepared input: packed bytes for a parse, a
-parsed value for `unique.keys` or an encode. Neither preparation nor the answer
-checks are timed. Native uses bend-kit's `Time.mono.us`; CL uses
+crosses as a Lisp string: the CL timer for Markdown includes passing Lisp strings
+in and getting flat Lisp strings back. Both lanes read the files before any timer
+starts. Each call gets freshly prepared input, such as packed bytes for a parse
+or parsed values for `unique.keys` and the encodes. Neither preparation nor the
+answer checks are timed. Native uses bend-kit's `Time.mono.us`; CL uses
 `get-internal-real-time` and measures allocation with `sb-ext:get-bytes-consed`.
 
 A package adds a directory with `ops.txt` (one op per line), `input.py` (writes to
@@ -96,17 +113,54 @@ for the shared reporter.
 
 ## Results
 
-2026-11-22, Apple M3 Max, macOS 27.2.1; Bend 2.0.40, bend-emit-cl `04cde2c`,
-SBCL 2.6.10; the package versions above. Fastest of 15 calls per lane, in ms.
+Apple M3 Max, Bend 2.0.40, SBCL 2.6.10, emitter b252bc3, and the package versions
+above. Both modes use 15 calls per op and agree on the answers for every op.
 
-| Package | Op | Native ms | CL ms | CL/native | CL heap MB | Answer |
-|---|---|---:|---:|---:|---:|---:|
-| csv | parse | 4.907 | 9.128 | 1.9× | 23.0 | 2571236663 |
-| csv | encode | 9.899 | 15.040 | 1.5× | 31.1 | 2571236663 |
-| json | parse.bytes | 3.157 | 17.143 | 5.4× | 108.9 | 4114665117 |
-| json | unique.keys | 2.331 | 5.220 | 2.2× | 25.7 | 4114665117 |
-| json | encode.bytes | 2.740 | 7.007 | 2.6× | 6.2 | 4114665117 |
-| markdown | to_html | 12.919 | 5.029 | 0.4× | 30.8 | 1940336995 |
+### Heap
 
-The answers agree for all six ops. The CL times are 1.5× to 5.4× the native times
-on `json` and `csv`, and 0.4× on `markdown`.
+| package | op | native | cl | x | mean | MB | GC | answer |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| csv | `parse` | 4.944 | 9.091 | 1.8 | 9.430 | 23.0 | 0.000 | 2571236663 |
+| csv | `encode` | 10.458 | 14.524 | 1.4 | 17.471 | 31.1 | 1.860 | 2571236663 |
+| csv | `parse.parts` | 4.844 | 8.838 | 1.8 | 9.493 | 23.1 | 0.388 | 1786898835 |
+| csv | `encode.parts` | 9.804 | 13.733 | 1.4 | 15.468 | 30.7 | 0.699 | 1786898835 |
+| json | `parse.bytes` | 3.249 | 17.383 | 5.4 | 21.644 | 108.9 | 3.407 | 4114665117 |
+| json | `unique.keys` | 2.314 | 5.233 | 2.3 | 11.603 | 25.7 | 4.515 | 4114665117 |
+| json | `encode.bytes` | 2.770 | 7.416 | 2.7 | 12.841 | 6.2 | 0.000 | 4114665117 |
+| json | `parse.parts` | 5.465 | 17.080 | 3.1 | 22.352 | 109.0 | 4.482 | 970527676 |
+| json | `encode.parts` | 3.760 | 6.497 | 1.7 | 13.001 | 6.0 | 0.960 | 970527676 |
+| markdown | `to_html` | 13.695 | 5.165 | 0.4 | 5.919 | 30.8 | 0.114 | 1940336995 |
+| markdown | `to_html.parts` | 12.748 | 5.183 | 0.4 | 5.916 | 31.0 | 0.084 | 3397713550 |
+
+### Arena (`--arena`)
+
+| package | op | native | cl | x | mean | MB | GC | arena MB | answer |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| csv | `parse` | 4.844 | 19.674 | 4.1 | 21.332 | 36.2 | 0.682 | 23.1 | 2571236663 |
+| csv | `encode` | 9.934 | 15.095 | 1.5 | 15.174 | 2.2 | 0.000 | 31.1 | 2571236663 |
+| csv | `parse.parts` | 4.705 | 19.806 | 4.2 | 20.606 | 36.4 | 0.183 | 26.3 | 1786898835 |
+| csv | `encode.parts` | 10.197 | 14.408 | 1.4 | 14.769 | 2.1 | 0.000 | 32.9 | 1786898835 |
+| json | `parse.bytes` | 3.070 | 34.192 | 11.1 | 39.633 | 35.9 | 3.483 | 113.6 | 4114665117 |
+| json | `unique.keys` | 2.252 | 11.783 | 5.2 | 14.312 | 17.2 | 1.868 | 25.6 | 4114665117 |
+| json | `encode.bytes` | 2.711 | 8.395 | 3.1 | 8.694 | 2.1 | 0.000 | 39.4 | 4114665117 |
+| json | `parse.parts` | 5.291 | 29.533 | 5.6 | 31.039 | 39.1 | 0.757 | 165.0 | 970527676 |
+| json | `encode.parts` | 3.661 | 9.099 | 2.5 | 9.544 | 5.8 | 0.000 | 66.3 | 970527676 |
+| markdown | `to_html` | 12.915 | 5.333 | 0.4 | 5.370 | 0.0 | 0.000 | 30.9 | 1940336995 |
+| markdown | `to_html.parts` | 12.617 | 5.490 | 0.4 | 5.517 | 0.3 | 0.000 | 31.5 | 3397713550 |
+
+## Allocation census
+
+`bench/text/census.sh [--tuples] [--rows N] PACKAGE OP` reports allocations by
+type for one call in the CL lane. It emits the core in heap mode, prepares input
+outside the arena, and runs the op inside an arena where nothing is collected.
+It then counts the objects left in that arena. `--tuples` distinguishes pairs by
+the types of their components; `--rows` sets the number of types to list (default
+25).
+
+- JSON `parse.bytes`: 109.1 MB and 2,768,275 objects. The 424,018 closures made in
+  `json_runb` account for 29.8% of the bytes, 888,040 `TUPLE` for 26.1%, and
+  428,018 `BTHUNK` for 12.6%.
+- CSV `parse`: 23.06 MB and 826,316 objects, including 342,312 `CONS` (23.7% of
+  bytes), 160,000 `BYTES` (22.2%) and 100,000 `SPAN` (20.8%).
+- CSV `encode`: 31.10 MB and 1,400,456 objects, including 988,454 `CONS` (50.9%
+  of bytes) and 268,001 `BYTES` (27.6%).
