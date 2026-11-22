@@ -1,8 +1,8 @@
 // ---- Strictness Pass ----
-// Asks of a body's form (codegen/form.ts) whether running it always forces a
+// Asks of a body's form (codegen/form.ts) whether running it always reads a
 // parameter. The forms are few: cond, if, and/or, let/let*, the loop forms,
-// calls. A call evaluates all its arguments; a lambda, a thunk or a bpass
-// evaluates nothing. sx_parse reads text as such forms, for the passes that
+// calls. A call evaluates all its arguments; a lambda does not evaluate
+// its body. sx_parse reads text as such forms, for the passes that
 // work on emitted text.
 
 export type Sx = string | Sx[];
@@ -82,7 +82,7 @@ export function sx_strict(f: Sx, p: string): boolean {
   const any = (ys: Sx[]) => ys.some((y) => sx_strict(y, p));
   if (typeof h !== "string") return any(f);
   switch (h) {
-    case "bpass": case "beager": case "make-bthunk": case "lambda": case "quote": case "function": case "declare":
+    case "lambda": case "quote": case "function": case "declare":
     case "cl:go":
       return false;
     case "and": case "or":

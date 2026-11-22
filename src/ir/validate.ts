@@ -1,7 +1,7 @@
 // ---- IR: The Validator ----
 // What must hold of a unit after every pass. docs/ir-rfc.md, section 3.4. It knows the unit's
 // phase; a def of a machine-phase unit that keeps its value-phase body has that checked as one.
-// It checks value counts and known types. A Fill writes a non-lazy parameter at an end;
+// It checks value counts and known types. A Fill writes a parameter at an end;
 // its reads can only take it apart, return or hand it on, or target a Fill, never in a closure.
 // Linear use in general is lowering's dup_check's job on the Bend terms.
 import { children, MACHINE_ONLY, reads, varShow } from "./node.ts";
@@ -11,13 +11,12 @@ import type { Frames, Node, Param, Unit, Var } from "./node.ts";
 
 interface Ctx {
   scope: Set<Var>;
-  lazy: Set<Var>; // the parameters in scope whose mode is lazy
   loop: Param[][] | null; // the parameters of each arm of the loop a Jump here would go round
   tail: boolean; // the node's value is the value of the def, of the function value or of the loop's round
   want: number | null; // how many values are expected here; null: one, as a single value
   frames?: Frames | null; // the frames of the loop a Jump here would go round
   buffer?: boolean; // that loop has a buffer
-  closure?: "Lam" | "Thunk"; // the innermost closure containing this node
+  closure?: "Lam"; // the innermost closure containing this node
   fill?: { targets: ReadonlySet<Var>; err: Err; late?: true }; // only for the machine-phase def body; late: something of the def runs after what is a last step here
 }
 type Bind = (v: Var, cx: Ctx) => void;
@@ -47,11 +46,8 @@ export function validate(u: Unit): string[] {
     };
     // in the value phase a def of a loop ends in a Jump to a def of that loop; in the machine phase its body is the Loop
     const group = (): Param[][] | null => (d.loop.length > 0 ? d.loop.map((k) => u.defs.get(k)?.params ?? []) : null);
-    const cx: Ctx = { scope: new Set(), lazy: new Set(), loop: u.phase === "values" ? group() : null, tail: true, want: d.ret.k === "values" ? d.ret.of.length : null };
-    for (const p of d.params) {
-      bind(p.v, cx);
-      if (p.mode === "lazy") cx.lazy.add(p.v);
-    }
+    const cx: Ctx = { scope: new Set(), loop: u.phase === "values" ? group() : null, tail: true, want: d.ret.k === "values" ? d.ret.of.length : null };
+    for (const p of d.params) bind(p.v, cx);
     // a Jump gives what the def it goes to gives: the defs of a loop give as many values each
     const count = (t: Ty): number => (t.k === "values" ? t.of.length : 1);
     for (const k of d.loop) {
@@ -60,7 +56,7 @@ export function validate(u: Unit): string[] {
     }
     if (d.values) {
       if (u.phase === "values") err("it keeps a value-phase body beside its body, which is one");
-      check({ ...u, phase: "values" }, d.values, { scope: new Set(cx.scope), lazy: new Set(), loop: group(), tail: true, want: cx.want }, bind, (what) => err(`in the value phase: ${what}`));
+      check({ ...u, phase: "values" }, d.values, { scope: new Set(cx.scope), loop: group(), tail: true, want: cx.want }, bind, (what) => err(`in the value phase: ${what}`));
     }
     if (d.body) {
       if (u.phase === "machine") {
@@ -74,7 +70,7 @@ export function validate(u: Unit): string[] {
           cx.fill = { targets: filled, err };
           for (const v of filled) {
             const p = d.params.find((p) => p.v === v);
-            if (!p || p.mode === "lazy") err(`a Fill target ${varShow(v)} is not a non-lazy parameter`);
+            if (!p) err(`a Fill target ${varShow(v)} is not a parameter`);
           }
         }
       }
@@ -101,9 +97,7 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
   // an end of the def: the last step, with nothing of the def after it
   const end = cx.tail && !cx.fill?.late;
   if (read) checkFilledRead(read, cx, allowedRead || (n.$ === "Var" && end));
-  const inner = (): Ctx => ({ ...cx, scope: new Set(cx.scope), lazy: new Set(cx.lazy) });
-  const thunk = (body: Node, b = bind, e = err) =>
-    check(u, body, { ...inner(), loop: null, tail: false, want: null, closure: "Thunk" }, b, e);
+  const inner = (): Ctx => ({ ...cx, scope: new Set(cx.scope) });
   const seen = (v: Var) => {
     if (!cx.scope.has(v)) err(`${varShow(v)} is read outside its scope`);
   };
@@ -115,24 +109,11 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
     else if (cx.want === null) err(`${n.$} gives several values where one is expected`);
     else if (n.ty.of.length !== cx.want) err(`${n.$} gives ${n.ty.of.length} values where ${cx.want} are expected`);
   };
-  // The arguments of a call or of a jump, or a loop's first values: a Thunk only where the parameter is lazy, a Pass there
-  // or, of a variable that holds no thunk, where the parameter is lazy to its body and no call passes a thunk (value).
-  // ps: the parameters; null: `what` has none that is lazy; undefined: not known, an error said why.
-  const args = (xs: Node[], ps: Param[] | null | undefined, what: string) => {
+  // Calls, jumps, and loop starts give one value per argument. Calls at the end
+  // of the def may pass on a Fill target.
+  const args = (xs: Node[], ps: Param[] | undefined, what: string) => {
     if (ps && xs.length !== ps.length) err(`${what} has ${xs.length} arguments for ${ps.length} parameters`);
-    xs.forEach((a, i) => {
-      const allowed = n.$ === "Call" && end;
-      if (a.$ !== "Thunk" && a.$ !== "Pass") return operand(a, allowed);
-      if (u.phase === "values") return err(`${a.$} in the value phase`);
-      if (a.ty.k === "values") err(`${a.$} has several values`);
-      if (ps === null) err(`a ${a.$} is an argument of ${what}, which has no lazy parameter`);
-      else if (ps && ps[i] && (ps[i]!.mode === "strict" || (ps[i]!.mode === "value" && a.$ === "Thunk"))) err(`${what} passes a ${a.$} to parameter ${i + 1}, which is not lazy`);
-      else if (ps && ps[i] && ps[i]!.mode === "value" && a.$ === "Pass" && cx.lazy.has(a.v)) err(`${what} passes ${varShow(a.v)}, which may hold a thunk, to parameter ${i + 1}, which holds none`);
-      if (a.$ === "Pass") {
-        seen(a.v);
-        checkFilledRead(a.v, cx, allowed);
-      } else thunk(a.body);
-    });
+    xs.forEach((a) => operand(a, n.$ === "Call" && end));
   };
   if (u.phase === "values" && MACHINE_ONLY.has(n.$)) return err(`${n.$} in the value phase`);
   switch (n.$) {
@@ -140,7 +121,6 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
       gives(false);
       seen(n.v);
       if (!tyFits(n.ty, n.v.ty)) err(`${varShow(n.v)} is read as ${tyShow(n.ty)}`);
-      if (cx.lazy.has(n.v) && u.phase === "machine") err(`${varShow(n.v)} is lazy and is read without a Force`);
       return;
     case "Lit":
       return gives(false);
@@ -161,7 +141,7 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
         return;
       }
       gives(true);
-      return args(n.args, null, `the operation ${n.op}`);
+      return n.args.forEach(go);
     case "Call": {
       gives(true);
       const callee = u.defs.get(n.def);
@@ -180,7 +160,7 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
     case "Apply":
       gives(false);
       go(n.f);
-      return args(n.args, null, "a call of a function value");
+      return n.args.forEach(go);
     case "Make":
     case "Fill": {
       gives(false);
@@ -199,7 +179,7 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
         if (n.same && n.same.length !== n.args.length) err(`a Fill with ${n.same.length} same flags for ${n.args.length} fields`);
         operand(n.into, n.into.$ === "Var");
       }
-      return args(n.args, null, `${n.$} of ${n.ctor}`);
+      return n.args.forEach(go);
     }
     case "Field": {
       gives(false);
@@ -214,18 +194,6 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
       for (const p of n.params) bind(p, cx2);
       return check(u, n.body, cx2, bind, err);
     }
-    case "Thunk":
-      // A misplaced thunk still contains reads, though its body is not checked for shape.
-      if (cx.fill) thunk(n.body, () => {}, () => {});
-      return err("a Thunk that is not an argument of a call");
-    case "Pass":
-      // one that is an argument was taken by args()
-      return err(`a ${n.$} that is not an argument of a call`);
-    case "Force":
-      gives(false);
-      seen(n.v);
-      if (!cx.lazy.has(n.v)) err(`Force of ${varShow(n.v)}, which is not a lazy parameter`);
-      return;
     case "Values":
       if (n.ty.k !== "values" || n.ty.of.length !== n.vals.length) err(`Values of ${n.vals.length} is typed as ${n.ty.k === "values" ? n.ty.of.length + " values" : "one value"}`);
       else gives(true);
@@ -281,10 +249,7 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
         // a round's last step is the def's only when the Loop is, and nothing (a frame's hole, the buffer's end) comes after the rounds
         const late = cx.fill && (!cx.tail || n.frames || n.buffer) ? { ...cx.fill, late: true as const } : cx.fill;
         const cx2: Ctx = { ...inner(), loop: n.arms.map((x) => x.params), tail: true, frames: n.frames ?? null, buffer: n.buffer === true, ...(late ? { fill: late } : {}) };
-        for (const p of a.params) {
-          bind(p.v, cx2);
-          if (p.mode === "lazy") cx2.lazy.add(p.v);
-        }
+        for (const p of a.params) bind(p.v, cx2);
         check(u, a.body, cx2, bind, err);
       }
       if (n.own && (n.arms.length !== 1 || n.frames || n.buffer || n.own > (first?.params.length ?? 0))) err(`a Loop with ${n.own} slots of its own that has several arms, frames, a buffer or fewer parameters`);
@@ -293,15 +258,14 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
       if (n.buffer && (n.frames || n.arms.length !== 1)) err(n.frames ? "a Loop with a buffer and frames" : `a Loop with a buffer and ${n.arms.length} arms`);
       if (n.frames) {
         if (n.arms.length !== 1) err(`a Loop with frames and ${n.arms.length} arms`);
-        const lazy = new Set(n.arms.flatMap((a) => a.params.filter((p) => p.mode === "lazy").map((p) => p.v)));
         if (n.frames.sites.length === 0) err("a Loop with frames and no site");
-        const base: Ctx = { scope: new Set(), lazy: new Set(), loop: null, tail: false, want: n.frames.rs ? n.frames.rs.length : null, frames: null, closure: cx.closure, fill: cx.fill };
+        const base: Ctx = { scope: new Set(), loop: null, tail: false, want: n.frames.rs ? n.frames.rs.length : null, frames: null, closure: cx.closure, fill: cx.fill };
         bind(n.frames.r, base);
         for (const v of n.frames.rs ?? []) bind(v, base);
         for (const s of n.frames.sites) {
           // a hole is evaluated after the round that made its frame, and outside the arm: it reads r and what the
           // frame saved, and nothing else, not even what is in scope where the Loop is
-          const cx3: Ctx = { ...base, scope: new Set([...base.scope, ...s.saved]), lazy: new Set(s.saved.filter((v) => lazy.has(v))) };
+          const cx3: Ctx = { ...base, scope: new Set([...base.scope, ...s.saved]) };
           // the rest of a round ends as a round does: in a value, or in a Jump of this loop
           if (s.ends && n.frames.rs) err("a site that is the rest of a round in a Loop that gives several values");
           check(u, s.hole, s.ends ? { ...cx3, loop: n.arms.map((x) => x.params), tail: true, frames: n.frames } : cx3, bind, err);

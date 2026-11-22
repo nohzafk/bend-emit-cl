@@ -6,7 +6,7 @@
 // Each value the def can end in (through a Let, the arms of a Match, the two ends of a Bool.pick) is a site. A site
 // E that holds a call of the def on a path that is always evaluated when E is (through the arguments of a call of a
 // def of this unit, of a constructor, of cons and of the arithmetic sx_call_head names, and through what a
-// Bool.pick, an and or an or tests first; not under a function value, a thunk or what such a test chooses) is
+// Bool.pick, an and or an or tests first; not under a function value or what such a test chooses) is
 // that call in a hole, E[r]:
 //   the hole is r itself     the call is the round's last step: a Jump.
 //   anything else            a Jump with a frame: the frame saves the variables the hole reads, and the hole is
@@ -144,8 +144,8 @@ function buffered(u: Unit, d: Def, body: Node, ops: Ops): { body: Node; steps: n
     if (s.args !== null && env.pending) return bail(`a value it returns calls itself again while ${ops.name(env.pending)} holds a call of itself`);
     steps++;
     if (s.args !== null) return bound(s.binds, { $: "Jump", to: 0, args: s.args, ty: d.ret, pieces: s.pieces });
-    // Several ends may end in the pending call, and each gets what it left to the Jump: a copy, since a thunk among it
-    // binds variables of its own.
+    // Several ends may end in the pending call, and each gets what it left to the Jump: a copy, since its expressions can bind
+    // variables of their own.
     const hole = env.hole!;
     return { $: "Jump", to: 0, args: hole.args.map((a) => clone(u, a)), ty: d.ret, pieces: [...s.pieces, ...hole.pieces.map((p) => ({ char: p.char, e: clone(u, p.e) }))] };
   };
@@ -156,8 +156,8 @@ function buffered(u: Unit, d: Def, body: Node, ops: Ops): { body: Node; steps: n
     if (x.$ === "Prim" && x.op === P.if) return { ...x, args: [x.args[0]!, typed(t, x.args[1]!), typed(t, x.args[2]!)] };
     return { ...t, args: [t.args[0]!, x] };
   };
-  // what evaluating it there costs or can do: a variable, a literal and a thunk not yet run can wait for the Jump
-  const waits = (y: Node): boolean => y.$ === "Var" || y.$ === "Pass" || y.$ === "Lit" || y.$ === "Thunk";
+  // what evaluating it there costs or can do: a variable or a literal can wait for the Jump
+  const waits = (y: Node): boolean => y.$ === "Var" || y.$ === "Lit";
   const walk = (n: Node, env: Env): Node => {
     switch (n.$) {
       case "Let": {
@@ -257,9 +257,9 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
     inits = body.inits;
   } else {
     // the round's own parameters: the def's are the loop's start
-    const params = d.params.map((p) => ({ v: fresh(u, p.v.hint, p.v.ty), mode: p.mode }));
+    const params = d.params.map((p) => ({ v: fresh(u, p.v.hint, p.v.ty) }));
     arm = { params, body: subst(body, new Map(d.params.map((p, i) => [p.v, ref(params[i]!.v)]))) };
-    inits = d.params.map((p) => (p.mode === "lazy" ? { $: "Pass", v: p.v, ty: p.v.ty } : ref(p.v)));
+    inits = d.params.map((p) => ref(p.v));
   }
   const was = body.$ === "Loop";
   const several = d.ret.k === "values" ? d.ret.of : null;
@@ -335,7 +335,7 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
       const pre: [Var, Node][] = [];
       for (let j = the ? 1 : 0; j < i; j++) {
         const x = kids[j]!;
-        if (x.$ === "Var" || x.$ === "Lit" || x.$ === "Thunk" || x.$ === "Pass" || x.$ === "Lam") continue;
+        if (x.$ === "Var" || x.$ === "Lit" || x.$ === "Lam") continue;
         const v = fresh(u, `$fl${floated++}`, x.ty);
         pre.push([v, x]);
         next[j] = ref(v);
@@ -444,8 +444,8 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
 type Jump = Extract<Node, { $: "Jump" }>;
 const hasJump = (n: Node): boolean => n.$ === "Jump" || children(n).some(hasJump);
 const jumpsOf = (n: Node, out: Jump[] = []): Jump[] => (n.$ === "Jump" ? (out.push(n), out) : (children(n).forEach((c) => jumpsOf(c, out)), out));
-const reads = (n: Node, v: Var): number => ((n.$ === "Var" || n.$ === "Force" || n.$ === "Pass") && n.v === v ? 1 : 0) + children(n).reduce((k, c) => k + reads(c, v), 0);
-const deferred = (n: Node, v: Var): boolean => (n.$ === "Thunk" || n.$ === "Lam" ? reads(n, v) > 0 : children(n).some((c) => deferred(c, v)));
+const reads = (n: Node, v: Var): number => (n.$ === "Var" && n.v === v ? 1 : 0) + children(n).reduce((k, c) => k + reads(c, v), 0);
+const deferred = (n: Node, v: Var): boolean => (n.$ === "Lam" ? reads(n, v) > 0 : children(n).some((c) => deferred(c, v)));
 // The nodes an arm ends in, as the printer takes them (showTail): a Jump goes round, any other gives the loop's value.
 function mapEnds(n: Node, jump: (j: Jump) => Node, end: (x: Node) => Node): Node {
   switch (n.$) {
@@ -525,13 +525,13 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
     let why = "";
     for (const j of js) {
       const a = j.args[k]!;
-      if ((a.$ === "Var" || a.$ === "Pass") && a.v === v) why = "a call of itself in tail position passes it on as it is";
+      if (a.$ === "Var" && a.v === v) why = "a call of itself in tail position passes it on as it is";
       else if (!front(a)) why = "a call of itself in tail position passes something other than a character in front of it";
       else {
         const [c, acc] = children(a) as [Node, Node];
         const inner = unstore(acc);
         if (!(inner.$ === "Var" && inner.v === v))
-          why = inner.$ === "Force" && inner.v === v ? "it is lazy: a call of itself in tail position forces it to put a character in front of it" : "a call of itself in tail position puts a character in front of something other than it";
+          why = "a call of itself in tail position puts a character in front of something other than it";
         else if (reads(c, v) > 0) why = "a call of itself in tail position reads it to compute the character it puts in front";
       }
       if (why) break;
@@ -567,7 +567,7 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
         const early: [Var, Node][] = [];
         const args = j.args.map((x, i): Node => {
           if (i === k) return ref(v);
-          if (i > k || bare(x) || x.$ === "Thunk" || x.$ === "Pass") return x;
+          if (i > k || bare(x)) return x;
           const t = fresh(u, `$bd${tmp++}`, x.ty);
           early.push([t, x]);
           return ref(t);
@@ -585,7 +585,7 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
         return { $: "Let", v: whole, val: { $: "Prim", op: P.sbDone, args: [ref(sb), ref(sp), ref(v)], ty: v.ty }, body: subst(x, new Map([[v, ref(whole)]])), ty: x.ty };
       },
     );
-    params.push({ v: sb, mode: "strict" }, { v: sp, mode: "strict" });
+    params.push({ v: sb }, { v: sp });
     inits.push({ $: "Lit", value: '""', ty: BSTR }, { $: "Lit", value: 0, ty: IDX });
     own += 2;
     say(`applied, parameter ${name(k, v)}: the characters go into a buffer`);

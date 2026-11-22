@@ -29,8 +29,7 @@ function def(u: Unit, id: string, params: Param[], ret: Ty, body: Node | null, m
   u.defs.set(id, d);
   return d;
 }
-const strict = (v: Var): Param => ({ v, mode: "strict" });
-const lazy = (v: Var): Param => ({ v, mode: "lazy" });
+const param = (v: Var): Param => ({ v });
 
 /** W64.xor of the RFC: two records read apart, one made. */
 function xor(u: Unit): Def {
@@ -39,7 +38,7 @@ function xor(u: Unit): Def {
   const make: Node = { $: "Make", ctor: "W64", args: [prim("logxor", U32, ref(ah!), ref(bh!)), prim("logxor", U32, ref(al!), ref(bl!))], ty: W64 };
   const inner: Node = { $: "Match", on: ref(b!), arms: [{ pat: { k: "ctor", ctor: "W64", fields: [bh!, bl!] }, body: make }], ty: W64 };
   const body: Node = { $: "Match", on: ref(a!), arms: [{ pat: { k: "ctor", ctor: "W64", fields: [ah!, al!] }, body: inner }], ty: W64 };
-  return def(u, "W64.xor", [strict(a!), strict(b!)], W64, body, { inline: "yes" });
+  return def(u, "W64.xor", [param(a!), param(b!)], W64, body, { inline: "yes" });
 }
 
 test("a def of the value phase is well formed and prints as the RFC shows", () => {
@@ -47,7 +46,7 @@ test("a def of the value phase is well formed and prints as the RFC shows", () =
   const d = xor(u);
   expect(validate(u)).toEqual([]);
   expect(defShow(d)).toBe(
-    '(def W64.xor (:module "kit/hash/hash") (:bend "W64.xor" "hash.bend" 13) (:params (a#0 (adt W64) strict) (b#1 (adt W64) strict)) (:ret (adt W64)) (:inline yes)\n' +
+    '(def W64.xor (:module "kit/hash/hash") (:bend "W64.xor" "hash.bend" 13) (:params (a#0 (adt W64)) (b#1 (adt W64))) (:ret (adt W64)) (:inline yes)\n' +
       "  (match a#0 ((W64 (ah#2 u32) (al#3 u32)) (match b#1 ((W64 (bh#4 u32) (bl#5 u32)) (make W64 (prim logxor ah#2 bh#4) (prim logxor al#3 bl#5)))))))",
   );
   expect(unitShow(u).split("\n").slice(0, 4)).toEqual([
@@ -74,7 +73,7 @@ test("uses, freeVars, subst and clone", () => {
 test("both phases: a variable is bound once and read in its scope; a call has the def's arguments", () => {
   const u = unit();
   const [x, y] = [fresh(u, "x", U32), fresh(u, "y", U32)];
-  def(u, "f", [strict(x!)], U32, { $: "Let", v: x!, val: u32(1), body: ref(y!), ty: U32 });
+  def(u, "f", [param(x!)], U32, { $: "Let", v: x!, val: u32(1), body: ref(y!), ty: U32 });
   def(u, "g", [], U32, call("f", U32, u32(1), u32(2)));
   def(u, "h", [], U32, call("nope", U32));
   def(u, "m", [], W64, { $: "Make", ctor: "W64", args: [u32(1)], ty: W64 }, { module: "elsewhere" });
@@ -88,34 +87,25 @@ test("both phases: a variable is bound once and read in its scope; a call has th
   ]);
 });
 
-test("the value phase has no thunk, no loop, no field read", () => {
-  const u = unit();
-  const p = fresh(u, "p", U32);
-  def(u, "f", [lazy(p)], U32, { $: "Force", v: p, ty: U32 });
-  const q = fresh(u, "q", U32);
-  def(u, "g", [lazy(q)], U32, ref(q)); // a lazy parameter is read as it is: the phase has no Force
-  const r = fresh(u, "r", U32);
-  def(u, "h", [strict(r)], U32, call("g", U32, { $: "Thunk", body: u32(1), ty: U32 }));
-  def(u, "i", [], U32, call("g", U32, { $: "Pass", v: r, ty: U32 }));
-  expect(validate(u)).toEqual(["f: Force in the value phase", "h: Thunk in the value phase", "i: Pass in the value phase"]);
+test("several values in value-phase bodies and machine-phase loops", () => {
   // several values are of both phases: a def gives two, a call of it names them
   const v = unit();
   const VV: Ty = { k: "values", of: [U32, U32] };
   const [a, b, c] = [fresh(v, "a", U32), fresh(v, "b", U32), fresh(v, "c", U32)];
-  def(v, "two", [strict(c)], VV, { $: "Values", vals: [ref(c), u32(1)], ty: VV });
+  def(v, "two", [param(c)], VV, { $: "Values", vals: [ref(c), u32(1)], ty: VV });
   def(v, "sum", [], U32, { $: "BindValues", vars: [a, b], val: call("two", VV, u32(2)), body: prim("+", U32, ref(a), ref(b)), ty: U32 });
   def(v, "bad", [], U32, prim("+", U32, call("two", VV, u32(2)), u32(1)));
   // the defs of a loop give as many values each
   const [m, n] = [fresh(v, "m", U32), fresh(v, "n", U32)];
-  def(v, "l1", [strict(m)], VV, { $: "Jump", to: 1, args: [ref(m)], ty: VV }, { loop: ["l1", "l2"] });
-  def(v, "l2", [strict(n)], U32, ref(n), { loop: ["l1", "l2"] });
+  def(v, "l1", [param(m)], VV, { $: "Jump", to: 1, args: [ref(m)], ty: VV }, { loop: ["l1", "l2"] });
+  def(v, "l2", [param(n)], U32, ref(n), { loop: ["l1", "l2"] });
   expect(validate(v)).toEqual(["bad: Call gives several values where one is expected", "l1: it gives 2 value(s) and l2, of its loop, 1", "l2: it gives 1 value(s) and l1, of its loop, 2"]);
   // a loop with frames gives one value, and goes round from under no BindValues
   const fl = unit();
   fl.phase = "machine";
   const [fa, fr, fb, fc] = [fresh(fl, "a", U32), fresh(fl, "$r", U32), fresh(fl, "b", U32), fresh(fl, "c", U32)];
   const round: Node = { $: "BindValues", vars: [fb, fc], val: { $: "Values", vals: [u32(1), u32(2)], ty: VV }, body: { $: "Jump", to: 0, args: [ref(fb)], ty: VV, frame: 0 }, ty: VV };
-  def(fl, "fl", [strict(fresh(fl, "p", U32))], VV, { $: "Loop", arms: [{ params: [strict(fa)], body: round }], entry: 0, inits: [u32(0)], ty: VV, frames: { r: fr, sites: [{ saved: [], hole: ref(fr) }] } });
+  def(fl, "fl", [param(fresh(fl, "p", U32))], VV, { $: "Loop", arms: [{ params: [param(fa)], body: round }], entry: 0, inits: [u32(0)], ty: VV, frames: { r: fr, sites: [{ saved: [], hole: ref(fr) }] } });
   expect(validate(fl)).toEqual(["fl: a Loop with frames whose result variables are not as many as the values it gives"]);
   // a machine-phase unit keeps a value-phase body of two values
   const w = unit();
@@ -128,24 +118,24 @@ test("the value phase has no thunk, no loop, no field read", () => {
 test("a loop of two defs: each arm has its own parameters, and a Jump has those of the arm it goes to", () => {
   const u = unit();
   u.phase = "machine";
-  // f(n) -> g(n, x); g(n, x: lazy) -> f(n)
+  // f(n) -> g(n, x); g(n, x) -> f(n)
   const [n, fn, gn, gx] = [fresh(u, "n", U32), fresh(u, "n", U32), fresh(u, "n", U32), fresh(u, "x", W64)];
   const loop = (fromG: Node[]): Node => ({
     $: "Loop",
     entry: 0,
     inits: [ref(n!)],
     arms: [
-      { params: [strict(fn!)], body: { $: "Jump", to: 1, args: [ref(fn!), { $: "Thunk", body: { $: "Make", ctor: "W64", args: [ref(fn!), ref(fn!)], ty: W64 }, ty: W64 }], ty: U32 } },
-      { params: [strict(gn!), lazy(gx!)], body: { $: "Jump", to: 0, args: fromG, ty: U32 } },
+      { params: [param(fn!)], body: { $: "Jump", to: 1, args: [ref(fn!), { $: "Make", ctor: "W64", args: [ref(fn!), ref(fn!)], ty: W64 }], ty: U32 } },
+      { params: [param(gn!), param(gx!)], body: { $: "Jump", to: 0, args: fromG, ty: U32 } },
     ],
     ty: U32,
   });
-  const d = def(u, "f", [strict(n!)], U32, loop([ref(gn!)]), { loop: ["f", "g"] });
+  const d = def(u, "f", [param(n!)], U32, loop([ref(gn!)]), { loop: ["f", "g"] });
   def(u, "g", [], U32, null, { loop: ["f", "g"] });
   expect(validate(u)).toEqual([]);
-  expect(nodeShow(d.body!)).toBe("(loop (start 0 n#0) (((n#1 u32 strict)) (jump 1 n#1 (thunk (make W64 n#1 n#1)))) (((n#2 u32 strict) (x#3 (adt W64) lazy)) (jump 0 n#2)))");
+  expect(nodeShow(d.body!)).toBe("(loop (start 0 n#0) (((n#1 u32)) (jump 1 n#1 (make W64 n#1 n#1))) (((n#2 u32) (x#3 (adt W64))) (jump 0 n#2)))");
   const c = clone(u, d.body!);
-  expect(nodeShow(c)).toBe("(loop (start 0 n#0) (((n#4 u32 strict)) (jump 1 n#4 (thunk (make W64 n#4 n#4)))) (((n#5 u32 strict) (x#6 (adt W64) lazy)) (jump 0 n#5)))");
+  expect(nodeShow(c)).toBe("(loop (start 0 n#0) (((n#4 u32)) (jump 1 n#4 (make W64 n#4 n#4))) (((n#5 u32) (x#6 (adt W64))) (jump 0 n#5)))");
   // an arm does not see the other arm's parameters
   d.body = loop([ref(fn!)]);
   expect(validate(u)).toEqual(["f: n#1 is read outside its scope"]);
@@ -154,77 +144,63 @@ test("a loop of two defs: each arm has its own parameters, and a Jump has those 
   expect(validate(u)).toEqual(["f: its loop names nope, which is not in the unit", "f: its loop does not name it"]);
 });
 
-test("two variables are two ids; a variable holds one value; subst of a Force", () => {
+test("two variables are two ids; a variable holds one value", () => {
   const u = unit();
   const x = fresh(u, "x", U32);
-  def(u, "f", [strict(x), strict({ ...x })], U32, u32(1));
-  def(u, "g", [strict({ id: 50, hint: "vv", ty: { k: "values", of: [U32, U32] } })], U32, u32(1));
+  def(u, "f", [param(x), param({ ...x })], U32, u32(1));
+  def(u, "g", [param({ id: 50, hint: "vv", ty: { k: "values", of: [U32, U32] } })], U32, u32(1));
   const y = fresh(u, "y", U32);
-  def(u, "h", [strict(y)], U32, ref(y));
+  def(u, "h", [param(y)], U32, ref(y));
   def(u, "i", [], U32, ref(y));
-  def(u, "j", [strict(y)], U32, u32(1));
+  def(u, "j", [param(y)], U32, u32(1));
   expect(validate(u)).toEqual([
     "f: x#0 has the id of x#0",
     "g: vv#50 holds several values",
     "i: y#1 is read outside its scope",
     "j: y#1 is bound twice, also in h",
   ]);
-  const z = fresh(u, "z", U32);
-  expect(nodeShow(subst({ $: "Force", v: y, ty: U32 }, new Map([[y, ref(z)]])))).toBe("(force z#2)");
-  expect(() => subst({ $: "Pass", v: y, ty: U32 }, new Map([[y, u32(1)]]))).toThrow("ir: subst of Pass y#1 by a Lit");
-  expect(nodeShow({ $: "Lit", value: -0, ty: { k: "f32" } })).toBe("(lit f32 -0)");
 });
 
-/** A unit of the machine phase: sum(n, acc) as a loop whose acc is lazy. */
+/** A unit of the machine phase: sum(n, acc) as a loop. */
 function machine(body: (n: Var, acc: Var, ln: Var, lacc: Var) => Node): Unit {
   const u = unit();
   u.phase = "machine";
   const [n, acc, ln, lacc] = [fresh(u, "n", U32), fresh(u, "acc", U32), fresh(u, "n", U32), fresh(u, "acc", U32)];
-  def(u, "sum", [strict(n!), lazy(acc!)], U32, body(n!, acc!, ln!, lacc!), { loop: ["sum"] });
+  def(u, "sum", [param(n!), param(acc!)], U32, body(n!, acc!, ln!, lacc!), { loop: ["sum"] });
   return u;
 }
 const loopOf = (n: Var, acc: Var, ln: Var, lacc: Var, arm: Node): Node => ({
   $: "Loop",
-  arms: [{ params: [strict(ln), lazy(lacc)], body: arm }],
+  arms: [{ params: [param(ln), param(lacc)], body: arm }],
   entry: 0,
-  inits: [ref(n), { $: "Pass", v: acc, ty: U32 }],
+  inits: [ref(n), ref(acc)],
   ty: U32,
 });
 const armOf = (ln: Var, lacc: Var, jump: Node): Node => ({
   $: "Match",
   on: prim("=", BOOL, ref(ln), u32(0)),
   arms: [
-    { pat: { k: "lit", value: 1 }, body: { $: "Force", v: lacc, ty: U32 } },
+    { pat: { k: "lit", value: 1 }, body: ref(lacc) },
     { pat: { k: "default" }, body: jump },
   ],
   ty: U32,
 });
 
-test("the machine phase: a loop with a lazy parameter is well formed and prints", () => {
+test("the machine phase: a loop with a value accumulator is well formed and prints", () => {
   const u = machine((n, acc, ln, lacc) =>
-    loopOf(n, acc, ln, lacc, armOf(ln, lacc, { $: "Jump", to: 0, args: [prim("-", U32, ref(ln), u32(1)), { $: "Thunk", body: prim("+", U32, { $: "Force", v: lacc, ty: U32 }, ref(ln)), ty: U32 }], ty: U32 })),
+    loopOf(n, acc, ln, lacc, armOf(ln, lacc, { $: "Jump", to: 0, args: [prim("-", U32, ref(ln), u32(1)), prim("+", U32, ref(lacc), ref(ln))], ty: U32 })),
   );
   expect(validate(u)).toEqual([]);
   expect(nodeShow(u.defs.get("sum")!.body!)).toBe(
-    "(loop (start 0 n#0 (pass acc#1)) (((n#2 u32 strict) (acc#3 u32 lazy)) (match (prim = n#2 0) (1 (force acc#3)) (_ (jump 0 (prim - n#2 1) (thunk (prim + (force acc#3) n#2)))))))",
+    "(loop (start 0 n#0 acc#1) (((n#2 u32) (acc#3 u32)) (match (prim = n#2 0) (1 acc#3) (_ (jump 0 (prim - n#2 1) (prim + acc#3 n#2))))))",
   );
 });
 
-test("the machine phase: what a thunk, a force and a jump may not do", () => {
+test("the machine phase: what a Jump and Loop may not do", () => {
   const bad = (body: (n: Var, acc: Var, ln: Var, lacc: Var) => Node) => validate(machine(body));
-  // a lazy parameter read without a Force; a Force of a strict one
-  expect(bad((n, acc) => prim("+", U32, ref(acc), { $: "Force", v: n, ty: U32 }))).toEqual([
-    "sum: acc#1 is lazy and is read without a Force",
-    "sum: Force of n#0, which is not a lazy parameter",
-  ]);
-  // a Thunk for a strict parameter; a Thunk that is no argument of a call
-  expect(bad((n) => call("sum", U32, { $: "Thunk", body: ref(n), ty: U32 }, { $: "Let", v: { id: 99, hint: "t", ty: U32 }, val: { $: "Thunk", body: u32(1), ty: U32 }, body: u32(2), ty: U32 }))).toEqual([
-    "sum: a call of sum passes a Thunk to parameter 1, which is not lazy",
-    "sum: a Thunk that is not an argument of a call",
-  ]);
   // a Jump outside a loop; one that is not last; one with the wrong count; one to an arm the loop has not
   expect(bad(() => ({ $: "Jump", to: 0, args: [], ty: U32 }))).toEqual(["sum: a Jump outside a Loop"]);
-  expect(bad((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, prim("+", U32, u32(1), { $: "Jump", to: 0, args: [ref(ln), { $: "Pass", v: lacc, ty: U32 }], ty: U32 })))).toEqual([
+  expect(bad((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, prim("+", U32, u32(1), { $: "Jump", to: 0, args: [ref(ln), ref(lacc)], ty: U32 })))).toEqual([
     "sum: a Jump that is not the last thing its Loop's round does",
   ]);
   expect(bad((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, { $: "Jump", to: 1, args: [ref(ln)], ty: U32 }))).toEqual([
@@ -232,15 +208,12 @@ test("the machine phase: what a thunk, a force and a jump may not do", () => {
   ]);
   expect(bad((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, { $: "Jump", to: 0.5, args: [], ty: U32 }))).toEqual(["sum: a Jump to arm 0.5 of a Loop with 1"]);
   expect(bad((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, { $: "Jump", to: 0, args: [ref(ln)], ty: U32 }))).toEqual(["sum: a Jump to arm 0 has 1 arguments for 2 parameters"]);
-  // a Jump inside a thunk does not go round the loop either; a Pass of a variable out of scope
-  expect(bad((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, { $: "Jump", to: 0, args: [ref(ln), { $: "Thunk", body: { $: "Jump", to: 0, args: [], ty: U32 }, ty: U32 }], ty: U32 }))).toEqual(["sum: a Jump outside a Loop"]);
-  expect(bad((n, acc, ln, lacc) => ({ $: "Let", v: { id: 98, hint: "r", ty: U32 }, val: loopOf(n, acc, ln, lacc, u32(1)), body: call("sum", U32, u32(1), { $: "Pass", v: lacc, ty: U32 }), ty: U32 }))).toEqual([
+  expect(bad((n, acc, ln, lacc) => ({ $: "Let", v: { id: 98, hint: "r", ty: U32 }, val: loopOf(n, acc, ln, lacc, u32(1)), body: call("sum", U32, u32(1), ref(lacc)), ty: U32 }))).toEqual([
     "sum: acc#3 is read outside its scope",
   ]);
-  // a loop's start: the count and the modes are those of the arm it starts at
-  expect(bad((n, acc, ln, lacc) => ({ ...loopOf(n, acc, ln, lacc, u32(1)), inits: [{ $: "Pass", v: acc, ty: U32 }], entry: 0 }) as Node)).toEqual([
+  // a loop's start: the argument count is that of the arm it starts at
+  expect(bad((n, acc, ln, lacc) => ({ ...loopOf(n, acc, ln, lacc, u32(1)), inits: [ref(acc)], entry: 0 }) as Node)).toEqual([
     "sum: a Loop's start has 1 arguments for 2 parameters",
-    "sum: a Loop's start passes a Pass to parameter 1, which is not lazy",
   ]);
   expect(bad((n, acc, ln, lacc) => ({ ...loopOf(n, acc, ln, lacc, u32(1)), entry: 1 }) as Node)).toEqual(["sum: a Loop that starts at arm 1 of 1"]);
   // a Jump inside a function value does not go round the loop outside it
@@ -255,24 +228,24 @@ test("the machine phase: several values only where they are expected; an arm bin
   const VV: Ty = { k: "values", of: [U32, U32] };
   const w = fresh(u, "w", W64);
   const fld = (i: number): Node => ({ $: "Field", ctor: "W64", index: i, of: ref(w), ty: U32 });
-  def(u, "split", [strict(w)], VV, { $: "Values", vals: [fld(0), fld(1)], ty: VV });
+  def(u, "split", [param(w)], VV, { $: "Values", vals: [fld(0), fld(1)], ty: VV });
   const [a, b, c] = [fresh(u, "a", U32), fresh(u, "b", U32), fresh(u, "c", U32)];
-  def(u, "ok", [strict(c!)], U32, { $: "BindValues", vars: [a!, b!], val: call("split", VV, { $: "Make", ctor: "W64", args: [ref(c!), ref(c!)], ty: W64 }), body: prim("+", U32, ref(a!), ref(b!)), ty: U32 });
+  def(u, "ok", [param(c!)], U32, { $: "BindValues", vars: [a!, b!], val: call("split", VV, { $: "Make", ctor: "W64", args: [ref(c!), ref(c!)], ty: W64 }), body: prim("+", U32, ref(a!), ref(b!)), ty: U32 });
   expect(validate(u)).toEqual([]);
   const [d, e, x, hi, lo] = [fresh(u, "d", U32), fresh(u, "e", NAT), fresh(u, "x", W64), fresh(u, "hi", U32), fresh(u, "lo", U32)];
-  def(u, "bad1", [strict(x!)], U32, prim("+", U32, call("split", VV, ref(x!)), u32(1)));
+  def(u, "bad1", [param(x!)], U32, prim("+", U32, call("split", VV, ref(x!)), u32(1)));
   def(u, "bad2", [], U32, { $: "BindValues", vars: [d!], val: u32(1), body: ref(d!), ty: U32 });
-  def(u, "bad3", [strict(e!)], U32, { $: "Field", ctor: "W64", index: 2, of: ref(e!), ty: U32 });
+  def(u, "bad3", [param(e!)], U32, { $: "Field", ctor: "W64", index: 2, of: ref(e!), ty: U32 });
   const y = fresh(u, "y", W64);
-  def(u, "bad4", [strict(y)], U32, { $: "Match", on: ref(y), arms: [{ pat: { k: "ctor", ctor: "W64", fields: [hi!, lo!] }, body: ref(hi!) }], ty: U32 });
+  def(u, "bad4", [param(y)], U32, { $: "Match", on: ref(y), arms: [{ pat: { k: "ctor", ctor: "W64", fields: [hi!, lo!] }, body: ref(hi!) }], ty: U32 });
   // a def of one value whose body is a Values typed as one; a Values typed as three; a call typed as one value of a def of two
   def(u, "bad5", [], U32, { $: "Values", vals: [u32(1), u32(2)], ty: U32 });
   def(u, "bad6", [], VV, { $: "Values", vals: [u32(1), u32(2)], ty: { k: "values", of: [U32, U32, U32] } });
   const z = fresh(u, "z", W64);
-  def(u, "bad7", [strict(z)], U32, call("split", U32, ref(z)));
+  def(u, "bad7", [param(z)], U32, call("split", U32, ref(z)));
   // a def of two values, one end of which gives one; a Fail stands for any count
   const k = fresh(u, "k", U32);
-  def(u, "bad8", [strict(k)], VV, { $: "Match", on: ref(k), arms: [{ pat: { k: "lit", value: 0 }, body: u32(1) }, { pat: { k: "lit", value: 1 }, body: { $: "Fail", ty: U32 } }, { pat: { k: "default" }, body: { $: "Values", vals: [u32(1), u32(2)], ty: VV } }], ty: VV });
+  def(u, "bad8", [param(k)], VV, { $: "Match", on: ref(k), arms: [{ pat: { k: "lit", value: 0 }, body: u32(1) }, { pat: { k: "lit", value: 1 }, body: { $: "Fail", ty: U32 } }, { pat: { k: "default" }, body: { $: "Values", vals: [u32(1), u32(2)], ty: VV } }], ty: VV });
   const [m, ok] = [fresh(u, "m", { k: "f32" }), fresh(u, "ok", BOOL)];
   def(u, "prim2", [], BOOL, { $: "BindValues", vars: [m!, ok!], val: prim("f32-read-raw", { k: "values", of: [{ k: "f32" }, BOOL] }), body: ref(ok!), ty: BOOL });
   const [s, t] = [fresh(u, "s", U32), fresh(u, "t", U32)];
@@ -292,24 +265,13 @@ test("the machine phase: several values only where they are expected; an arm bin
   ]);
 });
 
-test("the machine phase: a parameter that is lazy to its body and is passed no thunk takes a Pass of a value, no Thunk", () => {
-  const u = unit();
-  u.phase = "machine";
-  const [p, s, l] = [fresh(u, "p", U32), fresh(u, "s", U32), fresh(u, "l", U32)];
-  def(u, "g", [{ v: p!, mode: "value" }], U32, ref(p!));
-  const pass = (v: Var): Node => ({ $: "Pass", v, ty: U32 });
-  const body: Node = prim("+", U32, call("g", U32, pass(s!)), prim("+", U32, call("g", U32, pass(l!)), call("g", U32, { $: "Thunk", body: u32(1), ty: U32 })));
-  def(u, "f", [strict(s!), lazy(l!)], U32, body);
-  expect(validate(u)).toEqual(["f: a call of g passes l#2, which may hold a thunk, to parameter 1, which holds none", "f: a call of g passes a Thunk to parameter 1, which is not lazy"]);
-});
-
 test("the value phase: a def of a loop ends in a Jump to a def of that loop", () => {
   const u = unit();
   const [n, m, x, y] = [fresh(u, "n", U32), fresh(u, "m", U32), fresh(u, "x", U32), fresh(u, "y", U32)];
   const jump = (to: number, ...args: Node[]): Node => ({ $: "Jump", to, args, ty: U32 });
   // f(n) -> g(n, 1); g(m, x) -> f(m)
-  const f = def(u, "f", [strict(n)], U32, jump(1, ref(n), u32(1)), { loop: ["f", "g"] });
-  const g = def(u, "g", [strict(m), lazy(x)], U32, jump(0, ref(m)), { loop: ["f", "g"] });
+  const f = def(u, "f", [param(n)], U32, jump(1, ref(n), u32(1)), { loop: ["f", "g"] });
+  const g = def(u, "g", [param(m), param(x)], U32, jump(0, ref(m)), { loop: ["f", "g"] });
   expect(validate(u)).toEqual([]);
   expect(nodeShow(f.body!)).toBe("(jump 1 n#0 1)");
   f.body = jump(1, ref(n));
@@ -328,7 +290,7 @@ test("the value phase: an arm binds fields of its constructor, each once; a row 
   const u = unit();
   const [a, lo, hi, p] = [fresh(u, "a", W64), fresh(u, "lo", U32), fresh(u, "hi", U32), fresh(u, "p", NAT)];
   const on = (pat: Pat, body: Node): Node => ({ $: "Match", on: ref(a), arms: [{ pat, body }], ty: U32 });
-  const d = def(u, "f", [strict(a)], U32, on({ k: "ctor", ctor: "W64", fields: [lo], at: [1] }, ref(lo)));
+  const d = def(u, "f", [param(a)], U32, on({ k: "ctor", ctor: "W64", fields: [lo], at: [1] }, ref(lo)));
   expect(validate(u)).toEqual([]);
   expect(nodeShow(d.body!)).toBe("(match a#0 ((W64 (lo#1 u32)) lo#1))");
   d.body = on({ k: "ctor", ctor: "W64", fields: [lo, hi], at: [1, 1] }, ref(lo));
@@ -337,7 +299,7 @@ test("the value phase: an arm binds fields of its constructor, each once; a row 
   expect(validate(u)).toEqual(["f: an arm for W64, which has 2 fields, binds 1 at 2"]);
   // a Nat's predecessor
   const n = fresh(u, "n", NAT);
-  const g = def(u, "g", [strict(n)], NAT, { $: "Match", on: ref(n), arms: [{ pat: { k: "lit", value: 0 }, body: ref(n) }, { pat: { k: "lit", value: 1, fields: [p] }, body: ref(p) }], ty: NAT, num: "Nat" });
+  const g = def(u, "g", [param(n)], NAT, { $: "Match", on: ref(n), arms: [{ pat: { k: "lit", value: 0 }, body: ref(n) }, { pat: { k: "lit", value: 1, fields: [p] }, body: ref(p) }], ty: NAT, num: "Nat" });
   d.body = u32(0);
   expect(validate(u)).toEqual([]);
   // a copy binds its own, and keeps what the node says beside its parts
@@ -353,13 +315,10 @@ test("a machine-phase unit keeps a def's value-phase body, which is checked as o
   u.phase = "machine";
   const [p, x] = [fresh(u, "p", W64), fresh(u, "x", U32)];
   const values: Node = { $: "Match", on: ref(p), arms: [{ pat: { k: "ctor", ctor: "W64", fields: [x] }, body: ref(x) }], ty: U32 };
-  const machine: Node = { $: "Match", on: { $: "Force", v: p, ty: W64 }, arms: [{ pat: { k: "ctor", ctor: "W64", fields: [] }, body: { $: "Field", ctor: "W64", index: 0, of: { $: "Force", v: p, ty: W64 }, ty: U32 } }], ty: U32 };
-  const d = def(u, "f", [lazy(p)], U32, machine, { values });
+  const machine: Node = { $: "Match", on: ref(p), arms: [{ pat: { k: "ctor", ctor: "W64", fields: [] }, body: { $: "Field", ctor: "W64", index: 0, of: ref(p), ty: U32 } }], ty: U32 };
+  const d = def(u, "f", [param(p)], U32, machine, { values });
   expect(validate(u)).toEqual([]);
-  d.values = { $: "Force", v: p, ty: W64 };
-  expect(validate(u)).toEqual(["f: in the value phase: Force in the value phase"]);
   // the two bodies share the def's parameters and nothing else
-  d.values = values;
   d.body = { $: "Let", v: x, val: u32(0), body: ref(x), ty: U32 };
   expect(validate(u)).toEqual(["f: x#1 is bound twice"]);
   u.phase = "values";
@@ -396,8 +355,8 @@ test("types: a value stands only where its type fits, as far as both show", () =
 
   const u = unit();
   const [a, n, x] = [fresh(u, "a", W64), fresh(u, "n", NAT), fresh(u, "x", U32)];
-  def(u, "g", [strict(fresh(u, "p", U32))], U32, null);
-  const f = def(u, "f", [strict(a), strict(n)], U32, call("g", U32, u32(1)));
+  def(u, "g", [param(fresh(u, "p", U32))], U32, null);
+  const f = def(u, "f", [param(a), param(n)], U32, call("g", U32, u32(1)));
   expect(validate(u)).toEqual([]);
   f.body = call("g", U32, ref(n));
   expect(validate(u)).toEqual(["f: a call of g passes nat to parameter 1, which is u32"]);
@@ -418,7 +377,7 @@ function fillUnit() {
   const c = fresh(u, "c", W64);
   const a = fresh(u, "a", U32);
   const fill: Extract<Node, { $: "Fill" }> = { $: "Fill", into: ref(c), ctor: "W64", args: [ref(a), u32(2)], ty: W64 };
-  const d = def(u, "fill", [strict(c), strict(a)], W64, fill);
+  const d = def(u, "fill", [param(c), param(a)], W64, fill);
   return { u, d, fill };
 }
 
@@ -467,7 +426,7 @@ test("the validator rejects a Fill of the wrong ADT", () => {
   const { u, d, fill } = fillUnit();
   u.types.set("Other", { id: "Other", module: d.module, kind: "type", params: 0, ctors: [] });
   const other = fresh(u, "other", { k: "adt", id: "Other", args: [] });
-  d.params.push(strict(other));
+  d.params.push(param(other));
   fill.into = ref(other);
   expect(validate(u)).toEqual(["fill: a Fill of W64 into (adt Other), not W64"]);
 });
@@ -486,18 +445,6 @@ test("the validator rejects a Fill inside a Lam", () => {
   expect(validate(u)).toEqual(["fill: a Fill inside a Lam", "fill: a read of Fill target c#0 inside a Lam"]);
 });
 
-test("the validator rejects a Fill inside a Thunk", () => {
-  const { u, d, fill } = fillUnit();
-  const arg = fresh(u, "x", W64);
-  def(u, "force", [lazy(arg)], W64, { $: "Force", v: arg, ty: W64 });
-  d.body = call("force", W64, { $: "Thunk", body: fill, ty: W64 });
-  expect(validate(u)).toEqual([
-    "fill: a Fill into c#0 that is not an end",
-    "fill: a Fill inside a Thunk",
-    "fill: a read of Fill target c#0 inside a Thunk",
-  ]);
-});
-
 test("the validator rejects a Fill with the wrong number of same flags", () => {
   const { u, fill } = fillUnit();
   fill.same = [true];
@@ -507,7 +454,6 @@ test("the validator rejects a Fill with the wrong number of same flags", () => {
 test("the validator accepts two field reads before a final Fill", () => {
   const { u, d, fill } = fillUnit();
   const c = d.params[0]!.v;
-  d.params[0] = { v: c, mode: "value" };
   const hi = fresh(u, "hi", U32);
   const lo = fresh(u, "lo", U32);
   fill.args = [ref(lo), ref(hi)];
@@ -522,7 +468,7 @@ test("the validator accepts matching, filling, returning or handing on a record 
   const { u, d, fill } = fillUnit();
   const c = d.params[0]!.v;
   const x = fresh(u, "x", W64);
-  def(u, "identity", [strict(x)], W64, ref(x));
+  def(u, "identity", [param(x)], W64, ref(x));
   u.types.get("W64")!.ctors.push("OtherW64");
   u.ctors.set("OtherW64", { id: "OtherW64", type: "W64", rep: "struct", fields: [] });
   d.body = { $: "Match", on: ref(c), ty: W64, arms: [
@@ -544,16 +490,7 @@ test("the validator rejects a Fill into a Let-bound variable", () => {
   const { u, d, fill } = fillUnit();
   const c = d.params.shift()!.v;
   d.body = { $: "Let", v: c, val: { $: "Make", ctor: "W64", args: [u32(1), u32(2)], ty: W64 }, body: fill, ty: W64 };
-  expect(validate(u)).toEqual(["fill: a Fill target c#0 is not a non-lazy parameter"]);
-});
-
-test("the validator rejects a Fill into a lazy parameter", () => {
-  const { u, d } = fillUnit();
-  d.params[0]!.mode = "lazy";
-  expect(validate(u)).toEqual([
-    "fill: a Fill target c#0 is not a non-lazy parameter",
-    "fill: c#0 is lazy and is read without a Force",
-  ]);
+  expect(validate(u)).toEqual(["fill: a Fill target c#0 is not a parameter"]);
 });
 
 test("the validator rejects passing a filled record to a non-tail Call", () => {
@@ -561,20 +498,9 @@ test("the validator rejects passing a filled record to a non-tail Call", () => {
   const c = d.params[0]!.v;
   const x = fresh(u, "x", W64);
   const y = fresh(u, "y", W64);
-  def(u, "identity", [strict(x)], W64, ref(x));
+  def(u, "identity", [param(x)], W64, ref(x));
   d.body = { $: "Let", v: y, val: call("identity", W64, ref(c)), body: fill, ty: W64 };
   expect(validate(u)).toEqual(["fill: an unsupported read of Fill target c#0"]);
-});
-
-test("the validator rejects reading a filled record's field inside a Thunk", () => {
-  const { u, d, fill } = fillUnit();
-  const c = d.params[0]!.v;
-  const x = fresh(u, "x", U32);
-  const y = fresh(u, "y", U32);
-  def(u, "force", [lazy(x)], U32, { $: "Force", v: x, ty: U32 });
-  const field: Node = { $: "Field", of: ref(c), ctor: "W64", index: 0, ty: U32 };
-  d.body = { $: "Let", v: y, val: call("force", U32, { $: "Thunk", body: field, ty: U32 }), body: fill, ty: W64 };
-  expect(validate(u)).toEqual(["fill: a read of Fill target c#0 inside a Thunk"]);
 });
 
 test("the validator rejects matching a filled record inside a Lam", () => {
@@ -591,7 +517,7 @@ test("the validator limits filled record reads to targets in the machine body", 
   const c = d.params[0]!.v;
   const x = fresh(u, "x", W64);
   const y = fresh(u, "y", W64);
-  def(u, "identity", [strict(x)], W64, ref(x));
+  def(u, "identity", [param(x)], W64, ref(x));
   d.values = { $: "Let", v: y, val: call("identity", W64, ref(c)), body: ref(y), ty: W64 };
   expect(validate(u)).toEqual([]);
   d.body = d.values;
@@ -623,18 +549,6 @@ test("the validator accepts a Fill at the end of a Loop that is the def's end", 
   expect(validate(u)).toEqual([]);
 });
 
-test("a Force says the type of what the parameter holds once forced, unless it is not known", () => {
-  const u = unit();
-  u.phase = "machine";
-  const p = fresh(u, "p", U32);
-  const q = fresh(u, "q", { k: "any" });
-  const force = (v: Var): Node => ({ $: "Force", v, ty: v.ty });
-  expect(show(force(p))).toBe("(the bend-u32 (bforce p))");
-  expect(formOf(force(p))).toEqual(["the", "bend-u32", ["bforce", "p"]]);
-  expect(show(force(q))).toBe("(bforce q)");
-  expect(formOf(force(q))).toEqual(["bforce", "q"]);
-});
-
 test("a read is told a scalar, a list, a vector, a pair or a record of one constructor, not a string or one of several structs", () => {
   const u = unit();
   const prev = C.UNIT;
@@ -658,7 +572,7 @@ test("the machine phase: an ends frame is a round with its own scope", () => {
   const jump = (arg: Node, ty: Ty = U32): Extract<Node, { $: "Jump" }> => ({ $: "Jump", to: 0, args: [arg], ty });
   const site = { ends: true as const, saved: [], hole: jump(ref(r)) };
   const loop: Extract<Node, { $: "Loop" }> = {
-    $: "Loop", arms: [{ params: [strict(n)], body: { ...jump(ref(n)), frame: 0 } }], entry: 0,
+    $: "Loop", arms: [{ params: [param(n)], body: { ...jump(ref(n)), frame: 0 } }], entry: 0,
     inits: [u32(1)], ty: U32, frames: { r, sites: [site] },
   };
   const d = def(u, "round", [], U32, loop);
@@ -676,7 +590,7 @@ test("the machine phase: an ends frame is a round with its own scope", () => {
   const rs = [fresh(u, "$ra", U32), fresh(u, "$rb", U32)];
   d.ret = vv;
   d.body = {
-    ...loop, ty: vv, arms: [{ params: [strict(n)], body: { ...jump(ref(n), vv), frame: 0 } }],
+    ...loop, ty: vv, arms: [{ params: [param(n)], body: { ...jump(ref(n), vv), frame: 0 } }],
     frames: { r, rs, sites: [{ ...site, hole: jump(ref(r), vv) }] },
   };
   expect(validate(u)).toEqual(["round: a site that is the rest of a round in a Loop that gives several values"]);

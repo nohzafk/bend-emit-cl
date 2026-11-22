@@ -13,7 +13,7 @@ import type * as Bend from "../vendor/bend/bend2/bend.ts";
 // name another defun as reportRef(name), which becomes that defun's Bend def when the
 // report is written (reportLines), once every name has its origin. Recording changes
 // nothing emitted.
-export const REPORT_PASSES = ["eager", "pairs", "reuse", "build", "fwd", "rebuild", "frames", "pick", "peel", "loop", "sink"] as const;
+export const REPORT_PASSES = ["pairs", "reuse", "build", "fwd", "rebuild", "frames", "pick", "peel", "loop", "sink"] as const;
 export type ReportRec = { pass: string; fn: string; text: string };
 export const REPORT_REF = "\u0000";
 export function reportRef(lisp: string): string {

@@ -5,7 +5,7 @@ import type { HTerm, Name } from "../emit-cl.ts";
 import { loop_of } from "../frontend/reach.ts";
 import { ctr_doms, ctr_live, fun_of, tele_fill, tele_unbind, tld_of, ty_adt, ty_erased_wnf, ty_wnf } from "../frontend/terms.ts";
 import { fresh, unitNew } from "../ir/node.ts";
-import type { CtorD, Def, Mode, TypeD } from "../ir/node.ts";
+import type { CtorD, Def, TypeD } from "../ir/node.ts";
 import { ANY, tyShow } from "../ir/types.ts";
 import { validate } from "../ir/validate.ts";
 import type { Ty } from "../ir/types.ts";
@@ -158,7 +158,7 @@ export function headOf(k: Name): Def {
   const d: Def = {
     id: k,
     module: C.IMAGE?.owner.get(k) ?? "",
-    params: live.map(([, x, A]) => ({ v: fresh(u, x, tyOf(A)), mode: "strict" })),
+    params: live.map(([, x, A]) => ({ v: fresh(u, x, tyOf(A)) })),
     ret: tyOf(ret),
     body: null,
     loop: loop_of(k),
@@ -170,16 +170,13 @@ export function headOf(k: Name): Def {
   return d;
 }
 
-/** The def's parameters as its emitted body names them, and how each is passed in this round. */
-export function headParams(k: Name, names: string[], modes: Mode[]): void {
+/** The def's parameters as its emitted body names them. */
+export function headParams(k: Name, names: string[]): void {
   const d = headOf(k);
   d.params.forEach((p, i) => {
     // a variable's hint is its Lisp name for now, and the name is known only here
     (p.v as { hint: string }).hint = names[i]!;
-    p.mode = modes[i]!;
   });
-  // a lazy parameter's type is declared where it is forced: the file then emits the type
-  for (const p of d.params) if (p.mode === "lazy") clTy(p.v.ty);
 }
 
 /** The Lisp type of a value of the type. A data type the file emits is marked as used. */
@@ -242,7 +239,7 @@ export function clTy(ty: Ty): string {
 
 /** The types of the def's Lisp signature, marking its data types as used. */
 export function defClTypes(d: Def): { params: string[]; results: string[] } {
-  const params = d.params.map((p) => (p.mode === "lazy" ? "t" : clTy(p.v.ty)));
+  const params = d.params.map((p) => clTy(p.v.ty));
   const results = d.ret.k === "values" ? d.ret.of.map(clTy) : [clTy(d.ret)];
   return { params, results };
 }

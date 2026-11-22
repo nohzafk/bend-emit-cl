@@ -35,7 +35,7 @@ test("prints the cell's type first in a $r twin's ftype", () => {
     C.FL.ids.set("$build$r", "$build$r");
     const cell = fresh(u, "$cell", record);
     const x = fresh(u, "x", U32);
-    const d = def(u, "build$r", [{ v: cell, mode: "strict" }, { v: x, mode: "strict" }], record, ref(cell));
+    const d = def(u, "build$r", [{ v: cell }, { v: x }], record, ref(cell));
     expect(showDef(d).split("\n")[0]).toBe("(declaim (ftype (function (record bend-u32) (values record &optional)) $build$r))");
   } finally {
     C.UNIT = previousUnit;
@@ -45,21 +45,10 @@ test("prints the cell's type first in a $r twin's ftype", () => {
 test("prints a plain def", () => {
   const u = unitNew();
   const x = fresh(u, "_x_0", U32);
-  const d = def(u, "print_plain", [{ v: x, mode: "strict" }], U32, ref(x));
+  const d = def(u, "print_plain", [{ v: x }], U32, ref(x));
   expect(showDef(d)).toBe(`(declaim (ftype (function (bend-u32) (values bend-u32 &optional)) $print_plain))
 (defun $print_plain (_x_0)
   _x_0)
-`);
-});
-
-test("prints t for a lazy parameter", () => {
-  const u = unitNew();
-  const x = fresh(u, "_x_0", U32);
-  const d = def(u, "print_lazy", [{ v: x, mode: "lazy" }], U32, { $: "Lit", value: 42, ty: U32 });
-  expect(showDef(d)).toBe(`(declaim (ftype (function (t) (values bend-u32 &optional)) $print_lazy))
-(defun $print_lazy (_x_0)
-  (declare (ignorable _x_0))
-  42)
 `);
 });
 
@@ -77,8 +66,8 @@ test("prints a single-arm loop with slot parameters and its ftype", () => {
   const u = unitNew();
   const x = fresh(u, "_x_0", U32);
   const a = fresh(u, "_x_0", U32);
-  const d = def(u, "print_loop", [{ v: x, mode: "strict" }], U32,
-    { $: "Loop", arms: [{ params: [{ v: a, mode: "strict" }], body: ref(a) }], entry: 0, inits: [ref(x)], ty: U32 }, ["print_loop"]);
+  const d = def(u, "print_loop", [{ v: x }], U32,
+    { $: "Loop", arms: [{ params: [{ v: a }], body: ref(a) }], entry: 0, inits: [ref(x)], ty: U32 }, ["print_loop"]);
   expect(showDef(d)).toBe(`(declaim (ftype (function (bend-u32) (values bend-u32 &optional)) $print_loop))
 (defun $print_loop ($0)
   (cl:prog ()
@@ -92,25 +81,25 @@ test("declares non-t parameter types immediately after a single-arm loop's defun
   const u = unitNew();
   const [x, a] = [fresh(u, "x", U32), fresh(u, "a", U32)];
   const [y, b] = [fresh(u, "y", NAT), fresh(u, "b", NAT)];
-  const d = def(u, "print_typed_loop", [{ v: x, mode: "strict" }, { v: y, mode: "lazy" }], U32, {
+  const d = def(u, "print_typed_loop", [{ v: x }, { v: y }], U32, {
     $: "Loop", entry: 0, ty: U32,
-    inits: [ref(x), { $: "Pass", v: y, ty: NAT }],
-    arms: [{ params: [{ v: a, mode: "strict" }, { v: b, mode: "lazy" }], body: { $: "Jump", to: 0, args: [ref(a), { $: "Pass", v: b, ty: NAT }], ty: U32 } }],
+    inits: [ref(x), ref(y)],
+    arms: [{ params: [{ v: a }, { v: b }], body: { $: "Jump", to: 0, args: [ref(a), ref(b)], ty: U32 } }],
   }, ["print_typed_loop"]);
   expect(showDef(d).split("\n").slice(0, 3)).toEqual([
-    "(declaim (ftype (function (bend-u32 t) (values bend-u32 &optional)) $print_typed_loop))",
+    "(declaim (ftype (function (bend-u32 bend-nat) (values bend-u32 &optional)) $print_typed_loop))",
     "(defun $print_typed_loop ($0 $1)",
-    "  (declare (type bend-u32 $0))",
+    "  (declare (type bend-u32 $0) (type bend-nat $1))",
   ]);
 });
 
 test("keeps a plain def's ignorable parameters under slot names in a frame loop", () => {
   const u = unitNew();
   const [x, y, a, b, r] = ["x", "y", "a", "b", "$r"].map((hint) => fresh(u, hint, U32));
-  const d = def(u, "print_frame_loop", [{ v: x!, mode: "strict" }, { v: y!, mode: "strict" }], U32, {
+  const d = def(u, "print_frame_loop", [{ v: x! }, { v: y! }], U32, {
     $: "Loop", entry: 0, ty: U32, inits: [ref(x!), ref(y!)],
     frames: { r: r!, sites: [{ saved: [a!], hole: ref(a!) }] },
-    arms: [{ params: [{ v: a!, mode: "strict" }, { v: b!, mode: "strict" }], body: {
+    arms: [{ params: [{ v: a! }, { v: b! }], body: {
       $: "Jump", to: 0, frame: 0, args: [1, 2].map((value): Node => ({ $: "Lit", value, ty: U32 })), ty: U32,
     } }],
   });
@@ -129,10 +118,10 @@ test("prints a loop shared by several defs: its ftype, and each arm's reads of t
   const a = fresh(u, "_x_0", U32);
   const b = fresh(u, "_y_0", U32);
   const arms = [
-    { params: [{ v: a, mode: "strict" }], body: { $: "Jump", to: 1, args: [ref(a)], ty: U32 } },
-    { params: [{ v: b, mode: "strict" }], body: ref(b) },
+    { params: [{ v: a }], body: { $: "Jump", to: 1, args: [ref(a)], ty: U32 } },
+    { params: [{ v: b }], body: ref(b) },
   ] satisfies Extract<Node, { $: "Loop" }>["arms"];
-  const d = def(u, "print_mutual", [{ v: x, mode: "strict" }], U32,
+  const d = def(u, "print_mutual", [{ v: x }], U32,
     { $: "Loop", arms, entry: 0, inits: [ref(x)], ty: U32 }, ["print_mutual", "print_other"]);
   expect(showDef(d)).toBe(`(declaim (ftype (function (bend-u32) (values bend-u32 &optional)) $print_mutual))
 (defun $print_mutual ($0)
@@ -159,7 +148,7 @@ test("prints an ends frame as a round and only falls through for a value frame",
   });
   const hole: Node = { $: "Let", v, val: ref(r), body: choose(ref(v), jump, ref(v)), ty: U32 };
   const site = { ends: true as const, saved: [n], hole };
-  const arm = { params: [{ v: n, mode: "strict" as const }], body: { ...jump, frame: 0 } };
+  const arm = { params: [{ v: n }], body: { ...jump, frame: 0 } };
   const loop: Extract<Node, { $: "Loop" }> = {
     $: "Loop", arms: [arm], entry: 0, inits: [zero], ty: U32, frames: { r, sites: [site] },
   };

@@ -10,10 +10,6 @@ export const C = {
   // Set when the names of an emitted image were read (namesLoad): a describe of one of its modules takes symbols from them.
   NAMES: null as Map<string, Names["modules"][number]> | null,
   FL: undefined! as ReturnType<typeof file_new>,
-  // Why a parameter may hold a thunk, as the analysis found it: for the report, where the lowering met no such call.
-  THUNK_FOUND: new Map<Name, ({ from: Name } | undefined)[]>(),
-  // Why a parameter got a thunk, for the report: the first call site that passed one, as the lowering met it.
-  THUNK_WHY: new Map<Name, string[]>(),
   REPORT: [] as ReportRec[],
   // True while emitCl runs with --report: a pass that is switched off, or that stops before
   // it looks at each def, then still finds its candidates, to say why it stopped.
@@ -65,9 +61,8 @@ export const C = {
   // starts with the :overflow, :invalid and :divide-by-zero traps on, and its
   // float operations signal there. A public function that can reach F32 work
   // runs its body under ieee-floats, which masks those three traps for the call:
-  // one switch of the float modes per call, none per operation. A thunk never
-  // leaves the call that made it (a constructor's argument forces a lazy
-  // parameter), a function-typed result is the public function's further
+  // one switch of the float modes per call, none per operation. A function-typed
+  // result is the public function's further
   // parameters, and the arena runs the call on the same thread. A closure inside
   // a result (a List of functions) is the one way out: the host calls it after
   // ieee-floats has ended, so its F32 work runs under SBCL's traps, and the F32

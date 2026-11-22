@@ -123,18 +123,17 @@ export function arrayElemType(all: HTerm[] | undefined, live: boolean[] | undefi
 }
 
 // Cheap and total: an expression that always ends, without an error, in a
-// few operations. Constants and variables (a lazy parameter that may hold a
-// thunk is read as (bforce p) or (bpass p), so a plain symbol is a value);
+// few operations. Constants and variables;
 // U32 and Bool operations, U32 comparisons, conditionals and lets of such; a
 // constructor, a field read or a test of a data type; a closure, which is made
 // and not run. No call of a def, no Nat arithmetic (it fails on overflow), no
-// division, no F32 work (a comparison with a NaN signals), no string work,
-// nothing that forces a thunk. budget.n is the forms the caller allows; pass/strict.ts asks this of an
+// division, no F32 work (a comparison with a NaN signals), no string work.
+// budget.n is the forms the caller allows; pass/strict.ts asks this of an
 // operation or constructor alone and counts what it takes.
 const CHEAP_OPS = new Set([
   "+", "-", "*", "logand", "logior", "logxor", "lognot", "ash", "<", "<=", ">", ">=", "=", "/=",
   "eql", "eq", "not", "null", "and", "or", "if", "when", "unless", "cond", "progn", "values",
-  "1+", "1-", "min", "max", "zerop", "bpass", "beager",
+  "1+", "1-", "min", "max", "zerop",
   "make-tuple", "tuple-fst", "tuple-snd", "cons", "car", "cdr", "eq-p", "lt-p", "gt-p", "cmp-new",
   "u32-to-word", "word-to-u32",
   // Every array has 2^d >= 1 slots and the index is masked, so a read ends without an error.
@@ -195,7 +194,6 @@ export function cheapSx(e: Sx, budget: CheapBudget): boolean {
 function cheapWhy(h0: string): string {
   const h = h0.startsWith("cl:") ? h0.slice(3) : h0;
   if (symBare(h0).startsWith("$")) return `it calls ${reportRef(C.IMAGE ? imageFlat(h0) : h0)}`;
-  if (h === "bforce") return "it forces a value that may be a thunk";
   if (h === "funcall" || h === "apply") return "it calls a closure";
   if (h.startsWith("nat-") || h === "the-nat") return "it does Nat arithmetic, which can fail on overflow";
   if (["floor", "truncate", "mod", "rem", "/", "ceiling", "round"].includes(h)) return "it divides";

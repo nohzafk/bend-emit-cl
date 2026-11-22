@@ -210,9 +210,9 @@ test("report: peel reports cursor walkers and string uses, not unchanged defs", 
 
 test("report: a pass list reports those passes only, in the same lines", async () => {
   const all = reportOf((await cli([path.join(FIXTURES, "report.bend"), path.join(tmp, "all2"), "--report"])).out);
-  const some = await cli(["--report", "reuse,eager", path.join(FIXTURES, "report.bend"), path.join(tmp, "some")]);
+  const some = await cli(["--report", "reuse,pairs", path.join(FIXTURES, "report.bend"), path.join(tmp, "some")]);
   expect(some.code, some.err).toBe(0);
-  expect(reportOf(some.out)).toEqual(all.filter((l) => l.startsWith("eager ") || l.startsWith("reuse ")));
+  expect(reportOf(some.out)).toEqual(all.filter((l) => l.startsWith("pairs ") || l.startsWith("reuse ")));
   const eq = await cli([path.join(FIXTURES, "report.bend"), path.join(tmp, "eq"), "--report=pairs"]);
   expect(reportOf(eq.out)).toEqual(all.filter((l) => l.startsWith("pairs ")));
 });
@@ -231,10 +231,15 @@ test("report: conditions that stop a pass for the whole core", async () => {
 
 test("report: a pass name the report does not know is a usage error", async () => {
   const core = path.join(FIXTURES, "report.bend");
-  for (const args of [["--report", "eager,bogus"], ["--report=bogus"], ["--report", "bogus"]]) {
+  for (const [args, unknown] of [
+    [["--report", "reuse,bogus"], "bogus"],
+    [["--report=bogus"], "bogus"],
+    [["--report", "bogus"], "bogus"],
+    [["--report", "eager"], "eager"],
+  ] as const) {
     const r = await cli([core, path.join(tmp, "bad"), ...args]);
     expect(r.code, args.join(" ")).toBe(2);
-    expect(r.err).toContain("--report: unknown pass bogus");
+    expect(r.err).toContain(`--report: unknown pass ${unknown}`);
   }
   await expect(emitCl(core, path.join(tmp, "bad2"), undefined, { report: ["bogus"] })).rejects.toThrow("unknown pass for the report: bogus");
 });

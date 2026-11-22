@@ -21,7 +21,7 @@
 //
 // So nothing is computed that the call would not compute, and each argument is computed once at most. A
 // call of the def itself that ends up as the last thing a path does is a Jump from then on: the search
-// above is a loop that makes no thunk and keeps no frame.
+// above is a loop that keeps no frame.
 import { children, clone, fresh, withChildren } from "../ir/node.ts";
 import type { DefId, Node, Unit, Var } from "../ir/node.ts";
 import { tyFits } from "../ir/types.ts";
@@ -69,10 +69,10 @@ export interface Sunk {
 
 /**
  * The body of d with the calls that pass a computed argument to a parameter not read on every path replaced
- * by the callee's body. null when there is none. lazy: of a def, which parameters not every path reads.
+ * by the callee's body. null when there is none. unread: of a def, which parameters not every path reads.
  * The defs' own bodies are left as they are.
  */
-export function sinkCalls(u: Unit, d: SinkIn, defs: ReadonlyMap<DefId, SinkIn>, lazy: (d: DefId) => readonly boolean[], ops: SinkOps): Sunk | null {
+export function sinkCalls(u: Unit, d: SinkIn, defs: ReadonlyMap<DefId, SinkIn>, unread: (d: DefId) => readonly boolean[], ops: SinkOps): Sunk | null {
   let left = SINK.most;
   const took: DefId[] = [];
   const can = new Map<DefId, boolean>();
@@ -85,8 +85,8 @@ export function sinkCalls(u: Unit, d: SinkIn, defs: ReadonlyMap<DefId, SinkIn>, 
     const e = defs.get(self.def);
     // within: two @unsafe defs may call each other, and neither body goes into its own
     if (!e || e.id === d.id || within.includes(e.id) || self.args.length !== e.params.length) return self;
-    const lz = lazy(e.id);
-    if (!self.args.some((a, i) => lz[i] === true && a.$ !== "Var" && !ops.constant(a)) || !open(e) || left <= 0) return self;
+    const maySkip = unread(e.id);
+    if (!self.args.some((a, i) => maySkip[i] === true && a.$ !== "Var" && !ops.constant(a)) || !open(e) || left <= 0) return self;
     // a def may give a value of another type than the one it says (a proof makes the two the same type), and take
     // one: the body stays behind its call, where what is around it reads the type the def says
     if (!tyFits(e.body.ty, self.ty) || self.args.some((a, i) => !tyFits(a.ty, e.params[i]!.ty))) return self;
@@ -99,7 +99,7 @@ export function sinkCalls(u: Unit, d: SinkIn, defs: ReadonlyMap<DefId, SinkIn>, 
       const w = fresh(u, p.hint, p.ty);
       ren.set(p, w);
       if (ops.constant(a)) late.push([w, a, true]);
-      else if (lz[i] === true) late.push([w, a, false]);
+      else if (maySkip[i] === true) late.push([w, a, false]);
       else ahead.push([w, a]);
     });
     let body = clone(u, e.body, ren);

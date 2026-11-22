@@ -33,28 +33,23 @@ test("reuse: a match and a late field read qualify; a same slot and its unused b
   })) });
 });
 
-test("reuse: declines whole, forced, passed, stored and delayed uses, and needs a read and a changed end", () => {
+test("reuse: declines whole, passed, stored and delayed uses, and needs a read and a changed end", () => {
   const u = unitNew();
   const p = fresh(u, "p", R);
   const v = fresh(u, "unused", R);
   const h = fresh(u, "unused-field", U32);
   const arg = fresh(u, "arg", U32);
   const cons = make(field(p), one);
-  const delay = (body: Node): Node => ({ $: "Thunk", body, ty: body.ty });
   const lam = (body: Node): Node => ({ $: "Lam", params: [arg], body, ty: R });
   const form = (op: string, ...args: Node[]): Node => ({ $: "Prim", op, args, ty: R });
   const cases: [Node, string][] = [
     [ref(p), "used whole"],
-    [{ $: "Force", v: p, ty: R }, "in the Lisp form bforce"],
-    [{ $: "Pass", v: p, ty: R }, "in the Lisp form bpass"],
     [call("other", ref(p)), "passed to " + reportRef("$other")],
     [{ $: "Make", ctor: "Tuple", args: [ref(p), ref(v)], ty: R }, "put into a pair"],
     [{ $: "Make", ctor: "Other", args: [ref(p)], ty: R }, "stored in a record"],
     [{ $: "Apply", f: lam(ref(v)), args: [ref(p)], ty: R }, "passed to a closure"],
     [form(P.the, ref(p), ref(v)), "in the Lisp form the"],
-    [delay(cons), "inside a thunk"],
     [lam(cons), "inside a closure"],
-    [delay(match(p, ref(v))), "inside a thunk"],
   ];
   const prev = { ...C };
   C.UNIT = u;
@@ -88,7 +83,7 @@ test("reuse: only the first parameter is filled, through a twin calling another 
     u.types.set("R", { id: "R", module: "", kind: "type", params: 0, ctors: ["R"] });
     u.ctors.set("R", { id: "R", type: "R", rep: "struct", fields: [{ name: "a", ty: U32 }, { name: "b", ty: U32 }] });
     const def = (id: string, body: Node, ...params: Var[]): Def => {
-      const d: Def = { id, module: "", params: params.map(v => ({ v, mode: "strict" })), ret: R, body, loop: [], inline: "no", origin: { def: id, file: "m.bend", line: 1, variant: null } };
+      const d: Def = { id, module: "", params: params.map(v => ({ v })), ret: R, body, loop: [], inline: "no", origin: { def: id, file: "m.bend", line: 1, variant: null } };
       headTwin(d, "$" + id, id);
       return d;
     };

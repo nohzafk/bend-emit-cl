@@ -371,7 +371,7 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
           vars.push(v);
           return ref(v);
         })!;
-        const body = rewrite(normal(u, [], subst(n.body, new Map([[n.v, made]]))), cx, w);
+        const body = rewrite(normal(u, subst(n.body, new Map([[n.v, made]]))), cx, w);
         // what is bound around the call that gives the values is bound around this: the call stands where a loop can see it
         const around = (val: Node): Node => (val.$ === "BindValues" || val.$ === "Let" ? { ...val, body: around(val.body), ty: body.ty } : { $: "BindValues", vars, val, body, ty: body.ty });
         return around(vals);
@@ -390,7 +390,7 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
             return ref(v);
           });
           if (made && at === f.args.length) {
-            let body = rewrite(normal(u, [], subst(n.body, new Map([[n.v, made]]))), cx, w);
+            let body = rewrite(normal(u, subst(n.body, new Map([[n.v, made]]))), cx, w);
             for (const l of lets.reverse()) body = { $: "Let", v: l.v, val: l.val, body, ty: body.ty };
             return f.wrap(body);
           }

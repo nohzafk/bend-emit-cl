@@ -18,7 +18,7 @@ function unit(): Unit {
   return u;
 }
 const def = (u: Unit, n: Var, body: Node): Def => {
-  const d: Def = { id: "f", module: "m", params: [{ v: n, mode: "strict" }], ret: U32, body, loop: [], inline: "no", origin: { def: "f", file: "m.bend", line: 1, variant: null } };
+  const d: Def = { id: "f", module: "m", params: [{ v: n }], ret: U32, body, loop: [], inline: "no", origin: { def: "f", file: "m.bend", line: 1, variant: null } };
   u.defs.set("f", d);
   return d;
 };
@@ -39,7 +39,7 @@ function chain() {
   /** A framed Loop of its own, whose one Jump leaves its frame 0. */
   const nested = (): Node => {
     const p = fresh(u, "p", U32), r = fresh(u, "$r", U32);
-    return { $: "Loop", entry: 0, inits: [lit], ty: U32, arms: [{ params: [{ v: p, mode: "strict" }], body: { $: "Jump", to: 0, args: [ref(p)], ty: U32, frame: 0 } }], frames: { r, sites: [{ saved: [], hole: ref(r) }] } };
+    return { $: "Loop", entry: 0, inits: [lit], ty: U32, arms: [{ params: [{ v: p }], body: { $: "Jump", to: 0, args: [ref(p)], ty: U32, frame: 0 } }], frames: { r, sites: [{ saved: [], hole: ref(r) }] } };
   };
   return { u, loop, both, nested };
 }
@@ -74,8 +74,8 @@ test("frames: what a Loop inside the rest saves in its own frames is saved by th
   for (const read of [true, false]) {
     const u = unit();
     const [n, a, v, p, r] = ["n", "a", "v", "p", "$r"].map((h) => fresh(u, h, U32)) as [Var, Var, Var, Var, Var];
-    const inner: Node = { $: "Loop", entry: 0, inits: [ref(v)], ty: U32, arms: [{ params: [{ v: p, mode: "strict" }], body: { $: "Jump", to: 0, args: [ref(p)], ty: U32, frame: 0 } }], frames: { r, sites: [{ saved: [a], hole: ref(read ? a : r) }] } };
-    const d = def(u, n, { $: "Loop", entry: 0, inits: [ref(n)], ty: U32, arms: [{ params: [{ v: a, mode: "strict" }], body: bind(v, { $: "Call", def: "f", args: [ref(a)], ty: U32 }, inner) }] });
+    const inner: Node = { $: "Loop", entry: 0, inits: [ref(v)], ty: U32, arms: [{ params: [{ v: p }], body: { $: "Jump", to: 0, args: [ref(p)], ty: U32, frame: 0 } }], frames: { r, sites: [{ saved: [a], hole: ref(read ? a : r) }] } };
+    const d = def(u, n, { $: "Loop", entry: 0, inits: [ref(n)], ty: U32, arms: [{ params: [{ v: a }], body: bind(v, { $: "Call", def: "f", args: [ref(a)], ty: U32 }, inner) }] });
     expect(validate(u)).toEqual([]);
     const out = toLoop(u, d, () => {}, OPS)!.loop;
     d.body = out;

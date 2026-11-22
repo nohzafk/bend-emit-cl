@@ -1,8 +1,6 @@
 // ---- IR: Nodes, Defs and the Unit ----
-// docs/ir-rfc.md, sections 3.1, 3.3 and 3.4. A unit is in one of two phases. In the value
-// phase a body is erased Bend, with several values where a pass put them: no thunk, no loop, no write. Lowering to the machine phase
-// reads each parameter's mode and adds thunks and forces, loops, field reads, several values
-// and writes into a record.
+// A value-phase body describes Bend values, including multiple values. The machine
+// phase also represents loop slots, field reads, and writes into records.
 import { tyShow } from "./types.ts";
 import type { Ty, TypeId } from "./types.ts";
 
@@ -16,11 +14,8 @@ export interface Var {
   readonly ty: Ty;
 }
 
-/** strict: holds a value. lazy: may hold a thunk. value: lazy by analysis, but no call passes a thunk. */
-export type Mode = "strict" | "lazy" | "value";
 export interface Param {
   v: Var;
-  mode: Mode;
 }
 
 // ctor: fields are the constructor's fields the arm binds, in order. at: where each is among the constructor's
@@ -54,8 +49,7 @@ type Shape =
   | { $: "Make"; ctor: CtorId; args: Node[]; ty: Ty } // the fields are evaluated at once
   // num: a match on a number of that type (U32, F32, Nat). Its arms are Bend's rows, in order: a lit pattern takes the
   // numbers whose low `bits` bits are `value` (all of them from 32 bits on), and the last row takes the rest.
-  // self, in the value phase: the matched value under a variable of its own, bound in every arm. A read of it is a
-  // read of a value at hand, where a read of what the Match is on may be a read of a parameter that holds a thunk.
+  // self, in the value phase: the matched value under a variable of its own, bound in every arm.
   | { $: "Match"; on: Node; arms: Arm[]; ty: Ty; num?: string; self?: Var }
   // In the value phase, where a def ends: the next round of the loop the def is in, at the def loop[to]. In the
   // machine phase: the next round of the enclosing Loop, at arms[to]. One argument for each parameter there.
@@ -65,9 +59,6 @@ type Shape =
   // round it starts: they are in front of that round's value.
   | { $: "Jump"; to: number; args: Node[]; ty: Ty; frame?: number; pieces?: Piece[] }
   // the machine phase only
-  | { $: "Thunk"; body: Node; ty: Ty } // an argument for a lazy parameter, evaluated when first read
-  | { $: "Pass"; v: Var; ty: Ty } // an argument for a lazy parameter: v as it is, thunk or value
-  | { $: "Force"; v: Var; ty: Ty } // the value of a lazy parameter
   // one arm for each def of the loop; starts at arms[entry] with inits
   // buffer: the loop's value is a string, and the loop has a buffer the Jumps with pieces write forward into; a
   // round that ends in a value ends the loop with what was written in front of that value.
@@ -111,7 +102,7 @@ export interface LoopArm {
 
 export type Tag = Node["$"];
 export type Of<K extends Tag> = Extract<Node, { $: K }>;
-export const MACHINE_ONLY: ReadonlySet<Tag> = new Set<Tag>(["Thunk", "Pass", "Force", "Loop", "Field", "Fill"]);
+export const MACHINE_ONLY: ReadonlySet<Tag> = new Set<Tag>(["Loop", "Field", "Fill"]);
 
 export interface Origin {
   def: string; // the Bend def
@@ -201,8 +192,6 @@ export function children(n: Node): Node[] {
     case "Var":
     case "Lit":
     case "Fail":
-    case "Pass":
-    case "Force":
       return [];
     case "Prim":
     case "Call":
@@ -213,7 +202,6 @@ export function children(n: Node): Node[] {
     case "Apply":
       return [n.f, ...n.args];
     case "Lam":
-    case "Thunk":
       return [n.body];
     case "Let":
       return [n.val, n.body];
@@ -238,8 +226,6 @@ export function withChildren(n: Node, kids: Node[]): Node {
     case "Var":
     case "Lit":
     case "Fail":
-    case "Pass":
-    case "Force":
       return n;
     case "Prim":
     case "Call":
@@ -252,7 +238,6 @@ export function withChildren(n: Node, kids: Node[]): Node {
     case "Apply":
       return { ...n, f: kids[0]!, args: kids.slice(1) };
     case "Lam":
-    case "Thunk":
       return { ...n, body: kids[0]! };
     case "Let":
       return { ...n, val: kids[0]!, body: kids[1]! };
@@ -278,7 +263,7 @@ export function withChildren(n: Node, kids: Node[]): Node {
 
 /** The variable a node reads directly, if it is one of the three that do. */
 export function reads(n: Node): Var | null {
-  return n.$ === "Var" || n.$ === "Pass" || n.$ === "Force" ? n.v : null;
+  return n.$ === "Var" ? n.v : null;
 }
 
 /** How many times the tree reads `v`. */
@@ -315,17 +300,10 @@ export function freeVars(n: Node, out: Set<Var> = new Set()): Set<Var> {
 /**
  * The tree with each read of a variable in `map` replaced by its node. A node of `map` that
  * binds a variable may land in the result once only, over all the reads of all the variables
- * that map to it: the caller sees to that, or clones. A Pass or a Force of a variable in `map`
- * becomes one of the variable it maps to; mapped to anything else, it is an error.
+ * that map to it: the caller sees to that, or clones.
  */
 export function subst(n: Node, map: ReadonlyMap<Var, Node>): Node {
   if (n.$ === "Var") return map.get(n.v) ?? n;
-  if (n.$ === "Pass" || n.$ === "Force") {
-    const to = map.get(n.v);
-    if (!to) return n;
-    if (to.$ !== "Var") throw new Error(`ir: subst of ${n.$} ${varShow(n.v)} by a ${to.$}`);
-    return { ...n, v: to.v };
-  }
   const kids = children(n);
   const next = kids.map((c) => subst(c, map));
   return next.every((c, i) => c === kids[i]) ? n : withChildren(n, next);
@@ -342,8 +320,6 @@ export function clone(u: Unit, n: Node, ren: Map<Var, Var> = new Map()): Node {
   const go = (x: Node): Node => {
     switch (x.$) {
       case "Var":
-      case "Pass":
-      case "Force":
         return { ...x, v: rv(x.v) };
       case "Lam": {
         const params = x.params.map(nv);
@@ -361,7 +337,7 @@ export function clone(u: Unit, n: Node, ren: Map<Var, Var> = new Map()): Node {
       case "Loop": {
         const inits = x.inits.map(go);
         // a Jump of one arm is in scope of no other arm's parameters, so each arm renames its own
-        const arms = x.arms.map((a) => ({ params: a.params.map((p) => ({ v: nv(p.v), mode: p.mode })), body: go(a.body) }));
+        const arms = x.arms.map((a) => ({ params: a.params.map((p) => ({ v: nv(p.v) })), body: go(a.body) }));
         if (!x.frames) return { ...x, inits, arms };
         const r = nv(x.frames.r);
         const rs = x.frames.rs?.map(nv);

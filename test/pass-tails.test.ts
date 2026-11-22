@@ -27,7 +27,7 @@ const pick = (c: Node, yes: Node, no: Node): Node => ({ $: "Prim", op: P.if, arg
 const add = (a: Node, b: Node): Node => ({ $: "Prim", op: P.natAdd, args: [a, b], ty: U32 });
 const letIn = (v: Var, val: Node, body: Node): Node => ({ $: "Let", v, val, body, ty: body.ty });
 const def = (id: string, params: Var[], ret: Ty, body: Node): Def => ({
-  id, module: "", params: params.map((v) => ({ v, mode: "strict" })), ret, body, loop: [], inline: "no",
+  id, module: "", params: params.map((v) => ({ v })), ret, body, loop: [], inline: "no",
   origin: { def: id, file: "t.bend", line: 1, variant: null },
 });
 const open = (ds: Def[]): string[] => ds.filter((d) => d.anyResult).map((d) => d.id);
@@ -97,7 +97,7 @@ test("tails: a round of a loop with frames ends in the loop, not the def; a Jump
   const x = fresh(u, "x", U32);
   const r = fresh(u, "r", U32);
   const jump: Node = { $: "Jump", to: 0, args: [ref(k), ref(x)], ty: U32 };
-  const arm = { params: [{ v: k, mode: "strict" as const }, { v: x, mode: "strict" as const }], body: pick(ref(x), apply(k, ref(x)), jump) };
+  const arm = { params: [{ v: k }, { v: x }], body: pick(ref(x), apply(k, ref(x)), jump) };
   const plain: Node = { $: "Loop", arms: [arm], entry: 0, inits: [ref(k), ref(x)], ty: U32 };
   const framed: Node = { ...plain, frames: { r, sites: [] } } as Node;
   expect(ends(plain).map((n) => n.$)).toEqual(["Apply"]);

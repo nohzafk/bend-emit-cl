@@ -3,7 +3,7 @@
 // every input, by the pass's own argument. It reads the unit and the def's head and writes
 // neither; it keeps the forms the validator checks, and what a node says beside its parts. A
 // pass here runs once on each def, when its body is first lowered, before any parameter's mode
-// is known: it may not ask which parameters are lazy. docs/pass-pipeline-rfc.md, section 3.3.
+// is known. docs/pass-pipeline-rfc.md, section 3.3.
 import { report, reportLocal } from "../report.ts";
 import type { Def, Node, Unit, Var } from "../ir/node.ts";
 import { rebuild } from "./rebuild.ts";

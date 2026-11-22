@@ -33,7 +33,7 @@ const jump = (...args: Node[]): Node => ({ $: "Jump", to: 0, args, ty: U32 });
 
 // The twin as a def of the unit beside its def, validated; its parameters and body as the dump shows them.
 function twin(u: Unit, id: string, params: Var[], ret: Ty, body: Node, reps: Rep[], more: { loop?: boolean; apart?: Apart; others?: string[] } = {}): string {
-  const def = (k: string, ps: Var[], b: Node, loop: string[]): Def => ({ id: k, module: "m", params: ps.map((v) => ({ v, mode: "strict" })), ret, body: b, loop, inline: "no", origin: { def: k, file: "m.bend", line: 1, variant: null } });
+  const def = (k: string, ps: Var[], b: Node, loop: string[]): Def => ({ id: k, module: "m", params: ps.map((v) => ({ v })), ret, body: b, loop, inline: "no", origin: { def: k, file: "m.bend", line: 1, variant: null } });
   const loop = more.loop ? [id] : (more.others ?? []);
   u.defs.set(id, def(id, params, body, loop));
   const t = splitTwin(u, { id, params, body, loop }, reps, more.apart ? { give: more.apart } : {});
@@ -81,7 +81,7 @@ test("twin: a loop's Jump gives the parts: of a Make, or of a node that can be s
   const go = (next: (a: Var, v: Var) => Node, first: (n: Var) => Node): string => {
     const u = unit();
     const [p, q] = [fresh(u, "p", U32), fresh(u, "q", U32)];
-    const def = (id: string, w: Var, ret: Ty, body: Node): Def => ({ id, module: "m", params: [{ v: w, mode: "strict" }], ret, body, loop: [], inline: "no", origin: { def: id, file: "m.bend", line: 1, variant: null } });
+    const def = (id: string, w: Var, ret: Ty, body: Node): Def => ({ id, module: "m", params: [{ v: w }], ret, body, loop: [], inline: "no", origin: { def: id, file: "m.bend", line: 1, variant: null } });
     u.defs.set("get", def("get", p, PP, tup(PP, ref(p), ref(p))));
     u.defs.set("get$mv", def("get$mv", q, VV, { $: "Values", vals: [ref(q), ref(q)], ty: VV }));
     const [n, r, x, a, v] = [fresh(u, "n", U32), fresh(u, "r", PP), fresh(u, "x", U32), fresh(u, "a", U32), fresh(u, "v", U32)];

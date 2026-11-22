@@ -60,7 +60,6 @@ function useAt(n: Node | null): string {
     case "Make": return C.UNIT.ctors.get(n.ctor)?.rep === "native" && js_tag(n.ctor) === "Tuple" ? "put into a pair" : "stored in a record";
     case "Values": return "in the Lisp form values";
     case "Lam": return "inside a closure";
-    case "Thunk": return "inside a thunk";
     case "Apply": return "passed to a closure";
     case "BindValues": return "in the Lisp form multiple-value-bind";
     case "Match": return "in the Lisp form cond";
@@ -93,8 +92,7 @@ function inspect(body: Node, p: Var, ctor: string): { why: string | null; known:
     }
     if (n.$ === "Let" && fieldOf(n.val, p, ctor) && !delayed) known.set(n.v, n.val);
     if (reads(n) === p) {
-      if (n.$ === "Force" || n.$ === "Pass") stray ??= "in the Lisp form " + (n.$ === "Force" ? "bforce" : "bpass");
-      else if (!tail || delayed) stray ??= useAt(delayed ?? parent);
+      if (!tail || delayed) stray ??= useAt(delayed ?? parent);
       return;
     }
     const isEnd = (i: number): boolean => {
@@ -107,7 +105,7 @@ function inspect(body: Node, p: Var, ctor: string): { why: string | null; known:
         default: return false;
       }
     };
-    const late = n.$ === "Thunk" || n.$ === "Lam" ? n : delayed;
+    const late = n.$ === "Lam" ? n : delayed;
     children(n).forEach((c, i) => {
       // A record match also takes the cell apart. It is not itself a field read.
       if (!late && n.$ === "Match" && i === 0 && c.$ === "Var" && c.v === p) return;
@@ -238,7 +236,7 @@ export function reuseCells(keys: Name[], reachable: Name[] = keys): Map<Name, Na
     const params = f.d.params.map((p) => ({ ...p, v: fresh(C.UNIT, p.v.hint, p.v.ty) }));
     const ren = new Map(f.d.params.map((p, i) => [p.v, params[i]!.v]));
     const body = reuseEnds(clone(C.UNIT, f.body!, ren), t.ctor, cell, new Map(), request(t))!;
-    headTwin({ id: twin, module: f.d.module, params: [{ v: cell, mode: "strict" }, ...params], ret: f.d.ret, body, loop: [], inline: f.d.inline, origin: { ...f.d.origin, variant: (f.d.origin.variant ?? "") + "$r" } }, f.fn + "$r", id);
+    headTwin({ id: twin, module: f.d.module, params: [{ v: cell }, ...params], ret: f.d.ret, body, loop: [], inline: f.d.inline, origin: { ...f.d.origin, variant: (f.d.origin.variant ?? "") + "$r" } }, f.fn + "$r", id);
     if (C.INLINE.inline.has(id)) C.INLINE.inline.add(twin);
     const exp = C.INLINE.exp.get(id);
     if (exp !== undefined) C.INLINE.exp.set(twin, exp);

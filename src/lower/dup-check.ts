@@ -11,7 +11,7 @@ import { bodyMachine } from "./to-machine.ts";
 import { Unsupported, bodyValues } from "./to-values.ts";
 import { valuePasses } from "../pass/values.ts";
 import type { PassNote } from "../pass/values.ts";
-import type { Def, Mode, Node, Param } from "../ir/node.ts";
+import type { Def, Node, Param } from "../ir/node.ts";
 import { fresh, ref, varShow } from "../ir/node.ts";
 import { nodeShow } from "../ir/dump.ts";
 import { tyShow } from "../ir/types.ts";
@@ -220,7 +220,7 @@ function bodyOf(k: Name, names: Scope, head: Def = headOf(k)): Node {
     const machine = bodyMachine(head, values, own.params.map((p) => p.v), names);
     // BEND_EMIT_IR_DUMP=<file>: each body in both phases, appended each time it is lowered; before that, once, the
     // value-phase body as it was before the passes, where they changed it
-    if (process.env.BEND_EMIT_IR_DUMP) appendFileSync(process.env.BEND_EMIT_IR_DUMP, `(body ${JSON.stringify(Bend.name_key(k))}\n  (:params${head.params.map((p) => ` (${varShow(p.v)} ${tyShow(p.v.ty)} ${p.mode})`).join("")})\n  (:values ${nodeShow(values)})\n  (:machine ${nodeShow(machine)}))\n`);
+    if (process.env.BEND_EMIT_IR_DUMP) appendFileSync(process.env.BEND_EMIT_IR_DUMP, `(body ${JSON.stringify(Bend.name_key(k))}\n  (:params${head.params.map((p) => ` (${varShow(p.v)} ${tyShow(p.v.ty)})`).join("")})\n  (:values ${nodeShow(values)})\n  (:machine ${nodeShow(machine)}))\n`);
     return machine;
   } catch (e) {
     if (!(e instanceof Unsupported)) throw e;
@@ -243,12 +243,11 @@ export function cl_def(k: Name): boolean {
   const live = srcNames(k);
   // the head's loop: a def that became an entry of a twin is no loop any more
   const loop = head.loop;
-  const modes = (d: Name): Mode[] => srcNames(d).map(() => "strict");
 
   const stub = C.DUP_STUBS.has(k);
   if (stub || loop.length === 0) {
     const params = live.map((x) => name_local(sc, x));
-    headParams(k, params, modes(k));
+    headParams(k, params);
     DEFPARAMS.set(k, params);
     if (!stub) {
       const node = bodyOf(k, sc);
@@ -266,7 +265,7 @@ export function cl_def(k: Name): boolean {
   loop.forEach((d) => {
     const fx: Scope = { def: d, fresh: new Map(), binds: [] };
     const ps = srcNames(d).map((x) => name_local(fx, x));
-    headParams(d, ps, modes(d));
+    headParams(d, ps);
     DEFPARAMS.set(d, ps);
     const mine: Def = { ...headOf(d), params: headOf(d).params.map((p, j) => ({ ...p, v: fresh(C.UNIT, ps[j]!, p.v.ty) })) };
     armParams.push(mine.params);

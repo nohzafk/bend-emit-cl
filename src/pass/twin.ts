@@ -189,7 +189,7 @@ export function splitTwin(u: Unit, d: TwinIn, reps: readonly Rep[], cx: Partial<
     if (!made) return `parameter ${i + 1} is no ${r.k === "prod" ? r.kind : "value"}`;
     if (r.k === "prod") map.set(p, made);
   }
-  let body = normal(u, [], subst(clone(u, d.body, ren), map));
+  let body = normal(u, subst(clone(u, d.body, ren), map));
   if (cx.sites) body = cx.sites(body, own);
   if (d.loop.length === 0) return { params, of, body };
   const fcx: FlatCx = { u, give: cx.give ?? (() => null) };

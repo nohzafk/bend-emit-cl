@@ -99,7 +99,7 @@ export function tailsCl(defs: Def[]): void {
   const the = (t: string, n: Node): Node => ({ $: "Prim", op: P.the, args: [{ $: "Lit", value: t, ty: { k: "any" } }, n], ty: n.ty });
   // a node that is not where a function ends: a call of a marked def says the def's result type
   const inner = (n: Node): Node => {
-    if (n.$ === "Lam" || n.$ === "Thunk") {
+    if (n.$ === "Lam") {
       const body = end(n.body, true);
       return body === n.body ? n : { ...n, body };
     }
@@ -113,7 +113,7 @@ export function tailsCl(defs: Def[]): void {
   // a node where a function ends. free: the function declares no result, so a type said around a call it ends in
   // would be a check after the call, and is dropped.
   const end = (n: Node, free: boolean): Node => {
-    if (n.$ === "Lam" || n.$ === "Thunk") return inner(n);
+    if (n.$ === "Lam") return inner(n);
     const ks = children(n);
     const ms = ks.map((k, i) => (last(n, i) ? end(k, free) : inner(k)));
     if (free && n.$ === "Prim" && n.op === P.the && ends(ms[1]!).some(isCall)) return ms[1]!;
@@ -125,4 +125,4 @@ export function tailsCl(defs: Def[]): void {
   }
 }
 
-const hasFn = (n: Node): boolean => n.$ === "Lam" || n.$ === "Thunk" || children(n).some(hasFn);
+const hasFn = (n: Node): boolean => n.$ === "Lam" || children(n).some(hasFn);

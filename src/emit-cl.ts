@@ -562,7 +562,7 @@ export async function emitCl(
       C.PAIRS_REPORT.push(fname);
       C.FL.ids.set("$" + t.id, fname);
       C.FL.taken.add(fname);
-      headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v, mode: "strict" })), ret: t.ret, body: null, values: t.body, loop: h.loop.length > 0 ? [t.id] : [], inline: "no", origin: { ...h.origin, variant: suffix(t.sig) } }, fname, t.of);
+      headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v })), ret: t.ret, body: null, values: t.body, loop: h.loop.length > 0 ? [t.id] : [], inline: "no", origin: { ...h.origin, variant: suffix(t.sig) } }, fname, t.of);
       (TWINS_OF.get(t.of) ?? TWINS_OF.set(t.of, []).get(t.of)!).push(t.id);
     }
     const twinIns = [...pr.twins.values()].map((t) => ({ id: t.id, params: t.params, body: t.body, loop: headOf(t.id).loop }));
@@ -593,7 +593,7 @@ export async function emitCl(
       C.FL.ids.set("$" + t.id, fname);
       C.FL.taken.add(fname);
       const loops = wasLoop.get(t.of)!;
-      headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v, mode: "strict" })), ret: t.ret, body: null, values: t.body, loop: loops ? [t.id] : [], inline: "no", origin: { ...h.origin, variant: (h.origin.variant ?? "") + suffix(t.sig) } }, fname, t.of);
+      headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v })), ret: t.ret, body: null, values: t.body, loop: loops ? [t.id] : [], inline: "no", origin: { ...h.origin, variant: (h.origin.variant ?? "") + suffix(t.sig) } }, fname, t.of);
       const root = rootOf.get(t.of) ?? t.of;
       (TWINS_OF.get(root) ?? TWINS_OF.set(root, []).get(root)!).push(t.id);
       twinIns.push({ id: t.id, params: t.params, body: t.body, loop: loops ? [t.id] : [] });
@@ -1022,7 +1022,7 @@ function cliHelp(): string {
     "  --image <manifest>      Emit every module the manifest names in one run, each into <outdir>/<id>.lisp in its own",
     "                          package, with Base, the runtime (runtime.lisp) and the names of it all (NAMES.json)",
     "  --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;",
-    "                          default: all of eager, pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop, sink):",
+    "                          default: all of pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop, sink):",
     "                          whether the pass applied, or what stopped it",
     "  --arena                 Run each public function in an arena (SBCL), where its types allow it",
     "  --debug                 Compile for tracing a failure back to Bend: safety 3, debug 2, speed 1, every",

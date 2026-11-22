@@ -70,8 +70,6 @@ function form(n: Node): Sx {
           return ["nat-chk", ["+", xs[0]!, xs[1]!]];
         case P.f32Bits:
           return ["f32-from-bits", xs[0]!];
-        case P.eager:
-          return ["beager", xs[0]!];
         case P.f32Read:
           return ["f32-read-raw", ["bstr->string", xs[0]!]];
         case P.natSub:
@@ -129,14 +127,6 @@ function form(n: Node): Sx {
       return ["values", ...n.vals.map(formOf)];
     case "BindValues":
       return ["multiple-value-bind", n.vars.map((v) => v.hint), formOf(n.val), formOf(n.body)];
-    case "Force": {
-      const ty = clTy(n.v.ty);
-      return ty === "t" ? ["bforce", n.v.hint] : ["the", ty, ["bforce", n.v.hint]];
-    }
-    case "Pass":
-      return ["bpass", n.v.hint];
-    case "Thunk":
-      return ["make-bthunk", ["lambda", [], formOf(n.body)]];
     case "Fail":
       return ["error", '"bend: runtime fail-stop"'];
     case "Jump":

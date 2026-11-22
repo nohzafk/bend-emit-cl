@@ -32,8 +32,8 @@ function world() {
   const v = (hint: string, ty: Ty = U32): Var => fresh(u, hint, ty);
   const [p, q, a, b, c, t, s] = [v("p"), v("q"), v("a"), v("b"), v("c"), v("t", T), v("", T)];
   const run = (body: Node): string => {
-    const out = normal(u, [p, q], body, ops);
-    expect(normal(u, [p, q], out, ops)).toBe(out);
+    const out = normal(u, body, ops);
+    expect(normal(u, out, ops)).toBe(out);
     return nodeShow(out);
   };
   return { u, v, p, q, a, b, c, t, s, run };
@@ -67,23 +67,16 @@ test("normal: a Match on a Make whose arguments are at hand is the first arm tha
 });
 
 test("normal: what is no known constructor stays", () => {
-  const { p, q, a, b, t, v, run } = world();
+  const { p, a, b, t, v, run } = world();
   const same = (n: Node) => expect(run(n)).toBe(nodeShow(n));
   const [k, l] = [v("k"), v("l")];
   const in_ = (n: Node) => match(ref(t), [arm("X", [k, l], n)]);
   // an argument that is computed: taking the arm would compute it where the field is read, or not at all
   same(in_(match(make("X", prim("+", ref(k), lit(1)), ref(l)), [arm("X", [a, b], prim("+", ref(a), ref(a)))])));
-  // an argument that is a parameter: the Make evaluates it, and the field is its value where the parameter may be a thunk
-  same(match(make("X", ref(p), ref(q)), [arm("X", [a, b], lit(7))]));
   const r = v("r", T);
-  same(lets(r, make("X", ref(p), ref(q)), match(ref(r), [arm("X", [a, b], prim("+", ref(a), ref(b)))])));
   // a constructor that makes no product: as the scrutinee, and under a Let
   same(in_(match(make("Y", ref(k), ref(l)), [arm("Y", [a, b], ref(a))])));
   same(in_(lets(r, make("Y", ref(k), ref(l)), match(ref(r), [arm("Y", [a, b], ref(a))]))));
-  // what would be left is just a parameter that may hold a thunk
-  same(in_(prim("div", match(make("X", ref(k), ref(l)), [arm("X", [a, b], ref(p))]), lit(0))));
-  same(in_(prim("div", lets(r, make("X", ref(k), ref(l)), ref(p)), lit(0))));
-  same(in_(prim("div", lets(a, ref(k), ref(p)), lit(0))));
   // an alias of another type: the read keeps its own
   const anyV = v("w", { k: "any" });
   same(in_(lets(anyV, ref(k), prim("+", ref(anyV), lit(1)))));
@@ -94,14 +87,11 @@ test("normal: what is no known constructor stays", () => {
   same({ $: "Match", on: ref(p), num: "U32", arms: [{ pat: { k: "lit", value: 0, bits: 32 }, body: lit(1) }, other(lit(2))], ty: U32 });
 });
 
-test("normal: a Let to a variable is its body over the variable, unless that is a parameter", () => {
-  const { p, a, b, c, t, v, run } = world();
+test("normal: a Let to a variable is its body over the variable", () => {
+  const { a, b, c, t, v, run } = world();
   const x = v("x");
   // X{a, b} = t; c = a; c + c
   expect(run(match(ref(t), [arm("X", [a, b], lets(c, ref(a), prim("+", ref(c), ref(c))))]))).toBe("(match t#5 ((X (a#2 u32) (b#3 u32)) (prim + a#2 a#2)))");
-  // c = p: where the source reads p
-  expect(run(lets(c, ref(p), prim("+", ref(c), ref(c))))).toBe("(let (c#4 u32) p#0 (prim + c#4 c#4))");
-  expect(run(lets(c, ref(p), lit(0)))).toBe("(let (c#4 u32) p#0 0)");
   // a chain: x = a; c = x
   expect(run(match(ref(t), [arm("X", [a, b], lets(x, ref(a), lets(c, ref(x), ref(c))))]))).toBe("(match t#5 ((X (a#2 u32) (b#3 u32)) a#2))");
 });
@@ -112,8 +102,8 @@ test("normal: a Let nothing reads goes when its value is at hand, a function val
   for (const val of [lit(1), make("X", ref(a), make("X", ref(b), lit(1))), { $: "Lam", params: [v("x")], body: prim("slow", ref(p)), ty: U32 } as Node]) {
     expect(run(in_(lets(c, val, ref(b))))).toBe(nodeShow(in_(ref(b))));
   }
-  // an operation; a call; a read of a parameter; a Fail; a Make of no product; a Make of something computed
-  for (const val of [prim("+", ref(a), lit(1)), { $: "Call", def: "f", args: [], ty: U32 } as Node, make("X", ref(p), lit(1)), { $: "Fail", ty: U32 } as Node, make("Y", ref(a), ref(b)), make("X", prim("+", ref(a), lit(1)), ref(b))]) {
+  // an operation; a call; a Fail; a Make of no product; a Make of something computed
+  for (const val of [prim("+", ref(a), lit(1)), { $: "Call", def: "f", args: [], ty: U32 } as Node, { $: "Fail", ty: U32 } as Node, make("Y", ref(a), ref(b)), make("X", prim("+", ref(a), lit(1)), ref(b))]) {
     const n = in_(lets(c, val, ref(b)));
     expect(run(n)).toBe(nodeShow(n));
   }

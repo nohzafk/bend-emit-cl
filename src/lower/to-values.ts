@@ -14,8 +14,8 @@ import { arm_self, mat_ctrs, mat_rows } from "./match.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
 // ---- Lowering: Bend Terms to the Value Phase ----
 // A def's body as value-phase nodes (docs/ir-rfc.md, section 3.4): what is erased is gone,
-// each call has its arguments, a constant is a literal. Nothing here depends on which
-// parameters are lazy. A shape this lowering does not take throws Unsupported, and the emit stops.
+// each call has its arguments, a constant is a literal. Shapes this lowering does not support
+// stop emission with Unsupported.
 
 export class Unsupported extends Error {}
 export const unsupported = (why: string): never => {
@@ -23,7 +23,7 @@ export const unsupported = (why: string): never => {
 };
 
 // The operations that are no intrinsic of Bend's: the printer writes each as its own form.
-export const P = { sbCon: ":sb-con", sbDone: ":sb-done", f32Read: ":f32-read-raw", natSub: ":-", toWord: ":u32-to-word", wordTail: ":wcon-tail", wordHead: ":wcon-head", bitsOf: ":f32-bits", lt: ":<", aref: ":aref", nil: ":nil", and: ":and", or: ":or", if: ":if", the: ":the", store: ":bstr-store", natAdd: ":nat-chk+", f32Bits: ":f32-from-bits", eager: ":beager", curSpan: ":bstr-span", idxEnd: ":idx>=", curHead: ":cur-head", idxNext: ":idx+1", curSlice: ":cur-slice", curLen: ":cur-len" } as const;
+export const P = { sbCon: ":sb-con", sbDone: ":sb-done", f32Read: ":f32-read-raw", natSub: ":-", toWord: ":u32-to-word", wordTail: ":wcon-tail", wordHead: ":wcon-head", bitsOf: ":f32-bits", lt: ":<", aref: ":aref", nil: ":nil", and: ":and", or: ":or", if: ":if", the: ":the", store: ":bstr-store", natAdd: ":nat-chk+", f32Bits: ":f32-from-bits", curSpan: ":bstr-span", idxEnd: ":idx>=", curHead: ":cur-head", idxNext: ":idx+1", curSlice: ":cur-slice", curLen: ":cur-len" } as const;
 // The operations that make a pair, as code that ends in values. the: declares the element read.
 export const PAIR_VALUES: Record<string, (the: (x: string) => string) => string> = {
   array_get: (the) => `(let* (($ga $0) ($gi $1)) (values $ga ${the("(aref $ga (logand $gi (1- (length $ga))))")}))`,
@@ -111,7 +111,7 @@ function func(tm: HTerm, ty0: HTerm | null, args: Var[], env: Env): Node {
 function match(x: HTerm, ty: HTerm | null, args: Var[], env: Env): Node {
   if (x.$ === "Efq") return { $: "Fail", ty: ANY };
   const on = args[0]!;
-  // the matched value has a variable of its own: where the Match is on a parameter that may hold a thunk, it is the value
+  // the matched value has a variable of its own in every arm
   const self0 = fresh(C.UNIT, "", on.ty);
   const { adt, rows, self } = memo(C.FL.rows, x, () => {
     const selfVar = probe("~self");

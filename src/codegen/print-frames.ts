@@ -18,8 +18,7 @@ const jumps = (n: Node): boolean => n.$ === "Jump" || children(n).some(jumps);
 // sets the slots and goes to :loop.
 // A loop that gives several values keeps them in the frames' result variables, and sets them together.
 // $k holds anything and a result variable starts as nil, so SBCL has no type for what is read from them: a saved
-// variable taken off $k, and a result variable read in a hole, are told their types there (readTy), unless the
-// variable may hold a thunk.
+// variable taken off $k, and a result variable read in a hole, are told their types there (readTy).
 
 const one = (text: string): Sx => {
   const read = sx_parse(text);
@@ -35,17 +34,6 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
   const sites = fr.sites;
   const many = sites.length > 1;
   const res = [fr.r, ...(fr.rs ?? [])];
-  // May hold a thunk: a lazy parameter, a variable bound to a thunk, and whatever is forced or passed on.
-  const thunky = new Set<Var>(arm.params.filter((p) => p.mode === "lazy").map((p) => p.v));
-  const mark = (x: Node): void => {
-    if (x.$ === "Pass" || x.$ === "Force") thunky.add(x.v);
-    if (x.$ === "Let" && (x.val.$ === "Thunk" || x.val.$ === "Pass")) thunky.add(x.v);
-    children(x).forEach(mark);
-  };
-  mark(arm.body);
-  for (const s of sites) mark(s.hole);
-  // a result variable holds a value of the loop, whatever passes it on
-  const tyOf = (v: Var): string | null => (thunky.has(v) && !res.includes(v) ? null : readTy(v.ty));
   // several values: they are kept in the variables rs, and set together
   const rs = fr.rs?.map((v) => v.hint);
   const setAll = (x: Node): string => (x.$ === "Values" ? `(cl:psetq ${x.vals.map((v, i) => `${rs![i]} ${show(v)}`).join(" ")})` : `(cl:multiple-value-setq (${rs!.join(" ")}) ${show(x)})`);
@@ -75,15 +63,14 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
     }
   };
   const out = one(showArm(arm.params.map((p) => p.v.hint), arm.body, 1, tail));
-  // A function value or a thunk made in a hole that reads the result: it reads this frame's result, so it
+  // A function value made in a hole that reads the result: it reads this frame's result, so it
   // gets a binding of its own; the loop's variable is set again by the next frame.
   const held = (h: Node): string[] => {
     const res = new Set<Var>([fr.r, ...(fr.rs ?? [])]);
     const out = new Set<string>();
     const walk = (x: Node, under: boolean): void => {
       if (under && x.$ === "Var" && res.has(x.v)) out.add(x.v.hint);
-      if (under && (x.$ === "Pass" || x.$ === "Force") && res.has(x.v)) out.add(x.v.hint);
-      children(x).forEach((c) => walk(c, under || x.$ === "Lam" || x.$ === "Thunk"));
+      children(x).forEach((c) => walk(c, under || x.$ === "Lam"));
     };
     walk(h, false);
     return [...out];
@@ -93,7 +80,7 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
   const own = (h: Node): string | null => {
     const hs = new Set(held(h));
     const binds = res.flatMap((v) => {
-      const ty = readsVar(h, v) ? tyOf(v) : null;
+      const ty = readsVar(h, v) ? readTy(v.ty) : null;
       return ty !== null ? [`(${v.hint} (the ${ty} ${v.hint}))`] : hs.has(v.hint) ? [`(${v.hint} ${v.hint})`] : [];
     });
     if (binds.length === 0) return null;
@@ -111,7 +98,7 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
     const saved = sites[i]!.saved;
     if (saved.length === 0) return many ? fill : ["cl:progn", ["cl:pop", "$k"], fill];
     const pop = (v: Var): Sx => {
-      const ty = tyOf(v);
+      const ty = readTy(v.ty);
       return ty === null ? ["cl:pop", "$k"] : ["the", one(ty), ["cl:pop", "$k"]];
     };
     return ["let*", [...saved].reverse().map((v) => [v.hint, pop(v)]), fill];

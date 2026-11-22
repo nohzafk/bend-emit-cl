@@ -69,10 +69,10 @@ export function showLoop(loop: Extract<Node, { $: "Loop" }>): string {
   if (loop.frames) throw new Error("bend-emit-cl: a loop with frames is written by showFrameLoop");
   const n = loop.arms.length;
   // The arms of several defs share the slots, so a slot has no type of its own: each arm's read of a slot says
-  // the type of the parameter it is there (a parameter that may hold a thunk is typed where it is forced).
+  // the type of the parameter it is there.
   const typed = (a: LoopArm) => (j: number): string => {
     const q = a.params[j]!;
-    const ty = q.mode === "lazy" ? null : readTy(q.v.ty);
+    const ty = readTy(q.v.ty);
     return ty === null ? `$${j}` : `(the ${ty} $${j})`;
   };
   const forms = loop.arms.map((a) => showArm(a.params.map((q) => q.v.hint), a.body, n, undefined, n > 1 ? typed(a) : undefined));
@@ -118,8 +118,6 @@ function print(n: Node, sub: (n: Node) => string = show): string {
           return `(nat-chk (+ ${xs[0]} ${xs[1]}))`;
         case P.f32Bits:
           return `(f32-from-bits ${xs[0]})`;
-        case P.eager:
-          return `(beager ${xs[0]})`;
         case P.f32Read:
           return `(f32-read-raw (bstr->string ${xs[0]}))`;
         case P.natSub:
@@ -192,15 +190,6 @@ function print(n: Node, sub: (n: Node) => string = show): string {
         const unused = n.vars.map((v) => v.hint).filter((v) => !seen.has(v));
         return `(multiple-value-bind (${n.vars.map((v) => v.hint).join(" ")}) ${show(n.val)} ${unused.length > 0 ? `(declare (ignorable ${unused.join(" ")})) ` : ""}${body})`;
       }
-    case "Force": {
-      // SBCL knows nothing of what a thunk gives: the read says the parameter's type
-      const ty = clTy(n.v.ty);
-      return ty === "t" ? `(bforce ${n.v.hint})` : `(the ${ty} (bforce ${n.v.hint}))`;
-    }
-    case "Pass":
-      return `(bpass ${n.v.hint})`;
-    case "Thunk":
-      return `(make-bthunk (lambda () ${show(n.body)}))`;
     case "Fail":
       return `(error "bend: runtime fail-stop")`;
     case "Field": {

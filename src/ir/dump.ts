@@ -40,17 +40,11 @@ export function nodeShow(n: Node): string {
           return `(${p} ${nodeShow(a.body)})`;
         }),
       );
-    case "Thunk":
-      return list("thunk", nodeShow(n.body));
-    case "Pass":
-      return list("pass", varShow(n.v));
-    case "Force":
-      return list("force", varShow(n.v));
     case "Loop":
       return list(
         "loop",
         list("start", String(n.entry), ...all(n.inits)),
-        ...n.arms.map((a) => `((${a.params.map((p) => `(${varShow(p.v)} ${tyShow(p.v.ty)} ${p.mode})`).join(" ")}) ${nodeShow(a.body)})`),
+        ...n.arms.map((a) => `((${a.params.map((p) => `(${varShow(p.v)} ${tyShow(p.v.ty)})`).join(" ")}) ${nodeShow(a.body)})`),
         ...(n.own === undefined ? [] : [list("own", String(n.own))]),
         ...(n.buffer ? ["(buffer)"] : []),
         ...(n.frames ? [list("frames", n.frames.rs ? `(${n.frames.rs.map(varShow).join(" ")})` : varShow(n.frames.r), ...n.frames.sites.map((s) => `((${s.saved.map(varShow).join(" ")}) ${s.ends ? "ends " : ""}${nodeShow(s.hole)})`))] : []),
@@ -73,7 +67,7 @@ export function defShow(d: Def): string {
   const head = [
     `(:module ${JSON.stringify(d.module)})`,
     `(:bend ${JSON.stringify(d.origin.def)} ${JSON.stringify(d.origin.file)} ${d.origin.line}${d.origin.variant === null ? "" : " " + JSON.stringify(d.origin.variant)})`,
-    `(:params${d.params.map((p) => ` (${varShow(p.v)} ${tyShow(p.v.ty)} ${p.mode})`).join("")})`,
+    `(:params${d.params.map((p) => ` (${varShow(p.v)} ${tyShow(p.v.ty)})`).join("")})`,
     `(:ret ${tyShow(d.ret)})`,
     `(:inline ${d.inline})`,
     ...(d.loop.length > 0 ? [`(:loop ${d.loop.join(" ")})`] : []),

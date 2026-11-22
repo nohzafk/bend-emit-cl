@@ -31,7 +31,7 @@ const lets = (v: Var, val: Node, body: Node): Node => ({ $: "Let", v, val, body,
 // every call, make and operation of these tests evaluates all its parts; a :beager does not count as one. An SCon
 // puts a character in front of its second part, the operation append a string.
 const ops: Ops = {
-  all: (n) => !(n.$ === "Prim" && n.op === P.eager),
+  all: () => true,
   piece: (n) => (n.$ === "Make" && n.ctor === "SCon" ? true : n.$ === "Prim" && n.op === "append" ? false : null),
   name: (v) => v.hint,
   held: () => false,
@@ -42,9 +42,9 @@ const scon = (c: Node, rest: Node): Node => ({ $: "Make", ctor: "SCon", args: [c
 function walk(u: Unit, step: (x: Var, t: Var, xs: Var, k: Var) => Node, end: Node = nil, ret: Ty = LIST): { d: Def; run: () => { said: string[]; fwd: string[]; res: ReturnType<typeof toLoop> } } {
   const [xs, k, x, t] = [fresh(u, "xs", LIST), fresh(u, "k", U32), fresh(u, "x", U32), fresh(u, "t", LIST)];
   const body: Node = { $: "Match", on: ref(xs), arms: [{ pat: { k: "ctor", ctor: "Nil", fields: [] }, body: end }, { pat: { k: "default" }, body: lets(x, field(0, xs), lets(t, field(1, xs), step(x, t, xs, k))) }], ty: ret };
-  const d: Def = { id: "f", module: "m", params: [{ v: xs, mode: "strict" }, { v: k, mode: "strict" }], ret, body, loop: [], inline: "no", origin: { def: "f", file: "m.bend", line: 1, variant: null } };
+  const d: Def = { id: "f", module: "m", params: [{ v: xs }, { v: k }], ret, body, loop: [], inline: "no", origin: { def: "f", file: "m.bend", line: 1, variant: null } };
   u.defs.set("f", d);
-  u.defs.set("g", { ...d, id: "g", body: null, params: [{ v: fresh(u, "a", U32), mode: "strict" }, { v: fresh(u, "b", LIST), mode: "lazy" }] });
+  u.defs.set("g", { ...d, id: "g", body: null, params: [{ v: fresh(u, "a", U32) }, { v: fresh(u, "b", LIST) }] });
   return {
     d,
     run: () => {
@@ -75,7 +75,7 @@ function buildWithCompoundArg(position: "before" | "after") {
   const loop: Extract<Node, { $: "Loop" }> = {
     $: "Loop",
     arms: [{
-      params: (position === "before" ? [n, acc] : [acc, n]).map((v) => ({ v, mode: "strict" })),
+      params: (position === "before" ? [n, acc] : [acc, n]).map((v) => ({ v })),
       body: { $: "Jump", to: 0, args: position === "before" ? [next, put] : [put, next], ty: LIST },
     }],
     entry: 0,
@@ -111,7 +111,7 @@ test("builder: a piece bound to a name whose one read is the Jump's argument goe
     const next = prim("add", U32, ref(n), { $: "Lit", value: 1, ty: U32 });
     // the second read is in the other argument, as nothing but a piece may be the string's
     const jump: Node = { $: "Jump", to: 0, args: [reads === 2 ? prim("len", U32, ref(v)) : next, ref(v)], ty: LIST };
-    const loop: Extract<Node, { $: "Loop" }> = { $: "Loop", arms: [{ params: [n, acc].map((p) => ({ v: p, mode: "strict" })), body: lets(v, scon(ref(n), ref(acc)), jump) }], entry: 0, inits: [{ $: "Lit", value: 65, ty: U32 }, nil], ty: LIST };
+    const loop: Extract<Node, { $: "Loop" }> = { $: "Loop", arms: [{ params: [n, acc].map((p) => ({ v: p })), body: lets(v, scon(ref(n), ref(acc)), jump) }], entry: 0, inits: [{ $: "Lit", value: 65, ty: U32 }, nil], ty: LIST };
     return toBuilder(u, loop, () => {}, (k, p) => p?.hint ?? String(k), ops);
   };
   const built = build(1);
@@ -175,7 +175,7 @@ test("loops: two sites have a frame each; a site with two calls takes the last, 
   const { run } = walk(u, (x, t, xs, k) => prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), cons(ref(x), call("f", LIST, ref(t), ref(k))), call("g", LIST, call("f", LIST, ref(xs), ref(x)), call("f", LIST, ref(t), ref(x)))));
   // g takes two values here
   const g = u.defs.get("g")!;
-  g.params = g.params.map((p) => ({ v: fresh(u, p.v.hint, LIST), mode: "strict" }));
+  g.params = g.params.map((p) => ({ v: fresh(u, p.v.hint, LIST) }));
   const { res } = run();
   expect([res!.jumps, res!.calls]).toEqual([2, 0]);
   const fr = res!.loop.frames!;
@@ -185,33 +185,11 @@ test("loops: two sites have a frame each; a site with two calls takes the last, 
   expect(nodeShow(fr.sites[1]!.hole)).toContain("(call g (call f xs#");
 });
 
-test("loops: a call of itself that is not always evaluated leaves the def as it is", () => {
-  const cases: [string, (x: Var, t: Var, xs: Var, k: Var) => Node, string][] = [
-    ["under a thunk", (x, t, _xs, k) => call("g", LIST, ref(x), { $: "Thunk", body: call("f", LIST, ref(t), ref(k)), ty: LIST }), "under a form the pass does not know"],
-    ["under an operation that may not evaluate it", (_x, t, _xs, k) => prim(P.eager, LIST, call("f", LIST, ref(t), ref(k))), "under a form the pass does not know"],
-  ];
-  for (const [what, step, why] of cases) {
-    const u = unit();
-    const { d, run } = walk(u, step);
-    const before = d.body;
-    const { res, said } = run();
-    expect(res, what).toBeNull();
-    expect(d.body, what).toBe(before);
-    expect(said.length, what).toBe(1);
-    expect(said[0], what).toContain("declined: ");
-    expect(said[0], what).toContain(why);
-  }
-  // a def that does not call itself is no candidate: nothing is said
-  const u = unit();
-  const { run } = walk(u, (x) => cons(ref(x), nil));
-  expect(run()).toEqual({ res: null, said: [], fwd: [] });
-});
-
 test("loops: a loop of one def with a call of itself left takes frames; one of several defs is left", () => {
   const u = unit();
   const { d, run } = walk(u, (x, t, _xs, k) => cons(ref(x), call("f", LIST, ref(t), ref(k))));
   // as the lowering leaves a def that also calls itself last: its body is the loop
-  const params = d.params.map((p) => ({ v: fresh(u, p.v.hint, p.v.ty), mode: p.mode }));
+  const params = d.params.map((p) => ({ v: fresh(u, p.v.hint, p.v.ty) }));
   const body = clone(u, d.body!, new Map(d.params.map((p, i) => [p.v, params[i]!.v])));
   const loop: Node = { $: "Loop", arms: [{ params, body }], entry: 0, inits: d.params.map((p) => ref(p.v)), ty: LIST };
   d.body = loop;
@@ -223,8 +201,8 @@ test("loops: a loop of one def with a call of itself left takes frames; one of s
 
   const v = unit();
   const w = walk(v, (x, t, _xs, k) => cons(ref(x), call("f", LIST, ref(t), ref(k))));
-  const ps = w.d.params.map((p) => ({ v: fresh(v, p.v.hint, p.v.ty), mode: p.mode }));
-  const qs = w.d.params.map((p) => ({ v: fresh(v, p.v.hint, p.v.ty), mode: p.mode }));
+  const ps = w.d.params.map((p) => ({ v: fresh(v, p.v.hint, p.v.ty) }));
+  const qs = w.d.params.map((p) => ({ v: fresh(v, p.v.hint, p.v.ty) }));
   w.d.body = { $: "Loop", arms: [{ params: ps, body: clone(v, w.d.body!, new Map(w.d.params.map((p, i) => [p.v, ps[i]!.v]))) }, { params: qs, body: nil }], entry: 0, inits: w.d.params.map((p) => ref(p.v)), ty: LIST };
   const r = w.run();
   expect(r.res).toBeNull();
@@ -252,7 +230,7 @@ test("loops: the validator on frames: what a Jump saves is in scope, its site ex
   // no site at all, and frames in a loop of two arms
   d.body = { ...loop, arms: [{ params: loop.arms[0]!.params, body: nil }], frames: { r: fr.r, sites: [] } };
   expect(validate(u)).toEqual(["f: a Loop with frames and no site"]);
-  const other = loop.arms[0]!.params.map((p) => ({ v: fresh(u, p.v.hint, p.v.ty), mode: p.mode }));
+  const other = loop.arms[0]!.params.map((p) => ({ v: fresh(u, p.v.hint, p.v.ty) }));
   d.body = { ...loop, arms: [...loop.arms, { params: other, body: nil }] };
   expect(validate(u)).toEqual(["f: a Loop with frames and 2 arms"]);
   // a hole is outside the round: it does not read a parameter of the def either
@@ -312,7 +290,7 @@ test("loops: a bound call that an end does not end in, or that is read elsewhere
     const r = fresh(u, "r", LIST);
     const { run } = walk(u, (x, t, _xs, k) => lets(r, call("f", LIST, ref(t), ref(k)), step(x, t, k, r)));
     const g = u.defs.get("g")!;
-    g.params = g.params.map((p) => ({ v: p.v, mode: "strict" }));
+    g.params = g.params.map((p) => ({ v: p.v }));
     const { res, fwd, said } = run();
     expect(res?.kind, what).toBe("frames");
     expect(res?.loop.frames?.sites.map((site) => site.ends), what).toEqual([true]);
@@ -339,22 +317,6 @@ test("loops: the validator on a buffer: pieces only in a loop that has one, and 
   // a piece is a part of the Jump: a copy of the loop keeps it
   d.body = loop;
   expect(nodeShow(clone(u, loop))).toContain("(pieces (char x#");
-});
-
-test("loops: what a bound call left to the Jump is a copy at each end: a thunk among it binds its own variables", () => {
-  const u = unit();
-  const [r, z] = [fresh(u, "r", LIST), fresh(u, "z", U32)];
-  const { d, run } = walk(u, (x, t, _xs, _k) =>
-    lets(r, call("f", LIST, ref(t), { $: "Thunk", body: lets(z, prim("add", U32, ref(x), { $: "Lit", value: 1, ty: U32 }), ref(z)), ty: U32 }),
-      prim(P.if, LIST, prim("eq", BOOL, ref(x), { $: "Lit", value: 1, ty: U32 }), scon(ref(x), ref(r)), scon({ $: "Lit", value: 98, ty: U32 }, ref(r)))),
-  );
-  d.params[1]!.mode = "lazy";
-  // run() checks that the unit is well formed: no variable bound twice
-  const { res } = run();
-  expect([res!.kind, res!.jumps]).toEqual(["buffer", 2]);
-  const thunks = jumpsOf(res!.loop.arms[0]!.body).map((j) => nodeShow(j.args[1]!));
-  expect(thunks.map((t) => t.replace(/#\d+/g, ""))).toEqual(["(thunk (let (z u32) (prim add x 1) z))", "(thunk (let (z u32) (prim add x 1) z))"]);
-  expect(thunks[0]).not.toBe(thunks[1]);
 });
 
 test("loops: a Match of one arm on the bound call tests nothing; a Fail is an end without the call", () => {
@@ -386,7 +348,7 @@ test("loops: no buffer when the call is in its own arguments or in a piece, when
 test("loops: a def that was a loop keeps its own Jump, which writes nothing; a loop of several defs is told of both passes", () => {
   const u = unit();
   const { d, run } = walk(u, (x, t, _xs, k) => prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), scon(ref(x), call("f", LIST, ref(t), ref(k))), nil));
-  const params = d.params.map((p) => ({ v: fresh(u, p.v.hint, p.v.ty), mode: p.mode }));
+  const params = d.params.map((p) => ({ v: fresh(u, p.v.hint, p.v.ty) }));
   const first = clone(u, d.body!, new Map(d.params.map((p, i) => [p.v, params[i]!.v])));
   // its first end is the loop's next round already
   const own: Node = { $: "Jump", to: 0, args: params.map((p) => ref(p.v)), ty: LIST };
@@ -398,8 +360,8 @@ test("loops: a def that was a loop keeps its own Jump, which writes nothing; a l
 
   const v = unit();
   const w = walk(v, (x, t, _xs, k) => scon(ref(x), call("f", LIST, ref(t), ref(k))));
-  const ps = w.d.params.map((p) => ({ v: fresh(v, p.v.hint, p.v.ty), mode: p.mode }));
-  const qs = w.d.params.map((p) => ({ v: fresh(v, p.v.hint, p.v.ty), mode: p.mode }));
+  const ps = w.d.params.map((p) => ({ v: fresh(v, p.v.hint, p.v.ty) }));
+  const qs = w.d.params.map((p) => ({ v: fresh(v, p.v.hint, p.v.ty) }));
   w.d.body = { $: "Loop", arms: [{ params: ps, body: clone(v, w.d.body!, new Map(w.d.params.map((p, i) => [p.v, ps[i]!.v]))) }, { params: qs, body: nil }], entry: 0, inits: w.d.params.map((p) => ref(p.v)), ty: LIST };
   const r = w.run();
   expect([r.res, r.fwd, r.said]).toEqual([null, ["declined: it is part of a loop that runs several defs"], ["declined: it is part of a loop that runs several defs"]]);
@@ -478,19 +440,6 @@ test("loops: a strict make in a binding reads r where the call was and saves its
   expect(frames.sites).toEqual([{ ends: true, saved: [x], hole: lets(v, cons(ref(x), listResult(frames.r)), ref(v)) }]);
 });
 
-test("loops: a call under a thunk in a binding leaves no frame", () => {
-  const u = unit();
-  const v = fresh(u, "v", LIST);
-  const { run } = walk(u, (x, t, _xs, k) => {
-    const recur = call("f", LIST, ref(t), ref(k));
-    return listMatch(ref(t), lets(v, call("g", LIST, ref(x), { $: "Thunk", body: recur, ty: LIST }), ref(v)), recur);
-  });
-  const { res } = run();
-  expect([res!.jumps, res!.calls]).toEqual([1, 1]);
-  expect(res!.loop.frames).toBeUndefined();
-  expect(jumpsOf(res!.loop.arms[0]!.body).map((j) => j.frame)).toEqual([undefined]);
-});
-
 test("loops: a loop giving several values leaves a Let alone", () => {
   const u = unit();
   const vv: Ty = { k: "values", of: [LIST, U32] };
@@ -517,7 +466,7 @@ test("loops: a copy of a loop whose frame saves what another frame's rest binds 
   const u = unit();
   const [n, v, w] = [fresh(u, "n", U32), fresh(u, "v", U32), fresh(u, "w", U32)];
   const self = (): Node => call("f", U32, ref(n));
-  const d: Def = { id: "f", module: "m", params: [{ v: n, mode: "strict" }], ret: U32, body: lets(v, self(), lets(w, self(), ref(v))), loop: [], inline: "no", origin: { def: "f", file: "m.bend", line: 1, variant: null } };
+  const d: Def = { id: "f", module: "m", params: [{ v: n }], ret: U32, body: lets(v, self(), lets(w, self(), ref(v))), loop: [], inline: "no", origin: { def: "f", file: "m.bend", line: 1, variant: null } };
   u.defs.set("f", d);
   const loop = toLoop(u, d, () => {}, ops)!.loop;
   d.body = loop;
@@ -537,8 +486,8 @@ test("loops: a loop inside the rest of a round keeps its own Jumps and frames", 
   // def f(n): v = f(n); <a loop with a frame of its own, started with v>
   const u = unit();
   const [n, v, p, r] = [fresh(u, "n", U32), fresh(u, "v", U32), fresh(u, "p", U32), fresh(u, "$r", U32)];
-  const inner: Node = { $: "Loop", entry: 0, inits: [ref(v)], ty: U32, arms: [{ params: [{ v: p, mode: "strict" }], body: { $: "Jump", to: 0, args: [ref(p)], ty: U32, frame: 0 } }], frames: { r, sites: [{ saved: [], hole: ref(r) }] } };
-  const d: Def = { id: "f", module: "m", params: [{ v: n, mode: "strict" }], ret: U32, body: lets(v, call("f", U32, ref(n)), inner), loop: [], inline: "no", origin: { def: "f", file: "m.bend", line: 1, variant: null } };
+  const inner: Node = { $: "Loop", entry: 0, inits: [ref(v)], ty: U32, arms: [{ params: [{ v: p }], body: { $: "Jump", to: 0, args: [ref(p)], ty: U32, frame: 0 } }], frames: { r, sites: [{ saved: [], hole: ref(r) }] } };
+  const d: Def = { id: "f", module: "m", params: [{ v: n }], ret: U32, body: lets(v, call("f", U32, ref(n)), inner), loop: [], inline: "no", origin: { def: "f", file: "m.bend", line: 1, variant: null } };
   u.defs.set("f", d);
   const res = toLoop(u, d, () => {}, ops)!;
   d.body = res.loop;
