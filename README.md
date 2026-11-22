@@ -204,6 +204,7 @@ const info = await describe("src/core.bend");
 
 ## Documentation & Tests
 
+- Positioning, design philosophy, and why SBCL instead of Chez Scheme: [`docs/why-sbcl.md`](./docs/why-sbcl.md).
 - Architecture refactoring & three-phase compiler roadmap (Chinese): [`docs/refactor-plan.md`](./docs/refactor-plan.md).
 - Detailed architecture, lowering passes, optimizations, and BendHub sweep data: [`docs/techniques.md`](./docs/techniques.md).
 - Compiler improvement suggestions (S1–S5), code references, and validation goals: [`docs/compiler-improvements.md`](./docs/compiler-improvements.md).

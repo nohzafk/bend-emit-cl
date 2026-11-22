@@ -187,6 +187,7 @@ const info = await describe("src/core.bend");
 
 ### 项目文档导航
 
+- **项目定位、语言哲学与为什么选 SBCL 而非 Chez Scheme（英文长文）**：[`docs/why-sbcl.md`](./docs/why-sbcl.md)
 - **架构整改与三阶段编译器演进方案（中文）**：[`docs/refactor-plan.md`](./docs/refactor-plan.md)
 - **当前编译管线、优化技术与 BendHub 扫描数据**：[`docs/techniques.md`](./docs/techniques.md)
 - **编译器改进提案（S1–S5）**：[`docs/compiler-improvements.md`](./docs/compiler-improvements.md)
