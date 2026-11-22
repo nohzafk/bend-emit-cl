@@ -1,7 +1,7 @@
 // ---- A Twin That Takes Parameters Apart ----
 // The twin of a def for a signature whose parameters are values or products: where the def
 // takes a product (a pair, a record emitted as a struct), the twin takes its parts, each a
-// parameter of its own that holds a value. Its body is the def's with a Make of those
+// parameter of its own. Its body is the def's with a Make of those
 // parameters where the parameter was, in normal form (pass/normal.ts): a Match on the
 // parameter is its arm over the parts. Where the body uses the parameter whole, the Make
 // stays, and the product is made there.
@@ -13,9 +13,7 @@
 // argument taken apart is, in this order: a Make, whose arguments are the parts; a node the
 // caller can give as several values (a call of a def that has a twin for that, an operation
 // that makes a pair); or any value, read apart where it is. What is before such an argument
-// and computed is bound first, so all is evaluated in the order it was. An argument for a
-// parameter that may hold a thunk is evaluated by nobody, so it is taken apart only where
-// evaluating it is safe: a variable that holds a value, or what the caller says is.
+// and computed is bound first, preserving evaluation order.
 import { clone, fresh, ref, subst } from "../ir/node.ts";
 import type { CtorId, DefId, Node, Unit, Var } from "../ir/node.ts";
 import { tyShow } from "../ir/types.ts";
@@ -84,34 +82,26 @@ export function makeOf(u: Unit, ty: Ty, r: Rep, leaf: (path: string, ty: Ty) => 
 export interface FlatCx {
   u: Unit;
   give: Give;
-  /** The variable holds a value, never a thunk. */
-  value: (v: Var) => boolean;
-  /** Evaluating the node where it stands, though nobody did, shows nowhere. */
-  safe: (a: Node) => boolean;
 }
-/** The arguments as reps take them apart, and what has to be bound around the node that takes them; or why not.
- *  held: for each argument, whether it is for a parameter that may hold a thunk. */
-export function flatArgs(cx: FlatCx, args: readonly Node[], reps: readonly Rep[], held: readonly boolean[], what: (i: number) => string): { args: Node[]; wrap: (rest: Node) => Node } | string {
+/** The arguments as reps take them apart, and what has to be bound around the node that takes them; or why not. */
+export function flatArgs(cx: FlatCx, args: readonly Node[], reps: readonly Rep[], what: (i: number) => string): { args: Node[]; wrap: (rest: Node) => Node } | string {
   const { u } = cx;
   const out: Node[] = [];
-  const kept: boolean[] = []; // nobody evaluates it here
   const wraps: ((rest: Node) => Node)[] = [];
   let why: string | null = null;
   // what is before and computed is bound first, in order
   const bindBefore = (): void =>
     out.forEach((x, k) => {
-      if (kept[k] || x.$ === "Var" || x.$ === "Lit") return;
+      if (x.$ === "Var" || x.$ === "Lit") return;
       const v = fresh(u, "", x.ty);
       wraps.push((rest) => ({ $: "Let", v, val: x, body: rest, ty: rest.ty }));
       out[k] = ref(v);
     });
-  const atHand = (a: Node): boolean => a.$ === "Lit" || (a.$ === "Var" && cx.value(a.v));
   const top = (r: Prod): Prod => ({ k: "prod", kind: r.kind, parts: r.parts.map(() => ({ k: "val" })) });
-  const flat = (a: Node, r: Rep, i: number, hold: boolean): void => {
+  const flat = (a: Node, r: Rep, i: number): void => {
     if (why) return;
-    if (r.k !== "prod") return void (out.push(a), kept.push(hold));
-    if (hold && !atHand(a) && !cx.safe(a)) return void (why = `${what(i)} may be left unevaluated`);
-    if (a.$ === "Make" && a.ctor === ctorOf(r) && a.args.length === r.parts.length) return a.args.forEach((x, j) => flat(x, r.parts[j]!, i, false));
+    if (r.k !== "prod") return void out.push(a);
+    if (a.$ === "Make" && a.ctor === ctorOf(r) && a.args.length === r.parts.length) return a.args.forEach((x, j) => flat(x, r.parts[j]!, i));
     const bound = (vals: Node, tys: readonly Ty[]): Var[] => {
       bindBefore();
       const vars = tys.map((t) => fresh(u, "", t));
@@ -122,11 +112,11 @@ export function flatArgs(cx: FlatCx, args: readonly Node[], reps: readonly Rep[]
     };
     const all = cx.give(a, r);
     if (all && all.ty.k === "values") {
-      for (const v of bound(all, all.ty.of)) (out.push(ref(v)), kept.push(false));
+      for (const v of bound(all, all.ty.of)) out.push(ref(v));
       return;
     }
     const first = r.parts.some((p) => p.k === "prod") ? cx.give(a, top(r)) : null;
-    if (first && first.ty.k === "values") return bound(first, first.ty.of).forEach((v, j) => flat(ref(v), r.parts[j]!, i, false));
+    if (first && first.ty.k === "values") return bound(first, first.ty.of).forEach((v, j) => flat(ref(v), r.parts[j]!, i));
     // read apart where it is
     const tys = partTys(u, a.ty, r);
     if (!tys) return void (why = `${what(i)} is no ${r.kind}`);
@@ -137,9 +127,9 @@ export function flatArgs(cx: FlatCx, args: readonly Node[], reps: readonly Rep[]
       const m: Node = { $: "Match", on: ref(t), arms: [{ pat: { k: "ctor", ctor: ctorOf(r), fields }, body: rest }], ty: rest.ty };
       return a.$ === "Var" ? m : { $: "Let", v: t, val: a, body: m, ty: rest.ty };
     });
-    fields.forEach((f, j) => flat(ref(f), r.parts[j]!, i, false));
+    fields.forEach((f, j) => flat(ref(f), r.parts[j]!, i));
   };
-  args.forEach((a, i) => flat(a, reps[i]!, i, held[i] === true));
+  args.forEach((a, i) => flat(a, reps[i]!, i));
   return why ?? { args: out, wrap: (rest) => wraps.reduceRight<Node>((x, w) => w(x), rest) };
 }
 
@@ -165,8 +155,6 @@ export function mapTails(n: Node, f: (t: Node) => Node, pick: (n: Node) => boole
 
 export interface SplitCx {
   give: Give;
-  /** Evaluating the node early is safe; thunks: the variables that may hold a thunk. */
-  safe: (a: Node, thunks: ReadonlySet<Var>) => boolean;
   /** The node is a choice of its second or third argument by its first. */
   pick: (n: Node) => boolean;
   /** Run on the body before its Jumps are given the twin's parameters: own are the def's parameters as the body
@@ -174,8 +162,8 @@ export interface SplitCx {
   sites: (body: Node, own: readonly Var[]) => Node;
 }
 
-/** The twin, or why there is none. lazy: for each parameter of the def, whether it may hold a thunk. */
-export function splitTwin(u: Unit, d: TwinIn, reps: readonly Rep[], lazy: readonly boolean[], cx: Partial<SplitCx> = {}): Twin | string {
+/** The twin, or why there is none. */
+export function splitTwin(u: Unit, d: TwinIn, reps: readonly Rep[], cx: Partial<SplitCx> = {}): Twin | string {
   if (d.loop.some((k) => k !== d.id)) return "it is part of a loop that runs several defs";
   if (reps.length !== d.params.length) return "the signature is not of this def";
   const hasCur = (r: Rep): boolean => r.k === "cur" || (r.k === "prod" && r.parts.some(hasCur));
@@ -201,17 +189,16 @@ export function splitTwin(u: Unit, d: TwinIn, reps: readonly Rep[], lazy: readon
     if (!made) return `parameter ${i + 1} is no ${r.k === "prod" ? r.kind : "value"}`;
     if (r.k === "prod") map.set(p, made);
   }
-  const thunks = new Set(own.filter((_, i) => lazy[i] && reps[i]!.k !== "prod"));
-  let body = normal(u, [...thunks], subst(clone(u, d.body, ren), map));
+  let body = normal(u, [], subst(clone(u, d.body, ren), map));
   if (cx.sites) body = cx.sites(body, own);
   if (d.loop.length === 0) return { params, of, body };
-  const fcx: FlatCx = { u, give: cx.give ?? (() => null), value: (v) => !thunks.has(v), safe: (a) => cx.safe?.(a, thunks) ?? false };
+  const fcx: FlatCx = { u, give: cx.give ?? (() => null) };
   let why: string | null = null;
   body = mapTails(
     body,
     (x) => {
       if (x.$ !== "Jump") return x;
-      const f = flatArgs(fcx, x.args, reps, lazy, (i) => `the argument for parameter ${i + 1} at a call of itself`);
+      const f = flatArgs(fcx, x.args, reps, (i) => `the argument for parameter ${i + 1} at a call of itself`);
       if (typeof f === "string") return ((why ??= f), x);
       return f.wrap({ ...x, args: f.args });
     },

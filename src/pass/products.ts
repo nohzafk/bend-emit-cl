@@ -13,12 +13,9 @@
 //   S  for each parameter, how deep it is only read apart: every read is a Match on it (and so
 //      on for the fields the Match binds), or hands it to a parameter that is read apart, or
 //      hands it back at a Jump to itself. Greatest fixed point: every product parameter starts
-//      as deep as its type, and loses what a read does not allow. A parameter that may hold a
-//      thunk, of a loop, also has to get, at each Jump, what is safe to evaluate there.
+//      as deep as its type, and loses what a read does not allow.
 //   a twin is made when a call asks for it, at most VARIANTS for a def.
-// Nothing is evaluated that was not: a part is a value where its product was one, and an
-// argument for a parameter that may hold a thunk is taken apart only when evaluating it is
-// safe (ops.safe).
+// Taking a product apart preserves the evaluation order of its parts.
 import { children, fresh, readsVar, ref, subst, withChildren } from "../ir/node.ts";
 import type { CtorId, DefId, Node, Unit, Var } from "../ir/node.ts";
 import type { Ty } from "../ir/types.ts";
@@ -34,15 +31,12 @@ export interface ProdDef {
   ret: Ty;
   body: Node; // in the value phase
   loop: readonly DefId[];
-  lazy: readonly boolean[]; // the parameter may hold a thunk
 }
 export interface ProdOps {
   /** The operation makes a pair, and can give its two parts as values. */
   pairPrim: (n: Node) => boolean;
   /** The node is a choice of its second or third argument by its first. */
   pick: (n: Node) => boolean;
-  /** Evaluating the node early is safe: it ends, without an error, and forces none of thunks. */
-  safe: (a: Node, thunks: ReadonlySet<Var>, self: DefId) => boolean;
   /** For the notes: a def's and a twin's name, a variable's. */
   fn: (d: DefId, twin?: Sig) => string;
   local: (v: Var) => string;
@@ -53,7 +47,6 @@ export interface TwinDef {
   sig: Sig;
   params: Var[];
   from: number[]; // for each parameter: the def's parameter it is, or is a part of
-  lazy: boolean[];
   ret: Ty;
   body: Node;
 }
@@ -80,7 +73,6 @@ interface Ctx {
   id: DefId; // the def the body is of, or is a twin of
   loop: readonly DefId[];
   params: readonly Var[]; // as the body names them
-  thunks: ReadonlySet<Var>;
   twin?: readonly Rep[]; // the body is a twin's, before its Jumps are flattened: how the twin takes each parameter
   ret: Rep; // how deep the body's ends are taken apart: the twin's result
 }
@@ -216,23 +208,15 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
     if (n.$ === "Jump") f(n);
     children(n).forEach((c) => eachJump(c, f));
   };
-  const thunksOf = (d: ProdDef): Set<Var> => new Set(d.params.filter((_, i) => d.lazy[i]));
   for (let changed = true; changed; ) {
     changed = false;
     for (const d of defs) {
       if (multi(d)) continue;
       const cur = S.get(d.id)!;
-      const cx: Ctx = { id: d.id, loop: d.loop, params: d.params, thunks: thunksOf(d), ret: VAL };
+      const cx: Ctx = { id: d.id, loop: d.loop, params: d.params, ret: VAL };
       d.params.forEach((p, i) => {
         if (!isProd(cur[i]!)) return;
-        let r = useOf(d.body, p, cur[i]!, cx, retT.get(d.id)!, (why) => say(d.id, `declined: ${param(d, i)}: ${why}`));
-        if (isProd(r) && d.lazy[i] && d.loop.length > 0)
-          eachJump(d.body, (j) => {
-            const a = j.args[i]!;
-            if (a.$ === "Var" ? a.v === p || !cx.thunks.has(a.v) : ops.safe(a, cx.thunks, cx.id)) return;
-            r = VAL;
-            say(d.id, `declined: ${param(d, i)}: it may hold a thunk, and a Jump gives it what may be left unevaluated`);
-          });
+        const r = useOf(d.body, p, cur[i]!, cx, retT.get(d.id)!, (why) => say(d.id, `declined: ${param(d, i)}: ${why}`));
         if (!repEq(r, cur[i]!)) ((cur[i] = r), (changed = true));
       });
     }
@@ -276,30 +260,27 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
   const count = new Map<DefId, number>();
   const failed = new Set<DefId>();
   const values = (of: Ty[]): Ty => ({ k: "values", of });
-  const give =
-    (cx: Ctx) =>
-    (n: Node, rep: Prod): Node | null => {
-      if (n.$ === "Prim" && ops.pairPrim(n)) {
-        const tys = rep.kind === "pair" && rep.parts.every((p) => p.k === "val") ? partTys(u, n.ty, rep) : null;
-        return tys ? { ...n, ty: values(tys) } : null;
-      }
-      // a call under the bindings of its arguments' parts
-      if (n.$ === "BindValues" || n.$ === "Let") {
-        const body = give(cx)(n.body, rep);
-        return body && { ...n, body, ty: body.ty };
-      }
-      if (n.$ !== "Call") return null;
-      const tw = twins.get(n.def);
-      const base = by.get(tw?.of ?? n.def);
-      // a twin that gives these values already
-      if (tw && repEq(tw.sig.ret, rep)) return n;
-      if (!base || (tw && tw.sig.ret.k !== "val") || !repEq(meet(R.get(base.id) ?? VAL, rep), rep)) return null;
-      const tys = leafTys(u, n.ty.k === "pair" || n.ty.k === "adt" ? n.ty : base.ret, rep);
-      const id = tys && request(base.id, { params: tw?.sig.params ?? base.params.map(() => VAL), ret: rep });
-      void cx;
-      return id && tys ? { ...n, def: id, ty: values(tys) } : null;
-    };
-  const flatCx = (cx: Ctx): FlatCx => ({ u, give: give(cx), value: (v) => !cx.thunks.has(v), safe: (a) => ops.safe(a, cx.thunks, cx.id) });
+  const give = (n: Node, rep: Prod): Node | null => {
+    if (n.$ === "Prim" && ops.pairPrim(n)) {
+      const tys = rep.kind === "pair" && rep.parts.every((p) => p.k === "val") ? partTys(u, n.ty, rep) : null;
+      return tys ? { ...n, ty: values(tys) } : null;
+    }
+    // a call under the bindings of its arguments' parts
+    if (n.$ === "BindValues" || n.$ === "Let") {
+      const body = give(n.body, rep);
+      return body && { ...n, body, ty: body.ty };
+    }
+    if (n.$ !== "Call") return null;
+    const tw = twins.get(n.def);
+    const base = by.get(tw?.of ?? n.def);
+    // a twin that gives these values already
+    if (tw && repEq(tw.sig.ret, rep)) return n;
+    if (!base || (tw && tw.sig.ret.k !== "val") || !repEq(meet(R.get(base.id) ?? VAL, rep), rep)) return null;
+    const tys = leafTys(u, n.ty.k === "pair" || n.ty.k === "adt" ? n.ty : base.ret, rep);
+    const id = tys && request(base.id, { params: tw?.sig.params ?? base.params.map(() => VAL), ret: rep });
+    return id && tys ? { ...n, def: id, ty: values(tys) } : null;
+  };
+  const flatCx: FlatCx = { u, give };
 
   function request(g: DefId, sig: Sig): DefId | null {
     const id = twinId(g, sig);
@@ -312,16 +293,20 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
     count.set(g, (count.get(g) ?? 0) + 1);
     const ty = retTy ? values(retTy) : d.ret;
     // in the table before its body is made: the body may call it
-    const entry: TwinDef = { id, of: g, sig, params: [], from: [], lazy: [], ret: ty, body: { $: "Fail", ty } };
+    const entry: TwinDef = { id, of: g, sig, params: [], from: [], ret: ty, body: { $: "Fail", ty } };
     twins.set(id, entry);
-    let inner: Ctx | null = null;
-    const ctxOf = (own: readonly Var[]): Ctx => (inner ??= { id: g, loop: d.loop, params: own, thunks: new Set(own.filter((_, i) => d.lazy[i] && !isProd(sig.params[i]!))), twin: sig.params, ret: isProd(sig.ret) ? sig.ret : VAL });
-    const t = splitTwin(u, d, sig.params, d.lazy, { give: (n, rep) => give(inner!)(n, rep), safe: (a, th) => ops.safe(a, th, g), pick: ops.pick, sites: (body, own) => rewrite(body, ctxOf(own), ctxOf(own).ret) });
+    const t = splitTwin(u, d, sig.params, {
+      give,
+      pick: ops.pick,
+      sites: (body, own) => {
+        const cx: Ctx = { id: g, loop: d.loop, params: own, twin: sig.params, ret: isProd(sig.ret) ? sig.ret : VAL };
+        return rewrite(body, cx, cx.ret);
+      },
+    });
     let why = typeof t === "string" ? t : null;
     let body = typeof t === "string" ? entry.body : t.body;
     if (!why && isProd(sig.ret)) {
       const rep = sig.ret;
-      const fcx = flatCx(inner!);
       body = mapTails(
         body,
         (x) => {
@@ -330,9 +315,9 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
           let jumps = false;
           if (ops.pick(x)) eachJump(x, () => (jumps = true));
           if (jumps) return ((why ??= "an end of its body is a choice that holds a Jump"), x);
-          const direct = x.$ === "Call" || x.$ === "Prim" ? fcx.give(x, rep) : null;
+          const direct = x.$ === "Call" || x.$ === "Prim" ? give(x, rep) : null;
           if (direct) return direct;
-          const f = flatArgs(fcx, [x], [rep], [false], () => "an end of the body");
+          const f = flatArgs(flatCx, [x], [rep], () => "an end of the body");
           if (typeof f === "string") return ((why ??= f), x);
           return f.wrap({ $: "Values", vals: f.args, ty });
         },
@@ -352,23 +337,20 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
       say(g, `declined: twin ${ops.fn(g, sig)}: ${why}`);
       return null;
     }
-    Object.assign(entry, { params: t.params, from: t.of, lazy: t.of.map((i) => d.lazy[i] === true && !isProd(sig.params[i]!)), body });
+    Object.assign(entry, { params: t.params, from: t.of, body });
     return id;
   }
 
   // a call whose arguments are products being made, of a def that reads those parameters apart: a call of the twin
   const callSite = (x: Extract<Node, { $: "Call" | "Jump" }>, g: ProdDef, cx: Ctx): Node | null => {
     const Sg = S.get(g.id)!;
-    const reps = x.args.map((a, i): Rep => {
-      const w = meet(Sg[i]!, given(a));
-      return isProd(w) && (!g.lazy[i] || ops.safe(a, cx.thunks, cx.id)) ? w : VAL;
-    });
+    const reps = x.args.map((a, i) => meet(Sg[i]!, given(a)));
     if (!reps.some(isProd)) return null;
     // from a twin's own round: only to a twin that takes apart all this one does, and more, and gives its result the same way
     const own = x.$ === "Jump" ? cx.twin : undefined;
     if (own && !(own.every((r, i) => !isProd(r) || repEq(meet(reps[i]!, r), r)) && own.some((r, i) => !repEq(reps[i]!, r)))) return null;
     const id = request(g.id, { params: reps, ret: own ? cx.ret : VAL });
-    const f = id ? flatArgs(flatCx(cx), x.args, reps, g.lazy, (i) => `argument ${i + 1}`) : null;
+    const f = id ? flatArgs(flatCx, x.args, reps, (i) => `argument ${i + 1}`) : null;
     if (!id || !f || typeof f === "string") return null;
     return f.wrap({ $: "Call", def: id, args: f.args, ty: own ? twins.get(id)!.ret : x.ty });
   };
@@ -381,7 +363,7 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
       const G = given(val);
       const W = isProd(G) ? useOf(n.body, n.v, G, cx, w) : VAL;
       const tys = isProd(W) ? leafTys(u, n.v.ty, W) : null;
-      const vals = isProd(W) && tys ? give(cx)(val, W) : null;
+      const vals = isProd(W) && tys ? give(val, W) : null;
       if (vals && tys) {
         const vars: Var[] = [];
         const made = makeOf(u, n.v.ty, W, (path, ty) => {
@@ -389,27 +371,26 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
           vars.push(v);
           return ref(v);
         })!;
-        const body = rewrite(normal(u, [...cx.thunks], subst(n.body, new Map([[n.v, made]]))), cx, w);
+        const body = rewrite(normal(u, [], subst(n.body, new Map([[n.v, made]]))), cx, w);
         // what is bound around the call that gives the values is bound around this: the call stands where a loop can see it
         const around = (val: Node): Node => (val.$ === "BindValues" || val.$ === "Let" ? { ...val, body: around(val.body), ty: body.ty } : { $: "BindValues", vars, val, body, ty: body.ty });
         return around(vals);
       }
       // a product made here, bound, and only read apart: its parts stand where it is read
       if (isProd(W) && tys && val.$ === "Make") {
-        const f = flatArgs(flatCx(cx), [val], [W], [false], () => "a bound product");
+        const f = flatArgs(flatCx, [val], [W], () => "a bound product");
         if (typeof f !== "string") {
           const lets: { v: Var; val: Node }[] = [];
           let at = 0;
           const made = makeOf(u, n.v.ty, W, (path, ty) => {
             const a = f.args[at++]!;
-            // a parameter that may hold a thunk is read where the product was made: bound there, its value stands in the product
-            if (a.$ === "Lit" || (a.$ === "Var" && !cx.thunks.has(a.v))) return a;
+            if (a.$ === "Lit" || a.$ === "Var") return a;
             const v = fresh(u, n.v.hint + path, ty);
             lets.push({ v, val: a });
             return ref(v);
           });
           if (made && at === f.args.length) {
-            let body = rewrite(normal(u, [...cx.thunks], subst(n.body, new Map([[n.v, made]]))), cx, w);
+            let body = rewrite(normal(u, [], subst(n.body, new Map([[n.v, made]]))), cx, w);
             for (const l of lets.reverse()) body = { $: "Let", v: l.v, val: l.val, body, ty: body.ty };
             return f.wrap(body);
           }
@@ -433,7 +414,7 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
   }
 
   const bodies = new Map<DefId, Node>();
-  for (const d of defs) bodies.set(d.id, rewrite(d.body, { id: d.id, loop: d.loop, params: d.params, thunks: thunksOf(d), ret: VAL }, VAL));
+  for (const d of defs) bodies.set(d.id, rewrite(d.body, { id: d.id, loop: d.loop, params: d.params, ret: VAL }, VAL));
   // the twins some body calls
   const live = new Map<DefId, TwinDef>();
   const reach = (n: Node): void => {

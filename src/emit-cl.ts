@@ -538,11 +538,10 @@ export async function emitCl(
       return [{ id: k, params: h.params.map((q) => q.v), body, loop: h.loop }];
     });
     const PAIR_PRIMS = new Set(["array_get", "array_get_unchecked", "array_swap", "nat_divmod"]);
-    // All parameters take values, so product flattening never asks whether early evaluation is safe.
     const pr = products(
       C.UNIT,
-      ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop, lazy: [] })),
-      { pairPrim: (n) => n.$ === "Prim" && PAIR_PRIMS.has(n.op), pick: (n) => n.$ === "Prim" && n.op === P.if, safe: () => false, fn: (d, sig) => name_id("$", d) + (sig ? suffix(sig) : ""), local: (v) => reportLocal(v.hint) },
+      ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop })),
+      { pairPrim: (n) => n.$ === "Prim" && PAIR_PRIMS.has(n.op), pick: (n) => n.$ === "Prim" && n.op === P.if, fn: (d, sig) => name_id("$", d) + (sig ? suffix(sig) : ""), local: (v) => reportLocal(v.hint) },
     );
     if (C.REPORTING) for (const x of pr.notes) report("pairs", name_id("$", x.def), x.text);
     for (const d of ins) {
@@ -571,8 +570,8 @@ export async function emitCl(
     const cr = cursors(
       C.UNIT,
       [
-        ...ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop, lazy: [], held: [] })),
-        ...[...pr.twins.values()].map((t) => ({ id: t.id, params: t.params, ret: t.ret, body: t.body, loop: headOf(t.id).loop, lazy: [], held: [] })),
+        ...ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop })),
+        ...[...pr.twins.values()].map((t) => ({ id: t.id, params: t.params, ret: t.ret, body: t.body, loop: headOf(t.id).loop })),
       ],
       { span: P.curSpan, end: P.idxEnd, head: P.curHead, next: P.idxNext, slice: P.curSlice, len: "string_length", curLen: P.curLen, pick: P.if, fn: (d, sig) => name_id("$", d) + (sig ? suffix(sig) : ""), local: (v) => reportLocal(v.hint), ...(process.env.BEND_EMIT_CUR_LOG ? { log: (l: string) => appendFileSync(process.env.BEND_EMIT_CUR_LOG!, l + "\n") } : {}) },
     );

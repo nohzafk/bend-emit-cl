@@ -77,7 +77,6 @@ export interface InlineIn {
   refs: number;
   caller?: DefId;
   forward: boolean;
-  lazy?: readonly boolean[]; // its parameters that take a thunk: an argument for one is not computed at the call
 }
 export interface Inline {
   size: Map<DefId, number>;
@@ -93,8 +92,6 @@ export interface InlineOps {
   pick: (n: Node) => boolean;
   /** A node that evaluates its first child and then, perhaps, the others (and, or). */
   first?: (n: Node) => boolean;
-  /** A node that evaluates none of its children where it stands. */
-  delay?: (n: Node) => boolean;
 }
 
 /** The decision for the defs, given callees first. manyDefs: the unit is one of very many defs. */
@@ -126,7 +123,7 @@ export function decide(defs: readonly InlineIn[], manyDefs: boolean | ((d: DefId
         changed = true;
       }
     }
-    if (!changed) return { size: sizes, exp, inline, single, ...taken(defs, by, sizes, calls, exp, inline, single, limits, ops) };
+    if (!changed) return { size: sizes, exp, inline, single, ...taken(defs, sizes, calls, exp, inline, single, limits, ops) };
   }
 }
 
@@ -140,19 +137,18 @@ export function decide(defs: readonly InlineIn[], manyDefs: boolean | ((d: DefId
 // declaration into the expansions of the inline defs the loop calls, so the loop names every kept def its rounds
 // reach through them, and through the kept defs that are no loops. A kept loop is named and no more: a call of
 // it may run no round, and its expansion brings the names of its own rounds with it.
-// What counts as called: an argument for a lazy parameter is not computed at the call, the body of a function
-// value runs when the value is applied, and the second operand of and/or only after the first; none of these is
-// a call of the round.
+// What counts as called: the body of a function value runs when the value is applied, and the second
+// operand of and/or only if the first does not decide; neither is a guaranteed call of the round.
 // A call is followed only to a def given before the def that makes it: the expansion of a later def is not there
 // where the caller is compiled. So what a def reaches is settled by the defs before it, whatever loop asks, and
 // the defs are answered in the order they are given. (Two @unsafe defs that call each other: the one given
 // first is the one the other can expand, so there the order of the two in the source decides.)
 // What a loop names is expanded wherever its expansion calls it, and a named def's expansion calls the next: a
 // round of AES names the S-box, which is called 16 times and calls what the loop names 8 times each. So the
-// loop's weight with all of it put in (full) is held to the limit of a caller; past it the loop names nothing.
+// loop's weight with all of it put in (full) is compared to the limit of a caller; past it the loop names nothing.
 const own = (d: InlineIn): boolean => d.loop.length === 1 && d.loop[0] === d.id;
 
-function taken(defs: readonly InlineIn[], by: Map<DefId, InlineIn>, sizes: Map<DefId, number>, calls: Map<DefId, DefId[]>, exp: Map<DefId, number>, inline: Set<DefId>, single: Set<DefId>, limits: Limits, ops: InlineOps): Pick<Inline, "kept" | "takes" | "full"> {
+function taken(defs: readonly InlineIn[], sizes: Map<DefId, number>, calls: Map<DefId, DefId[]>, exp: Map<DefId, number>, inline: Set<DefId>, single: Set<DefId>, limits: Limits, ops: InlineOps): Pick<Inline, "kept" | "takes" | "full"> {
   const takes = new Map<DefId, DefId[]>();
   const full = new Map<DefId, number>();
   const at = new Map(defs.map((d, i) => [d.id, i]));
@@ -194,8 +190,7 @@ function taken(defs: readonly InlineIn[], by: Map<DefId, InlineIn>, sizes: Map<D
   const reach = new Map<DefId, ReadonlySet<DefId>>();
   // from: the place of the def the tree is of
   const call = (k: DefId, from: number): ReadonlySet<DefId> => ((at.get(k) ?? from) < from ? (reach.get(k) ?? none) : none);
-  const lazyOf = (k: DefId): readonly boolean[] => by.get(k)?.lazy ?? [];
-  const args = (as: readonly Node[], lazy: readonly boolean[], from: number): ReadonlySet<DefId>[] => as.filter((_, i) => !lazy[i]).map((a) => must(a, from));
+  const args = (as: readonly Node[], from: number): ReadonlySet<DefId>[] => as.map((a) => must(a, from));
   // the candidates called whenever the tree is evaluated
   const must = (n: Node, from: number): ReadonlySet<DefId> => {
     switch (n.$) {
@@ -204,12 +199,11 @@ function taken(defs: readonly InlineIn[], by: Map<DefId, InlineIn>, sizes: Map<D
       case "Lam":
         return none;
       case "Call":
-        return union([call(n.def, from), ...args(n.args, lazyOf(n.def), from)]);
+        return union([call(n.def, from), ...args(n.args, from)]);
       case "Match":
         return union([must(n.on, from), meet(n.arms.map((a) => must(a.body, from)))]);
       default: {
         const kids = children(n);
-        if (ops.delay?.(n)) return none;
         if (ops.first?.(n)) return must(kids[0]!, from);
         if (ops.pick(n)) return union([must(kids[0]!, from), meet(kids.slice(1).map((c) => must(c, from)))]);
         return union(kids.map((c) => must(c, from)));
@@ -217,9 +211,9 @@ function taken(defs: readonly InlineIn[], by: Map<DefId, InlineIn>, sizes: Map<D
     }
   };
   // the candidates called whenever the tree is evaluated and ends in a jump of d; null: the tree has no jump
-  const round = (d: InlineIn, n: Node, from: number): ReadonlySet<DefId> | null => {
+  const round = (n: Node, from: number): ReadonlySet<DefId> | null => {
     const alts = (first: Node, rest: readonly Node[]): ReadonlySet<DefId> | null => {
-      const rs = rest.map((x) => round(d, x, from)).filter((x): x is ReadonlySet<DefId> => x !== null);
+      const rs = rest.map((x) => round(x, from)).filter((x): x is ReadonlySet<DefId> => x !== null);
       return rs.length === 0 ? null : union([must(first, from), meet(rs)]);
     };
     switch (n.$) {
@@ -228,14 +222,13 @@ function taken(defs: readonly InlineIn[], by: Map<DefId, InlineIn>, sizes: Map<D
       case "Lam":
         return null;
       case "Jump":
-        return union(args(n.args, d.lazy ?? [], from));
+        return union(args(n.args, from));
       case "Match":
         return alts(n.on, n.arms.map((a) => a.body));
       default: {
         const kids = children(n);
-        if (ops.delay?.(n)) return null;
         if (ops.pick(n) || ops.first?.(n)) return alts(kids[0]!, kids.slice(1));
-        const rs = kids.map((c) => round(d, c, from));
+        const rs = kids.map((c) => round(c, from));
         if (rs.every((x) => x === null)) return null;
         return union(kids.map((c, i) => rs[i] ?? must(c, from)));
       }
@@ -244,7 +237,7 @@ function taken(defs: readonly InlineIn[], by: Map<DefId, InlineIn>, sizes: Map<D
   defs.forEach((d, i) => {
     if (own(d)) {
       if (exp.get(d.id)! <= limits.caller) {
-        const ks = [...(round(d, d.body, i) ?? none)];
+        const ks = [...(round(d.body, i) ?? none)];
         const w = ks.length > 0 ? weigh(d, i, ks) : 0;
         if (ks.length > 0 && w <= limits.caller) {
           takes.set(d.id, ks);

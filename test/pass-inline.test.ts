@@ -127,15 +127,6 @@ test("round inline: an inline def calling on only one Match arm does not count",
   expectRounds(r, [], []);
 });
 
-test("round inline: a call in a lazy Call argument does not count", () => {
-  const lazy = def("lazy", lit(0), { lazy: [true] });
-  expectRounds(decide([heavy, lazy, loop(jump(call("lazy", call("heavy"))))], false, limits), [], []);
-});
-
-test("round inline: a call in a lazy Jump argument does not count", () => {
-  expectRounds(decide([heavy, loop(jump(call("heavy")), { lazy: [true] })], false, limits), [], []);
-});
-
 test("round inline: a call inside a lambda body does not count", () => {
   const lam: Node = { $: "Lam", params: [], body: call("heavy"), ty: U32 };
   expectRounds(decide([heavy, loop(jump(lam))], false, limits), [], []);
@@ -228,15 +219,6 @@ test.each(["and", "or"])("round inline: only the first operand of %s is surely e
     first: (n) => n.$ === "Prim" && n.op === op,
   });
   expectRounds(r, [["loop", ["heavy"]]], ["heavy"]);
-});
-
-test("round inline: calls in delayed children do not count", () => {
-  const delayed = prim("delay", call("heavy"), call("heavy"));
-  const r = decide([heavy, loop(jump(delayed))], false, limits, {
-    ...pick,
-    delay: (n) => n.$ === "Prim" && n.op === "delay",
-  });
-  expectRounds(r, [], []);
 });
 
 test.each([

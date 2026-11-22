@@ -10,7 +10,7 @@
 //     end, hands the string to a def that takes a cursor, or gives it back. The def stays, and
 //     a caller that holds a cursor calls the twin.
 // A twin whose every end is the rest of one cursor parameter, or "", gives the index ($suf).
-// Not a candidate: a parameter that may hold a thunk; a def of a loop of several defs.
+// Defs in loops of several defs are not candidates.
 // Which parameters are readers' and which results are a suffix is a greatest fixed point: each
 // string parameter starts as one, and loses it by a use that cannot stay a cursor.
 import { children, clone, freeVars, fresh, readsVar, subst, withChildren } from "../ir/node.ts";
@@ -26,8 +26,6 @@ export interface CurDef {
   ret: Ty;
   body: Node; // in the value phase
   loop: readonly DefId[];
-  lazy: readonly boolean[]; // the parameter is not read on every path
-  held: readonly boolean[]; // the parameter may hold a thunk
 }
 export interface CurOps {
   /** The names of the five operations on a cursor. */
@@ -52,7 +50,6 @@ export interface CurTwin {
   of: DefId;
   sig: Sig;
   params: Var[];
-  lazy: boolean[];
   ret: Ty;
   body: Node;
 }
@@ -130,7 +127,7 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
   const banned = new Set<string>(); // parameters a refused twin took as cursors
   type PrimNode = Extract<Node, { $: "Prim" }>;
   const pickOf = (n: Node): PrimNode | null => (n.$ === "Prim" && n.op === ops.pick ? n : null);
-  const cand = (d: CurDef, j: number): boolean => d.params[j]!.ty.k === "string" && !d.held[j] && d.loop.every((k) => k === d.id) && !banned.has(key(d.id, j));
+  const cand = (d: CurDef, j: number): boolean => d.params[j]!.ty.k === "string" && d.loop.every((k) => k === d.id) && !banned.has(key(d.id, j));
 
   let ok = new Set<string>();
   let suf = new Map<DefId, Set<number>>();
@@ -258,10 +255,10 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
     return { info, ends, jumps };
   }
 
-  // The tables. Which defs are walkers (W) decides how a call of one passes its string, so W is held while the
+  // The tables. Which defs are walkers (W) decides how a call of one passes its string, so W is fixed while the
   // others are found; when the walkers that gives are others, they are found again with them. The suffix results
-  // (suf) go from every def that returns a string down to those that hold, and under each state of suf the
-  // readers' parameters (ok) go from every candidate down: a parameter is not lost by what suf held for a while.
+  // (suf) go from every def that returns a string down to those that apply, and under each state of suf the
+  // readers' parameters (ok) go from every candidate down: a parameter is not lost by a provisional state of suf.
   function settle(): Map<DefId, Scan> {
     W = new Map();
     const seen = new Set<string>();
@@ -352,7 +349,7 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
       if (twins.has(id)) return id;
       if ((count.get(g) ?? 0) >= CUR_TWINS) return null;
       count.set(g, (count.get(g) ?? 0) + 1);
-      twins.set(id, { id, of: g, sig, pos, params: [], lazy: [], ret: sig.ret.k === "suffix" ? IDX : d.ret, body: d.body });
+      twins.set(id, { id, of: g, sig, pos, params: [], ret: sig.ret.k === "suffix" ? IDX : d.ret, body: d.body });
       queue.push(id);
       return id;
     };
@@ -364,30 +361,22 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
       };
       const env = new Map<Var, Cur>();
       const ren = new Map<Var, Var>();
-      const qs: Var[] = []; // the twin's variable for each parameter of the def
-      const held = new Set<Var>(); // the twin's parameters that may hold a thunk
       const sufAt = tw.sig.ret.k === "suffix" ? tw.sig.ret.of : null;
       let base: Cur | null = null;
       d.params.forEach((p, j) => {
         const q = fresh(u, p.hint, p.ty);
         ren.set(p, q);
-        qs.push(q);
-        if (d.held[j]) held.add(q);
         if (!tw.pos.has(j)) {
           tw.params.push(q);
-          tw.lazy.push(d.lazy[j] ?? false);
           return;
         }
         const c = spanOf(p.hint);
         env.set(q, c);
         if (j === sufAt) base = c;
         tw.params.push(c.b, c.i, c.e);
-        tw.lazy.push(false, false, false);
       });
       const curOf = (a: Node): Cur | undefined => (a.$ === "Var" ? env.get(a.v) : undefined);
-      // A node that may run later, or never (a function value's body, an argument for a lazy parameter): a cursor it
-      // reads is made a slice now, in a variable of its own. What runs later then holds the slice, not the string
-      // the cursor is in, which may be far longer.
+      // Capture a slice for each cursor the function body reads, rather than capturing the backing string.
       type Kept = [Var, Cur][];
       const later = (n: Node, kept: Kept): Node => {
         const map = new Map<Var, Node>();
@@ -401,16 +390,12 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
         return rw(map.size > 0 ? subst(n, map) : n, false);
       };
       const keep = (kept: Kept, node: Node): Node => kept.reduceRight((body, [sv, c]) => bind(sv, slice(c), body), node);
-      const lazyOf = (g: DefId): readonly boolean[] => by.get(g)?.lazy ?? [];
-      // an argument where the callee takes no cursor
-      const arg = (a: Node, lazy: boolean | undefined, kept: Kept): Node => (lazy && a.$ !== "Var" ? later(a, kept) : rw(a, false));
       // A string that is taken apart for a call or a Jump is evaluated where it is taken apart, around the call. What
-      // the call evaluates before it is bound before it, in the order of the arguments: an argument for a parameter
-      // that is not lazy, when it is no constant and no variable that holds a value.
+      // the call evaluates before it is bound before it, in argument order, except for constants and variables.
       type Pre = ((body: Node) => Node)[];
       const lastSpan = (args: readonly Node[], pos: ReadonlySet<number>): number => args.reduce((m, a, k) => (pos.has(k) && !curOf(a) ? k : m), -1);
-      const early = (x: Node, lazy: boolean | undefined, pre: Pre): Node => {
-        if (lazy || x.$ === "Lit" || (x.$ === "Var" && !held.has(x.v))) return x;
+      const early = (x: Node, pre: Pre): Node => {
+        if (x.$ === "Lit" || x.$ === "Var") return x;
         const v = fresh(u, "", x.ty);
         // bound as values: the lowering keeps such a binding where it is, and moves a Let to the scope around
         pre.push((body) => ({ $: "BindValues", vars: [v], val: { $: "Values", vals: [x], ty: { k: "values", of: [x.ty] } }, body, ty: body.ty }));
@@ -420,16 +405,17 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
       const call = (n: Extract<Node, { $: "Call" }>): { node: Node; rest?: Cur } => {
         const pos = callCur(n.def, n.args, (a) => curOf(a) !== undefined);
         const id = pos.size > 0 ? want(n.def, pos) : null;
-        const lz = lazyOf(n.def);
-        const kept: Kept = [];
-        if (id === null) return { node: keep(kept, { ...n, args: n.args.map((a, k) => arg(a, lz[k], kept)) }) };
+        if (id === null) return { node: { ...n, args: n.args.map((a) => rw(a, false)) } };
         const t = twins.get(id)!;
         const pre: Pre = [];
         const last = lastSpan(n.args, pos);
         const here = new Set<number>(); // the strings taken apart for this call
         const curs = new Map<number, Cur>();
         const args = n.args.flatMap((a, k) => {
-          if (!pos.has(k)) return [k < last ? early(arg(a, lz[k], kept), lz[k], pre) : arg(a, lz[k], kept)];
+          if (!pos.has(k)) {
+            const x = rw(a, false);
+            return [k < last ? early(x, pre) : x];
+          }
           let c = curOf(a);
           if (!c) {
             const made = (c = spanOf(""));
@@ -446,7 +432,7 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
           node = prim(ops.slice, [rv(rest.b), node, rv(rest.e)], STRING);
           rest = undefined;
         }
-        node = keep(kept, pre.reduceRight((body, w) => w(body), node));
+        node = pre.reduceRight((body, w) => w(body), node);
         return { node, ...(rest ? { rest } : {}) };
       };
       const rw = (n: Node, tail: boolean): Node => {
@@ -501,13 +487,11 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
           }
           case "Jump": {
             const pre: Pre = [];
-            const kept: Kept = [];
             const last = lastSpan(n.args, tw.pos);
             const args = n.args.flatMap((a, k) => {
               if (!tw.pos.has(k)) {
-                // a lazy parameter that may hold a thunk: the lowering evaluates an argument that reads it in the round
-                if (k < last && d.lazy[k] && d.held[k] && a.$ !== "Var" && readsVar(a, qs[k]!)) refuse();
-                return [k < last ? early(arg(a, d.lazy[k], kept), d.lazy[k], pre) : arg(a, d.lazy[k], kept)];
+                const x = rw(a, false);
+                return [k < last ? early(x, pre) : x];
               }
               let c = curOf(a);
               if (k === sufAt && (!c || c.b !== base!.b)) refuse();
@@ -518,7 +502,7 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
               }
               return [rv(c.b), rv(c.i), rv(c.e)];
             });
-            return keep(kept, pre.reduceRight((body, w) => w(body), { ...n, args } as Node));
+            return pre.reduceRight((body, w) => w(body), { ...n, args } as Node);
           }
           case "Lam": {
             const kept: Kept = [];
@@ -548,7 +532,7 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
         const s = scans.get(d.id)!;
         if (ops.log && d.params.some((p) => p.ty.k === "string"))
           ops.log(
-            `${d.id}\tW=${[...w]}\tsuf=${[...(suf.get(d.id) ?? [])]}\t${d.params.map((p, j) => (p.ty.k !== "string" ? "" : `${j}:${cand(d, j) ? "" : d.held[j] ? "held " : "nocand "}${ok.has(key(d.id, j)) ? "ok " : ""}r${s.info[j]!.reads}h${s.info[j]!.hands}${s.info[j]!.other ? " other" : ""}${s.info[j]!.endDer ? " end" : ""}`)).filter(Boolean).join(" | ")}\tends=${s.ends.map((e) => e.k[0] + (e.k === "der" ? e.j : "")).join("")}`,
+            `${d.id}\tW=${[...w]}\tsuf=${[...(suf.get(d.id) ?? [])]}\t${d.params.map((p, j) => (p.ty.k !== "string" ? "" : `${j}:${cand(d, j) ? "" : "nocand "}${ok.has(key(d.id, j)) ? "ok " : ""}r${s.info[j]!.reads}h${s.info[j]!.hands}${s.info[j]!.other ? " other" : ""}${s.info[j]!.endDer ? " end" : ""}`)).filter(Boolean).join(" | ")}\tends=${s.ends.map((e) => e.k[0] + (e.k === "der" ? e.j : "")).join("")}`,
           );
         if (w.size === 0) {
           // a def that steps through a string and is no candidate: say why
@@ -556,7 +540,7 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
           if (j >= 0)
             notes.push({
               def: d.id,
-              text: d.loop.some((k) => k !== d.id) ? "declined: it is not a loop of its own (it is part of a loop that runs several defs)" : "declined: the string it steps through is not a parameter of its loop that never holds a thunk",
+              text: "declined: it is not a loop of its own (it is part of a loop that runs several defs)",
             });
           continue;
         }

@@ -32,11 +32,11 @@ const match = (on: Var, arms: Arm[]): Node => ({ $: "Match", on: ref(on), arms, 
 const jump = (...args: Node[]): Node => ({ $: "Jump", to: 0, args, ty: U32 });
 
 // The twin as a def of the unit beside its def, validated; its parameters and body as the dump shows them.
-function twin(u: Unit, id: string, params: Var[], ret: Ty, body: Node, reps: Rep[], more: { loop?: boolean; lazy?: boolean[]; apart?: Apart; others?: string[] } = {}): string {
+function twin(u: Unit, id: string, params: Var[], ret: Ty, body: Node, reps: Rep[], more: { loop?: boolean; apart?: Apart; others?: string[] } = {}): string {
   const def = (k: string, ps: Var[], b: Node, loop: string[]): Def => ({ id: k, module: "m", params: ps.map((v) => ({ v, mode: "strict" })), ret, body: b, loop, inline: "no", origin: { def: k, file: "m.bend", line: 1, variant: null } });
   const loop = more.loop ? [id] : (more.others ?? []);
   u.defs.set(id, def(id, params, body, loop));
-  const t = splitTwin(u, { id, params, body, loop }, reps, more.lazy ?? params.map(() => false), more.apart ? { give: more.apart } : {});
+  const t = splitTwin(u, { id, params, body, loop }, reps, more.apart ? { give: more.apart } : {});
   if (typeof t === "string") return t;
   u.defs.set(id + "$t", def(id + "$t", t.params, t.body, more.loop ? [id + "$t"] : []));
   expect(validate(u)).toEqual([]);
@@ -78,7 +78,7 @@ test("twin: a loop's Jump gives the parts: of a Make, or of a node that can be s
   const VV: Ty = { k: "values", of: [U32, U32] };
   const apart: Apart = (c) => (c.$ === "Call" && c.def === "get" ? { ...c, def: "get$mv", ty: VV } : null);
   // go(n, r, x): (a, v) = r; go(<first>, <next>, x + v), with get and its twin that gives two values in the unit
-  const go = (next: (a: Var, v: Var) => Node, first: (n: Var) => Node, lazy?: boolean[]): string => {
+  const go = (next: (a: Var, v: Var) => Node, first: (n: Var) => Node): string => {
     const u = unit();
     const [p, q] = [fresh(u, "p", U32), fresh(u, "q", U32)];
     const def = (id: string, w: Var, ret: Ty, body: Node): Def => ({ id, module: "m", params: [{ v: w, mode: "strict" }], ret, body, loop: [], inline: "no", origin: { def: id, file: "m.bend", line: 1, variant: null } });
@@ -86,7 +86,7 @@ test("twin: a loop's Jump gives the parts: of a Make, or of a node that can be s
     u.defs.set("get$mv", def("get$mv", q, VV, { $: "Values", vals: [ref(q), ref(q)], ty: VV }));
     const [n, r, x, a, v] = [fresh(u, "n", U32), fresh(u, "r", PP), fresh(u, "x", U32), fresh(u, "a", U32), fresh(u, "v", U32)];
     const body = match(r, [arm("Tuple", [a, v], jump(first(n), next(a, v), prim("+", ref(x), ref(v))))]);
-    return twin(u, "go", [n, r, x], U32, body, [VAL, pair(VAL, VAL), VAL], { loop: true, apart, ...(lazy ? { lazy } : {}) });
+    return twin(u, "go", [n, r, x], U32, body, [VAL, pair(VAL, VAL), VAL], { loop: true, apart });
   };
   const get = (a: Var): Node => ({ $: "Call", def: "get", args: [ref(a)], ty: PP });
   const less = (n: Var): Node => prim("-", ref(n), lit(1));
@@ -96,17 +96,14 @@ test("twin: a loop's Jump gives the parts: of a Make, or of a node that can be s
   expect(go(get, less)).toMatch(
     /^\(n r\$f r\$s x\) \[0 1 1 2\] \(let \(#(\d+) u32\) \(prim - n#\d+ 1\) \(bind-values \(\(#(\d+) u32\) \(#(\d+) u32\)\) \(call get\$mv r\$f#\d+\) \(jump 0 #\1 #\2 #\3 \(prim \+ x#\d+ r\$s#\d+\)\)\)\)$/,
   );
-  // an argument before it for a parameter that may hold a thunk is evaluated by nobody: it stays where it is
-  expect(go(get, less, [true, false, false])).toMatch(/^\(n r\$f r\$s x\) \[0 1 1 2\] \(bind-values \(\(#(\d+) u32\) \(#(\d+) u32\)\) \(call get\$mv r\$f#\d+\) \(jump 0 \(prim - n#\d+ 1\) #\1 #\2 /);
 });
 
 test("twin: why there is none", () => {
   const u = unit();
   const [n, r, a, v] = [fresh(u, "n", U32), fresh(u, "r", PP), fresh(u, "a", U32), fresh(u, "v", U32)];
   const whole = match(r, [arm("Tuple", [a, v], jump(ref(n), { $: "Prim", op: "other", args: [], ty: PP }))]);
-  // a value that is no product being made is read apart where it is; one for a parameter that may hold a thunk is not
+  // a value that is no product being made is read apart where it is
   expect(twin(u, "go", [n, r], U32, whole, [VAL, pair(VAL, VAL)], { loop: true })).toMatch(/\(let \(#(\d+) \(pair u32 u32\)\) \(prim other\) \(match #\1 \(\(Tuple \(#(\d+) u32\) \(#(\d+) u32\)\) \(jump 0 n#\d+ #\2 #\3\)\)\)\)$/);
-  expect(twin(unit(), "go", [n, r], U32, whole, [VAL, pair(VAL, VAL)], { loop: true, lazy: [false, true] })).toBe("the argument for parameter 2 at a call of itself may be left unevaluated");
   expect(twin(unit(), "go", [n, r], U32, whole, [VAL, pair(VAL, VAL)], { others: ["go", "back"] })).toBe("it is part of a loop that runs several defs");
   expect(twin(unit(), "go", [n, r], U32, lit(0), [pair(VAL, VAL), VAL])).toBe("parameter 1 is no pair");
   expect(twin(unit(), "go", [n, r], U32, lit(0), [VAL, prod("R", VAL, VAL)])).toBe("parameter 2 is no R");
