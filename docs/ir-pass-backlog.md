@@ -159,3 +159,15 @@ names only there (`g: Nat -> K.Only -> Nat`) is defined (test/fixtures/carried_u
 
 `nz(pow2(48n))`, where `nz` gives 0 or 1 by whether its argument is zero: `bend file.bend` gives 1, the Lisp
 signals in `nat-chk`. The cap is the Nat representation's (README, Scope & Constraints), not a pass's.
+
+## A def that becomes a loop is no maker
+
+Cell reuse takes a maker from the defs that are no loop (`pass/reuse.ts`), and the loop pass runs before it. So
+each rule that makes one more def a loop can take the `$r` twin from that def's callers: a caller that handed
+its dead record to `$mk$r` calls `$mk` and the record is allocated. The value is the same. A review's example:
+`mk` returns a record and calls itself in what a `Bool.pick` tests; once that call leaves a frame, `transfer`,
+which calls `mk` with a record it has taken apart, no longer reuses it.
+
+In host-app's image no def lost a twin to the frames rules for a call bound to a name or under a test: reuse is
+applied at 8 places and declined at 2 before and after. To keep both, the loop a maker becomes would take the
+cell as one more slot and fill it at its ends; not done.

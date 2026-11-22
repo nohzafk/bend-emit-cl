@@ -358,13 +358,16 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
       children(x).forEach(walk);
     };
     walk(rest);
-    const inner = (x: Node): void => {
-      // a Loop inside the rest has Jumps and frames of its own
-      if (x.$ === "Loop") return;
-      if (x.$ === "Jump" && x.frame !== undefined) for (const v of sites[x.frame]!.saved) if (!own.has(v)) out.add(v);
-      children(x).forEach(inner);
+    const inner = (x: Node, mine: boolean): void => {
+      // a Loop inside the rest has Jumps and frames of its own: what its frames save is read there
+      if (x.$ === "Loop") {
+        for (const s of x.frames?.sites ?? []) for (const v of s.saved) if (!own.has(v)) out.add(v);
+        return children(x).forEach((c) => inner(c, false));
+      }
+      if (mine && x.$ === "Jump" && x.frame !== undefined) for (const v of sites[x.frame]!.saved) if (!own.has(v)) out.add(v);
+      children(x).forEach((c) => inner(c, mine));
     };
-    inner(rest);
+    inner(rest, true);
     return [...out].filter((v) => v !== r);
   };
   // The call h found in a value the round goes on from: a Jump with a frame whose hole is the rest of the round,

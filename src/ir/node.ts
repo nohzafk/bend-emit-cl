@@ -382,6 +382,15 @@ export function clone(u: Unit, n: Node, ren: Map<Var, Var> = new Map()): Node {
           children(t).forEach(leaves);
         };
         for (const a of x.arms) leaves(a.body);
+        // a site no arm reaches: first the ones no hole's Jump leaves, so that the order above still holds
+        const entered = new Set<number>();
+        const enters = (t: Node): void => {
+          if (t.$ === "Loop") return;
+          if (t.$ === "Jump" && t.frame !== undefined) entered.add(t.frame);
+          children(t).forEach(enters);
+        };
+        for (const s of sites) enters(s.hole);
+        sites.forEach((_, i) => seen.has(i) || entered.has(i) || visit(i));
         sites.forEach((_, i) => seen.has(i) || visit(i));
         return { ...x, inits, arms, frames: { r, ...(rs ? { rs } : {}), sites: sites.map((s, i) => ({ ...s, saved: s.saved.map(rv), hole: holes[i]! })) } };
       }
