@@ -1230,31 +1230,84 @@ if (NATIVE && BI?.full.vals) {
   }
 }
 
+// ---- the comparison, case by case ----
+// The value is bend's (the checker's normalizer: by need, no Nat cap), so it answers on the most inputs.
+// Where the Lisp meets a limit and bend answers, bend's native build of that one call is the witness:
+// it is strict and has the same Nat cap, so a call it answers is one the Lisp must answer too.
+//   bend a value, the Lisp the same value            equal
+//   bend a value, the Lisp another value             DIFF, fails
+//   the Lisp an error that is no limit               fails, also on a case bend did not run
+//   the Lisp a limit, the native build a value       fails
+//   the Lisp a limit, the native build none          LIMIT: counted and listed
+//   bend no answer                                   not run
+type Limit = "cap" | "stack" | "heap" | "timeout";
+function lispLimit(s: string): Limit | "error" | null {
+  if (!s.startsWith("<lisp: ")) return null;
+  if (s === "<lisp: timeout>") return "timeout";
+  if (s.includes("a Nat past the largest immediate")) return "cap";
+  if (/control stack exhausted/i.test(s)) return "stack";
+  if (/heap[- ]exhausted/i.test(s) || s.includes("more than this Lisp can allocate")) return "heap";
+  return "error";
+}
 let same = 0;
 let diff = 0;
 let unrun = 0;
+let limit = 0;
 {
-  tested.forEach((f, i) => {
+  for (const [i, f] of tested.entries()) {
     const cs = cases.get(f.key)!;
     const be = Bgot[i];
     const le = Lr.got[i];
-    const both = cs.map((_, j) => j).filter((j) => be[j] !== null && le[j] !== null);
-    unrun += cs.length - both.length;
-    const bad = both.filter((j) => be[j] !== le[j]);
-    same += both.length - bad.length;
-    diff += bad.length;
+    const bad: number[] = []; // another value, or an error that is no limit
+    const lost: [number, string][] = []; // a limit on a call the native build answers
+    const met: [number, Limit, string][] = []; // a limit the native build does not answer either
+    const blind: number[] = []; // an error on a case bend did not run
+    for (const j of cs.keys()) {
+      const l = le[j];
+      const k = l === null ? null : lispLimit(l);
+      if (be[j] === null || l === null) {
+        if (k === "error") blind.push(j);
+        else unrun++;
+      } else if (be[j] === l) same++;
+      else if (k === null || k === "error" || nativeFn(f)) bad.push(j);
+      else {
+        const w = await nativeRun([{ f, js: [j] }]);
+        if (w.built === false) {
+          say(`NATIVE BUILD FAILED for the witness of ${f.key}:\n${(w.out + w.err).slice(0, 2000)}`);
+          fail = true;
+          bad.push(j);
+        } else if (w.vals) lost.push([j, w.vals[0][0]]);
+        else met.push([j, k, firstLine(w)]);
+      }
+    }
+    diff += bad.length + lost.length + blind.length;
+    limit += met.length;
     if (bad.length) {
       const j = bad[0];
       say(`DIFF ${f.key}: ${bad.length}/${cs.length} cases\n  input: ${cs[j].input}\n  bend:  ${be[j]}\n  lisp:  ${le[j]}${caseTrace(Lr.traces, f.key, j, le[j], MAPS)}`);
       failures.push({ f, kind: "diff", j, a: be[j], b: le[j] });
     }
-  });
+    if (lost.length) {
+      const [j, v] = lost[0];
+      say(`LIMIT WHERE BEND'S NATIVE BUILD ANSWERS ${f.key}: ${lost.length}/${cs.length} cases\n  input: ${cs[j].input}\n  bend:  ${be[j]}\n  native: ${v}\n  lisp:  ${le[j]}${caseTrace(Lr.traces, f.key, j, le[j], MAPS)}`);
+    }
+    if (blind.length) {
+      const j = blind[0];
+      say(`LISP ERROR on a case bend did not run ${f.key}: ${blind.length}/${cs.length} cases\n  input: ${cs[j].input}\n  lisp:  ${le[j]}${caseTrace(Lr.traces, f.key, j, le[j], MAPS)}`);
+    }
+    if (met.length) {
+      const [j, , why] = met[0];
+      const kinds = [...new Set(met.map((m) => m[1]))].join(", ");
+      say(`LIMIT ${f.key}: ${met.length}/${cs.length} cases (${kinds}); bend's native build gives no value either (${why || "no output"})\n  input: ${cs[j].input}\n  bend:  ${be[j]}\n  lisp:  ${le[j]}`);
+    }
+  }
   // the reference's whole output, its lanes' answers in the order of the Lisp's
   const whole = `Out{${Bgot.map((g) => `[${g.join(", ")}]`).join(", ")}}`;
-  if (diff === 0 && unrun === 0 && whole === Lr.full.out.trim()) say(`equal: ${same} cases, byte for byte`);
-  else if (diff === 0) say(`equal: ${same} cases; ${unrun} not run`);
+  const lim = limit ? `, ${limit} at a limit` : "";
+  if (diff === 0 && unrun === 0 && limit === 0 && whole === Lr.full.out.trim()) say(`equal: ${same} cases, byte for byte`);
+  else if (diff === 0) say(`equal: ${same} cases; ${unrun} not run${lim}`);
   else {
-    say(`${same} cases equal, ${diff} differ, ${unrun} not run`);
+    say(`${same} cases equal, ${diff} differ, ${unrun} not run${lim}`);
     fail = true;
   }
 }
@@ -1273,7 +1326,7 @@ for (const s of skipped) say(`  skip ${s.fn}: ${s.why}`);
   const skips = [...why].map(([w, n]) => `${n} ${w}`).join(", ");
   say(
     `summary ${path.relative(ROOT, corePath)}: ${fns.length} functions, ${tested.length} compared, ${skipped.length} skipped${skips ? ` (${skips})` : ""}; ` +
-      `${same + diff + unrun} cases, ${same} equal, ${diff} differ, ${unrun} not run`,
+      `${same + diff + unrun + limit} cases, ${same} equal, ${diff} differ, ${unrun} not run, ${limit} limit`,
   );
 }
 console.log(report.join("\n"));

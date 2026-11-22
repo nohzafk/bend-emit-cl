@@ -198,7 +198,7 @@ const info = await describe("src/core.bend");
 - **Loading the runtime again in a live image**: the runtime defines `make-bthunk`, `bforce`, `bpass`, and `beager` for code already loaded in a live image. Generated code does not call them. The marker for an uncomputed thunk is a load-time global, so reloading the same runtime preserves its identity. A function value kept by the host must not be called after a load of an incompatible runtime.
 - **No duplicating non-`Data` values in `@unsafe` code**: an `@unsafe` def that may use a non-`Data` value (`is Type` record, `Array`, function, `Type` parameter) more than once on one path is refused because `Array` and `is Type` records may be updated in place. Base's `Array.fork` is emitted to signal when called.
 - **`Nat` immediate cap (`2^48 - 1`)**: arithmetic past `281,474,976,710,655` signals `"bend: a Nat past the largest immediate 2^48-1"` rather than promoting to bignums.
-- **The value is Bend's; where a limit is met may not be**: live Bend code is pure and has to end, so the order things are computed in changes no value, and when the Lisp returns it returns the value Bend defines (an `@unsafe` def is outside this, and so is a `Char` that is no Unicode scalar: a surrogate or a code point past `0x10FFFF` in a `String` reads back as `U+FFFD`). The Lisp computes an expression when control reaches it, as Bend's compiled programs do (`bend file.bend` on a `main` that returns `IO`, and `bend file.bend -o x`): a binding's initializer, a constructor's field, every argument of every call and the next values a loop's round passes on are computed where they are written, read or not. Control does not reach an arm a `match` does not take, the body of a function value before it is called, the second operand of `Bool.and`/`Bool.or` once the first decides, or the side `Bool.pick` does not take: nothing there is computed. The emitter may leave out a value nothing reads (a small helper's body put at its call has an argument at the one place the body reads it, `--report sink`); it never computes one control does not reach. Whether the `Nat` cap, the control stack or the heap is met on the way is the Lisp's own: `bend file.bend` on a `main` that returns a value computes by need and has no `Nat` cap, so it may answer where the Lisp signals. What is to be computed only if it is needed is written as a function value, or in an arm of a `match`. [`test/fixtures/boundary.bend`](./test/fixtures/boundary.bend) has a def for each.
+- **The value is Bend's; where a limit is met may not be**: live Bend code is pure and has to end, so the order things are computed in changes no value, and when the Lisp returns it returns the value Bend defines (an `@unsafe` def is outside this, and so is a `Char` that is no Unicode scalar: a surrogate or a code point past `0x10FFFF` in a `String` reads back as `U+FFFD`). The Lisp computes an expression when control reaches it, as Bend's two compiled lanes do (JavaScript: `bend file.bend` on a `main` that returns `IO`; C: `bend file.bend -o x`): a constructor's field, every argument of every call, the initializer of a binding that is read and the next values a loop's round passes on are computed where they are written. Control does not reach an arm a `match` does not take, the body of a function value before it is called, the second operand of `Bool.and`/`Bool.or` once the first decides, or the side `Bool.pick` does not take: nothing there is computed. The emitter may leave out a value nothing reads (a small helper's body put at its call has an argument at the one place the body reads it, `--report sink`); it never computes one control does not reach. So on a call Bend's native build answers, the Lisp does not meet the `Nat` cap (the cap is the same, 2^48-1). Where the control stack or the heap is met is the Lisp's own. `bend file.bend` on a `main` that returns a value is the checker's normalizer, no lane: it computes by need and has no `Nat` cap, so it may answer where the Lisp and both lanes do not. What is to be computed only if it is needed is written as a function value, or in an arm of a `match`. [`test/fixtures/boundary.bend`](./test/fixtures/boundary.bend) has a def for each, asserted on the Lisp and on Bend's native build ([`test/boundary-native.test.ts`](./test/boundary-native.test.ts)).
 - **Large modules**: SBCL compilation of very large crypto/ML packages works best with `--dynamic-space-size 4096` (or higher) and `--control-stack-size 512MB` when deep non-tail Bend recursions run.
 - **SBCL-specific float primitives**: `F32.bits`, `F32.from_bits`, `F32.show`, `F32.read`, and `ieee-floats` use `sb-kernel` / `sb-int:with-float-traps-masked` / `sb-ext` under `#+sbcl` reader conditionals.
 
@@ -215,7 +215,7 @@ const info = await describe("src/core.bend");
 - Benchmarks (JSON, markdown, CSV): [`bench/text/README.md`](./bench/text/README.md).
 - Bend's source is the submodule `vendor/bend` (`github.com/nohzafk/bend`, one commit deep): `git submodule update --init` after a clone. To move to another Bend version, check out its commit in `vendor/bend`, update `BEND_VERSION`, and commit the new pin.
 
-Run the full verification gate (TypeScript check, SBCL zero-warning compilation, SBCL runtime semantics tests, Bend-vs-SBCL byte-for-byte conformance tests, and fixed generated variants):
+Run the full verification gate (TypeScript check, SBCL zero-warning compilation, SBCL runtime semantics tests, Bend-vs-SBCL conformance tests (values against `bend`, limits against Bend's native build), and fixed generated variants):
 
 ```sh
 ./test.sh
@@ -227,9 +227,24 @@ bun test ./test
 
 `conformance.ts --debug` emits with `--debug` and translates SBCL error backtraces back to Bend via `src/backtrace.ts`. Fixtures can bound generated `Nat` values with `# conformance: nat-max <N> [<def> ...]` and exclude functions with `# conformance: skip <def> ... -- <why>`. Functions involving `F32` compare against Bend's native build (`bend -o`).
 
+### What the comparison counts
+
+The value is taken from `bend` (the checker's normalizer, which answers on the most inputs); Bend's native build is asked only about a limit. For each generated case:
+
+| `bend` | the Lisp | Bend's native build | counted as |
+|---|---|---|---|
+| a value | the same value | not run | equal |
+| a value | another value | not run | `DIFF`, fails |
+| anything | an error that is no limit | not run | fails, also on a case `bend` did not run |
+| a value | a limit | a value | fails: `LIMIT WHERE BEND'S NATIVE BUILD ANSWERS` |
+| a value | a limit | no value | `LIMIT`: listed and counted, no failure |
+| no answer | a value or a limit | not run | not run |
+
+A limit is the `Nat` cap, the control stack, the heap (an `Array` too large to allocate with it) or the case's time. The summary line ends `<n> differ, <n> not run, <n> limit`. A limit case costs one native build and up to ten seconds, the witness's time limit.
+
 ### Failure records
 
-Any failing conformance comparison greedily shrinks the failing input and writes a self-contained record (`record.json` and `core/`) under `test/repros/<core>.<function>.<kind>/` (gitignored). Rerun a recorded failure on both lanes with:
+A `DIFF` or a failed Lisp lane greedily shrinks the failing input and writes a self-contained record (`record.json` and `core/`) under `test/repros/<core>.<function>.<kind>/` (gitignored). Rerun a recorded failure on both lanes with:
 
 ```sh
 bun test/conformance.ts --repro <record dir>

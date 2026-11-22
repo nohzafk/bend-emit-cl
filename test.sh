@@ -111,6 +111,6 @@ echo "==> conformance summary"
 grep '^summary ' "$all"
 # each "<n> <word>" of the summary lines, added up by word
 awk '/^summary /{for(i=2;i<NF;i++) if($i ~ /^[0-9]+$/){k=$(i+1); gsub(/[^a-z]/,"",k); c[k]+=$i}}
-  END{printf "total: %d functions, %d compared, %d skipped; %d cases, %d equal, %d not run\n", c["functions"], c["compared"], c["skipped"], c["cases"], c["equal"], c["not"]}' "$all"
+  END{printf "total: %d functions, %d compared, %d skipped; %d cases, %d equal, %d differ, %d not run, %d at a limit\n", c["functions"], c["compared"], c["skipped"], c["cases"], c["equal"], c["differ"], c["not"], c["limit"]}' "$all"
 
 echo "==> all checks passed"
