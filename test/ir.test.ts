@@ -595,3 +595,7 @@ test("the machine phase: an ends frame is a round with its own scope", () => {
   };
   expect(validate(u)).toEqual(["round: a site that is the rest of a round in a Loop that gives several values"]);
 });
+
+test("a dump shows an F32 negative zero with its sign", () => {
+  expect(nodeShow({ $: "Lit", value: -0, ty: { k: "f32" } })).toBe("(lit f32 -0)");
+});

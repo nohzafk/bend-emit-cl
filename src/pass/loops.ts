@@ -301,7 +301,7 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
   const site = (e: Node): Node => {
     const h = hole(e);
     if (!h) {
-      if (selfCalls(e, d.id) > 0) stays.add("a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic");
+      if (selfCalls(e, d.id) > 0) stays.add("a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a test, or a call other than of a def, a constructor, cons or arithmetic");
       return e;
     }
     // a value that goes round at an end is no value for a hole: it is the rest of the round
@@ -480,7 +480,8 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
   const arm = loop.arms[0]!;
   // A piece bound to a name whose one read is an argument of the Jump its bindings lead to is that piece in the
   // Jump: the product pass binds the arguments ahead of one that gives several values, to keep their order. Only
-  // bindings are between the name and the Jump, so the piece is computed whenever it was, in the same round.
+  // bindings are between the name and the Jump, so the piece is computed in every round it was, after those
+  // bindings rather than ahead of them: when two of them meet a limit, the later-written one is met first.
   const unbind = (n: Node): Node => {
     if (n.$ === "Let" && front(n.val) && reads(n.body, n.v) === 1) {
       let put = false;
@@ -550,7 +551,7 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
       return x;
     });
     if (late) {
-      no("a value the loop returns reads it inside a lambda or a thunk");
+      no("a value the loop returns reads it inside a lambda");
       continue;
     }
     if (reads(body, v) !== js.length + atEnds) {
