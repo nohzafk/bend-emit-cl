@@ -13,7 +13,7 @@ first pass uses it.
 
 ### Small records stay on the heap
 
-The hash benchmark (`tools/hash-bench` in host-app, branch `hash-bench`) compares
+The hash benchmark (`bench/hash`) compares
 `bend-kit-hash` 0.3.0.4 as native Bend and as emitted Lisp. Six of eight ops are 5 to 255
 times slower as Lisp. Four of the six allocate per input byte:
 
@@ -281,7 +281,7 @@ Each step is one change with its own check.
 3. Widen `pairCl` as section 5 lists, with an off switch for records and `--report`
    lines, as the other passes have.
    Check: `test.sh` passes with the conformance harness, the hash benchmark prints the
-   same hashes, and `tools/regex-go` in host-app is not slower.
+   same hashes, and `bench/regex` is not slower.
 4. Measure the allocated bytes of fnv1a64, xxh32, xxh64 and siphash13, and the times.
    Record what the pass did not remove.
 5. Decide if `rebuildCl` and `reuseCl` read `:types` in place of their own tables, and
@@ -302,11 +302,11 @@ Checks:
 - `test.sh` passes: the unit tests, the conformance harness on every fixture (the new
   `records.bend` and a new mode `records` among them), and the 24 generated variants.
 - The hash benchmark prints the same hash in every lane for every op.
-- The regex core (`tools/regex-go` in host-app, its 40 timings, best of two runs each,
+- The regex core (`bench/regex`, its 40 timings, best of two runs each,
   records on against `BEND_CL_RECORDS=heap`): the same results, 37 more defs, the timings
   from 0.80 to 1.04 times, their sum 459.9 ms off and 442.3 ms on.
 
-The hash benchmark (`tools/hash-bench` in host-app), emitted Lisp, fastest of 7 calls,
+The hash benchmark (`bench/hash`), emitted Lisp, fastest of 7 calls,
 one run before and one after:
 
 | op | before | after | MB per call before | after |
@@ -402,7 +402,7 @@ The regex core, its 40 timings, best of three runs each:
   4.1 -> 3.3).
 - Three `scanb` rows are 7 to 9 percent slower, the same in each of the three runs
   (12.2 -> 13.3 ms, 12.7 -> 13.8, 13.7 -> 14.6), and one `scan` row 5 percent (19.0 -> 19.9).
-  So the requirement of step 4 in section 6, that `tools/regex-go` is not slower, holds
+  So the requirement of step 4 in section 6, that `bench/regex` is not slower, holds
   for the sum and not for these rows.
 - A likely cause, not measured: the byte loop `dfab` carries `am`, a record of four
   fields that the loop never changes, and its twin now has 25 parameters where it had 22.
@@ -425,6 +425,6 @@ case above).
   Fields", "Filling In a Record Instead of Making One".
 - [memory-ideas.md](memory-ideas.md): "The cost is the bytes a core allocates, not
   collecting them."
-- host-app, branch `hash-bench`, `tools/hash-bench/README.md`: the benchmark table.
+- `bench/hash/README.md`: the benchmark table.
 - [`ir-records-w64-values.lisp`](ir-records-w64-values.lisp): the hand test of section 1.
 - [`ir-records-s4-values.lisp`](ir-records-s4-values.lisp): the hand test of Q2.

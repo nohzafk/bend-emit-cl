@@ -1,5 +1,17 @@
 # Bench
 
+## In this directory
+
+| Files | What they do |
+|---|---|
+| `run.sh` and `cores/` | Emitted Lisp alone on JSON, Markdown and CSV, for comparing emitter checkouts and modes (below). |
+| [`hash/`](hash/README.md) | bend-kit's `hash`: native Bend, emitted Lisp and Ironclad. |
+| [`regex/`](regex/README.md) | bend-kit's `regex`: a differential test against Go's `regexp`, and speed of emitted Lisp against native Bend, Bend's JS build and cl-ppcre. |
+| [`text/`](text/README.md) | bend-kit's text packages (JSON so far): native Bend and emitted Lisp. |
+| `qlfile`, `qlfile.lock`, `bench-refs.asd` | Reference libraries for the hash and regex benchmarks; run `qlot install` once in `bench/` to populate the ignored `bench/.qlot`. |
+| `hub-sweep.py` | See [BendHub's pure packages](#bendhubs-pure-packages). |
+| `score-static.ts`, `score-passes.ts`, `score-defs.ts`, `score-names.ts`, `score-diff.ts`, `score-notes.sh`, `gen-same.ts`, `census.sh` | Counts and comparisons of emitted output; each says what it does at its head. |
+
 Speed and allocation of emitted code on three BendHub packages, for judging
 the emitter's passes (see [`docs/techniques.md`](../docs/techniques.md)) by
 what they do to real cores.

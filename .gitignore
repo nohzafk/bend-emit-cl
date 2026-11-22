@@ -4,3 +4,6 @@ test/dist/
 .bend-tmp/
 test/repros/
 .variants/
+
+# what qlot install in bench/ writes
+bench/.qlot/

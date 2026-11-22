@@ -1,0 +1,8 @@
+("quicklisp" .
+ (:class qlot/source/dist:source-dist
+  :initargs (:distribution "https://beta.quicklisp.org/dist/quicklisp.txt" :%version :latest)
+  :version "2026-01-01"))
+("cl-ppcre" .
+ (:class qlot/source/git:source-git
+  :initargs (:remote-url "https://github.com/edicl/cl-ppcre.git" :ref "a2ea581c23fdc184168423adbd4b4c1f48d42743")
+  :version "git-a2ea581c23fdc184168423adbd4b4c1f48d42743"))

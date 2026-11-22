@@ -1,0 +1,4 @@
+# what run.sh writes: the cases, Go's and Bend's answers, the builds
+out/
+# what bench.sh writes: the inputs, the builds, the results
+bench-out/
