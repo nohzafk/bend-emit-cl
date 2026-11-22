@@ -297,7 +297,7 @@ export function settle(defs: readonly DefIn[], ops: StrictOps, maxRounds: number
       const lz = lazy.get(d.id)!;
       const cx: StrictCx = { ops, lazy: (x) => lazy.get(x) ?? none, thunk: () => false, steps: () => undefined, ...selfOf(d) };
       d.params.forEach((p, i) => {
-        if (d.fixed || lz[i] || always(d.body, p, cx)) return;
+        if (process.env.BEND_EMIT_ALL_STRICT === "1" || d.fixed || lz[i] || always(d.body, p, cx)) return;
         lz[i] = changed = true;
       });
     }
