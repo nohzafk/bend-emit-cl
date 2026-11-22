@@ -311,6 +311,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
         natCapSignal(`(bend.boundary:${f} 60)`),
       ]),
       ...notReached.flatMap((f) => [3, 60].map((k) => `(assert (= (bend.boundary:${f} ${k}) 7))`)),
+      // of two computations past a limit, the one written first is met
+      ...["in-order-let", "in-order-bind"].flatMap((f) => [`(assert (= (bend.boundary:${f} 3 0) 1))`, natCapSignal(`(bend.boundary:${f} 60 40)`)]),
       // the Bool that decides is a parameter: the side or operand is skipped one way and computed the other
       ...[["past-pick-of", "nil", "t"], ["past-and-of", "nil", "t"], ["past-or-of", "t", "nil"]].flatMap(([f, skip, take]) => [
         `(assert (= (bend.boundary:${f} ${skip} 60) 7))`,

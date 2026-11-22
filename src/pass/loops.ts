@@ -480,22 +480,34 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
   const arm = loop.arms[0]!;
   // A piece bound to a name whose one read is an argument of the Jump its bindings lead to is that piece in the
   // Jump: the product pass binds the arguments ahead of one that gives several values, to keep their order. Only
-  // bindings are between the name and the Jump, so the piece is computed in every round it was, after those
-  // bindings rather than ahead of them: when two of them meet a limit, the later-written one is met first.
+  // bindings are between the name and the Jump, and a character of the piece that is computed stays bound where
+  // the name was, so everything is computed in the round and the order it was.
   const unbind = (n: Node): Node => {
-    if (n.$ === "Let" && front(n.val) && reads(n.body, n.v) === 1) {
+    const kept: [Var, Node][] = [];
+    // the piece with each computed character a variable; null when what its characters are in front of is computed
+    const still = (p: Node): Node | null => {
+      const [c, rest] = children(p);
+      const tail = rest!.$ === "Var" || rest!.$ === "Lit" ? rest! : ops.piece(rest!) === true ? still(rest!) : null;
+      if (!tail) return null;
+      if (c!.$ === "Var" || c!.$ === "Lit") return tail === rest ? p : withChildren(p, [c!, tail]);
+      const t = fresh(u, "ch", c!.ty);
+      kept.push([t, c!]);
+      return withChildren(p, [ref(t), tail]);
+    };
+    const piece = n.$ === "Let" && front(n.val) && reads(n.body, n.v) === 1 ? still(n.val) : null;
+    if (n.$ === "Let" && piece) {
       let put = false;
       const at = (x: Node): Node => {
         if (x.$ === "Jump" && x.args.some((a) => a.$ === "Var" && a.v === n.v)) {
           put = true;
-          return { ...x, args: x.args.map((a) => (a.$ === "Var" && a.v === n.v ? n.val : a)) };
+          return { ...x, args: x.args.map((a) => (a.$ === "Var" && a.v === n.v ? piece : a)) };
         }
         if (x.$ !== "Let" && x.$ !== "BindValues") return x;
         const body = at(x.body);
         return body === x.body ? x : { ...x, body };
       };
       const body = at(n.body);
-      if (put) return unbind(body);
+      if (put) return kept.reduce<Node>((b, [t, val]) => ({ $: "Let", v: t, val, body: b, ty: b.ty }), unbind(body));
     }
     const kids = children(n);
     const next = kids.map(unbind);

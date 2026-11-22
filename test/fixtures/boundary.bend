@@ -161,6 +161,39 @@ def in_piece.go(+n: Nat, +k: Nat, acc: String) -> Nat:
 def in_piece(k: Nat) -> Nat:
   in_piece.go(1n, k, "")
 
+# Two computations that both meet a limit, the first written is met first: the piece's character is past the
+# Nat cap, the Array after it is past what can be allocated. The loop builds its String in a buffer.
+def in_order.second(r: Array<Nat> & Nat) -> Nat:
+  (a, x) = r
+  x
+
+def in_order.big(i: Nat) -> Array<Nat> & Nat:
+  Array.get(Nat, Array.new(Nat, pow2(i), 1n), 0)
+
+def in_order.let_go(n: Nat, +k: Nat, acc: String, i: Nat) -> String:
+  match n:
+    case 0n:
+      acc
+    case 1n+p:
+      piece : String = SCon{in_piece.of(pow2(k)), acc}
+      j = in_order.second(in_order.big(i))
+      in_order.let_go(p, k, piece, j)
+
+def in_order.bind_go(n: Nat, +k: Nat, acc: String, r: Array<Nat> & Nat) -> String:
+  match n:
+    case 0n:
+      acc
+    case 1n+p:
+      (a, i) = r
+      piece : String = SCon{in_piece.of(pow2(k)), acc}
+      in_order.bind_go(p, k, piece, in_order.big(i))
+
+def in_order.let(k: Nat, i: Nat) -> Nat:
+  String.length(in_order.let_go(1n, k, "", i))
+
+def in_order.bind(k: Nat, i: Nat) -> Nat:
+  String.length(in_order.bind_go(1n, k, "", (Array.new(Nat, 1n, 1n), i)))
+
 # A match with an untaken arm.
 def past_arm.choose(c: Bool, k: Nat) -> Nat:
   match c:
