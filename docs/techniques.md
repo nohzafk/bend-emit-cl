@@ -102,7 +102,7 @@ A value of a record declared `is Type` (one constructor, no type parameters) is 
 - A reused type's slots are emitted without `:read-only`. A record passed in by the host is filled in, as an `Array` passed to `Array.set` is: the host must not use a value after passing it in.
 - **Off:** with `--arena` (a heap cell must not come to point into an arena), or when a reachable emitted definition is `@unsafe` (it may use a Type value twice). In an image, only definitions reachable from the manifest modules count: a Base definition reached by none of them does not disable reuse. If one module reaches such a definition, reuse is off for the whole image.
 - **Report:** `--report reuse` prints a line per parameter of a reused type that its def reads a field of, where the def returns a record of that type it builds (makes one, or calls a def that returns one): the cell filled in, or the check that stopped the pass there. A type from another package is no candidate: the pass does not know it as a reused type.
-- **Effect:** the hub's json writer `W` would make a new record per byte written. For JSON `encode.bytes`, the fastest heap-mode CL call takes 7.416 ms and conses 6.2 MB. csv and markdown have no such type.
+- **Effect:** the hub's json writer `W` would make a new record per byte written. For JSON `encode.bytes`, the fastest heap-mode CL call takes 6.462 ms and conses 6.3 MB. csv and markdown have no such type.
 
 ### Products Kept in Their Parts
 
@@ -144,7 +144,7 @@ Base's `Bytes.concat.total` takes each `Bytes` apart and passes `Bytes{l, buf}` 
 - **What:** the `Make` becomes `v`. The arguments are replaced first, so a record in a record, both made again as they were (`Cursor{Bytes{len, buf}, pos, start, end}`), is the outer one. A field's name that only the replaced makes read is marked unread, and the machine lowering reads no field for it; a `Match` on a field, of a type with one constructor, whose arm then reads nothing it binds is replaced by its arm. The pass runs once on each def, before the lazy parameters are found: an argument that was a rebuilt record is a variable, which is passed on as it is where a make would be a thunk, and the value body weighs less where the inlining limits measure it. A hole of the Heap Frames Pass that rebuilt the record reads `v`: a frame pushes one value, and the unwind makes no record.
 - **Reuse:** a parameter whose record a branch now hands back whole can still be a consumer for Cell Reuse: an end that is the parameter itself is the end that would have filled it in with its own slots, so the other ends still fill it in.
 - **Where:** 3 makes in the CSV workload (in Base’s `Bytes.concat.total` and in the CSV encoder and parser), 4 in JSON, 14 in Markdown, and 95 in Base.
-- **Result:** the fastest heap-mode CL call of CSV `parse` conses 23.0 MB; the allocation census for that op counts 160,000 `BYTES`.
+- **Result:** the fastest heap-mode CL call of CSV `parse` conses 21.7 MB; the allocation census for that op counts 160,000 `BYTES`.
 - **Report:** `--report rebuild` prints a line per make whose every argument names a field of a record of the same constructor: the record it is, or why not (fields out of order, or from more than one record; a record that is not Data made more than once on a path, or in a function value). A matched value the source gave no name is named as the field it is (`field bytes of c`). A make from another constructor's fields gets no line.
 
 ### The Machine Loop Pass
@@ -193,11 +193,11 @@ A public entry keeps its full ftype: the host gets a checked value, and the entr
 Unconditional call-by-value breaks pure Bend programs when an unforced branch would diverge or blow up, while thunking every argument destroys inner-loop performance and builds deep thunk chains.
 
 1. **Prove always read.** `settle` in `src/pass/strict.ts` computes which parameters are strict: a parameter is strict if evaluating its value body always reads that parameter. A match reads its scrutinee and takes one arm, a lambda does not evaluate its body, and a call always evaluates its strict arguments. Arguments to lazy parameters do not count as reads for this proof, even if a particular caller evaluates one eagerly. The operation rules come from `src/pass/strict-ops.ts` and the printer's operation forms.
-2. **Classify each lazy argument.** `argKind` passes through a variable, passes a constant directly, evaluates cheap work now, or delays other work. Cheap means the argument is proven to terminate without error in at most 64 steps (`CHEAP_MAX`), without reading a variable that may hold a thunk. A self-jump argument that reads a possibly thunked register whose value the rounds make from the argument's own register (that register itself, or another on a ring with it: `roundVars`) is computed in that round rather than building nested delayed computations across rounds.
+2. **Classify each lazy argument.** `argKind` passes through a variable, passes a constant directly, evaluates cheap work now, or delays other work. Cheap means the argument is proven to terminate without error in at most 64 steps (`CHEAP_MAX`), without reading a variable that may hold a thunk. A self-jump argument that reads a possibly thunked register whose value the rounds make from the argument's own register (that register itself, or another on a ring with it: `roundVars`) is computed in that round rather than building nested delayed computations across rounds. So is a self-jump argument that reads a variable a match took out of such a register (`Round.parts`): the state of a loop that takes its state apart and makes the next from the pieces is a value every round, not a thunk the next round forces.
 3. **Track which parameters can hold thunks.** The analysis follows argument kinds through calls and jumps. A lazy parameter can have value mode when no call passes a thunk and the ABI is not open to callers from another unit. After products and cursors change the call graph, the second analysis fixes the lazy masks and computes the thunk facts for the changed bodies and twins.
 4. **Lower with the same rules.** Machine lowering asks for the argument kind again using the settled facts. The printer writes a delayed computation as `make-bthunk`, a read of a possibly thunked parameter as `bforce`, a pass-through of a possibly delayed value as `bpass`, and a computed value passed to a lazy parameter with `beager`. Strict and thunk-free parameters can be read directly. Forcing an unforced thunk runs its function and stores the result for later forces.
 
-**Benchmark results:** the fastest heap-mode CL calls of `bench/text/bench.sh` take 9.091 ms and cons 23.0 MB for CSV `parse`, 14.524 ms and 31.1 MB for CSV `encode`, 17.383 ms and 108.9 MB for JSON `parse.bytes`, 7.416 ms and 6.2 MB for JSON `encode.bytes`, and 5.165 ms and 30.8 MB for Markdown `to_html`.
+**Benchmark results:** the fastest heap-mode CL calls of `bench/text/bench.sh` take 8.908 ms and cons 21.7 MB for CSV `parse`, 14.251 ms and 31.2 MB for CSV `encode`, 10.745 ms and 35.6 MB for JSON `parse.bytes`, 6.462 ms and 6.3 MB for JSON `encode.bytes`, and 5.144 ms and 30.4 MB for Markdown `to_html`.
 
 ---
 
@@ -234,7 +234,7 @@ A definition whose recursive ends put characters or strings in front of one self
 ```
 
 - **Where:** the Markdown benchmark and Base's `String.take`, `String.repeat`, `String.join.go`, `String.concat`, `String.from_list`, `String.to_upper`, `String.to_lower`.
-- **Result:** markdown runs with a 1 MiB SBCL control stack; the fastest heap-mode CL call of `to_html` (35,550 bytes) takes 5.165 ms and conses 30.8 MB.
+- **Result:** markdown runs with a 1 MiB SBCL control stack; the fastest heap-mode CL call of `to_html` (35,550 bytes) takes 5.144 ms and conses 30.4 MB.
 
 ### String Cursors
 

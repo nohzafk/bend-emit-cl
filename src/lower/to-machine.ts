@@ -10,6 +10,7 @@ import { fresh, readsVar, ref } from "../ir/node.ts";
 import type { Def, Node, Var } from "../ir/node.ts";
 import { tyFits } from "../ir/types.ts";
 import { CHEAP_MAX, argKind, roundVars, stepsSeen } from "../pass/strict.ts";
+import type { Round } from "../pass/strict.ts";
 import { STRICT_OPS } from "../pass/strict-ops.ts";
 import type { StrictCx } from "../pass/strict.ts";
 import { TWINS } from "./heads.ts";
@@ -33,7 +34,7 @@ interface DefCx {
   params: Var[];
   lazy: Set<Var>;
   loop: Name[];
-  round: Var[][]; // roundVars of the def, over `over`
+  round: Round[]; // roundVars of the def, over `over`
 }
 // A variable of the value phase is a variable here: the one that holds it. late: the fields to bind where the lowering
 // comes to an arm's body, of a Match around it.
@@ -59,9 +60,9 @@ export function bodyMachine(k: Name, head: Def, body: Node, over: Var[], names: 
 // a constant as it is; a variable passed on as it is, thunk or value; a value that is cheap
 // and total computed before the call; anything else a thunk, its body in a scope of its own.
 // At a round of the def's own loop, an argument that names a parameter whose value is made from
-// the one it is for (accs: roundVars) is computed now: kept lazy, each round's thunk would hold
-// the thunk of a round before.
-function lazyArg(sc: MScope, a: Node, env: Env, callee: Name, at: number, accs?: readonly Var[]): Node {
+// the one it is for (acc: roundVars) is computed now: kept lazy, each round's thunk would hold
+// the thunk of a round before. So is one that reads what a match took out of such a parameter.
+function lazyArg(sc: MScope, a: Node, env: Env, callee: Name, at: number, acc?: Round): Node {
   const cx: StrictCx = {
     ops: STRICT_OPS,
     lazy: (d) => C.LAZY.get(d) ?? [],
@@ -69,7 +70,7 @@ function lazyArg(sc: MScope, a: Node, env: Env, callee: Name, at: number, accs?:
     steps: stepsSeen(C.STEPS, sc.d.self),
   };
   const budget: { n: number; why?: string } = { n: CHEAP_MAX };
-  const kind = argKind(a, cx, accs, budget);
+  const kind = argKind(a, cx, acc, budget);
   const site = (): string => `argument for ${(TWINS.has(callee!) ? undefined : fun_of(callee!).live[at]?.[1]) ?? `parameter ${at + 1}`} at the call in ${reportRef(name_id("$", sc.names.def))}`;
   if (kind === "round") return expr(sc, a, env);
   if (kind === "const") return a.$ === "Prim" && a.op === P.nil ? a : expr(sc, a, env);

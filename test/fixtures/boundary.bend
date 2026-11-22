@@ -69,5 +69,17 @@ def in_round_of_two.step(n: Nat, acc: Nat) -> Nat:
 def in_round_of_two(k: Nat) -> Nat:
   in_round_of_two.go(1n, k)
 
+# The last round builds the next pair from the fields it read, but nobody reads that pair.
+def in_round_of_fields.go(n: Nat, r: Nat & Nat) -> Nat:
+  match n:
+    case 0n:
+      7n
+    case 1n+p:
+      (a, b) = r
+      in_round_of_fields.go(p, (pow2(a), b))
+
+def in_round_of_fields(k: Nat) -> Nat:
+  in_round_of_fields.go(1n, (k, 0n))
+
 def main() -> Nat:
-  Nat.add(in_let(3n), Nat.add(in_field(3n), Nat.add(in_apply(3n), Nat.add(in_round(3n), in_round_of_two(3n)))))
+  Nat.add(in_let(3n), Nat.add(in_field(3n), Nat.add(in_apply(3n), Nat.add(in_round(3n), Nat.add(in_round_of_two(3n), in_round_of_fields(3n))))))

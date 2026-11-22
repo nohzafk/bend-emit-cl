@@ -270,6 +270,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(assert (= (bend.lazy:round-z 1000000) 1000001))",
       // a million rounds, each computing the count from the last, on the stack SBCL starts with
       "(assert (= (bend.lazy:round-j 1000000) 1000002))",
+      "(assert (= (bend.lazy:round_of_fields 1000000) 500000500000))",
       "(assert (= (bend.lazy:tail-acc nil 1000000 100) 1000100))",
       '(write-line "LAZY_OK")',
     ].join("\n");
@@ -283,6 +284,11 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const jump = (name: string): string => defText(lazy, name).split("\n").find((l) => l.includes("cl:psetq"))!;
     expect(jump("$late_k_go")).toContain("$2 (nat-chk (+ (the bend-nat (bforce _acc_0)) _k_0))");
     expect(jump("$round_j_go")).not.toContain("make-bthunk");
+    // The boxed entry rebuilds the pair's fields without making a thunk.
+    expect(defText(lazy, "$round_of_fields_go")).not.toContain("make-bthunk");
+    // The public wrapper passes fields separately to the twin, whose jump needs no thunk.
+    expect(defText(lazy, "$round_of_fields")).toContain("($round_of_fields_go$s1 _n_0 1 1 0)");
+    expect(jump("$round_of_fields_go$s1")).not.toContain("make-bthunk");
     // so is one that reads another accumulator the rounds make from the one it is for
     for (const f of ["$round_y_go", "$round_w_go", "$round_z_go"]) expect(jump(f), f).not.toContain("make-bthunk");
     // one that reads an accumulator nothing of which comes back to it is a thunk
@@ -294,8 +300,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(lazy.slice(lazy.indexOf("(defun $drop_x_keep ")).split("\n\n")[0]).not.toContain("bforce");
   });
 
-  test("boundary: a let initializer, a constructor field, an argument of a function value and a round's accumulator are computed where they are written", async () => {
-    const script = ["in-let", "in-field", "in-apply", "in-round", "in-round-of-two"]
+  test("boundary: a let initializer, a constructor field, an argument of a function value and a round's accumulator (including one rebuilt from its fields) are computed where they are written", async () => {
+    const script = ["in-let", "in-field", "in-apply", "in-round", "in-round-of-two", "in-round-of-fields"]
       .flatMap((f) => [
         // the value nobody reads is one the Lisp can hold: the answer is Bend's
         `(assert (= (bend.boundary:${f} 3) 7))`,

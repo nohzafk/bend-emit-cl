@@ -189,7 +189,7 @@ def p.lz.go(n: Nat, r: U32 & U32, +m: Nat, +acc: U32) -> U32:
       acc
     case 1n+k:
       (a, b) = r
-      p.lz.go(k, (b, deep(m)), m, (acc + a : U32))
+      p.lz.go(k, (deep(m), 0), m, (acc + a : U32))
 
 def p.lz(n: Nat, +x: U32) -> U32:
   p.lz.go(n, (x, x), 3n, 0)

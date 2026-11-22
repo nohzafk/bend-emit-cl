@@ -74,7 +74,8 @@ need. These are computed where they are written, read or not:
 - an argument of a function value;
 - an operand of a built-in operation, but for the second of and/or, the two sides of a choice, and the second
   of `Nat.sub`, `Nat.mul`, `Nat.min` after a first of `0n` (below);
-- at a Jump to the def's own arm, an argument that reads the lazy parameter it is for (the own-Jump rule).
+- at a Jump to the def's own arm, an argument that reads the lazy parameter it is for (the own-Jump rule), or a
+  variable a match took out of it (the state rule, below).
 
 So where `bend file.bend`, which computes by need and has no Nat cap, gives an answer, the Lisp may stop at a
 limit. Bend's native compiler (`bend file.bend -o x`, 2.0.40) computes each of these and every parameter too, and
@@ -125,6 +126,22 @@ The own-Jump rule is there for the stack and the heap: a thunk made each round w
   image this is Base's Nat.read.go and U32.show.go, a thunk a round before.
   A def of the old loop that no longer runs it is called, not jumped to, and takes its arguments as any
   call does: one that is cheap and total is computed before the call.
+- The state rule: an argument at the def's own Jump that reads a variable which a match on the parameter it is
+  for bound, a field or a field of a field (`Round.parts`), is computed in the round too. Such a parameter is a
+  state the loop carries: bend-kit's json parser is `runb(fuel, r, ...)`, where the arm for no fuel left does
+  not read `r` and every other arm takes `r` apart and jumps with a new one made from the pieces. No thunk
+  wraps another here, since the round has read the parameter before it makes the next; the rule is there for
+  the cost. Kept lazy, every round made a thunk, a closure and the boxed state, and the next round forced it:
+  69% of what parsing 1.36 MB allocated (bench/text, json `parse.bytes`: 108.9 MB and 17.4 ms before, 35.6 MB
+  and 10.7 ms with the rule). With the rule the parameter holds no thunk unless a caller passes one, so it is
+  typed and, where it is a pair, taken as its components.
+  The price is the boundary's: what is written after the last read of the parameter is computed though nobody
+  reads it (boundary.bend's in_round_of_fields: 7n from the runner; the Nat cap from the Lisp, as from Bend's
+  native binary). Only that: an argument can read a piece only in a round that read the parameter.
+  This rule does not wait for the parameter to hold a thunk, as the own-Jump rule does (next item): it is
+  what keeps it from holding one.
+  In host-app's image five defs lose their thunk by it (regex's lex, class.run, first and lits.seek, bytes'
+  b64.go).
 - The rule starts only once the parameter may hold a thunk, and the first thing that makes it one is that same
   argument, as a thunk, in the round before (lazy.bend, late_k.go's acc). So such a parameter is read through
   bforce though only values reach it.

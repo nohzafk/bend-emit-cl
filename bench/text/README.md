@@ -113,40 +113,40 @@ for the shared reporter.
 
 ## Results
 
-Apple M3 Max, Bend 2.0.40, SBCL 2.6.10, emitter b252bc3, and the package versions
+Apple M3 Max, Bend 2.0.40, SBCL 2.6.10, the emitter of this commit, and the package versions
 above. Both modes use 15 calls per op and agree on the answers for every op.
 
 ### Heap
 
 | package | op | native | cl | x | mean | MB | GC | answer |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| csv | `parse` | 4.944 | 9.091 | 1.8 | 9.430 | 23.0 | 0.000 | 2571236663 |
-| csv | `encode` | 10.458 | 14.524 | 1.4 | 17.471 | 31.1 | 1.860 | 2571236663 |
-| csv | `parse.parts` | 4.844 | 8.838 | 1.8 | 9.493 | 23.1 | 0.388 | 1786898835 |
-| csv | `encode.parts` | 9.804 | 13.733 | 1.4 | 15.468 | 30.7 | 0.699 | 1786898835 |
-| json | `parse.bytes` | 3.249 | 17.383 | 5.4 | 21.644 | 108.9 | 3.407 | 4114665117 |
-| json | `unique.keys` | 2.314 | 5.233 | 2.3 | 11.603 | 25.7 | 4.515 | 4114665117 |
-| json | `encode.bytes` | 2.770 | 7.416 | 2.7 | 12.841 | 6.2 | 0.000 | 4114665117 |
-| json | `parse.parts` | 5.465 | 17.080 | 3.1 | 22.352 | 109.0 | 4.482 | 970527676 |
-| json | `encode.parts` | 3.760 | 6.497 | 1.7 | 13.001 | 6.0 | 0.960 | 970527676 |
-| markdown | `to_html` | 13.695 | 5.165 | 0.4 | 5.919 | 30.8 | 0.114 | 1940336995 |
-| markdown | `to_html.parts` | 12.748 | 5.183 | 0.4 | 5.916 | 31.0 | 0.084 | 3397713550 |
+| csv | `parse` | 5.288 | 8.908 | 1.7 | 9.190 | 21.7 | 0.000 | 2571236663 |
+| csv | `encode` | 9.981 | 14.251 | 1.4 | 17.570 | 31.2 | 2.389 | 2571236663 |
+| csv | `parse.parts` | 4.854 | 8.599 | 1.8 | 9.135 | 21.9 | 0.200 | 1786898835 |
+| csv | `encode.parts` | 9.876 | 13.772 | 1.4 | 15.000 | 30.7 | 0.643 | 1786898835 |
+| json | `parse.bytes` | 3.241 | 10.745 | 3.3 | 11.809 | 35.6 | 0.581 | 4114665117 |
+| json | `unique.keys` | 2.302 | 3.859 | 1.7 | 4.438 | 25.6 | 0.000 | 4114665117 |
+| json | `encode.bytes` | 2.770 | 6.462 | 2.3 | 7.351 | 6.3 | 0.600 | 4114665117 |
+| json | `parse.parts` | 5.376 | 10.288 | 1.9 | 12.165 | 35.6 | 1.452 | 970527676 |
+| json | `encode.parts` | 3.752 | 6.273 | 1.7 | 6.718 | 6.1 | 0.000 | 970527676 |
+| markdown | `to_html` | 13.561 | 5.144 | 0.4 | 5.853 | 30.4 | 0.121 | 1940336995 |
+| markdown | `to_html.parts` | 12.780 | 5.137 | 0.4 | 5.836 | 30.5 | 0.072 | 3397713550 |
 
 ### Arena (`--arena`)
 
 | package | op | native | cl | x | mean | MB | GC | arena MB | answer |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| csv | `parse` | 4.844 | 19.674 | 4.1 | 21.332 | 36.2 | 0.682 | 23.1 | 2571236663 |
-| csv | `encode` | 9.934 | 15.095 | 1.5 | 15.174 | 2.2 | 0.000 | 31.1 | 2571236663 |
-| csv | `parse.parts` | 4.705 | 19.806 | 4.2 | 20.606 | 36.4 | 0.183 | 26.3 | 1786898835 |
-| csv | `encode.parts` | 10.197 | 14.408 | 1.4 | 14.769 | 2.1 | 0.000 | 32.9 | 1786898835 |
-| json | `parse.bytes` | 3.070 | 34.192 | 11.1 | 39.633 | 35.9 | 3.483 | 113.6 | 4114665117 |
-| json | `unique.keys` | 2.252 | 11.783 | 5.2 | 14.312 | 17.2 | 1.868 | 25.6 | 4114665117 |
-| json | `encode.bytes` | 2.711 | 8.395 | 3.1 | 8.694 | 2.1 | 0.000 | 39.4 | 4114665117 |
-| json | `parse.parts` | 5.291 | 29.533 | 5.6 | 31.039 | 39.1 | 0.757 | 165.0 | 970527676 |
-| json | `encode.parts` | 3.661 | 9.099 | 2.5 | 9.544 | 5.8 | 0.000 | 66.3 | 970527676 |
-| markdown | `to_html` | 12.915 | 5.333 | 0.4 | 5.370 | 0.0 | 0.000 | 30.9 | 1940336995 |
-| markdown | `to_html.parts` | 12.617 | 5.490 | 0.4 | 5.517 | 0.3 | 0.000 | 31.5 | 3397713550 |
+| csv | `parse` | 4.917 | 19.992 | 4.1 | 22.272 | 36.2 | 0.690 | 21.8 | 2571236663 |
+| csv | `encode` | 9.934 | 14.929 | 1.5 | 15.201 | 2.1 | 0.000 | 31.1 | 2571236663 |
+| csv | `parse.parts` | 4.839 | 19.378 | 4.0 | 20.171 | 36.4 | 0.184 | 23.0 | 1786898835 |
+| csv | `encode.parts` | 9.837 | 14.631 | 1.5 | 14.881 | 2.1 | 0.000 | 32.9 | 1786898835 |
+| json | `parse.bytes` | 3.242 | 23.442 | 7.2 | 25.896 | 36.1 | 1.333 | 40.2 | 4114665117 |
+| json | `unique.keys` | 2.296 | 11.756 | 5.1 | 14.139 | 17.4 | 1.847 | 25.6 | 4114665117 |
+| json | `encode.bytes` | 2.750 | 8.515 | 3.1 | 8.939 | 2.1 | 0.000 | 39.4 | 4114665117 |
+| json | `parse.parts` | 5.430 | 22.977 | 4.2 | 24.291 | 39.0 | 0.767 | 98.6 | 970527676 |
+| json | `encode.parts` | 3.715 | 9.113 | 2.5 | 9.535 | 5.8 | 0.000 | 66.3 | 970527676 |
+| markdown | `to_html` | 13.244 | 5.273 | 0.4 | 5.308 | 0.0 | 0.000 | 30.4 | 1940336995 |
+| markdown | `to_html.parts` | 12.635 | 5.431 | 0.4 | 5.452 | 0.4 | 0.000 | 31.0 | 3397713550 |
 
 ## Allocation census
 
@@ -157,10 +157,11 @@ It then counts the objects left in that arena. `--tuples` distinguishes pairs by
 the types of their components; `--rows` sets the number of types to list (default
 25).
 
-- JSON `parse.bytes`: 109.1 MB and 2,768,275 objects. The 424,018 closures made in
-  `json_runb` account for 29.8% of the bytes, 888,040 `TUPLE` for 26.1%, and
-  428,018 `BTHUNK` for 12.6%.
-- CSV `parse`: 23.06 MB and 826,316 objects, including 342,312 `CONS` (23.7% of
-  bytes), 160,000 `BYTES` (22.2%) and 100,000 `SPAN` (20.8%).
+- JSON `parse.bytes`: 35.73 MB and 1,062,094 objects, including 234,057 `CONS`
+  (10.5% of bytes) and the parser's state records, one made a step: 64,003
+  `BAFTER` (8.6%), 64,002 `BSEP` (8.6%), 60,001 `BNUM` (8.1%), 56,002 `BSTR`
+  (7.5%), 64,003 `BVALUE` (5.7%) and 40,002 `BCOLON` (5.4%).
+- CSV `parse`: 21.77 MB and 785,714 objects, including 341,710 `CONS` (25.1% of
+  bytes), 160,000 `BYTES` (23.5%) and 100,000 `SPAN` (22.0%).
 - CSV `encode`: 31.10 MB and 1,400,456 objects, including 988,454 `CONS` (50.9%
   of bytes) and 268,001 `BYTES` (27.6%).

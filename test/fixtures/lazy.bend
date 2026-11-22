@@ -301,6 +301,26 @@ def round_z.go(n: Nat, stop: Bool, acc: U32) -> U32:
 def round_z(n: Nat) -> U32:
   round_z.go(n, False{}, one(1n))
 
+def round_of_fields.next(a: Nat, b: Nat, k: Nat) -> Nat:
+  match k:
+    case 0n:
+      Nat.add(a, b)
+    case 1n+p:
+      round_of_fields.next(a, b, p)
+
+# Fuel can run out without a read of the pair. Each live round takes the pair apart,
+# adds its count to the sum, and computes the next count from its fields.
+def round_of_fields.go(n: Nat, r: Nat & Nat, sum: Nat) -> Nat:
+  match n:
+    case 0n:
+      sum
+    case 1n+p:
+      (+a, +b) = r
+      round_of_fields.go(p, (round_of_fields.next(a, b, 2n), b), Nat.add(sum, a))
+
+def round_of_fields(n: Nat) -> Nat:
+  round_of_fields.go(n, (1n, 1n), 0n)
+
 # d is made from a each round, and a from itself only: a thunk for d holds a value a round
 # computed, not a thunk of a round before.
 def round_v.go(n: Nat, f: Bool, +a: U32, d: U32) -> U32:
