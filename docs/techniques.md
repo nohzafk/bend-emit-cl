@@ -209,9 +209,15 @@ A public entry keeps its full ftype: the host gets a checked value, and the entr
 
 ---
 
-## 5. Call-by-Need Strictness & Lazy Thunks
+## 5. When a Value Is Computed
 
-Unconditional call-by-value breaks pure Bend programs when an unforced branch would diverge or blow up, while thunking every argument destroys inner-loop performance and builds deep thunk chains.
+An expression is computed when control reaches it, as in Bend's compiled programs (`bend file.bend` on a `main` that returns `IO`, and `bend file.bend -o x`): a binding's initializer, a constructor's field, every argument of every call and the next values of a loop's round, read or not. Every parameter is a value and is declared at its type. Control does not reach an arm a `match` does not take, the body of a function value before it is called, the second operand of `Bool.and` or `Bool.or` once the first decides, or the side `Bool.pick` does not take. README, "The value is Bend's; where a limit is met may not be", is what a program can count on; `docs/eval-timing-review.md` is why, and `docs/eval-timing-checks.md` what was checked before.
+
+Nothing is delayed at run time. What a program would rather not compute is left out before the Lisp is written: the sink pass puts a small helper's body at its call with an argument at the one place the body reads it (section 4), a field nothing reads is not read, and a record made only to be taken apart is not made.
+
+### Lazy parameters (`BEND_EMIT_BY_NEED=1`)
+
+With that variable the emitter delays an argument for a parameter its def does not read on every path, as it did before every parameter was a value. It is there to compare the two emissions. The mechanism:
 
 1. **Prove always read.** `settle` in `src/pass/strict.ts` computes which parameters are strict: a parameter is strict if evaluating its value body always reads that parameter. A match reads its scrutinee and takes one arm, a lambda does not evaluate its body, and a call always evaluates its strict arguments. Arguments to lazy parameters do not count as reads for this proof, even if a particular caller evaluates one eagerly. The operation rules come from `src/pass/strict-ops.ts` and the printer's operation forms.
 2. **Classify each lazy argument.** `argKind` passes through a variable, passes a constant directly, evaluates cheap work now, or delays other work. Cheap means the argument is proven to terminate without error in at most 64 steps (`CHEAP_MAX`), without reading a variable that may hold a thunk. A self-jump argument that reads a possibly thunked register whose value the rounds make from the argument's own register (that register itself, or another on a ring with it: `roundVars`) is computed in that round rather than building nested delayed computations across rounds. So is a self-jump argument that reads a variable a match took out of the argument's own register (`Round.parts`), whether or not that register may hold a thunk: the state of a loop that takes its state apart and makes the next from the pieces is a value every round, not a thunk the next round forces.

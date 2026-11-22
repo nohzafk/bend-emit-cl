@@ -544,7 +544,7 @@ export async function emitCl(
       const body = valuesOf(k);
       return [{ id: k, params: h.params.map((q) => q.v), body, loop: h.loop }];
     });
-    const facts = settle(ins, STRICT_OPS, maxRounds, process.env.BEND_EMIT_ALL_STRICT === "1");
+    const facts = settle(ins, STRICT_OPS, maxRounds, process.env.BEND_EMIT_BY_NEED !== "1");
     C.LAZY = facts.lazy;
     C.THUNKFREE = new Map([...facts.thunked].map(([k, v]) => [k, v.map((x) => !x)]));
     C.STEPS = facts;

@@ -1,10 +1,11 @@
 # The checks before every parameter is a value
 
 `docs/eval-timing-review.md` names six things to check before the emitter stops delaying
-arguments. This is what each check found. The emitter under test is the one of this commit
-with `BEND_EMIT_ALL_STRICT=1`: no parameter is lazy, so no thunk is made. The rules for
-`Bool.and`, `Bool.or`, `Bool.pick` and the first operand of `Nat.sub`, `Nat.mul`, `Nat.min`
-are as they were. Without the variable the emitter is unchanged.
+arguments. This is what each check found. The emitter under test made no parameter lazy, so it
+made no thunk: a switch when the checks ran (`BEND_EMIT_ALL_STRICT=1`), and the default the
+emitter has. The rules for `Bool.and`, `Bool.or`, `Bool.pick` and the first operand of
+`Nat.sub`, `Nat.mul`, `Nat.min` are as they were. `BEND_EMIT_BY_NEED=1` gives the emission
+the checks compare with, in which a parameter not read on every path is lazy.
 
 Bend 2.0.40, SBCL 2.6.10, Apple M3 Max. "The image" is the host project's 81 modules.
 

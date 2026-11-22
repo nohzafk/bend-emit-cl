@@ -21,7 +21,7 @@
 类型检查、依赖证明验证、终止性检查、Quant=0 擦除 → Checked HTerm Book
   │
   ▼  [中端优化器：bend-emit-cl]
-可达性裁剪 → 严格性/惰性推断 → 尾循环/堆帧 → 积类型多值拆包 → 记录就地复用
+可达性裁剪 → 小辅助函数在调用处展开 → 尾循环/堆帧 → 积类型多值拆包 → 记录就地复用
 → 字符串游标剥离/缓冲构建 → 稠密查表 → 静态类型声明与包隔离 → .lisp
   │
   ▼  [原生后端与活镜像运行时：SBCL]
@@ -40,7 +40,7 @@
 
 - **直接编译经类型检查的 `HTerm` AST**：直接调用锁定版本的 `Bend.book_load` 与 `Bend.book_valid`（无独立解析器、无 JS 反编译）；依赖类型、证明项与 `Quant = None` 参数在源头干净擦除，每个节点都保留精确静态类型上下文。
 - **静态类型声明与原生表示**：生成独立 `(defpackage ...)` 与 SBCL 优化策略 `(speed 3) (safety 1) (debug 0)`，将 `Nat` / `U32` / `F32` / `Char` / `Bool` / `List` / `Array` / 用户 ADT 映射为非装箱数值、原生 `cons`、只读 `defstruct` 与单态常量，并在宿主边界通过 `host_in` / `host_out` 完成一次性校验与规范化。
-- **按需惰性 + 全模块去 Thunk 优化**：不动点严格性分析（`sx_strict`）识别仅在部分路径使用的参数并用一次性记忆化 `bthunk`/`bforce` 保护语义；结合廉价总表达式提前求值（`beager`）、`Bool.pick` 转 `if`、自尾递归累加器严格化与 `THUNKFREE` 分析，最大限度消除内层循环的 thunk 开销。
+- **按值求值，控制流到不了的不算**：表达式在控制流到达它时求值，与 Bend 编译后的程序一致，所以参数不装 thunk、都按自己的类型声明；`Bool.pick`、`Bool.and`、`Bool.or` 是条件式；小的辅助 def 的函数体在调用处展开，实参放到函数体读它的那一处（`src/pass/sink.ts`），于是 Bend 里用“对 `Bool` 做 `match` 的辅助函数”写的选择只算走到的那一侧。
 - **零拷贝字符串与多阶段字符串优化**：统一 `(simple-array character (*))`、`bstr-slice` $O(1)$ 切片游标与 `bstr-cat`（$\ge 64$ 字符）Rope 拼接；配合 `buildCl`（尾循环缓冲构建）、`fwdCl`（前向写入循环）与三阶段 `peelCl`（跨函数调用携带 `(base, idx, end)` 游标），将字节/字符扫描热循环降为无分配 fixnum 索引循环。
 - **积类型去装箱与线性记录就地复用**：
   - `pairCl` 将 `Sigma` 对与单构造器 `is Data` 记录（含嵌套积类型与跨函数透传）拆解为 SBCL 多返回值（`cl:values`）与多参数，消除热路径上的结构体堆分配；
@@ -120,7 +120,7 @@ Options:
 <pass> <Bend def> [<Lisp name>]: declined: <condition>
 ```
 
-支持的 11 个 Pass：`eager`（惰性参数去 thunk）、`pairs`（对与 `is Data` 记录拆为多值）、`reuse`（`is Type` 记录就地复用）、`build`（尾循环字符串缓冲）、`fwd`（前向字符串写入循环）、`rebuild`（消除原样重建）、`frames`（非尾递归堆帧）、`pick`（`Bool.pick` 下沉为 `if`）、`peel`（字符串就地索引与跨调用游标）、`loop`（多个 def 组成的循环由其中一个独自运行）、`sink`（小 def 的函数体在调用处展开，实参放到函数体读它的地方）。
+支持的 11 个 Pass：`eager`（惰性参数；每个参数都是值，所以默认没有输出）、`pairs`（对与 `is Data` 记录拆为多值）、`reuse`（`is Type` 记录就地复用）、`build`（尾循环字符串缓冲）、`fwd`（前向字符串写入循环）、`rebuild`（消除原样重建）、`frames`（非尾递归堆帧）、`pick`（`Bool.pick` 下沉为 `if`）、`peel`（字符串就地索引与跨调用游标）、`loop`（多个 def 组成的循环由其中一个独自运行）、`sink`（小 def 的函数体在调用处展开，实参放到函数体读它的地方）。
 
 ### 调试构建（`--debug`）与回溯翻译
 
@@ -177,6 +177,7 @@ const info = await describe("src/core.bend");
 - **仅限纯 Bend 核心**：顶层 `IO` 函数不导出；对 FFI/foreign 定义或未实现的 `law`（如 `Array.atomic.add`）的活调用会在编译期明确报错。
 - **禁止在 `@unsafe` 代码中复制非 `Data` 值**：由于 `Array` 与 `is Type` 记录支持原地更新，任何在单条路径上多次使用非 `Data` 值的 `@unsafe` 定义都会在编译期被拒绝（`Base` 的 `Array.fork` 编译为调用时报错的函数）。
 - **`Nat` 立即数上限（$2^{48}-1$）**：超过 `281,474,976,710,655` 的算术会抛出 `"bend: a Nat past the largest immediate 2^48-1"`，避免静默退化为 bignum。
+- **值与 Bend 相同；在哪里撞上限可能不同**：活的 Bend 代码是纯的且必定结束，求值顺序不改变任何值，Lisp 返回时返回的就是 Bend 定义的值（`@unsafe` 的 def 除外）。Lisp 在控制流到达表达式时求值，与 Bend 编译后的程序一致（`main` 返回 `IO` 时的 `bend file.bend`，以及 `bend file.bend -o x`）：绑定的初值、构造器的字段、每个调用的每个实参、循环一轮传给下一轮的值，都在写它的地方求值，不管有没有人读。控制流到不了的不算：`match` 没走的分支、还没被调用的函数值的函数体、`Bool.and`/`Bool.or` 第一个操作数已定结果后的第二个操作数、`Bool.pick` 没选的一侧。emitter 可以省掉没人读的值（小辅助函数的函数体在调用处展开时，实参放到函数体读它的那一处，见 `--report sink`），但不会去算控制流到不了的值。途中是否撞上 `Nat` 上限、控制栈或堆，是 Lisp 自己的事：`main` 返回一个值时 `bend file.bend` 按需求值且没有 `Nat` 上限，所以它能给出答案的地方 Lisp 可能报错。只在需要时才算的东西，写成函数值，或放在 `match` 的分支里。[`test/fixtures/boundary.bend`](./test/fixtures/boundary.bend) 里每种位置有一个 def。
 - **大模块与深递归**：编译超大型密码学/ML 模块建议使用 `--dynamic-space-size 4096`（或更高）；运行未能堆帧化的深层非尾递归建议配置 `--control-stack-size 512MB`。
 - **SBCL 专属浮点与底层原语**：`F32.bits`、`F32.from_bits`、`F32.show`、`F32.read` 与 `ieee-floats` 在 `#+sbcl` 条件编译下使用 `sb-kernel` / `sb-int` / `sb-ext`。
 

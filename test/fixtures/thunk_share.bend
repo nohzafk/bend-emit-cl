@@ -1,10 +1,8 @@
 import Base
 
-# Closures that share one delayed argument: `share` does not read x on every path, so its
-# caller passes a thunk, and each closure of the list holds that thunk. A closure is called at
-# most once, but a host may call the closures of one list on different threads. The thunk
-# consumes a value in place (a cell that is filled, an array that is set), so it must run once.
-# Every closure answers 1.
+# The caller updates a cell or array, reads its field, and passes the value to `share`.
+# Each closure holds that same value. A host may call the closures on different threads,
+# once each, and every closure answers 1.
 
 type E is Type:
   E{n: U32, w: U32}

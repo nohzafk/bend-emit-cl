@@ -104,6 +104,27 @@ test("builder: binds a compound Jump argument before it puts the character in th
   expect(arg.v).toBe(body.vars[0]);
 });
 
+test("builder: a piece bound to a name whose one read is the Jump's argument goes into the buffer", () => {
+  const build = (reads: 1 | 2) => {
+    const u = unit();
+    const [n, acc, v] = [fresh(u, "n", U32), fresh(u, "acc", LIST), fresh(u, "v", LIST)];
+    const next = prim("add", U32, ref(n), { $: "Lit", value: 1, ty: U32 });
+    // the second read is in the other argument, as nothing but a piece may be the string's
+    const jump: Node = { $: "Jump", to: 0, args: [reads === 2 ? prim("len", U32, ref(v)) : next, ref(v)], ty: LIST };
+    const loop: Extract<Node, { $: "Loop" }> = { $: "Loop", arms: [{ params: [n, acc].map((p) => ({ v: p, mode: "strict" })), body: lets(v, scon(ref(n), ref(acc)), jump) }], entry: 0, inits: [{ $: "Lit", value: 65, ty: U32 }, nil], ty: LIST };
+    return toBuilder(u, loop, () => {}, (k, p) => p?.hint ?? String(k), ops);
+  };
+  const built = build(1);
+  if (built === null) throw new Error("Expected a builder loop");
+  expect(built.own).toBeDefined();
+  // the name is gone, and the character is put in the buffer
+  const has = (x: Node, f: (y: Node) => boolean): boolean => f(x) || children(x).some((c) => has(c, f));
+  expect(has(built.arms[0]!.body, (x) => x.$ === "Let" && x.v.hint === "v")).toBe(false);
+  expect(has(built.arms[0]!.body, (x) => x.$ === "Prim" && x.op === P.sbCon)).toBe(true);
+  // read twice, the name stays and the loop is as it was
+  expect(build(2)).toBeNull();
+});
+
 test("builder: leaves a compound Jump argument after the string argument in the Jump", () => {
   const { body, next } = buildWithCompoundArg("after");
   if (body.$ !== "BindValues" || body.body.$ !== "Jump") throw new Error("Expected only a buffer binding around the Jump");

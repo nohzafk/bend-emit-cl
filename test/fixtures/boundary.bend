@@ -1,10 +1,11 @@
 import Base
 
-# Where the emitted Lisp computes a value that the source may never read (README, Scope &
-# Constraints). Each def here gives 7n under `bend file.bend`, which computes by need, for
-# every k. The emitted Lisp gives 7n too while 2^k is a Nat it can hold, and signals the Nat cap
-# past that, as Bend's native compiler does: 2^k is computed where it is written. No
-# conformance run takes this file, as the two sides differ on purpose.
+# Computed where written: a binding initializer, a constructor field, an argument of
+# a direct call or a function value, and the next values of a loop round.
+# Not reached: an untaken match arm, an untaken Bool.pick side, the second operand
+# after Bool.and or Bool.or has its answer, and the body of an uncalled function.
+# Bend's interpreter returns 7n for each case; the emitted Lisp signals the Nat cap
+# when a case computes 2^k and k is at least 48. No conformance run takes this file.
 def pow2(k: Nat) -> Nat:
   match k:
     case 0n:
@@ -13,12 +14,12 @@ def pow2(k: Nat) -> Nat:
       Nat.mul(2n, pow2(p))
 
 # The initializer of a binding.
-def in_let.hide(yes: Bool, dead: Nat) -> Nat:
-  x = Nat.add(dead, 1n)
-  Bool.pick(Nat, yes, x, 7n)
+def in_let.hide(yes: Bool, k: Nat) -> Nat:
+  +x = pow2(k)
+  Bool.pick(Nat, yes, Nat.add(x, x), 7n)
 
 def in_let(k: Nat) -> Nat:
-  in_let.hide(False{}, pow2(k))
+  in_let.hide(False{}, k)
 
 # A field of a constructor.
 type Two is Data:
@@ -41,16 +42,16 @@ def in_apply.app(f: Nat -> Nat, x: Nat) -> Nat:
 def in_apply(k: Nat) -> Nat:
   in_apply.app(in_apply.seven, pow2(k))
 
-# What a round of a loop makes of its own lazy parameter: an accumulator nobody reads at the end.
+# A loop round computes its next accumulator.
 def in_round.go(n: Nat, +k: Nat, acc: Nat) -> Nat:
   match n:
     case 0n:
       7n
     case 1n+p:
-      in_round.go(p, k, Nat.add(acc, k))
+      in_round.go(p, k, Nat.add(acc, pow2(k)))
 
 def in_round(k: Nat) -> Nat:
-  in_round.go(2n, pow2(k), 0n)
+  in_round.go(1n, k, 0n)
 
 # The same of a loop of two defs that one of them runs alone: what was an argument from one def to the
 # other is the round's accumulator.
@@ -69,8 +70,7 @@ def in_round_of_two.step(n: Nat, acc: Nat) -> Nat:
 def in_round_of_two(k: Nat) -> Nat:
   in_round_of_two.go(1n, k)
 
-# The same of a def that is a loop because a helper's body took its call's place: its own call now ends a
-# path, so what it passes itself is the round's accumulator.
+# The sink pass puts the recursive call in the helper arm that reads it, making a loop.
 def in_round_of_sunk.pick(stop: Bool, rest: Nat) -> Nat:
   match stop:
     case True{}:
@@ -104,9 +104,8 @@ def in_round_of_fields.go(n: Nat, r: Nat & Nat) -> Nat:
 def in_round_of_fields(k: Nat) -> Nat:
   in_round_of_fields.go(1n, (k, 0n))
 
-# A round that takes one state apart and makes another from the pieces has not read that other one: by need,
-# as written. Here the round after overwrites it unread.
-def by_need_of_other.go(n: Nat, p: Nat & Nat, q: Nat & Nat) -> Nat:
+# A round builds one state from pieces of another; the next round overwrites it.
+def in_round_of_other.go(n: Nat, p: Nat & Nat, q: Nat & Nat) -> Nat:
   match n:
     case 0n:
       7n
@@ -114,16 +113,63 @@ def by_need_of_other.go(n: Nat, p: Nat & Nat, q: Nat & Nat) -> Nat:
       (a, b) = p
       Nat.add(a, b)
     case 2n:
-      by_need_of_other.go(1n, (3n, 4n), q)
+      in_round_of_other.go(1n, (3n, 4n), q)
     case 3n:
       (a, b) = q
-      by_need_of_other.go(2n, (pow2(a), b), (0n, 0n))
+      in_round_of_other.go(2n, (pow2(a), b), (0n, 0n))
     case 4n+k:
       (a, b) = p
-      by_need_of_other.go(k, (0n, 0n), (a, b))
+      in_round_of_other.go(k, (0n, 0n), (a, b))
 
-def by_need_of_other(k: Nat) -> Nat:
-  by_need_of_other.go(3n, (0n, 0n), (k, 0n))
+def in_round_of_other(k: Nat) -> Nat:
+  in_round_of_other.go(3n, (0n, 0n), (k, 0n))
+
+# An argument of a direct call whose selected arm returns a constant.
+def in_arg.choose(c: Bool, +x: Nat) -> Nat:
+  match c:
+    case True{}:
+      Nat.add(x, x)
+    case False{}:
+      7n
+
+def in_arg(k: Nat) -> Nat:
+  in_arg.choose(False{}, pow2(k))
+
+# A match with an untaken arm.
+def past_arm.choose(c: Bool, k: Nat) -> Nat:
+  match c:
+    case True{}:
+      pow2(k)
+    case False{}:
+      7n
+
+def past_arm(k: Nat) -> Nat:
+  past_arm.choose(False{}, k)
+
+# The untaken side of Bool.pick.
+def past_pick(k: Nat) -> Nat:
+  Bool.pick(Nat, False{}, pow2(k), 7n)
+
+# The second operand of Bool.and after False.
+def past_and(k: Nat) -> Nat:
+  Bool.pick(Nat, Bool.and(False{}, Nat.is_eq(pow2(k), 0n)), 0n, 7n)
+
+# The second operand of Bool.or after True.
+def past_or(k: Nat) -> Nat:
+  Bool.pick(Nat, Bool.or(True{}, Nat.is_eq(pow2(k), 0n)), 7n, 0n)
+
+# A function value is passed to a helper whose selected arm does not call it.
+def past_lambda.choose(n: Nat, f: Nat -> Nat) -> Nat:
+  match n:
+    case 0n:
+      7n
+    case 1n:
+      f(0n)
+    case 2n+p:
+      past_lambda.choose(p, f)
+
+def past_lambda(k: Nat) -> Nat:
+  past_lambda.choose(0n, x => pow2(Nat.add(k, x)))
 
 def main() -> Nat:
-  Nat.add(in_let(3n), Nat.add(in_field(3n), Nat.add(in_apply(3n), Nat.add(in_round(3n), Nat.add(in_round_of_two(3n), Nat.add(in_round_of_sunk(3n), in_round_of_fields(3n)))))))
+  in_let(3n)

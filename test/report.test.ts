@@ -6,11 +6,9 @@ import * as path from "node:path";
 import { emitCl, REPORT_PASSES } from "../src/emit-cl.ts";
 
 // --report: one line per candidate of each pass it covers, whether the pass applied or
-// which check stopped it. test/fixtures/report.bend has, for eager, pairs and reuse, a def
-// where the pass applies and one for each condition reachable from Bend source, and
-// report_passes.bend the same for build, fwd, rebuild, frames and pick, and cursor.bend for
-// peel's applied lines; report_unsafe.bend
-// and report_nomaker.bend each hold a condition that stops a pass for a whole core.
+// which check stopped it. report.bend covers pairs and reuse; report_passes.bend covers
+// build, fwd, rebuild, frames and pick; cursor.bend shows where peel applies.
+// report_unsafe.bend and report_nomaker.bend each hold a condition that stops a pass for a whole core.
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURES = path.join(ROOT, "test/fixtures");
@@ -38,8 +36,7 @@ async function cli(args: string[], env: Record<string, string> = {}): Promise<{ 
 // the report's lines of a run: stdout past the wrote line (and the arena's lines)
 const reportOf = (out: string): string[] => out.split("\n").filter((l) => l !== "" && !l.startsWith("wrote ") && !l.startsWith("arena:"));
 
-// report.bend's eager defs pass their arguments to helpers small enough for sink to put at the call, which
-// leaves eager nothing to decide there. BEND_EMIT_SINK=0 leaves the calls as the source has them.
+// BEND_EMIT_SINK=0 leaves the helper calls as the source has them.
 const NO_SINK = { BEND_EMIT_SINK: "0" };
 const SINK_LINES = [
   "sink e.ok [$e_ok]: applied, in place of a call: the body of keep.ok",
@@ -68,35 +65,6 @@ test("report: every line for report.bend, all passes", async () => {
   expect(r.code, r.err).toBe(0);
   expect(r.out.split("\n")[0]).toStartWith("wrote ");
   expect(reportOf(r.out)).toEqual([
-    "eager keep.ok [$keep_ok]: applied, parameter x never holds a thunk",
-    "eager e.ok [$e_ok]: applied, parameter k never holds a thunk",
-    "eager keep.call [$keep_call]: declined: argument for x at the call in e.call is not cheap: it calls deep",
-    "eager e.call [$e_call]: applied, parameter n never holds a thunk",
-    "eager keep.nat [$keep_nat]: declined: argument for x at the call in e.nat is not cheap: it does Nat arithmetic, which can fail on overflow",
-    "eager e.nat [$e_nat]: applied, parameter n never holds a thunk",
-    "eager keep.str [$keep_str]: declined: argument for x at the call in e.str is not cheap: it works on a string",
-    "eager e.str [$e_str]: applied, parameter s never holds a thunk",
-    "eager keep.arr [$keep_arr]: declined: argument for x at the call in e.arr is not cheap: it makes an array",
-    "eager e.arr [$e_arr]: applied, parameter k never holds a thunk",
-    "eager keep.f32 [$keep_f32]: declined: argument for x at the call in e.f32 is not cheap: it does F32 work, which can signal on a NaN",
-    "eager e.f32 [$e_f32]: applied, parameter f never holds a thunk",
-    "eager keep.force [$keep_force]: declined: argument for x at the call in pass.force is not cheap: it forces a value that may be a thunk",
-    "eager pass.force [$pass_force]: declined: argument for y at the call in e.force is not cheap: it calls deep",
-    "eager e.force [$e_force]: applied, parameter n never holds a thunk",
-    "eager keep.var [$keep_var]: declined: argument for x at the call in pass.var is y, which may hold a thunk",
-    "eager pass.var [$pass_var]: declined: argument for y at the call in e.var is not cheap: it calls deep",
-    "eager e.var [$e_var]: applied, parameter n never holds a thunk",
-    "eager keep.big [$keep_big]: declined: argument for x at the call in e.big is not cheap: it takes more than 64 operations, counting the bodies of the defs it calls",
-    "eager e.big [$e_big]: applied, parameter k never holds a thunk",
-    "eager keep.div [$keep_div]: declined: argument for x at the call in e.div is not cheap: it divides",
-    "eager e.div [$e_div]: applied, parameter k never holds a thunk",
-    "eager keep.clo [$keep_clo]: declined: argument for x at the call in e.clo.of is not cheap: it calls a closure",
-    "eager e.clo.of [$e_clo_of]: applied, parameter f never holds a thunk",
-    "eager e.clo.of [$e_clo_of]: applied, parameter k never holds a thunk",
-    "eager e.clo [$e_clo]: applied, parameter k never holds a thunk",
-    "eager p.lz.go [$p_lz_go]: declined: argument for r at the call in p.lz.go is not cheap: it calls deep",
-    "eager p.lz.go [$p_lz_go]: applied, parameter m never holds a thunk",
-    "eager p.lz [$p_lz]: applied, parameter x never holds a thunk",
     "pairs p.sum [$p_sum]: applied, twin $p_sum$s0 takes r apart",
     "pairs p.mk [$p_mk]: applied, twin $p_mk$mv returns the result as values",
     "pairs p.whole [$p_whole]: applied, twin $p_whole$s0 takes r apart",
@@ -106,7 +74,7 @@ test("report: every line for report.bend, all passes", async () => {
     "pairs p.pass [$p_pass]: declined: parameter r: no call gives it a product made at the call",
     "pairs p.pass [$p_pass]: declined: the result: no call takes it apart where it is made",
     "pairs p.mkpub [$p_mkpub]: declined: the result: no call takes it apart where it is made",
-    "pairs p.lz.go [$p_lz_go]: declined: parameter r: it may hold a thunk, and a Jump gives it what may be left unevaluated",
+    "pairs p.lz.go [$p_lz_go]: applied, twin $p_lz_go$s1 takes r apart",
     "pairs p.rec [$p_rec]: declined: parameter r: it is used whole in a PH",
     "pairs p.cap [$p_cap]: applied, twin $p_cap$s0 takes r0 apart",
     "pairs p.cap [$p_cap]: applied, twin $p_cap$s1 takes r1 apart",
@@ -170,7 +138,7 @@ test("report: every line of build, fwd, rebuild, frames and pick for report_pass
     "build bd.keep.go [$bd_keep_go]: declined: parameter acc: a call of itself in tail position passes it on as it is",
     "build bd.str.go [$bd_str_go]: declined: parameter acc: a call of itself in tail position passes something other than a character in front of it",
     "build bd.pad.go [$bd_pad_go]: declined: parameter acc: a call of itself in tail position puts a character in front of something other than it",
-    "build bd.wrap.go [$bd_wrap_go]: declined: parameter acc: it is lazy: a call of itself in tail position forces it to put a character in front of it",
+    "build bd.wrap.go [$bd_wrap_go]: declined: parameter acc: a value the loop returns reads it inside a lambda or a thunk",
     "build bd.mark.go [$bd_mark_go]: declined: parameter acc: a call of itself in tail position reads it to compute the character it puts in front",
     "build bd.hold.go [$bd_hold_go]: declined: parameter acc: a value the loop returns reads it inside a lambda or a thunk",
     "build bd.dup.go [$bd_dup_go]: declined: parameter a: a round reads it other than to put a character in front of it",

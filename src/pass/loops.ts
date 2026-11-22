@@ -478,7 +478,31 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
     return null;
   }
   const arm = loop.arms[0]!;
-  const cands = arm.params.map((_, k) => k).filter((k) => jumpsOf(arm.body).some((j) => front(j.args[k])));
+  // A piece bound to a name whose one read is an argument of a Jump is that piece in the Jump: the product pass
+  // binds the arguments ahead of one that gives several values, to keep their order, and a piece computes nothing
+  // but its character, which the buffer takes in the same round.
+  const unbind = (n: Node): Node => {
+    if (n.$ === "Let" && front(n.val) && reads(n.body, n.v) === 1) {
+      let put = false;
+      const at = (x: Node): Node => {
+        if (x.$ === "Jump" && x.args.some((a) => a.$ === "Var" && a.v === n.v)) {
+          put = true;
+          return { ...x, args: x.args.map((a) => (a.$ === "Var" && a.v === n.v ? n.val : a)) };
+        }
+        if (x.$ === "Lam" || x.$ === "Thunk" || x.$ === "Loop") return x;
+        const kids = children(x);
+        const next = kids.map(at);
+        return next.every((c, i) => c === kids[i]) ? x : withChildren(x, next);
+      };
+      const body = at(n.body);
+      if (put) return unbind(body);
+    }
+    const kids = children(n);
+    const next = kids.map(unbind);
+    return next.every((c, i) => c === kids[i]) ? n : withChildren(n, next);
+  };
+  const armBody = unbind(arm.body);
+  const cands = arm.params.map((_, k) => k).filter((k) => jumpsOf(armBody).some((j) => front(j.args[k])));
   if (cands.length === 0) return null;
   if (loop.frames || loop.buffer || loop.own) {
     for (const k of cands) say(`declined: parameter ${name(k, arm.params[k]!.v)}: its loop has variables of its own or more than one form: another pass (Heap Frames, Forward String) made it`);
@@ -490,7 +514,7 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
     const kids = children(n);
     return typeof f !== "string" && f[0] === "bstr-store" && kids.length === 1 ? kids[0]! : n;
   };
-  let body = arm.body;
+  let body = armBody;
   const params = [...arm.params];
   const inits = [...loop.inits];
   let own = 0;

@@ -1,5 +1,8 @@
 # Strictness on the value phase: working notes
 
+These notes are about lazy parameters, which the emitter has only under `BEND_EMIT_BY_NEED=1`.
+By default every parameter is a value (docs/techniques.md, "When a Value Is Computed").
+
 Step 3 of docs/pass-pipeline-rfc.md: the strictness analysis answers from value-phase nodes,
 before any def is lowered to the machine phase. The representation passes (P) need its answers
 on the value phase.

@@ -7,6 +7,9 @@ import { describe as describeBend, emitCl } from "../src/emit-cl.ts";
 import { CUR_TWINS } from "../src/pass/cursor.ts";
 
 const cursorSlices = /\((?:bstr-tail|bstr-slice-tail|make-bstr-slice) /;
+const argumentThunks = /\((?:make-bthunk|bforce|bpass|beager)\b/;
+const natCapSignal = (call: string): string =>
+  `(assert (search "bend: a Nat past the largest immediate 2^48-1" (handler-case (progn ${call} "no signal") (error (e) (princ-to-string e)))) () "expected Nat cap from ~a" ${JSON.stringify(call)})`;
 const cursorTwin = /\(defun (\S+?)(\$cur[\d_]+(?:\$suf\d+)?) /g;
 import { sx_parse, sx_unreadable } from "../src/opt/strictness.ts";
 import { C } from "../src/context.ts";
@@ -59,8 +62,7 @@ const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record
 const FIXTURE_NAMES = ["basic", "lazy", "boundary", "strings", "cursor", "cursor_cap", "cursor_suffix", "cursor_spans", "cursor_refused", "cursor_capture", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "rebuild", "f32", "pipe", "records", "lits", "tails"] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
-// Fixtures emitted with the sink pass off: eager.bend is about arguments of lazy parameters, and its helpers
-// are small enough for sink to put at their calls, which leaves no argument to pass.
+// Keep eager.bend's helper calls intact so the test can inspect their argument expressions.
 const NO_SINK_FIXTURES: ReadonlySet<string> = new Set(["eager"]);
 
 beforeAll(async () => {
@@ -246,10 +248,11 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(basic.split("\n; ---- Public Exports ----")[1].split("(ieee-floats").length).toBe(2);
   });
 
-  test("lazy evaluation skips 2^200 overflow and self-recursion compiles to O(1) stack loop", async () => {
+  test("sunk choices compute in their selected arm and recursive rounds pass values in constant stack", async () => {
     const fasl = emitted.lazy.faslPath;
     const script = [
       "(assert (= (bend.lazy:lazy-choice t 200) 201))",
+      natCapSignal("(bend.lazy:lazy-choice nil 200)"),
       "(assert (= (bend.lazy:lazy-choice nil 5) 32))",
       "(assert (= (bend.lazy:tail-acc t 50000 100) 0))",
       "(assert (= (bend.lazy:tail-acc nil 50000 100) 50100))",
@@ -262,16 +265,15 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "(assert (= (bend.lazy:self-pass t t 4) 5))",
       "(assert (= (bend.lazy:late-half 7 t) 7))",
       "(assert (= (bend.lazy:late-half 7 nil) 0))",
-      // the side of the choice a round takes does not read the count: the thunk it began as is never forced
       "(assert (= (bend.lazy:round-q 3) 5))",
-      // Nat.sub, Nat.mul, Nat.min of 0n do not read their second operand
+      // The lowered Nat operations take their zero-first branch.
       "(assert (= (bend.lazy:zero-first 0) 0))",
       "(assert (= (bend.lazy:round-s 3) 0))",
       // two accumulators, each made from the other
       "(assert (= (bend.lazy:round-x 1000000) 1000001))",
       "(assert (= (bend.lazy:round-y 1000000) 1000001))",
       "(assert (= (bend.lazy:round-w 1000000) 666668))",
-      // an accumulator passed on as it is to a lazy parameter of a call that reads it
+      // The round passes its accumulator to a helper that reads it.
       "(assert (= (bend.lazy:round-z 1000000) 1000001))",
       // a million rounds, each computing the count from the last, on the stack SBCL starts with
       "(assert (= (bend.lazy:round-j 1000000) 1000002))",
@@ -283,40 +285,34 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("LAZY_OK");
     const lazy = fs.readFileSync(emitted.lazy.lispPath, "utf8");
-    // the argument that reads the matched value stays a thunk at the jump
-    expect(lazy.slice(lazy.indexOf("(defun $self_read_go ")).split("\n\n")[0]).toContain("make-bthunk");
-    // an argument that reads the parameter it is for is computed in the round
     const jump = (name: string): string => defText(lazy, name).split("\n").find((l) => l.includes("cl:psetq"))!;
-    expect(jump("$late_k_go")).toContain("$2 (nat-chk (+ (the bend-nat (bforce _acc_0)) _k_0))");
-    expect(jump("$round_j_go")).not.toContain("make-bthunk");
-    // The boxed entry rebuilds the pair's fields without making a thunk.
-    expect(defText(lazy, "$round_of_fields_go")).not.toContain("make-bthunk");
-    // The public wrapper passes fields separately to the twin, whose jump needs no thunk.
+    expect(defText(lazy, "$lazy_choice")).toMatch(/\(cond\s+\(_flag_0\s+\(nat-chk \(\+ _n_0 1\)\)\)\s+\(t\s+\(\$pow2 _n_0\)\)\)/);
+    expect(jump("$late_k_go")).toContain("$2 (nat-chk (+ _acc_0 _k_0))");
+    expect(jump("$round_v_go")).toContain("$3 (logand #xffffffff (+ _a_0 2))");
+    // The public wrapper passes the pair's fields separately to the twin.
     expect(defText(lazy, "$round_of_fields")).toContain("($round_of_fields_go$s1 _n_0 1 1 0)");
-    expect(jump("$round_of_fields_go$s1")).not.toContain("make-bthunk");
-    // so is one that reads another accumulator the rounds make from the one it is for
-    for (const f of ["$round_y_go", "$round_w_go", "$round_z_go"]) expect(jump(f), f).not.toContain("make-bthunk");
-    // one that reads an accumulator nothing of which comes back to it is a thunk
-    expect(jump("$round_v_go")).toContain("$3 (make-bthunk");
-    // half of an Array is copied in the arm that reads it, after the test of c
-    const choose = lazy.slice(lazy.indexOf("(defun $late_half_choose ")).split("\n\n")[0]!;
+    for (const f of ["$self_read_go", "$late_k_go", "$round_v_go", "$round_j_go", "$round_y_go", "$round_w_go", "$round_z_go", "$round_of_fields_go", "$round_of_fields_go$s1", "$drop_x_keep"]) {
+      expect(defText(lazy, f), f).not.toMatch(argumentThunks);
+    }
+    // Half of an Array is copied in the arm that reads it, after the test of c.
+    const choose = defText(lazy, "$late_half_choose");
     expect(choose.indexOf("subseq")).toBeGreaterThan(choose.indexOf("(not _c_0)"));
-    // x is passed a value by its one caller: no thunk to force
-    expect(lazy.slice(lazy.indexOf("(defun $drop_x_keep ")).split("\n\n")[0]).not.toContain("bforce");
   });
 
-  test("boundary: a let initializer, a constructor field, an argument of a function value and a round's accumulator (including one rebuilt from its fields) are computed where they are written", async () => {
-    const script = ["in-let", "in-field", "in-apply", "in-round", "in-round-of-two", "in-round-of-sunk", "in-round-of-fields"]
-      .flatMap((f) => [
-        // the value nobody reads is one the Lisp can hold: the answer is Bend's
+  test("boundary: values are computed where written, but not where control does not reach", async () => {
+    const lisp = fs.readFileSync(emitted.boundary.lispPath, "utf8");
+    expect(defText(lisp, "$in_arg")).toContain("($in_arg_choose nil ($pow2 _k_0))");
+    expect(defText(lisp, "$past_lambda")).toContain("($past_lambda_choose 0 (lambda ");
+    const computed = ["in-let", "in-field", "in-apply", "in-arg", "in-round", "in-round-of-two", "in-round-of-sunk", "in-round-of-fields", "in-round-of-other"];
+    const notReached = ["past-arm", "past-pick", "past-and", "past-or", "past-lambda"];
+    const script = [
+      ...computed.flatMap((f) => [
         `(assert (= (bend.boundary:${f} 3) 7))`,
-        // it is past the Nat cap: computed where it is written, it signals
-        `(assert (search "a Nat past the largest immediate" (handler-case (progn (bend.boundary:${f} 60) "no signal") (error (e) (princ-to-string e)))))`,
-      ])
-      // a state made from another state's pieces stays by need: overwritten unread, it is never computed
-      .concat(["(assert (= (bend.boundary:by-need-of-other 3) 7))", "(assert (= (bend.boundary:by-need-of-other 60) 7))"])
-      .concat(['(write-line "BOUNDARY_OK")'])
-      .join("\n");
+        natCapSignal(`(bend.boundary:${f} 60)`),
+      ]),
+      ...notReached.flatMap((f) => [3, 60].map((k) => `(assert (= (bend.boundary:${f} ${k}) 7))`)),
+      '(write-line "BOUNDARY_OK")',
+    ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [emitted.boundary.faslPath]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("BOUNDARY_OK");
@@ -441,8 +437,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const lispSrc = fs.readFileSync(emitted.cursor_capture.lispPath, "utf8");
     expect(defText(lispSrc, "$walk")).toMatch(/\(bstr-span \S+\) \(\$walk\$cur1 /);
     const walk = defText(lispSrc, "$walk$cur1");
-    // the two closures and the thunk each read a variable bound to the slice outside: none holds the cursor's string
-    expect(walk.match(/make-bstr-slice/g)).toHaveLength(3);
+    // Each closure captures a slice bound outside its lambda.
+    expect(walk.match(/make-bstr-slice/g)).toHaveLength(2);
     expect(walk).not.toMatch(/\(lambda [^\n]*make-bstr-slice/);
     const P = "bend.cursor_capture";
     // With the closure live, a full GC must still be able to collect the base of an empty suffix.
@@ -551,9 +547,9 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(count).toMatch(/\((\S+) \(the fixnum \(1\+ \(the fixnum \S+\)\)\)\)\s+\(\S+ \(and .*\(\$head_is_a\$cur0 \S+ \1 \S+\)\)/);
     expect(count).not.toMatch(cursorSlices);
     expect(defText(lispSrc, "$count_a_go")).toMatch(/\(multiple-value-bind \((\S+) (\S+) ([^\s()]+)\) \(bstr-span \S+\) \(\$count_a_go\$cur0 \1 \2 \3 /);
-    // Wrapped arguments still go to the reader alongside the cursor triple.
+    // The reader takes the two bound values alongside the cursor triple.
     const skip = defText(lispSrc, "$skip_range_go$cur0");
-    expect(skip).toMatch(/\(\$head_in\$cur0 \S+ \S+ \S+ \(bpass \S+\) \(bpass \S+\)\)/);
+    expect(skip).toContain("($head_in$cur0 _s_b_0 _t_i_0 _s_e_0 _lo_0 _hi_0)");
     expect(skip).not.toMatch(cursorSlices);
     // A walker that returns its suffix gives the index to the entry, which makes the slice.
     expect(defText(lispSrc, "$drop_n")).toMatch(/\(let \(\(cur-i \(\$drop_n\$cur1\$suf1 [^\n]+\(make-bstr-slice \S+ cur-i /);
@@ -669,7 +665,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     for (const f of ["$peek_sum", "$peek_sum_go$s1", "$peek$mv", "$peek_of$s1$mv"]) {
       expect(defText(lispSrc, f), f).not.toContain("make-tuple");
     }
-    // a lazy loop-carried pair: the first step forces the thunk, later steps run in the split twin
+    // A round enters the split twin with the pair's fields.
     expect(lispSrc).toContain("(cl:return ($lazy_go$s2");
     expect(defText(lispSrc, "$spread")).toContain("(multiple-value-bind (_t_0 _t_1) ($min_max$mv _a_0 _b_0) ($spread_of$s0 _t_0 _t_1))");
     for (const f of ["$spread", "$min_max$mv", "$spread_of$s0", "$lazy_go$s2"]) {
@@ -734,7 +730,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(left).toContain("(multiple-value-bind (_t_0 _t_1 _t_2) ($left_next$mvf _r_f_f_0 _r_f_s_0 _r_s_0)");
     expect(left).toContain("(cl:psetq $0 _p_0 $1 _t_0 $2 _t_1 $3 _t_2");
     expect(left).not.toContain("make-tuple");
-    // a lazy triple: the first round forces the thunk, later rounds run in the twin
+    // A round enters the twin with the nested pair split into fields.
     expect(lispSrc).toContain("(cl:return ($lazy3_go$s2s");
     // a component returned whole is made again where the loop returns it
     expect(defText(lispSrc, "$tail_go$s1s")).toMatch(/\(let\* \(\(_t_0 \(make-tuple _r_s_f_0 _r_s_s_0\)\)\)\s*\(cl:return _t_0\)/);
@@ -857,28 +853,20 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.out).toContain("PICK_OK");
   });
 
-  test("eager: a cheap argument for a lazy parameter is computed before the call; a parameter no caller passes a thunk is read as a value", async () => {
+  test("eager: calls pass typed U32 values and array-pair twins pass fields separately", async () => {
     const lispSrc = fs.readFileSync(emitted.eager.lispPath, "utf8");
-    const body = (f: string) => lispSrc.slice(lispSrc.indexOf(`(defun ${f} `), lispSrc.indexOf("\n\n", lispSrc.indexOf(`(defun ${f} `)));
+    const body = (f: string): string => defText(lispSrc, f);
     const ftype = (f: string) => lispSrc.split("\n").find((l) => l.startsWith("(declaim (ftype (function (") && l.endsWith(` ${f}))`))?.match(/^\(declaim \(ftype \(function \(([^)]*)\)/)?.[1];
-    // keep's only caller passes U32 work and a call of a cheap def: no thunk
-    expect(body("$sum_keep")).toContain("(beager");
-    expect(body("$sum_keep")).not.toContain("make-bthunk");
-    expect(body("$keep")).not.toContain("bforce");
-    expect(ftype("$keep")).toMatch(/ bend-u32$/);
-    // guard passes keep2 a thunk for deep(n): keep2's x stays a maybe-thunk
-    expect(body("$guard")).toContain("make-bthunk");
-    expect(body("$guard2")).toContain("(beager");
-    expect(body("$keep2")).toContain("(bforce");
-    expect(ftype("$keep2")).toMatch(/ t$/);
-    // pass's y is read only inside an eager argument: still lazy, so guard3 thunks deep(n)
-    expect(body("$guard3")).toContain("make-bthunk");
-    // bump reads x through bforce once g passes it a thunk: a call of it is no longer cheap
-    expect(body("$bump")).toContain("(bforce");
-    expect(body("$g")).not.toContain("(beager");
-    expect(body("$fcmp")).toContain("make-bthunk");
-    // an array read is cheap: sumb.go's pair parameter gets no thunk and is taken apart
-    expect(body("$sumb_go")).not.toContain("make-bthunk");
+    expect(body("$sum_keep")).toContain("($keep (= _x_0 0) ($inc (logand #xffffffff (* _acc_0 3))))");
+    expect(body("$guard")).toContain("($keep2 _c_0 ($deep _n_0))");
+    expect(body("$guard2")).toContain("($keep2 _c_0 (logand #xffffffff (+ _k_0 1)))");
+    expect(body("$guard3")).toContain("($pass _c_0 ($deep _n_0))");
+    expect(body("$g")).toContain("($keep4 _d_0 ($bump _c_0 ($deep _n_0)))");
+    expect(body("$fcmp")).toContain("($keepb _c_0 (f32-lt _f_0 1.0f0))");
+    for (const f of ["$keep", "$keep2", "$pass", "$bump"]) expect(ftype(f), f).toBe("boolean bend-u32");
+    for (const f of ["$sum_keep", "$keep", "$guard", "$guard2", "$keep2", "$guard3", "$pass", "$bump", "$g", "$fcmp", "$sumb_go"]) {
+      expect(body(f), f).not.toMatch(argumentThunks);
+    }
     expect(lispSrc).toContain("(defun $sumb_go$s1 ");
     expect(body("$sumb_go$s1")).not.toContain("make-tuple");
     expect(body("$sumw_go")).toContain("(let* ((");
@@ -892,22 +880,21 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "      (setf acc (logand #xffffffff (+ acc (if (evenp acc) (logand #xffffffff (1+ (* acc 3))) 0)))))))",
       "(dolist (n '(0 1 2 7 1000 100000))",
       "  (assert (= (bend.eager:sum-keep n 0) (ref-sum n)) () \"sum-keep ~a\" n))",
-      // deep(10^12) would never end: it must not run when c fails
-      "(assert (= (bend.eager:guard nil (expt 10 12)) 0))",
+      "(assert (= (bend.eager:guard nil 1000) 0))",
       "(assert (= (bend.eager:guard t 1000) 1000))",
       "(assert (= (bend.eager:guard2 t 41) 42))",
       "(assert (= (bend.eager:guard2 nil 41) 0))",
-      "(assert (= (bend.eager:guard3 nil (expt 10 12)) 0))",
+      "(assert (= (bend.eager:guard3 nil 1000) 0))",
       "(assert (= (bend.eager:guard3 t 1000) 1001))",
-      "(assert (= (bend.eager:g t nil (expt 10 12)) 0))",
+      "(assert (= (bend.eager:g t nil 1000) 0))",
       "(assert (= (bend.eager:g t t 1000) 1001))",
-      // a lazy accumulator handed to another def's lazy parameter is computed in the round, as any
-      // accumulator's next value is: the call runs each round, read or not
+      // The helper computes the next accumulator each round.
       "(assert (= (bend.eager:acc-lp 1 nil 9 0) 0))",
       "(assert (= (bend.eager:acc-lp 1000000 t 5 7) 7))",
       "(assert (= (bend.eager:acc-lp 3 t 5 7) 7))",
       "(assert (= (bend.eager:acc-main 1 9) 0))",
-      // a comparison with a NaN is not run when keepb does not need it
+      // NaN compares false, including when keepb selects the comparison's result.
+      "(assert (eq (bend.eager:fcmp t (sb-kernel:make-single-float #x7fc00000)) nil))",
       "(assert (eq (bend.eager:fcmp nil (sb-kernel:make-single-float #x7fc00000)) nil))",
       "(assert (eq (bend.eager:fcmp t 0.5f0) t))",
       // 4 words of bytes 1..4: 10 per word; n past the end wraps around
@@ -1086,7 +1073,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
   test("build: an accumulator read by the loop's condition or captured by a lambda keeps bstr-con; the pair pass's twins fill a buffer", async () => {
     const src = fs.readFileSync(emitted.build.lispPath, "utf8");
     // the condition of the loop reads the accumulator: a match on it (pad), its length (upto)
-    // a lambda in the return captures it: lazy (wrap), strict and in the return itself (hold, and hold's $mv twin)
+    // The returned lambda captures it (wrap); hold and its $mv twin also return it directly.
     for (const f of ["$pad_go", "$upto_go", "$wrap_go", "$hold_go", "$hold_go$mv"]) {
       expect(defText(src, f), f).not.toContain("bsb-con");
       expect(defText(src, f), f).toContain("(bstr-con ");
@@ -1183,17 +1170,13 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       // a record parameter: 500000 rounds would not fit the stack
       "(assert (string= (bend.fwd:copies-ab 5) \"ababa\"))",
       "(assert (= (length (bend.fwd:copies-ab 500000)) 500000))",
-      // a string in front, read from a lazy parameter
+      // A string value supplies the piece for each round.
       "(assert (string= (bend.fwd:pad \"ab\" 3) \"ababab\"))",
       "(assert (string= (bend.fwd:pad \"ab\" 0) \"\"))",
       "(assert (string= (bend.fwd:pad-esc \"<\" 2) \"&lt;&lt;\"))",
       "(assert (string= (bend.fwd:pad-esc \"<\" 0) \"\"))",
-      // the lazy fill: never forced when no round reads it, forced once for every round
-      "(let* ((n 0) (th (lambda () (bend.fwd::make-bthunk (lambda () (incf n) \"ab\")))))",
-      "  (assert (equal (bend.fwd::$pad (funcall th) 0) \"\"))",
-      "  (assert (= n 0))",
-      "  (assert (string= (bend.fwd::bstr->string (bend.fwd::$pad (funcall th) 40)) (format nil \"~v@{~a~:*~}\" 40 \"ab\")))",
-      "  (assert (= n 1)))",
+      "(assert (equal (bend.fwd::$pad \"ab\" 0) \"\"))",
+      "(assert (string= (bend.fwd::bstr->string (bend.fwd::$pad \"ab\" 40)) (format nil \"~v@{~a~:*~}\" 40 \"ab\")))",
       // two pieces in front, on a list
       "(assert (string= (bend.fwd:joinl (list \"a\" \"bc\")) \"a;bc;.\"))",
       "(assert (string= (bend.fwd:joinl nil) \".\"))",
@@ -1521,8 +1504,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.out).toContain("ARENA_OK");
   });
 
-  test("frames: a saved variable that holds a thunk comes off the frame untyped, the values beside it typed", async () => {
-    // m is given a thunk at each round and read in the hole; q's two parts are values
+  test("frames: saved Nat values are typed when popped from the frame", async () => {
+    // The frame saves m and the two Nat fields of q for the hole.
     const src = [
       "import Base",
       "",
@@ -1550,16 +1533,16 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "  rec(4n, 4n, True{}, Box{7n, 2n})",
       "",
     ].join("\n");
-    const dir = path.join(tmpDir, "saved_thunk");
+    const dir = path.join(tmpDir, "saved_value");
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "saved_thunk.bend"), src);
-    const res = await emitCl(path.join(dir, "saved_thunk.bend"), dir);
+    fs.writeFileSync(path.join(dir, "saved_value.bend"), src);
+    const res = await emitCl(path.join(dir, "saved_value.bend"), dir);
     const rec = defText(fs.readFileSync(res.lispPath, "utf8"), "$rec");
-    expect(rec).toContain("(make-bthunk (lambda () (nat-chk (+ (the bend-nat (bforce _m_0)) 1))))");
-    expect(rec).toContain("(_m_0 (cl:pop $k))");
+    expect(rec).not.toMatch(argumentThunks);
+    expect(rec).toContain("(_m_0 (the bend-nat (cl:pop $k)))");
     expect(rec).toContain("(_q_s_0 (the bend-nat (cl:pop $k)))");
     expect(rec).toContain("(_q_f_0 (the bend-nat (cl:pop $k)))");
-    const r = await sbclEvalForms([`(load (compile-file ${JSON.stringify(res.lispPath)} :verbose nil :print nil))`, '(format t "SAVED=~a~%" (bend.saved_thunk:main))']);
+    const r = await sbclEvalForms([`(load (compile-file ${JSON.stringify(res.lispPath)} :verbose nil :print nil))`, '(format t "SAVED=~a~%" (bend.saved_value:main))']);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("SAVED=(15 17 18 20)");
   });

@@ -51,10 +51,11 @@ describe("sink fixture", () => {
     expect(body).not.toContain("$held_else");
   });
 
-  test("the twice-read argument stays a thunk at the helper call", () => {
+  test("the helper call passes one Nat value for the twice-read argument", () => {
     const body = defun(lisp, "$twice");
-    expect(body).toContain("($twice_pick ");
-    expect(body).toContain("(make-bthunk ");
+    expect(body).toContain("($twice_pick _yes_0 ($fail_if_pow2 _k_0))");
+    expect(lisp).toContain("(declaim (ftype (function (boolean bend-nat) (values bend-nat &optional)) $twice_pick))");
+    expect(body + defun(lisp, "$twice_pick")).not.toMatch(/\((?:make-bthunk|bforce|bpass|beager)\b/);
   });
 
   test("the helper call stays when it reads the argument inside a function value", () => {
@@ -122,28 +123,36 @@ describe("sink fixture", () => {
     expect(unwind).toContain("(cl:progn (cl:setq $r nil) (cl:go :unwind))");
   });
 
+  function assertNatCap(form: string): string {
+    return `(assert (equal "bend: a Nat past the largest immediate 2^48-1"
+      (handler-case (progn ${form} "no signal") (error (e) (princ-to-string e)))))`;
+  }
+
   const treeAsserts = [
-    // both leaves small; the second not; the first not, so the second, past the Nat cap, is not looked at;
-    // nothing asked, so no leaf's power is computed
     "(assert (bend.sink:tree-small-of t 2 3))",
     "(assert (not (bend.sink:tree-small-of t 2 7)))",
+    // Bool.and skips the second leaf when the first is not small.
     "(assert (not (bend.sink:tree-small-of t 7 60)))",
-    "(assert (bend.sink:tree-small-of nil 60 60))",
-    "(assert (= (bend.sink:tree-of t t 60) 8))",
+    "(assert (bend.sink:tree-small-of nil 2 3))",
+    "(assert (= (bend.sink:tree-of t t 2) 8))",
     "(assert (= (bend.sink:tree-of t nil 2) 4))",
     "(assert (= (bend.sink:tree-of nil nil 0) 0))",
   ];
 
-  test("the tree walk visits the left branch only on a right miss", () => {
-    runLisp(lispPath, treeAsserts);
+  test("the sunk tree helpers skip leaf powers their arms do not read", () => {
+    runLisp(lispPath, [
+      ...treeAsserts,
+      "(assert (bend.sink:tree-small-of nil 60 60))",
+      "(assert (= (bend.sink:tree-of t t 60) 8))",
+    ]);
   }, 30_000);
 
-  test("the tree walk still skips the overflowing left leaf with all parameters strict", () => {
-    runLisp(emitVariant("strict", { BEND_EMIT_ALL_STRICT: "1" }), treeAsserts);
-  }, 30_000);
-
-  test("without sink, the tree walk returns the same values", () => {
-    runLisp(emitVariant("disabled", { BEND_EMIT_SINK: "0" }), treeAsserts);
+  test("without sink, tree helpers receive computed arguments", () => {
+    runLisp(emitVariant("disabled", { BEND_EMIT_SINK: "0" }), [
+      ...treeAsserts,
+      assertNatCap("(bend.sink:tree-small-of nil 60 60)"),
+      assertNatCap("(bend.sink:tree-of t t 60)"),
+    ]);
   }, 30_000);
 
   test("both million-deep tree walks return on the default control stack", () => {
@@ -153,12 +162,13 @@ describe("sink fixture", () => {
     ]);
   }, 30_000);
 
-  test("a record made for a helper that takes it apart is not made; a parameter that may hold a thunk is read where it was", () => {
+  test("the record is elided and its fields are read as Nat parameters", () => {
     const body = defun(lisp, "$made");
     expect(body).not.toContain("make-view");
     expect(body).not.toContain("$made_apart");
-    // both are read before the choice, as making the record read them
-    expect(body).toMatch(/\(bforce _near_0\)[^]*\(bforce _far_0\)[^]*\(cond\n\s+\(_yes_0/);
+    expect(lisp).toContain("(declaim (ftype (function (boolean boolean bend-nat bend-nat) (values bend-nat &optional)) $made))");
+    expect(body).toMatch(/\(_yes_0\s+\(nat-chk \(\+ _near_0 _far_0\)\)\)\s+\(t\s+\(nat-chk \(\+ _near_0 1\)\)\)/);
+    expect(body).not.toMatch(/\((?:make-bthunk|bforce|bpass|beager)\b/);
   });
 
   test("a loop with frames ends a path in a jump under the test of a string read in place", () => {
@@ -211,9 +221,10 @@ describe("sink fixture", () => {
       "  (assert (bend.sink:bend-find 99 (cons 99 misses) t))",
       "  (assert (bend.sink:bend-find 99 (nconc misses (list 99)) t)))",
       "(assert (= (bend.sink:check nil 60 7) 7))",
-      '(assert (search "a Nat past the largest immediate" (handler-case (progn (bend.sink:check t 60 7) "no signal") (error (e) (princ-to-string e)))))',
+      assertNatCap("(bend.sink:check t 60 7)"),
       "(assert (= (bend.sink:check t 3 7) 8))",
       "(assert (= (bend.sink:twice nil 3) 7))",
+      assertNatCap("(bend.sink:twice nil 60)"),
       "(assert (= (bend.sink:twice t 3) 16))",
       "(assert (= (bend.sink:captured nil 4 8) 8))",
       "(assert (= (bend.sink:captured t 4 8) 13))",
@@ -224,8 +235,9 @@ describe("sink fixture", () => {
       "(assert (= (bend.sink:collect 1000000 nil 4) 7))",
       "(assert (= (bend.sink:made-of t t 3) 16))",
       "(assert (= (bend.sink:made-of t nil 3) 9))",
-      "(assert (= (bend.sink:made-of nil t 60) 0))",
-      '(assert (search "a Nat past the largest immediate" (handler-case (progn (bend.sink:made-of t nil 60) "no signal") (error (e) (princ-to-string e)))))',
+      "(assert (= (bend.sink:made-of nil t 3) 0))",
+      assertNatCap("(bend.sink:made-of nil t 60)"),
+      assertNatCap("(bend.sink:made-of t nil 60)"),
       "(assert (bend.sink:steps-of 20))",
       "(assert (bend.sink:any-zero '(3 0 4)))",
       "(assert (not (bend.sink:any-zero '(3 4))))",
