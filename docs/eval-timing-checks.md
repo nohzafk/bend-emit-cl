@@ -1,5 +1,7 @@
 # The checks before every parameter is a value
 
+The change these checks prepared is in place: the emitter evaluates arguments by value by default, and the switches described here no longer exist.
+
 `docs/eval-timing-review.md` names six things to check before the emitter stops delaying
 arguments. This is what each check found. The emitter under test made no parameter lazy, so it
 made no thunk: a switch when the checks ran (`BEND_EMIT_ALL_STRICT=1`), and the default the

@@ -28,7 +28,7 @@ Done. `decide` chooses inline declarations by the weight of value-phase bodies b
 | # | Suggestion | Ruling |
 |---|---|---|
 | IR-1 | Give the value-phase nodes real types instead of `any`: pattern fields, `Let` variables, `Make`, calls | Done. On host-app's image 98.5% of the pattern fields, 99% of the variable reads and 99.5% of the calls are typed; what stays `any` is a result that is a type parameter with no type arguments at the call, a `Jump`, `Bool.pick`, and a word row's parts. A `List`'s element type is its last argument (it was read from the first, which is no type). The validator checks that a type fits where the value goes (`tyFits`: a call's arguments and result, a `Let`, a `Make`, a variable's read); a `Char` fits a `U32`. A call the printer declares with its type says so itself (`declared`), not by having a type at all. |
-| IR-2 | Represent pattern bindings directly in the value phase: the match reads the parameter, pattern variables carry the source names, the lowering binds a field only where the arm reads it | Done. A field the source does not name has an empty hint. The matched value keeps a variable of its own, on the Match (`Match.self`): a read of it in an arm is a read of a value at hand, and is told from a read of the parameter the Match is on, which may hold a thunk. The accumulator rule distinguishes that already matched value from the parameter that gets updated. A field that is cheap to read is bound where its arm begins, even if only one inner arm reads it. Cell reuse inspects the machine IR for field reads of the parameter. A field that is not cheap to read (half of an Array, a String's tail) is bound in the one inner arm that reads it. |
+| IR-2 | Represent pattern bindings directly in the value phase: the match reads the parameter, pattern variables carry the source names, the lowering binds a field only where the arm reads it | Done. A field the source does not name has an empty hint. The matched value keeps a variable of its own, on the Match (`Match.self`). A field that is cheap to read is bound where its arm begins, even if only one inner arm reads it. Cell reuse inspects the machine IR for field reads of the parameter. A field that is not cheap to read (half of an Array, a String's tail) is bound in the one inner arm that reads it. |
 | IR-3.1 | `Values` and `BindValues` in the value phase | Done, with P. |
 | IR-3.2 | `Ty` for a string's backing store and an index (`bend-str`, `fixnum`) | Done, with P (`bstr`, `idx`). |
 | IR-3.3 | `Frames.r` as several variables, so a frame loop of a def that returns several values needs no reading of forms | Done (`Frames.rs`); the pair result read from the forms of the holes is gone. |
@@ -38,34 +38,31 @@ Done. `decide` chooses inline declarations by the weight of value-phase bodies b
 
 | # | Suggestion | Ruling |
 |---|---|---|
-| Pass-1.1 | Strictness on value-phase nodes, including alias bindings | Done. The analysis follows aliases on the value-phase tree. |
-| Pass-1.2 | Cheapness and inline cost on value-phase nodes | Done. `argKind` uses the cheapness analysis; `decide` weighs value-phase bodies for inlining. |
-| Pass-1.3 | Share argument-kind decisions between analysis and lowering | Both call `argKind` with the settled facts rather than storing a classification on every call node. |
+| Pass-1.1 | Parameter demand on value-phase nodes | `always` and `unreadOnSomePath` identify parameters the sink pass can consider for moving computed arguments to their use. |
+| Pass-1.2 | Inline cost on value-phase nodes | `decide` weighs value-phase bodies for inlining. |
 | Pass-2.1 | A structured signature per twin; the twin's id and Lisp name are functions of it | Done (src/pass/sig.ts). The suffix is unique among the signatures of one def. |
 | Pass-2.2 | The normalizer gets "Match of a known constructor" and "alias Let, dead binding"; a twin's body is the def's body with the parameter replaced by a Make, normalized | Done (src/pass/normal.ts), for a twin's body only: two reviews found the rules unsound on a def in general. |
-| Pass-2.3 | A lazy product parameter of a loop is split from the round on where every Jump passes a made product | Done in src/pass/products.ts: a lazy parameter that may hold a thunk is split where every Jump gives a product that is safe to take apart. |
 | Pass-2.4 | Product and cursor specialization | Done: the cursor pass runs on original definitions and applicable product twins. |
-| Pass-3 | Register a reuse twin as a definition and validate in-place updates | `headTwin` registers the twin. The validator checks the update target and disallows `Fill` inside a thunk or lambda; it does not check linear use across the IR. |
-| Pass-4.1 | The own-call accumulator rule also at self-calls that are not in tail position | Agreed as a later addition; it changes behaviour and goes through the scoreboard alone. |
+| Pass-3 | Register a reuse twin as a definition and validate in-place updates | `headTwin` registers the twin. The validator checks the update target and disallows `Fill` inside a lambda; it does not check linear use across the IR. |
 | Pass-4.2 | A third loop kind for `cons` contexts (destination passing) | Agreed as a later addition, after counting what the 93 loops allocate in frames today. |
 
 ### SBCL
 
 - The printer does not emit SBCL’s freeze-type declaration. Measure compiler notes, compile time and fasl size for any addition.
-- `sb-ext:truly-the` is an unchecked assertion. Force reads use `the`, which SBCL checks at safety 1. Consider an unchecked assertion only where the IR proves the type, retain `the` with `--debug`, and check conformance at safety 3.
-  - Measured on host-app's image, printing `sb-ext:truly-the` in place of `the`: on field reads alone the fasl is 0.6% smaller, and on field and Force reads 0.85% smaller. The speed 3 compiler notes are the same. In an alternating run of host-app’s image benchmark (29 workloads, least of two rounds) the median time is 1.00 and 0.99 of the checked build; five to seven regex workloads are 4% to 11% faster, two are 3% to 8% slower. What the check guards is a value of the wrong type that a host put into a list, a pair or a thunk.
+- `sb-ext:truly-the` is an unchecked assertion. The printer uses `the` on field reads where `readTy` gives a type that the read itself does not establish; SBCL checks `the` at safety 1. Consider an unchecked assertion only where the IR proves the type, retain `the` with `--debug`, and check conformance at safety 3.
+  - In a past measurement on host-app's image, printing `sb-ext:truly-the` in place of `the`: on field reads alone the fasl was 0.6% smaller, and on field and thunk reads together it was 0.85% smaller. The speed 3 compiler notes were the same. In an alternating run of host-app’s image benchmark (29 workloads, least of two rounds) the median time was 1.00 and 0.99 of the checked build; five to seven regex workloads were 4% to 11% faster, two are 3% to 8% slower. What the check guards is a value of the wrong type that a host put into a list or a pair.
   - A tail call whose result SBCL has to check is not a tail call: at safety 1 the value is checked after the call returns. The check comes from a `the` around the call, or around an `if` whose branch is the call, and as much from the caller's own ftype when its result is narrower than the callee's; a callee whose ftype already gives the type needs no check (measured: two defs calling each other 3,000,000 deep exhaust the stack in the first two cases, with the `the` and without it, and do not when both results are `t`). So leaving the `the` off does not give the tail call back; the callee's declared result does. The loop pass looks through `the`, so a def that becomes a loop is not touched by this. On host-app's image, by reading every defun's tail positions through `let`, `if`, `cond`, `case` and `the` (not into a loop's forms): two `the` forms are around a tail call of an emitted def, and fourteen tail calls go to a def whose declared result is written differently from the caller's. Four of the fourteen are to a def whose result is wider (`Maybe.default` twice, the two halves of a pair), and none of those callees reaches its caller again; seven differ only in how one type is written; three have the wider result on the caller, the two that are on a cycle (`$word_adc`) among them. No def of the image loses a tail call it recurses through. A def that ends in a call of a function value is another case, and no reading of the image settles it: the function value may call anything. `pass/tails.ts` handles both: such a def declares no result (see techniques.md, Tail Calls SBCL Keeps).
 - Not measured to pay, each within the noise of host-app’s image benchmark (29 workloads, least of two alternating rounds, by rewriting the emitted Lisp): `sb-ext:freeze-type` after each of the image's 1,328 defstructs, median time 0.98 (0.91 to 1.10); the 549 constructor singletons as `sb-ext:define-load-time-global` in place of `defparameter`, median 0.99 (0.93 to 1.03). `sb-ext:defglobal` cannot be used for them: it evaluates its value at compile time, when the constructor of the same file is not defined. A load-time global keeps its value when the file is loaded again; `defparameter` makes a new one.
 
 ## Order from here
 
-Done: value-phase strictness, inlining by IR size, typed value-phase nodes, pattern bindings, product and cursor specialization, cell reuse, and the reverse string builder.
+Done: value-phase parameter demand for sinking, inlining by IR size, typed value-phase nodes, pattern bindings, product and cursor specialization, cell reuse, and the reverse string builder.
 
 1. Add a validator check for linear use.
 2. Declarations:
-   - Done: the printer emits loop parameter declarations and typed force reads directly from IR.
+   - Done: the printer emits loop parameter declarations and typed reads from shared loop slots directly from IR.
    - Open: freezing struct types, and unchecked type assertions.
-3. Additions: accumulator rule at non-tail self-calls; cons loops; a rest of a string returned
+3. Additions: cons loops; a rest of a string returned
    in a pair, as an index.
    - Measured before doing them, on host-app's image (241 loops with frames):
      - A rest returned in a pair: of the 753 twins that give several values, 2 make a slice. Nothing to gain.
@@ -77,8 +74,6 @@ Done: value-phase strictness, inlining by IR size, typed value-phase nodes, patt
      - Where frames are a large share: wire (chat stream, 9,212 events) allocates 1.0 MB, 86% of it
        frames, 71% in loops whose holes are no constructor and 14% in loops that give several
        values; the regex batches 7.5% and 8.7%, most of it in loops with holes of both kinds.
-     - The accumulator rule at non-tail self-calls was not counted: it extends the rule that
-       docs/strict-values-notes.md says is not sound.
 
 ## Type declarations: where SBCL loses a type
 
@@ -87,9 +82,8 @@ The printer supplies types that SBCL cannot derive from the Lisp forms. The tabl
 | Where | Why SBCL loses it | What to print |
 |---|---|---|
 | List reads (`car`, `cdr`) | A cons holds anything | Done. The `Field` printer wraps the read in `the` when `readTy` supplies a type (for a scalar, list, vector, pair, function or single-constructor record, not a string or a type with several constructors). The same rule applies to `aref`, `svref`, pair accessors and struct slots that do not already declare the read type. On host-app’s image at speed 3: compiler notes 1460 to 257, fasl +0.15%, bench median 1.00 (0.90 to 1.08). |
-| Force read (`bforce`) | A thunk’s value slot has type `t` | `Force` uses the type of its own variable, even if another arm prints a variable with the same name. The printer wraps the call in `the` unless the type is `t`. |
-| Single-arm loop slots and frame-loop results | A function type describes parameters at entry; it does not declare the types of reassigned slots | `showDef` declares non-`t` parameter slots if the arm contains a `Jump`. For a plain loop’s own slots, `showLoop` declares each from its variable’s type. A frame loop's result variables start as nil and its saved variables come off a list, so neither is declared: `showFrameLoop` wraps the read of a result variable in a hole, and of a saved variable taken off the list, in `the` (by `readTy`, not for a variable that may hold a thunk). On host-app's image that took 9 speed 3 notes away (194 to 185) and moved no time of host-app’s image benchmark. |
-| Multi-def loop slots | Different arms can use a slot for different types | Done another way: the slots stay untyped, and each arm's read of a slot is wrapped in `the` (by `readTy`, not for a parameter that may hold a thunk); the defs of such a loop have their `ftype`. It took the speed 3 notes of host-app's `base` from 103 to 40. Slots allotted by position and Lisp type would save the check of each read, once per turn of the loop; they need a first value of each type, which a record type does not have. |
+| Single-arm loop slots and frame-loop results | A function type describes parameters at entry; it does not declare the types of reassigned slots | `showDef` declares non-`t` parameter slots if the arm contains a `Jump`. For a plain loop’s own slots, `showLoop` declares each from its variable’s type. A frame loop's result variables start as nil and its saved variables come off a list, so neither is declared: `showFrameLoop` wraps the read of a result variable in a hole, and of a saved variable taken off the list, in `the` (by `readTy`). On host-app's image that took 9 speed 3 notes away (194 to 185) and moved no time of host-app’s image benchmark. |
+| Multi-def loop slots | Different arms can use a slot for different types | Done another way: the slots stay untyped, and each arm's read of a slot is wrapped in `the` (by `readTy`); the defs of such a loop have their `ftype`. It took the speed 3 notes of host-app's `base` from 103 to 40. Slots allotted by position and Lisp type would save the check of each read, once per turn of the loop; they need a first value of each type, which a record type does not have. |
 | `nat-chk` | its parameter is `integer` and only the upper bound is tested, so the result may be negative for SBCL | `(the bend-nat n)` in the branch that returns, or the parameter as `(integer 0 *)` |
 
 `freeze-type` and `truly-the` are in the table above (IR/SBCL rows); `truly-the` only where the
@@ -166,7 +160,7 @@ Cell reuse takes a maker from the defs that are no loop (`pass/reuse.ts`), and t
 each rule that makes one more def a loop can take the `$r` twin from that def's callers: a caller that handed
 its dead record to `$mk$r` calls `$mk` and the record is allocated. The value is the same. A review's example:
 `mk` returns a record and calls itself in what a `Bool.pick` tests; once that call leaves a frame, `transfer`,
-which calls `mk` with a record it has taken apart, no longer reuses it.
+which calls `mk` with a record it has taken apart, allocates a new record instead of reusing it.
 
 In host-app's image no def lost a twin to the frames rules for a call bound to a name or under a test: reuse is
 applied at 8 places and declined at 2 before and after. To keep both, the loop a maker becomes would take the

@@ -32,7 +32,7 @@
 
 - **经证明的纯核心 + 活镜像外壳**：编译到 C 产出的是封闭二进制；编译到 SBCL 产出的是活在 Common Lisp 镜像里的原生模块。你可以把关键状态机、协议编解码、权限裁决、正则引擎等核心逻辑写在 Bend 2 里做形式化证明，同时把调度、I/O、REPL、条件重启（conditions & restarts）、故障现场驻留（park）与热修复交给 SBCL 活镜像——例如 [host-app](https://github.com/example/host-app) 在单个 SBCL 镜像内原生承载了 70+ 个经证明的 Bend 核心。
 - **复用成熟原生运行时，零外部 C 运行时依赖**：无需像 C 后端那样手写引用计数、Slab 分配器与闭包分发表，直接利用 SBCL 的 Python 原生编译器、分代拷贝 GC、原生闭包与 `cons` 列表；产物是自包含的 Common Lisp 包，不依赖任何第三方 Lisp 库。
-- **针对纯函数式与符号/文本负载的深度优化**：在状态机、解析器、字符串/树/链表处理等场景下，借助严格性推断、字符串切片/Rope/游标剥离、积类型多返回值去装箱（`cl:values`）与线性记录就地复用，性能可比肩甚至超越原生 C 路径，且保持极快的迭代与镜像加载周期。
+- **针对纯函数式与符号/文本负载的深度优化**：在状态机、解析器、字符串/树/链表处理等场景下，借助字符串切片/Rope/游标剥离、积类型多返回值去装箱（`cl:values`）与线性记录就地复用，性能可比肩甚至超越原生 C 路径，且保持极快的迭代与镜像加载周期。
 
 ---
 
@@ -40,7 +40,7 @@
 
 - **直接编译经类型检查的 `HTerm` AST**：直接调用锁定版本的 `Bend.book_load` 与 `Bend.book_valid`（无独立解析器、无 JS 反编译）；依赖类型、证明项与 `Quant = None` 参数在源头干净擦除，每个节点都保留精确静态类型上下文。
 - **静态类型声明与原生表示**：生成独立 `(defpackage ...)` 与 SBCL 优化策略 `(speed 3) (safety 1) (debug 0)`，将 `Nat` / `U32` / `F32` / `Char` / `Bool` / `List` / `Array` / 用户 ADT 映射为非装箱数值、原生 `cons`、只读 `defstruct` 与单态常量，并在宿主边界通过 `host_in` / `host_out` 完成一次性校验与规范化。
-- **按值求值，控制流到不了的不算**：表达式在控制流到达它时求值，与 Bend 编译后的程序一致，所以参数不装 thunk、都按自己的类型声明；`Bool.pick`、`Bool.and`、`Bool.or` 是条件式；小的辅助 def 的函数体在调用处展开，实参放到函数体读它的那一处（`src/pass/sink.ts`），于是 Bend 里用“对 `Bool` 做 `match` 的辅助函数”写的选择只算走到的那一侧。
+- **按值求值，控制流到不了的不算**：表达式在控制流到达它时求值，与 Bend 编译后的程序一致，每个参数都是值，都按自己的类型声明；`Bool.pick`、`Bool.and`、`Bool.or` 是条件式；小的辅助 def 的函数体在调用处展开，实参放到函数体读它的那一处（`src/pass/sink.ts`），于是 Bend 里用“对 `Bool` 做 `match` 的辅助函数”写的选择只算走到的那一侧。
 - **零拷贝字符串与多阶段字符串优化**：统一 `(simple-array character (*))`、`bstr-slice` $O(1)$ 切片游标与 `bstr-cat`（$\ge 64$ 字符）Rope 拼接；配合 `buildCl`（尾循环缓冲构建）、`fwdCl`（前向写入循环）与三阶段 `peelCl`（跨函数调用携带 `(base, idx, end)` 游标），将字节/字符扫描热循环降为无分配 fixnum 索引循环。
 - **积类型去装箱与线性记录就地复用**：
   - `pairCl` 将 `Sigma` 对与单构造器 `is Data` 记录（含嵌套积类型与跨函数透传）拆解为 SBCL 多返回值（`cl:values`）与多参数，消除热路径上的结构体堆分配；
@@ -58,7 +58,7 @@
 默认情况下，每个输出 `.lisp` 都是自包含的单文件（内含运行时、Base 数据类型与全部导入模块）。当需要在**同一个 SBCL 镜像中加载数十个 Bend 核心**并让它们共享类型与数值身份时，用 `--image <manifest> <outdir>` 一次发射整个镜像：
 
 - **输出**：每个模块一个文件、一个 Lisp 包；另有 Base 的文件、共享的 `runtime.lisp`，以及 `NAMES.json`（各模块的文件、包名和公开函数、构造器、类型的符号）。
-- **分析**：清单里的所有模块在一次运行中一起分析。各优化 Pass 看得见别的模块的定义：跨模块的实参只在被调用方可能不读它时才延迟求值，别的模块返回的二元组或记录以多值传回，别的模块的小定义可以内联。
+- **分析**：清单里的所有模块在一次运行中一起分析。各优化 Pass 看得见别的模块的定义：别的模块返回的二元组或记录以多值传回，别的模块的小定义可以内联。
 - **清单**：一个 JSON 文件，给出运行时包名、Base 的包名与文件名，以及按导入顺序排列的模块（`id`、`package`、`source`）。格式见英文 README 的 “The whole image in one run”。
 
 可使用 `test/conformance.ts --modules <dir>` 对镜像目录中的任意模块执行端到端一致性验证，它读取该目录的 `NAMES.json`。
@@ -99,7 +99,7 @@ Options:
   --image <manifest>      一次发射清单里的全部模块：每个模块写到 <outdir>/<id>.lisp 并有自己的包，
                           同时写出 Base、运行时（runtime.lisp）和各模块的名字（NAMES.json）
   --report [<passes>]     写出后逐候选打印优化决策（逗号分隔，默认全部：
-                          eager, pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop, sink）
+                          pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop, sink）
   --arena                 对类型允许的公开入口启用 SBCL Arena 执行
   --debug                 生成可回溯调试版本（safety 3, debug 2, speed 1，其余优化 Pass 不变；
                           --image 下运行时一并按调试策略写出）
@@ -120,7 +120,7 @@ Options:
 <pass> <Bend def> [<Lisp name>]: declined: <condition>
 ```
 
-支持的 11 个 Pass：`eager`（惰性参数；每个参数都是值，所以默认没有输出）、`pairs`（对与 `is Data` 记录拆为多值）、`reuse`（`is Type` 记录就地复用）、`build`（尾循环字符串缓冲）、`fwd`（前向字符串写入循环）、`rebuild`（消除原样重建）、`frames`（非尾递归堆帧）、`pick`（`Bool.pick` 下沉为 `if`）、`peel`（字符串就地索引与跨调用游标）、`loop`（多个 def 组成的循环由其中一个独自运行）、`sink`（小 def 的函数体在调用处展开，实参放到函数体读它的地方）。
+支持的 10 个 Pass：`pairs`（对与 `is Data` 记录拆为多值）、`reuse`（`is Type` 记录就地复用）、`build`（尾循环字符串缓冲）、`fwd`（前向字符串写入循环）、`rebuild`（消除原样重建）、`frames`（非尾递归堆帧）、`pick`（`Bool.pick` 下沉为 `if`）、`peel`（字符串就地索引与跨调用游标）、`loop`（多个 def 组成的循环由其中一个独自运行）、`sink`（小 def 的函数体在调用处展开，实参放到函数体读它的地方）。
 
 ### 调试构建（`--debug`）与回溯翻译
 
