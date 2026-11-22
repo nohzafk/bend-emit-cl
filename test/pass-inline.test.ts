@@ -167,6 +167,23 @@ test("round inline: a named loop contributes its own full weight", () => {
   expect(r.full.get("loop")).toBe(19);
 });
 
+test("round inline: what the outer loop names counts inside a named loop too", () => {
+  // inner calls heavy only where it returns, so it names tick alone; expanded in the outer loop, which names
+  // heavy, that call of heavy is expanded as well
+  const tick = def("tick", ops(5));
+  const inner = def("inner", match(call("heavy"), jump(call("tick"))), { loop: ["inner"] });
+  const run = (caller: number) => decide([heavy, tick, inner, loop(jump(call("heavy"), call("inner")))], false, { ...limits, caller });
+  const under = run(29);
+  expectRounds(under, [["inner", ["tick"]], ["loop", ["heavy", "inner"]]], ["heavy", "inner", "tick"]);
+  // Inner alone: match 2 + call 2 + jump 2 + call 2 + tick 5.
+  expect(under.full.get("inner")).toBe(13);
+  // Outer: jump 2 + call 2 + heavy 5 + call 2 + inner (8 + heavy 5 + tick 5).
+  expect(under.full.get("loop")).toBe(29);
+  const over = run(28);
+  expectRounds(over, [["inner", ["tick"]]], ["tick"]);
+  expect(over.full.has("loop")).toBe(false);
+});
+
 test("round inline: full counts each named call and drops names over the caller limit", () => {
   const small = def("small", ops(1));
   const run = (n: number) => decide([heavy, small, loop(jump(call("small"), ...Array.from({ length: n }, () => call("heavy"))))], false, limits);

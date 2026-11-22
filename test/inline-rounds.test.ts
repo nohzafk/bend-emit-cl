@@ -2,10 +2,29 @@ import "./setup-env.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { C } from "../src/context.ts";
 import { emitCl } from "../src/emit-cl.ts";
+import { inlineCallsIn, lateInlineCallsIn } from "../src/lower/arena.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURE = path.join(import.meta.dir, "fixtures", "rounds.bend");
+
+test("the scans for calls of inline defs read past a string and a character, and find the calls after them", () => {
+  const prev = { fns: C.INLINE_FNS, all: C.INLINE_ALL, image: C.IMAGE };
+  C.IMAGE = null;
+  C.INLINE_ALL = new Set(["$a", "$b", "$c", "$d"]);
+  C.INLINE_FNS = new Set(["$a", "$b"]);
+  const body = '(list #\\" ($a 1) "($b 2) \\" ($c 3)" #\\( ($d 4) ($b 5))';
+  try {
+    expect(inlineCallsIn(body)).toEqual(["$a", "$b"]);
+    expect(lateInlineCallsIn(body)).toEqual(["$d"]);
+    expect(inlineCallsIn('(f "($a 1)" #\\( "($b 2)")')).toEqual([]);
+  } finally {
+    C.INLINE_FNS = prev.fns;
+    C.INLINE_ALL = prev.all;
+    C.IMAGE = prev.image;
+  }
+});
 
 describe("rounds fixture", () => {
   let tmp = "";

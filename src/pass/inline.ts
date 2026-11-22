@@ -145,7 +145,8 @@ export function decide(defs: readonly InlineIn[], manyDefs: boolean | ((d: DefId
 // a call of the round.
 // A call is followed only to a def given before the def that makes it: the expansion of a later def is not there
 // where the caller is compiled. So what a def reaches is settled by the defs before it, whatever loop asks, and
-// the defs are answered in the order they are given.
+// the defs are answered in the order they are given. (Two @unsafe defs that call each other: the one given
+// first is the one the other can expand, so there the order of the two in the source decides.)
 // What a loop names is expanded wherever its expansion calls it, and a named def's expansion calls the next: a
 // round of AES names the S-box, which is called 16 times and calls what the loop names 8 times each. So the
 // loop's weight with all of it put in (full) is held to the limit of a caller; past it the loop names nothing.
@@ -155,20 +156,29 @@ function taken(defs: readonly InlineIn[], by: Map<DefId, InlineIn>, sizes: Map<D
   const takes = new Map<DefId, DefId[]>();
   const full = new Map<DefId, number>();
   const at = new Map(defs.map((d, i) => [d.id, i]));
-  // the loop's nodes with the inline defs and the named ones put in, each as often as it is called
-  const weigh = (d: InlineIn, i: number, named: ReadonlySet<DefId>): number => {
+  // the loop's nodes with the inline defs and the named ones put in, each as often as it is called.
+  // A named loop brings the names of its own rounds, and the names of the loop it is expanded in hold inside it
+  // too. Which name holds where is not followed: every name of either counts wherever it is called, so the
+  // weight is no less than what SBCL expands.
+  const weigh = (d: InlineIn, i: number, names: readonly DefId[]): number => {
+    const named = new Set<DefId>();
+    const more = [...names];
+    for (let k = more.pop(); k !== undefined; k = more.pop()) {
+      if (named.has(k)) continue;
+      named.add(k);
+      more.push(...(takes.get(k) ?? []));
+    }
     const put = (k: DefId, from: number): boolean => (at.get(k) ?? from) < from && (inline.has(k) || named.has(k));
     const need = new Set<DefId>();
     const todo = (calls.get(d.id) ?? []).filter((k) => put(k, i));
     for (let k = todo.pop(); k !== undefined; k = todo.pop()) {
       if (need.has(k)) continue;
       need.add(k);
-      // a named loop comes with what it names itself: its own full weight
-      if (!full.has(k)) for (const c of calls.get(k) ?? []) if (put(c, at.get(k)!)) todo.push(c);
+      for (const c of calls.get(k) ?? []) if (put(c, at.get(k)!)) todo.push(c);
     }
     const w = new Map<DefId, number>();
     const sum = (k: DefId, from: number): number => sizes.get(k)! + (calls.get(k) ?? []).reduce((t, c) => t + (put(c, from) ? (w.get(c) ?? 0) : 0), 0);
-    for (const k of [...need].sort((a, b) => at.get(a)! - at.get(b)!)) w.set(k, full.get(k) ?? sum(k, at.get(k)!));
+    for (const k of [...need].sort((a, b) => at.get(a)! - at.get(b)!)) w.set(k, sum(k, at.get(k)!));
     return sum(d.id, i);
   };
   // the defs a loop may name
@@ -235,7 +245,7 @@ function taken(defs: readonly InlineIn[], by: Map<DefId, InlineIn>, sizes: Map<D
     if (own(d)) {
       if (exp.get(d.id)! <= limits.caller) {
         const ks = [...(round(d, d.body, i) ?? none)];
-        const w = ks.length > 0 ? weigh(d, i, new Set(ks)) : 0;
+        const w = ks.length > 0 ? weigh(d, i, ks) : 0;
         if (ks.length > 0 && w <= limits.caller) {
           takes.set(d.id, ks);
           full.set(d.id, w);
