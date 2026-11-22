@@ -561,6 +561,9 @@ export const CL_RUNTIME = `
     (declare (type fixnum la lb))
     (cond ((= la 0) (return-from bstr-append b))
           ((= lb 0) (return-from bstr-append a))
+          ((>= (+ la lb) array-total-size-limit)
+           ;; a rope's length is a fixnum, and its flat string an array
+           (error "bend: a String of ~d characters, more than this Lisp can allocate" (+ la lb)))
           ((>= (+ la lb) +bstr-link-min+)
            (return-from bstr-append (make-bstr-cat a b (+ la lb))))))
   (let ((sa (bstr->string a))
