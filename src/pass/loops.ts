@@ -5,8 +5,9 @@
 //
 // Each value the def can end in (through a Let, the arms of a Match, the two ends of a Bool.pick) is a site. A site
 // E that holds a call of the def on a path that is always evaluated when E is (through the arguments of a call of a
-// def of this unit, of a constructor, of cons and of the arithmetic sx_call_head names; not under a function value,
-// a thunk or a test) is that call in a hole, E[r]:
+// def of this unit, of a constructor, of cons and of the arithmetic sx_call_head names, and through what a
+// Bool.pick, an and or an or tests first; not under a function value, a thunk or what such a test chooses) is
+// that call in a hole, E[r]:
 //   the hole is r itself     the call is the round's last step: a Jump.
 //   anything else            a Jump with a frame: the frame saves the variables the hole reads, and the hole is
 //                            evaluated with them when the round the Jump starts has given r (Frames, ir/node.ts).
@@ -280,6 +281,11 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
   const hole = (n: Node): [Node, Call] | null => {
     if (n.$ === "Call" && n.def === d.id) return [ref(r), n];
     const kids = children(n);
+    // what a choice tests, and the first operand of an and or an or, is evaluated whenever the choice is
+    if (n.$ === "Prim" && (n.op === P.if || n.op === P.and || n.op === P.or)) {
+      const h = kids.length > 0 ? hole(kids[0]!) : null;
+      return h ? [withChildren(n, [h[0], ...kids.slice(1)]), h[1]] : null;
+    }
     let first = 0;
     if (n.$ === "Prim" && n.op === P.the) first = 1;
     else {
@@ -298,6 +304,8 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
       if (selfCalls(e, d.id) > 0) stays.add("a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic");
       return e;
     }
+    // a value that goes round at an end is no value for a hole: it is the rest of the round
+    if (hasJump(h[0])) return leave(h, (v) => v);
     jumps++;
     const jump: Node = { $: "Jump", to: 0, args: h[1].args, ty: d.ret };
     if (bare(h[0])) return jump;
@@ -351,26 +359,31 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
     };
     walk(rest);
     const inner = (x: Node): void => {
+      // a Loop inside the rest has Jumps and frames of its own
+      if (x.$ === "Loop") return;
       if (x.$ === "Jump" && x.frame !== undefined) for (const v of sites[x.frame]!.saved) if (!own.has(v)) out.add(v);
       children(x).forEach(inner);
     };
     inner(rest);
     return [...out].filter((v) => v !== r);
   };
+  // The call h found in a value the round goes on from: a Jump with a frame whose hole is the rest of the round,
+  // `make` of that value with r where the call was. r is read there once, before anything sets it again.
+  const leave = (h: [Node, Call], make: (v: Node) => Node): Node => {
+    jumps++;
+    const t = readTy(r.ty);
+    const read: Node = t === null ? ref(r) : { $: "Prim", op: P.the, args: [{ $: "Lit", value: t, ty: { k: "any" } }, ref(r)], ty: r.ty };
+    const rest = make(subst(h[0], new Map([[r, read]])));
+    sites.push({ saved: needs(rest), hole: rest, ends: true });
+    return { $: "Jump", to: 0, args: h[1].args, ty: d.ret, frame: sites.length - 1 };
+  };
   // n with each value it ends in, inside `wrap`, as a site
   const ends = (n: Node, wrap: (e: Node) => Node): Node => {
     switch (n.$) {
       case "Let": {
+        // the call's answer bound to a name
         const h = rs ? null : hole(n.val);
-        if (!h) return { ...n, body: ends(n.body, wrap) };
-        // the call's answer bound to a name: the rest of the round is the hole, and r is read where the call was,
-        // once, before anything sets it again
-        jumps++;
-        const t = readTy(r.ty);
-        const read: Node = t === null ? ref(r) : { $: "Prim", op: P.the, args: [{ $: "Lit", value: t, ty: { k: "any" } }, ref(r)], ty: r.ty };
-        const rest: Node = { ...n, val: subst(h[0], new Map([[r, read]])), body: ends(n.body, wrap) };
-        sites.push({ saved: needs(rest), hole: rest, ends: true });
-        return { $: "Jump", to: 0, args: h[1].args, ty: d.ret, frame: sites.length - 1 };
+        return h ? leave(h, (v) => ({ ...n, val: v, body: ends(n.body, wrap) })) : { ...n, body: ends(n.body, wrap) };
       }
       case "Match":
         return { ...n, arms: n.arms.map((a) => ({ pat: a.pat, body: ends(a.body, wrap) })) };
@@ -389,8 +402,14 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
         return n;
       case "Prim": {
         const [a, b, c] = n.args;
-        // a Bool.pick with a call of the def in an end: a Match on the Bool, so that a round can end there
-        if (n.op === P.if && selfCalls(b!, d.id) + selfCalls(c!, d.id) > 0) return pick(n, ends(b!, wrap), ends(c!, wrap));
+        if (n.op === P.if) {
+          // a Bool.pick with a call of the def in an end: a Match on the Bool, so that a round can end there
+          const inEnds = selfCalls(b!, d.id) + selfCalls(c!, d.id) > 0;
+          // and on a test that holds a call of the def as well: the choice is the rest of the round
+          const h = rs || !inEnds ? null : hole(a!);
+          if (h) return leave(h, (test) => pick({ ...n, args: [test, b!, c!] }, ends(b!, wrap), ends(c!, wrap)));
+          if (inEnds) return pick(n, ends(b!, wrap), ends(c!, wrap));
+        }
         if (rs) return n;
         // a declared type over a value that branches is that type over each end
         if (n.op === P.the && branches(b!) && selfCalls(b!, d.id) > 0) return ends(b!, (e) => wrap({ ...n, args: [a!, e] }));

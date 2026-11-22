@@ -490,3 +490,88 @@ test("loops: a loop giving several values leaves a Let alone", () => {
   expect(toLoop(u, d, (_pass, text) => said.push(text), ops)).toBeNull();
   expect(said).toEqual(["declined: no value it returns and no name bound on the way to one holds a call of itself: each call left is in an argument of the next round, or gives several values"]);
 });
+
+test("loops: a copy of a loop whose frame saves what another frame's rest binds is in scope, and keeps its ends", () => {
+  // def f(n): v = f(n); w = f(n); v  -- the inner frame saves v, which the outer frame's rest binds
+  const u = unit();
+  const [n, v, w] = [fresh(u, "n", U32), fresh(u, "v", U32), fresh(u, "w", U32)];
+  const self = (): Node => call("f", U32, ref(n));
+  const d: Def = { id: "f", module: "m", params: [{ v: n, mode: "strict" }], ret: U32, body: lets(v, self(), lets(w, self(), ref(v))), loop: [], inline: "no", origin: { def: "f", file: "m.bend", line: 1, variant: null } };
+  u.defs.set("f", d);
+  const loop = toLoop(u, d, () => {}, ops)!.loop;
+  d.body = loop;
+  expect(validate(u)).toEqual([]);
+  const copy = clone(u, loop);
+  if (copy.$ !== "Loop" || !copy.frames) throw new Error("expected a loop with frames");
+  d.body = copy;
+  expect(validate(u)).toEqual([]);
+  expect(copy.frames.sites.map((s) => s.ends)).toEqual([true, true]);
+  // what the copy saves is what the copy binds
+  const saved = copy.frames.sites.flatMap((s) => s.saved);
+  expect(saved.length).toBeGreaterThan(0);
+  for (const s of saved) expect(loop.frames!.sites.flatMap((x) => x.saved)).not.toContain(s);
+});
+
+test("loops: a loop inside the rest of a round keeps its own Jumps and frames", () => {
+  // def f(n): v = f(n); <a loop with a frame of its own, started with v>
+  const u = unit();
+  const [n, v, p, r] = [fresh(u, "n", U32), fresh(u, "v", U32), fresh(u, "p", U32), fresh(u, "$r", U32)];
+  const inner: Node = { $: "Loop", entry: 0, inits: [ref(v)], ty: U32, arms: [{ params: [{ v: p, mode: "strict" }], body: { $: "Jump", to: 0, args: [ref(p)], ty: U32, frame: 0 } }], frames: { r, sites: [{ saved: [], hole: ref(r) }] } };
+  const d: Def = { id: "f", module: "m", params: [{ v: n, mode: "strict" }], ret: U32, body: lets(v, call("f", U32, ref(n)), inner), loop: [], inline: "no", origin: { def: "f", file: "m.bend", line: 1, variant: null } };
+  u.defs.set("f", d);
+  const res = toLoop(u, d, () => {}, ops)!;
+  d.body = res.loop;
+  expect(validate(u)).toEqual([]);
+  // one site, the outer loop's: it saves nothing, since the inner loop's frame is not its own
+  expect(res.loop.frames!.sites.map((s) => [s.ends, s.saved])).toEqual([[true, []]]);
+});
+
+test("loops: a call in what a choice tests first is in a hole; one in what the test chooses is not", () => {
+  const test = (c: Node): Node => prim("eq", BOOL, c, nil);
+  const found: [string, (x: Var, t: Var, k: Var) => Node][] = [
+    ["the test of a Bool.pick", (x, t, k) => prim(P.if, LIST, test(call("f", LIST, ref(t), ref(k))), cons(ref(x), nil), nil)],
+    ["the first of an and under it", (x, t, k) => prim(P.if, LIST, prim(P.and, BOOL, test(call("f", LIST, ref(t), ref(k))), prim("eq", BOOL, ref(x), ref(k))), cons(ref(x), nil), nil)],
+    ["the first of an or under it", (x, t, k) => prim(P.if, LIST, prim(P.or, BOOL, test(call("f", LIST, ref(t), ref(k))), prim("eq", BOOL, ref(x), ref(k))), cons(ref(x), nil), nil)],
+  ];
+  for (const [what, value] of found) {
+    const u = unit();
+    const v = fresh(u, "v", LIST);
+    const { run } = walk(u, (x, t, _xs, k) => lets(v, value(x, t, k), cons(ref(x), ref(v))));
+    const { res } = run();
+    const sites = res!.loop.frames!.sites;
+    expect(sites.length, what).toBe(1);
+    expect(sites[0]!.ends, what).toBe(true);
+    // r is where the call was, and no call of the def is left
+    expect(nodeShow(sites[0]!.hole), what).toContain("$r");
+    expect(res!.calls, what).toBe(0);
+  }
+  const left: [string, (x: Var, t: Var, k: Var) => Node][] = [
+    ["the second of an and", (x, t, k) => prim(P.if, LIST, prim(P.and, BOOL, prim("eq", BOOL, ref(x), ref(k)), test(call("f", LIST, ref(t), ref(k)))), cons(ref(x), nil), nil)],
+    ["a side of a Bool.pick", (x, t, k) => prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), call("f", LIST, ref(t), ref(k)), nil)],
+  ];
+  for (const [what, value] of left) {
+    const u = unit();
+    const v = fresh(u, "v", LIST);
+    const { d, run } = walk(u, (x, t, _xs, k) => lets(v, value(x, t, k), cons(ref(x), ref(v))));
+    const before = d.body;
+    const { res } = run();
+    expect(res, what).toBeNull();
+    expect(d.body, what).toBe(before);
+  }
+});
+
+test("loops: a Bool.pick that goes round at an end on a test that holds a call: the choice is the frame's rest", () => {
+  const u = unit();
+  const { run } = walk(u, (x, t, _xs, k) => prim(P.if, LIST, prim("eq", BOOL, call("f", LIST, ref(t), ref(k)), nil), call("f", LIST, ref(t), ref(x)), nil));
+  const { res } = run();
+  expect([res!.jumps, res!.calls]).toEqual([2, 0]);
+  const sites = res!.loop.frames!.sites;
+  expect(sites.map((s) => s.ends)).toEqual([true]);
+  // the rest is the choice: r in its test, the next round with no frame at one end
+  const rest = sites[0]!.hole;
+  if (rest.$ !== "Match") throw new Error("expected the choice as a Match");
+  expect(nodeShow(rest.on)).toContain("$r");
+  expect(jumpsOf(rest).map((j) => j.frame)).toEqual([undefined]);
+  // the frame saves what the next round's arguments read
+  expect(sites[0]!.saved.map((v) => v.hint).sort()).toEqual(["t", "x"]);
+});

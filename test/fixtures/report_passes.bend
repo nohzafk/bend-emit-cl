@@ -239,6 +239,14 @@ def fr.deep(n: Nat) -> U32:
     case 1n+p:
       (fr.deep(p) + 1 : U32)
 
+# The call is what a choice tests: the choice is the frame's.
+def fr.first(xs: List<&2, U32>) -> U32:
+  match xs:
+    case Nil{}:
+      0
+    case Con{+x, rest}:
+      Bool.pick(U32, U32.is_eq(fr.first(rest), 0), x, (x + 1 : U32))
+
 # The call is an argument of the next round.
 def fr.round(xs: List<&2, U32>, acc: U32) -> U32:
   match xs:

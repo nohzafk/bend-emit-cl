@@ -363,10 +363,27 @@ export function clone(u: Unit, n: Node, ren: Map<Var, Var> = new Map()): Node {
         // a Jump of one arm is in scope of no other arm's parameters, so each arm renames its own
         const arms = x.arms.map((a) => ({ params: a.params.map((p) => ({ v: nv(p.v), mode: p.mode })), body: go(a.body) }));
         if (!x.frames) return { ...x, inits, arms };
-        // the saved variables are bound in the arms, which are renamed by now
         const r = nv(x.frames.r);
         const rs = x.frames.rs?.map(nv);
-        return { ...x, inits, arms, frames: { r, ...(rs ? { rs } : {}), sites: x.frames.sites.map((s) => ({ ...s, saved: s.saved.map(rv), hole: go(s.hole) })) } };
+        // A hole reads what its frame saved, which is bound in the arms or in the hole that holds the Jump that
+        // leaves the frame (the rest of a round binds). So a hole is renamed before the holes of the frames its
+        // Jumps leave, and the saved lists are read when every hole is done.
+        const sites = x.frames.sites;
+        const holes: Node[] = [];
+        const seen = new Set<number>();
+        const visit = (i: number): void => {
+          seen.add(i);
+          holes[i] = go(sites[i]!.hole);
+          leaves(sites[i]!.hole);
+        };
+        const leaves = (t: Node): void => {
+          if (t.$ === "Loop") return; // its Jumps are its own
+          if (t.$ === "Jump" && t.frame !== undefined && sites[t.frame] && !seen.has(t.frame)) visit(t.frame);
+          children(t).forEach(leaves);
+        };
+        for (const a of x.arms) leaves(a.body);
+        sites.forEach((_, i) => seen.has(i) || visit(i));
+        return { ...x, inits, arms, frames: { r, ...(rs ? { rs } : {}), sites: sites.map((s, i) => ({ ...s, saved: s.saved.map(rv), hole: holes[i]! })) } };
       }
       case "BindValues": {
         const val = go(x.val);

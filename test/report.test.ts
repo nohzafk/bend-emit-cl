@@ -201,6 +201,7 @@ test("report: every line of build, fwd, rebuild, frames and pick for report_pass
     "frames fw.inf [$fw_inf]: declined: a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic",
     "frames fr.inc [$fr_inc]: applied, calls of itself: 1 on the heap, 0 on the stack",
     "frames fr.deep [$fr_deep]: applied, calls of itself: 1 on the heap, 0 on the stack",
+    "frames fr.first [$fr_first]: applied, calls of itself: 1 on the heap, 0 on the stack",
     "frames fr.round [$fr_round]: declined: no value it returns and no name bound on the way to one holds a call of itself: each call left is in an argument of the next round, or gives several values",
     "frames fr.all [$fr_all]: declined: a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a thunk, a test, or a call other than of a def, a constructor, cons or arithmetic",
     "pick bd.fwd.go [$bd_fwd_go]: applied, its call of Bool.pick is an if",
@@ -208,6 +209,7 @@ test("report: every line of build, fwd, rebuild, frames and pick for report_pass
     "pick fw.unread [$fw_unread]: applied, its call of Bool.pick is an if",
     "pick fw.again [$fw_again]: applied, its call of Bool.pick is an if",
     "pick rb.keep [$rb_keep]: applied, its call of Bool.pick is an if",
+    "pick fr.first [$fr_first]: applied, its call of Bool.pick is an if",
     "pick pk.label [$pk_label]: applied, its call of Bool.pick is an if",
     "pick pk.sign [$pk_sign]: applied, its 2 calls of Bool.pick are ifs",
   ]);

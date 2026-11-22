@@ -112,7 +112,23 @@ describe("sink fixture", () => {
     return path.join(out, "sink.lisp");
   }
 
+  test("an and of two calls of the def: the first leaves a frame whose rest goes round for the second or ends", () => {
+    const body = defun(lisp, "$tree_small");
+    expect(body).not.toContain("($tree_small ");
+    expect(body).not.toContain("make-bthunk");
+    const unwind = body.slice(body.indexOf("\n    :unwind"));
+    expect(unwind).toMatch(/\(the boolean \$r\)\s+\(cl:progn \(cl:psetq \$0 _right_0 /);
+    expect(unwind).toContain("(cl:go :loop)");
+    expect(unwind).toContain("(cl:progn (cl:setq $r nil) (cl:go :unwind))");
+  });
+
   const treeAsserts = [
+    // both leaves small; the second not; the first not, so the second, past the Nat cap, is not looked at;
+    // nothing asked, so no leaf's power is computed
+    "(assert (bend.sink:tree-small-of t 2 3))",
+    "(assert (not (bend.sink:tree-small-of t 2 7)))",
+    "(assert (not (bend.sink:tree-small-of t 7 60)))",
+    "(assert (bend.sink:tree-small-of nil 60 60))",
     "(assert (= (bend.sink:tree-of t t 60) 8))",
     "(assert (= (bend.sink:tree-of t nil 2) 4))",
     "(assert (= (bend.sink:tree-of nil nil 0) 0))",
@@ -171,6 +187,7 @@ describe("sink fixture", () => {
       "sink any_zero [$any_zero]: applied, in place of a call: the body of any_zero.or; a call of itself now ends a path, so it is a loop",
       "sink none_zero [$none_zero]: applied, in place of a call: the body of none_zero.and; a call of itself now ends a path, so it is a loop",
       "sink tree.walk [$tree_walk]: applied, in place of a call: the body of right.then.left; a call of itself now ends a path, so it is a loop",
+      "sink tree.small [$tree_small]: applied, in place of a call: the body of tree.small.leaf; a call of itself now ends a path, so it is a loop",
     ]);
   });
 

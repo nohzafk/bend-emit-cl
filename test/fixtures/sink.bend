@@ -233,6 +233,29 @@ def tree.answer(result: Maybe<&2, Nat>) -> Nat:
 def tree.of(left: Bool, right: Bool, k: Nat) -> Nat:
   tree.answer(tree.walk(SearchFork{Bool.pick(SearchTree, left, SearchLeaf{k}, SearchEmpty{}), Bool.pick(SearchTree, right, SearchLeaf{3n}, SearchEmpty{})}))
 
+# A leaf is small when its power of two is under 64; which is asked only where strict says so.
+def tree.small.leaf(strict: Bool, value: Nat) -> Bool:
+  match strict:
+    case True{}:
+      Nat.is_lt(value, 64n)
+    case False{}:
+      True{}
+
+# Both branches of a fork, in an and: the second is the next round, and the first leaves a frame whose rest
+# is the choice between that round and False.
+def tree.small(tree: SearchTree, +strict: Bool) -> Bool:
+  match tree:
+    case SearchEmpty{}:
+      True{}
+    case SearchLeaf{k}:
+      tree.small.leaf(strict, fail_if.pow2(k))
+    case SearchFork{left, right}:
+      Bool.and(tree.small(left, strict), tree.small(right, strict))
+
+# Two leaves under a fork under a fork.
+def tree.small.of(strict: Bool, a: Nat, b: Nat) -> Bool:
+  tree.small(SearchFork{SearchFork{SearchLeaf{a}, SearchLeaf{b}}, SearchEmpty{}}, strict)
+
 # Build a spine on the chosen side, with an empty subtree on the other side.
 def tree.grow(n: Nat, +right: Bool, tip: SearchTree) -> SearchTree:
   match n:
