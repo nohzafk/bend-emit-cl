@@ -14,6 +14,8 @@ const jumps = (n: Node): boolean => n.$ === "Jump" || children(n).some(jumps);
 // none and the loop has one site), then the site's number when the loop has more than one, sets the slots and goes
 // to :loop. A round that ends in a value sets $r and goes to :unwind, which returns $r when $k is empty, and else
 // pops the newest frame: the site's number, the saved variables under their own names, and sets $r to the hole.
+// A site whose hole is the rest of a round is written as a round's end is: it sets $r and goes to :unwind, or
+// sets the slots and goes to :loop.
 // A loop that gives several values keeps them in the frames' result variables, and sets them together.
 // $k holds anything and a result variable starts as nil, so SBCL has no type for what is read from them: a saved
 // variable taken off $k, and a result variable read in a hole, are told their types there (readTy), unless the
@@ -99,12 +101,13 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
     return `(cl:let (${binds.join(" ")}) ${value})`;
   };
   const texts = sites.map((s) => {
+    if (s.ends) return one(tail(s.hole));
     const o = own(s.hole);
     return one(rs ? (o ? `(cl:multiple-value-setq (${rs.join(" ")}) ${o})` : setAll(s.hole)) : (o ?? show(s.hole)));
   });
 
   const step = (i: number): Sx => {
-    const fill: Sx = rs ? texts[i]! : ["cl:setq", "$r", texts[i]!];
+    const fill: Sx = rs || sites[i]!.ends ? texts[i]! : ["cl:setq", "$r", texts[i]!];
     const saved = sites[i]!.saved;
     if (saved.length === 0) return many ? fill : ["cl:progn", ["cl:pop", "$k"], fill];
     const pop = (v: Var): Sx => {
@@ -116,7 +119,9 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
   const unwind: Sx = many ? ["cl:case", ["cl:pop", "$k"], ...sites.map((_, i) => [i === sites.length - 1 ? "cl:t" : String(i), step(i)])] : step(0);
   const vars: Sx[] = [["$k", "nil"], ...(rs ?? ["$r"]).map((v): Sx => [v, "nil"])];
   const result: Sx = rs ? ["values", ...rs] : "$r";
-  return sx_show(["cl:prog", vars, ":loop", out, ":unwind", ["cl:when", ["cl:null", "$k"], ["cl:return", result]], unwind, ["cl:go", ":unwind"]], 2);
+  // a rest of a round goes where it ends: with nothing but those, nothing comes after the frame's step
+  const after: Sx[] = sites.every((s) => s.ends) ? [] : [["cl:go", ":unwind"]];
+  return sx_show(["cl:prog", vars, ":loop", out, ":unwind", ["cl:when", ["cl:null", "$k"], ["cl:return", result]], unwind, ...after], 2);
 }
 
 // ---- A Loop with a Buffer ----

@@ -15,6 +15,12 @@ function defun(lisp: string, name: string): string {
   return lisp.slice(start, end < 0 ? lisp.length : end);
 }
 
+function sbclArgs() {
+  const sbcl = Bun.spawnSync(["sh", path.join(ROOT, "tools/check-sbcl.sh")]);
+  expect(sbcl.exitCode, sbcl.stderr.toString()).toBe(0);
+  return [sbcl.stdout.toString().trim(), "--noinform", "--non-interactive"];
+}
+
 describe("sink fixture", () => {
   let tmp = "";
   let lispPath: string;
@@ -71,16 +77,65 @@ describe("sink fixture", () => {
     expect(arms.slice(other)).not.toMatch(late);
   });
 
-  test("a self call in an always-read argument leaves the defun unchanged", () => {
+  test("a self call in an always-read argument resumes from a frame", () => {
     const body = defun(lisp, "$collect");
-    expect(body).toContain("($collect_join ");
-    const out = path.join(tmp, "disabled");
-    const r = Bun.spawnSync(["bun", CLI, FIXTURE, out], {
-      env: { ...process.env, BEND_NO_TELEMETRY: "1", BEND_EMIT_SINK: "0" },
+    expect(body).not.toContain("($collect_join ");
+    expect(body).not.toContain("($collect ");
+    expect(body).toMatch(/\(cl:push [^ )]+ \$k\)/);
+    expect(body).toContain("(cl:pop $k)");
+  });
+
+  test("the tree walk saves the left branch and jumps to it from unwind", () => {
+    const body = defun(lisp, "$tree_walk");
+    expect(body).not.toContain("make-bthunk");
+    expect(body).not.toContain("($tree_walk ");
+    expect(body).not.toContain("($right_then_left ");
+    expect(body).toMatch(/\(cl:push [^ )]+ \$k\)/);
+    const unwind = body.indexOf("\n    :unwind");
+    expect(unwind).toBeGreaterThan(0);
+    expect(body.slice(unwind)).toMatch(/\(cl:pop \$k\)[^]*\(cl:go :loop\)/);
+  });
+
+  function runLisp(file: string, asserts: readonly string[]) {
+    const r = Bun.spawnSync([...sbclArgs(), "--load", file, "--eval", `(progn ${asserts.join("\n")})`], {
+      timeout: 30_000,
     });
     expect(r.exitCode, r.stderr.toString()).toBe(0);
-    expect(body).toBe(defun(fs.readFileSync(path.join(out, "sink.lisp"), "utf8"), "$collect"));
-  });
+  }
+
+  function emitVariant(name: string, env: Record<string, string>) {
+    const out = path.join(tmp, name);
+    const r = Bun.spawnSync(["bun", CLI, FIXTURE, out], {
+      env: { ...process.env, BEND_NO_TELEMETRY: "1", ...env },
+    });
+    expect(r.exitCode, r.stderr.toString()).toBe(0);
+    return path.join(out, "sink.lisp");
+  }
+
+  const treeAsserts = [
+    "(assert (= (bend.sink:tree-of t t 60) 8))",
+    "(assert (= (bend.sink:tree-of t nil 2) 4))",
+    "(assert (= (bend.sink:tree-of nil nil 0) 0))",
+  ];
+
+  test("the tree walk visits the left branch only on a right miss", () => {
+    runLisp(lispPath, treeAsserts);
+  }, 30_000);
+
+  test("the tree walk still skips the overflowing left leaf with all parameters strict", () => {
+    runLisp(emitVariant("strict", { BEND_EMIT_ALL_STRICT: "1" }), treeAsserts);
+  }, 30_000);
+
+  test("without sink, the tree walk returns the same values", () => {
+    runLisp(emitVariant("disabled", { BEND_EMIT_SINK: "0" }), treeAsserts);
+  }, 30_000);
+
+  test("both million-deep tree walks return on the default control stack", () => {
+    runLisp(lispPath, [
+      "(assert (= (bend.sink:tree-deep-right 1000000) 16))",
+      "(assert (= (bend.sink:tree-deep-left 1000000) 32))",
+    ]);
+  }, 30_000);
 
   test("a record made for a helper that takes it apart is not made; a parameter that may hold a thunk is read where it was", () => {
     const body = defun(lisp, "$made");
@@ -109,18 +164,18 @@ describe("sink fixture", () => {
       "sink held [$held]: applied, in place of a call: the body of held.else; a call of itself now ends a path, so it is a loop",
       "sink check [$check]: applied, in place of a call: the body of fail_if",
       "sink ordered [$ordered]: applied, in place of a call: the body of ordered.pick",
+      "sink collect [$collect]: applied, in place of a call: the body of collect.join",
       "sink made.apart [$made_apart]: applied, in place of a call: the body of made.pick",
       "sink made [$made]: applied, in place of a call: the body of made.apart, made.pick",
-      "sink steps [$steps]: applied, in place of a call: the body of steps.then; a call of itself now ends a path, so it is a loop",
+      "sink steps [$steps]: applied, in place of a call: the body of steps.then, steps.or; a call of itself now ends a path, so it is a loop",
       "sink any_zero [$any_zero]: applied, in place of a call: the body of any_zero.or; a call of itself now ends a path, so it is a loop",
       "sink none_zero [$none_zero]: applied, in place of a call: the body of none_zero.and; a call of itself now ends a path, so it is a loop",
+      "sink tree.walk [$tree_walk]: applied, in place of a call: the body of right.then.left; a call of itself now ends a path, so it is a loop",
     ]);
   });
 
   test("SBCL compiles the fixture and returns the expected values on both paths", () => {
-    const sbcl = Bun.spawnSync(["sh", path.join(ROOT, "tools/check-sbcl.sh")]);
-    expect(sbcl.exitCode, sbcl.stderr.toString()).toBe(0);
-    const args = [sbcl.stdout.toString().trim(), "--noinform", "--non-interactive"];
+    const args = sbclArgs();
     const fasl = path.join(tmp, "sink.fasl");
     const compiled = Bun.spawnSync([
       ...args, "--eval", '(multiple-value-bind (fasl warnings failure) (compile-file ' +
@@ -149,6 +204,7 @@ describe("sink fixture", () => {
       "(assert (= (bend.sink:ordered t 4 5 12) 24))",
       "(assert (= (bend.sink:collect 3 nil 4) 7))",
       "(assert (= (bend.sink:collect 3 t 4) 22))",
+      "(assert (= (bend.sink:collect 1000000 nil 4) 7))",
       "(assert (= (bend.sink:made-of t t 3) 16))",
       "(assert (= (bend.sink:made-of t nil 3) 9))",
       "(assert (= (bend.sink:made-of nil t 60) 0))",

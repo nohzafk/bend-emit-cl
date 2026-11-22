@@ -197,5 +197,61 @@ def none_zero(xs: List<&2, U32>) -> Bool:
     case h <> t:
       none_zero.and(U32.is_eq(h, 0), none_zero(t))
 
+# A leaf stores the exponent, so its value is computed only when the walk visits it.
+type SearchTree is Data:
+  SearchEmpty{}
+  SearchLeaf{k: Nat}
+  SearchFork{left: SearchTree, right: SearchTree}
+
+# A hit wins without reading the fallback.
+def right.then.left(first: Maybe<&2, Nat>, fallback: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
+  match first:
+    case Some{k}:
+      Some{k}
+    case None{}:
+      fallback
+
+# Walk the right branch with the left in a frame; on a miss, jump to the saved left branch.
+def tree.walk(tree: SearchTree) -> Maybe<&2, Nat>:
+  match tree:
+    case SearchEmpty{}:
+      None{}
+    case SearchLeaf{k}:
+      Some{fail_if.pow2(k)}
+    case SearchFork{left, right}:
+      right.then.left(tree.walk(right), tree.walk(left))
+
+# Report a miss as zero; a leaf's power of two is never zero.
+def tree.answer(result: Maybe<&2, Nat>) -> Nat:
+  match result:
+    case Some{k}:
+      k
+    case None{}:
+      0n
+
+# Independently choose which branches contain a leaf; the left exponent can exceed the Nat cap.
+def tree.of(left: Bool, right: Bool, k: Nat) -> Nat:
+  tree.answer(tree.walk(SearchFork{Bool.pick(SearchTree, left, SearchLeaf{k}, SearchEmpty{}), Bool.pick(SearchTree, right, SearchLeaf{3n}, SearchEmpty{})}))
+
+# Build a spine on the chosen side, with an empty subtree on the other side.
+def tree.grow(n: Nat, +right: Bool, tip: SearchTree) -> SearchTree:
+  match n:
+    case 0n:
+      tip
+    case 1n+p:
+      match right:
+        case True{}:
+          tree.grow(p, right, SearchFork{SearchEmpty{}, tip})
+        case False{}:
+          tree.grow(p, right, SearchFork{tip, SearchEmpty{}})
+
+# Descend through one saved left branch at each fork, then unwind on a hit.
+def tree.deep.right(n: Nat) -> Nat:
+  tree.answer(tree.walk(tree.grow(n, True{}, SearchLeaf{4n})))
+
+# Jump to the saved left branch after each empty right branch.
+def tree.deep.left(n: Nat) -> Nat:
+  tree.answer(tree.walk(tree.grow(n, False{}, SearchLeaf{5n})))
+
 # Keep the generated recursion cheap and every generated power within the Nat cap.
 # conformance: nat-max 12

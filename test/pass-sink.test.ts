@@ -91,11 +91,13 @@ test("sink: bind computed strict arguments ahead of the body in argument order",
   expect(body).toEqual(letIn(outer, first, letIn(inner, second, match(outer, ref(inner), add(ref(inner), computed)))));
 });
 
-test("sink: a strict argument containing a self call leaves the call in place", () => {
+test("sink: a strict argument that calls the def being rewritten is bound ahead of the body like any other", () => {
   const u = unitNew();
   const { helper } = choice(u);
   const self = add(call("entry"), lit(1));
-  expect(rewrite(u, call(helper.id, self, computed), [helper, [false, true]])).toBeNull();
+  const body = rewrite(u, call(helper.id, self, computed), [helper, [false, true]])?.body;
+  if (body?.$ !== "Let") throw new Error("expected the self call bound before the Match");
+  expect(body).toEqual(letIn(body.v, self, match(body.v, lit(0), computed)));
 });
 
 test("sink: the seventeenth call stays even when all sixteen earlier calls were of the same def", () => {

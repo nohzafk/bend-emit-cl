@@ -103,12 +103,16 @@ to a parameter the def does not read on every path, the argument where the body 
 - Three of the wire run's four places are gone. The fourth, the argument `tool_raws(es, i)`,
   is passed to a def too heavy to put at the call; with the variable it is computed on every
   reply, which is the 0.05 ms left.
-- Of the defs whose own recursion was inside a thunk, four are left with the pass: regex's
-  `required` and `required_prefix`, and `merge_node` and `find_node` of the host's cover
-  core. Each walks a tree: `join(go(left), go(right))`, where `join` need not read the second.
-  The first call is an argument every path of `join` reads, so the call of `join` is left as
-  it is. With the variable the second call runs on the stack, as deep as the tree, and runs
-  where `join` would have skipped it.
+- Of the defs whose own recursion was inside a thunk, four were left with the pass as it
+  first was: regex's `required` and `required_prefix`, and `merge_node` and `find_node` of
+  the host's cover core. Each walks a tree: `join(go(left), go(right))`, where `join` need
+  not read the second. The first call is an argument every path of `join` reads, and the pass
+  left such a call of `join` as it was. It takes the body of `join` now, the first call bound
+  ahead of it, and the loop pass makes a call bound to a name a frame whose continuation is
+  the rest of the round (docs/techniques.md, "The Machine Loop Pass"): the four keep a frame
+  for the first branch and go round for the second, with the variable and without. What is
+  left of recursion under a delay in the image is under a function value the source writes
+  (eight defs), which the variable does not touch.
 - With the pass and the variable against the pass alone, the bench's 30 rows have equal
   answers and median 0.98. The wire rows are 1.07 and 1.09; one regex row of 4 ms is 1.12 in
   this run and its neighbours 0.93 to 1.06.

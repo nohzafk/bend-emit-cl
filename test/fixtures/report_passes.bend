@@ -231,13 +231,21 @@ def fr.inc(xs: List<&2, U32>) -> List<&2, U32>:
     case Con{x, rest}:
       Con{(x + 1 : U32), fr.inc(rest)}
 
-# The call's result bound to a name first.
+# The call's result bound to a name first: what the round does after it is the frame's.
 def fr.deep(n: Nat) -> U32:
   match n:
     case 0n:
       0
     case 1n+p:
       (fr.deep(p) + 1 : U32)
+
+# The call is an argument of the next round.
+def fr.round(xs: List<&2, U32>, acc: U32) -> U32:
+  match xs:
+    case Nil{}:
+      acc
+    case Con{+x, +rest}:
+      fr.round(rest, fr.round(rest, (acc + x : U32)))
 
 # The call under an and, which may not evaluate it.
 def fr.all(xs: List<&2, U32>) -> Bool:

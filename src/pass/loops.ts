@@ -10,6 +10,9 @@
 //   the hole is r itself     the call is the round's last step: a Jump.
 //   anything else            a Jump with a frame: the frame saves the variables the hole reads, and the hole is
 //                            evaluated with them when the round the Jump starts has given r (Frames, ir/node.ts).
+// A Let on the way to those values whose value is such an E is the same with the rest of the round for a hole:
+// `b = f(right)` and then a match on b that ends in `f(left)` on one arm. The frame saves what the rest reads,
+// and the rest ends as a round does, in a value that is the new r or in a Jump (a site with `ends`).
 // It is sound because the code is pure: the other parts of E are evaluated after the call and not before it, which
 // only a failure or a round that does not end could tell apart. A variable is bound once in each round, and a frame
 // holds the values of that round, so a hole reads what E read.
@@ -27,9 +30,10 @@ import { formOf } from "../codegen/form.ts";
 import { name_id } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import { children, clone, freeVars, fresh, ref, subst, uses, withChildren } from "../ir/node.ts";
+import { binds } from "../ir/node.ts";
 import type { Def, Frames, LoopArm, Node, Piece, Unit, Var } from "../ir/node.ts";
 import { BSTR, IDX } from "../ir/types.ts";
-import { headOf, unitCheck } from "../lower/heads.ts";
+import { headOf, readTy, unitCheck } from "../lower/heads.ts";
 import { P, bare } from "../lower/to-values.ts";
 import { sx_call_head } from "../opt/frames.ts";
 import { report, reportDefSyms, reportLocal, reportParam } from "../report.ts";
@@ -336,11 +340,38 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
     }
     return n;
   };
+  // what a frame for the rest of a round saves: what the rest reads and does not bind, and the same of what
+  // the frames of the Jumps in it save
+  const needs = (rest: Node): Var[] => {
+    const out = freeVars(rest);
+    const own = new Set<Var>();
+    const walk = (x: Node): void => {
+      for (const b of binds(x)) own.add(b);
+      children(x).forEach(walk);
+    };
+    walk(rest);
+    const inner = (x: Node): void => {
+      if (x.$ === "Jump" && x.frame !== undefined) for (const v of sites[x.frame]!.saved) if (!own.has(v)) out.add(v);
+      children(x).forEach(inner);
+    };
+    inner(rest);
+    return [...out].filter((v) => v !== r);
+  };
   // n with each value it ends in, inside `wrap`, as a site
   const ends = (n: Node, wrap: (e: Node) => Node): Node => {
     switch (n.$) {
-      case "Let":
-        return { ...n, body: ends(n.body, wrap) };
+      case "Let": {
+        const h = rs ? null : hole(n.val);
+        if (!h) return { ...n, body: ends(n.body, wrap) };
+        // the call's answer bound to a name: the rest of the round is the hole, and r is read where the call was,
+        // once, before anything sets it again
+        jumps++;
+        const t = readTy(r.ty);
+        const read: Node = t === null ? ref(r) : { $: "Prim", op: P.the, args: [{ $: "Lit", value: t, ty: { k: "any" } }, ref(r)], ty: r.ty };
+        const rest: Node = { ...n, val: subst(h[0], new Map([[r, read]])), body: ends(n.body, wrap) };
+        sites.push({ saved: needs(rest), hole: rest, ends: true });
+        return { $: "Jump", to: 0, args: h[1].args, ty: d.ret, frame: sites.length - 1 };
+      }
       case "Match":
         return { ...n, arms: n.arms.map((a) => ({ pat: a.pat, body: ends(a.body, wrap) })) };
       case "BindValues": {
@@ -376,7 +407,7 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
     return f === whole ? site(whole) : ends(f, (e) => e);
   };
   const out = ends(arm.body, (e) => e);
-  if (jumps === 0) return say("frames", `declined: ${stays.size > 0 ? [...stays].join("; ") : "no value it returns holds a call of itself: each call's result is bound to a name or tested first"}`), null;
+  if (jumps === 0) return say("frames", `declined: ${stays.size > 0 ? [...stays].join("; ") : "no value it returns and no name bound on the way to one holds a call of itself: each call left is in an argument of the next round, or gives several values"}`), null;
   const loop: Loop = { $: "Loop", arms: [{ params: arm.params, body: out }], entry: 0, inits, ty: d.ret, ...(sites.length > 0 ? { frames: { r, ...(rs ? { rs } : {}), sites } } : {}) };
   return { kind: "frames", loop, jumps, calls: selfCalls(out, d.id), was };
 }

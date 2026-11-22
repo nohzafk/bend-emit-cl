@@ -53,7 +53,7 @@ export function nodeShow(n: Node): string {
         ...n.arms.map((a) => `((${a.params.map((p) => `(${varShow(p.v)} ${tyShow(p.v.ty)} ${p.mode})`).join(" ")}) ${nodeShow(a.body)})`),
         ...(n.own === undefined ? [] : [list("own", String(n.own))]),
         ...(n.buffer ? ["(buffer)"] : []),
-        ...(n.frames ? [list("frames", n.frames.rs ? `(${n.frames.rs.map(varShow).join(" ")})` : varShow(n.frames.r), ...n.frames.sites.map((s) => `((${s.saved.map(varShow).join(" ")}) ${nodeShow(s.hole)})`))] : []),
+        ...(n.frames ? [list("frames", n.frames.rs ? `(${n.frames.rs.map(varShow).join(" ")})` : varShow(n.frames.r), ...n.frames.sites.map((s) => `((${s.saved.map(varShow).join(" ")}) ${s.ends ? "ends " : ""}${nodeShow(s.hole)})`))] : []),
       );
     case "Jump":
       return list("jump", String(n.to), ...(n.frame === undefined ? [] : [`:frame ${n.frame}`]), ...(n.pieces ? [list("pieces", ...n.pieces.map((p) => list(p.char ? "char" : "string", nodeShow(p.e))))] : []), ...all(n.args));

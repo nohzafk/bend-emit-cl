@@ -536,7 +536,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(nest.indexOf("(bstr-span ")).toBeGreaterThan(nest.indexOf("($sq2 "));
     // the rest skip gives is of a string taken apart for the call: its slice is made inside that
     for (const f of ["$esc_walk$cur1", "$esc_direct$cur1"]) {
-      expect(defText(lispSrc, f), f).toMatch(/\(bstr-span \S+\) \(let \(\(cur-i \(\$skip\$cur1_2\$suf2 /);
+      expect(defText(lispSrc, f), f).toMatch(/\(bstr-span \S+\)\s+\(let \(\(cur-i \(\$skip\$cur1_2\$suf2 /);
     }
     const r = await sbclEvalForms(['(format t "SPANS=~a~%" (bend.cursor_spans::$main))'], [emitted.cursor_spans.faslPath]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
@@ -1152,8 +1152,10 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       expect(defOf(f), f).toContain("(bfwd-done ");
       expect(defOf(f).split("(" + f + " ").length, f + " calls itself").toBe(1);
     }
-    // The recursive result read twice stays a recursive call.
-    expect(defOf("$twice$cur0")).toContain("($twice$cur0 ");
+    // The recursive result read twice is bound to a name: a frame on the heap for what is done with it, and no buffer.
+    expect(defOf("$twice$cur0")).not.toContain("($twice$cur0 ");
+    expect(defOf("$twice$cur0")).toContain("(cl:push _c_0 $k)");
+    expect(defOf("$twice$cur0")).toContain("(cl:setq $r (bstr-append _x_0 _r_0))");
     expect(defOf("$twice$cur0")).not.toContain("bfwd");
     expect(defOf("$twice")).not.toContain("bfwd");
     // expected values: bend's run of the fixture (bend fwd.bend), but for the code
@@ -1699,8 +1701,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "$q_round$s0r0xr1xr2xr3$mvr0xr1xr2xr3", "$acc", "$acc_go$s2$mvs",
     ];
     for (const f of noStruct) expect(defText(src, f), f).not.toMatch(/\(make-[wq] /);
-    // passed to itself, not as a loop
-    expect(defText(src, "$climb$s1")).toContain("($climb$s1 _p_0 _a_hi_0 _a_lo_0)");
+    // passed to itself from under an addition: the next round takes the leaves
+    expect(defText(src, "$climb$s1")).toContain("(cl:psetq $0 _p_0 $1 _a_hi_0 $2 _a_lo_0)");
     // whole as a field of the record a def returns: its leaves are values of the result
     expect(defText(src, "$q_set$s0r0xr1xr2xr3_1$mvr0xr1xr2xr3")).toContain("(values _w_hi_0 _w_lo_0 _s_v1_hi_0 _s_v1_lo_0 _t_0 _t_1 _s_v3_hi_0 _s_v3_lo_0)");
     // carried by a loop, and in the pair a loop returns

@@ -92,12 +92,15 @@ export interface Piece {
  * control stack. A Jump with a frame pushes its site's saved variables and starts the round that is the call. Where a
  * round ends in a value, the value is r, and the newest frame is taken off: its saved variables are what they were at
  * the Jump, and its site's hole, which reads them and r, is the new r. With no frame left, r is the loop's value.
+ * A site with `ends` has the rest of a round for a hole, what the def does once the call it bound to a name has
+ * answered: where that ends in a value the value is the new r, and where it ends in a Jump the loop goes round,
+ * with a frame of that Jump's own or with none.
  */
 export interface Frames {
   r: Var;
   /** In a loop that gives several values: one variable for each, in r's place. */
   rs?: Var[];
-  sites: { saved: Var[]; hole: Node }[];
+  sites: { saved: Var[]; hole: Node; ends?: true }[];
 }
 
 /** One def of a loop: its own parameters and its body. The printer gives the arms shared slots. */
@@ -260,7 +263,7 @@ export function withChildren(n: Node, kids: Node[]): Node {
         ...n,
         inits: kids.slice(0, n.inits.length),
         arms: n.arms.map((a, i) => ({ params: a.params, body: kids[n.inits.length + i]! })),
-        ...(n.frames ? { frames: { ...n.frames, sites: n.frames.sites.map((s, i) => ({ saved: s.saved, hole: kids[n.inits.length + n.arms.length + i]! })) } } : {}),
+        ...(n.frames ? { frames: { ...n.frames, sites: n.frames.sites.map((s, i) => ({ ...s, hole: kids[n.inits.length + n.arms.length + i]! })) } } : {}),
       };
     case "Field":
       return { ...n, of: kids[0]! };
@@ -363,7 +366,7 @@ export function clone(u: Unit, n: Node, ren: Map<Var, Var> = new Map()): Node {
         // the saved variables are bound in the arms, which are renamed by now
         const r = nv(x.frames.r);
         const rs = x.frames.rs?.map(nv);
-        return { ...x, inits, arms, frames: { r, ...(rs ? { rs } : {}), sites: x.frames.sites.map((s) => ({ saved: s.saved.map(rv), hole: go(s.hole) })) } };
+        return { ...x, inits, arms, frames: { r, ...(rs ? { rs } : {}), sites: x.frames.sites.map((s) => ({ ...s, saved: s.saved.map(rv), hole: go(s.hole) })) } };
       }
       case "BindValues": {
         const val = go(x.val);

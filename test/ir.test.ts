@@ -650,3 +650,34 @@ test("a read is told a scalar, a list, a vector, a pair or a record of one const
     C.UNIT = prev;
   }
 });
+
+test("the machine phase: an ends frame is a round with its own scope", () => {
+  const u = unit();
+  u.phase = "machine";
+  const [n, r, stray] = [fresh(u, "n", U32), fresh(u, "$r", U32), fresh(u, "stray", U32)];
+  const jump = (arg: Node, ty: Ty = U32): Extract<Node, { $: "Jump" }> => ({ $: "Jump", to: 0, args: [arg], ty });
+  const site = { ends: true as const, saved: [], hole: jump(ref(r)) };
+  const loop: Extract<Node, { $: "Loop" }> = {
+    $: "Loop", arms: [{ params: [strict(n)], body: { ...jump(ref(n)), frame: 0 } }], entry: 0,
+    inits: [u32(1)], ty: U32, frames: { r, sites: [site] },
+  };
+  const d = def(u, "round", [], U32, loop);
+  expect(validate(u)).toEqual([]);
+
+  d.body = { ...loop, frames: { r, sites: [{ saved: [], hole: site.hole }] } };
+  expect(validate(u)).toEqual(["round: a Jump outside a Loop"]);
+
+  d.body = { ...loop, frames: { r, sites: [{ ...site, hole: { ...site.hole, frame: 1 } }, { saved: [stray], hole: ref(stray) }] } };
+  expect(validate(u)).toEqual([
+    "round: a Jump that saves " + varShow(stray) + ", which is not in scope there",
+  ]);
+
+  const vv: Ty = { k: "values", of: [U32, U32] };
+  const rs = [fresh(u, "$ra", U32), fresh(u, "$rb", U32)];
+  d.ret = vv;
+  d.body = {
+    ...loop, ty: vv, arms: [{ params: [strict(n)], body: { ...jump(ref(n), vv), frame: 0 } }],
+    frames: { r, rs, sites: [{ ...site, hole: jump(ref(r), vv) }] },
+  };
+  expect(validate(u)).toEqual(["round: a site that is the rest of a round in a Loop that gives several values"]);
+});

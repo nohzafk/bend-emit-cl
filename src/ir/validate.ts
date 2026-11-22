@@ -302,7 +302,9 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
           // a hole is evaluated after the round that made its frame, and outside the arm: it reads r and what the
           // frame saved, and nothing else, not even what is in scope where the Loop is
           const cx3: Ctx = { ...base, scope: new Set([...base.scope, ...s.saved]), lazy: new Set(s.saved.filter((v) => lazy.has(v))) };
-          check(u, s.hole, cx3, bind, err);
+          // the rest of a round ends as a round does: in a value, or in a Jump of this loop
+          if (s.ends && n.frames.rs) err("a site that is the rest of a round in a Loop that gives several values");
+          check(u, s.hole, s.ends ? { ...cx3, loop: n.arms.map((x) => x.params), tail: true, frames: n.frames } : cx3, bind, err);
         }
       }
       return;

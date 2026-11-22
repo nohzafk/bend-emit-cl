@@ -13,9 +13,7 @@
 //                                    is reached; nowhere, when the body never reads it.
 // Putting an argument where it is read holds when no run of the body reads the parameter twice, and not
 // in a function value, which may run many times. Otherwise the call is left as it is. It is left too
-// when an argument every path reads calls the def being rewritten: the helper's call says what the def
-// does with that call's value, and the loop passes read it there (pass/loops.ts). And where the body's
-// type is not the call's, or an argument's not its parameter's: Bend's types can be the same by a proof
+// where the body's type is not the call's, or an argument's not its parameter's: Bend's types can be the same by a proof
 // and written differently, and what is around the call reads the type the def says.
 //
 // A function value written out and called where it stands, which is what a helper that takes `_ => rest` and
@@ -89,9 +87,6 @@ export function sinkCalls(u: Unit, d: SinkIn, defs: ReadonlyMap<DefId, SinkIn>, 
     if (!e || e.id === d.id || within.includes(e.id) || self.args.length !== e.params.length) return self;
     const lz = lazy(e.id);
     if (!self.args.some((a, i) => lz[i] === true && a.$ !== "Var" && !ops.constant(a)) || !open(e) || left <= 0) return self;
-    // the value of a call of d that every path of the body reads is what d goes on with after the call: the body
-    // is where that is said, and loops.ts reads it there
-    if (self.args.some((a, i) => lz[i] !== true && callsDef(a, d.id))) return self;
     // a def may give a value of another type than the one it says (a proof makes the two the same type), and take
     // one: the body stays behind its call, where what is around it reads the type the def says
     if (!tyFits(e.body.ty, self.ty) || self.args.some((a, i) => !tyFits(a.ty, e.params[i]!.ty))) return self;

@@ -88,7 +88,7 @@ def via.mid(a: W, b: W) -> U32:
 def via(+a: U32, +b: U32) -> U32:
   via.mid(W{a, b}, w.swap(W{b, 3}))
 
-# A def that hands a record to itself whole, not as a loop: taken apart because it is.
+# A def that hands a record to itself whole and goes on with the answer: taken apart because it is.
 def climb(n: Nat, +a: W) -> U32:
   match n:
     case 0n:

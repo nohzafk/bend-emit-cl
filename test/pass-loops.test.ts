@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 // Initialize the emitter from its entry point before importing the passes it loads.
 import "../src/emit-cl.ts";
 import { nodeShow } from "../src/ir/dump.ts";
-import { clone, freeVars, fresh, ref, unitNew, uses } from "../src/ir/node.ts";
+import { children, clone, freeVars, fresh, ref, unitNew, uses, withChildren } from "../src/ir/node.ts";
 import type { Def, Node, Unit, Var } from "../src/ir/node.ts";
 import { BOOL, U32 } from "../src/ir/types.ts";
 import type { Ty } from "../src/ir/types.ts";
@@ -164,15 +164,14 @@ test("loops: two sites have a frame each; a site with two calls takes the last, 
   expect(nodeShow(fr.sites[1]!.hole)).toContain("(call g (call f xs#");
 });
 
-test("loops: a call of itself that is not always evaluated, or whose result is bound first, leaves the def as it is", () => {
-  const cases: [string, (x: Var, t: Var, xs: Var, k: Var, u: Unit) => Node, string][] = [
+test("loops: a call of itself that is not always evaluated leaves the def as it is", () => {
+  const cases: [string, (x: Var, t: Var, xs: Var, k: Var) => Node, string][] = [
     ["under a thunk", (x, t, _xs, k) => call("g", LIST, ref(x), { $: "Thunk", body: call("f", LIST, ref(t), ref(k)), ty: LIST }), "under a form the pass does not know"],
     ["under an operation that may not evaluate it", (_x, t, _xs, k) => prim(P.eager, LIST, call("f", LIST, ref(t), ref(k))), "under a form the pass does not know"],
-    ["bound to a name", (x, t, _xs, k, u) => ((v) => lets(v, call("f", LIST, ref(t), ref(k)), cons(ref(x), ref(v))))(fresh(u, "v", LIST)), "no value it returns holds a call of itself"],
   ];
   for (const [what, step, why] of cases) {
     const u = unit();
-    const { d, run } = walk(u, (x, t, xs, k) => step(x, t, xs, k, u));
+    const { d, run } = walk(u, step);
     const before = d.body;
     const { res, said } = run();
     expect(res, what).toBeNull();
@@ -281,7 +280,7 @@ test("loops: a call bound to a name and read at each end behind pieces: the Let 
   expect(js).toEqual(['(jump 0 (pieces (string (lit list "&")) (char fwd$0)) t fwd$1)', "(jump 0 (pieces (char x) (char fwd$0)) t fwd$1)"]);
 });
 
-test("loops: a bound call that an end does not end in, or that is read elsewhere, is no buffer loop", () => {
+test("loops: a bound call that an end does not end in, or that is read elsewhere, is a frame loop, not a buffer loop", () => {
   const cases: [string, (x: Var, t: Var, k: Var, r: Var) => Node, string | null][] = [
     ["an end without it", (x, _t, k, r) => prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), scon(ref(x), ref(r)), nil), "on some path a value it returns does not end in r, the call of itself bound to it"],
     ["read by a call", (x, _t, _k, r) => scon(ref(x), call("g", LIST, ref(x), ref(r))), null],
@@ -290,16 +289,15 @@ test("loops: a bound call that an end does not end in, or that is read elsewhere
   for (const [what, step, why] of cases) {
     const u = unit();
     const r = fresh(u, "r", LIST);
-    const { d, run } = walk(u, (x, t, _xs, k) => lets(r, call("f", LIST, ref(t), ref(k)), step(x, t, k, r)));
+    const { run } = walk(u, (x, t, _xs, k) => lets(r, call("f", LIST, ref(t), ref(k)), step(x, t, k, r)));
     const g = u.defs.get("g")!;
     g.params = g.params.map((p) => ({ v: p.v, mode: "strict" }));
-    const before = d.body;
     const { res, fwd, said } = run();
-    expect(res, what).toBeNull();
-    expect(d.body, what).toBe(before);
+    expect(res?.kind, what).toBe("frames");
+    expect(res?.loop.frames?.sites.map((site) => site.ends), what).toEqual([true]);
     // the buffer is said to be declined where a piece is in front of the call or of the name
     expect(fwd, what).toEqual(why === null ? [] : [`declined: ${why}`]);
-    expect(said, what).toEqual(["declined: no value it returns holds a call of itself: each call's result is bound to a name or tested first"]);
+    expect(said, what).toEqual([]);
   }
   // no end without the call: nothing ends the string, and frames take the def
   const u = unit();
@@ -384,4 +382,111 @@ test("loops: a def that was a loop keeps its own Jump, which writes nothing; a l
   w.d.body = { $: "Loop", arms: [{ params: ps, body: clone(v, w.d.body!, new Map(w.d.params.map((p, i) => [p.v, ps[i]!.v]))) }, { params: qs, body: nil }], entry: 0, inits: w.d.params.map((p) => ref(p.v)), ty: LIST };
   const r = w.run();
   expect([r.res, r.fwd, r.said]).toEqual([null, ["declined: it is part of a loop that runs several defs"], ["declined: it is part of a loop that runs several defs"]]);
+});
+
+const listMatch = (on: Node, empty: Node, other: Node): Node => ({
+  $: "Match", on, arms: [{ pat: { k: "ctor", ctor: "Nil", fields: [] }, body: empty }, { pat: { k: "default" }, body: other }], ty: other.ty,
+});
+const listResult = (r: Var): Node => prim(P.the, LIST, { $: "Lit", value: "list", ty: { k: "any" } }, ref(r));
+
+test("loops: a bound call leaves an ends frame for the value after the binding", () => {
+  const u = unit();
+  const v = fresh(u, "v", LIST);
+  const { run } = walk(u, (x, t, _xs, k) => lets(v, call("f", LIST, ref(t), ref(k)), cons(ref(x), ref(v))));
+  const { res } = run();
+  const { arms, frames } = res!.loop;
+  const [j] = jumpsOf(arms[0]!.body);
+  expect(j).toMatchObject({ to: 0, frame: 0 });
+  expect(j!.args.map((a) => a.$ === "Var" && a.v.hint)).toEqual(["t", "k"]);
+  const x = frames!.sites[0]!.saved[0]!;
+  expect(x.hint).toBe("x");
+  expect(frames!.sites).toEqual([{ ends: true, saved: [x], hole: lets(v, listResult(frames!.r), cons(ref(x), ref(v))) }]);
+});
+
+test("loops: an ends frame saves the arguments of a tail Jump in its Match", () => {
+  const u = unit();
+  const v = fresh(u, "v", LIST);
+  const { d, run } = walk(u, (_x, t, _xs, k) => lets(v, call("f", LIST, ref(t), ref(k)), listMatch(ref(v), call("f", LIST, ref(t), ref(k)), ref(v))));
+  const { res } = run();
+  const loop = res!.loop;
+  const { arms, frames } = loop;
+  const [j] = jumpsOf(arms[0]!.body);
+  const site = frames!.sites[0]!;
+  expect(site.ends).toBe(true);
+  expect(site.saved.map((s) => s.hint)).toEqual(["t", "k"]);
+  expect(site.hole).toEqual(lets(v, listResult(frames!.r), listMatch(ref(v), { $: "Jump", to: 0, args: site.saved.map(ref), ty: LIST }, ref(v))));
+  expect(j).toEqual({ $: "Jump", to: 0, args: site.saved.map(ref), ty: LIST, frame: 0 });
+  // Replacing a child of the Loop must keep the hole a valid round end.
+  const rebuilt = withChildren(loop, [...children(loop).slice(0, -1), { ...site.hole }]);
+  if (rebuilt.$ !== "Loop") throw new Error("expected a Loop");
+  expect(rebuilt.frames!.sites[0]!.ends).toBe(true);
+  d.body = rebuilt;
+  expect(validate(u)).toEqual([]);
+});
+
+test("loops: a frame saves what the next frame needs unless the rest binds it", () => {
+  const u = unit();
+  const [v, w] = [fresh(u, "v", LIST), fresh(u, "w", LIST)];
+  const { run } = walk(u, (x, t, _xs, k) => {
+    const finish = listMatch(ref(v), ref(w), cons(ref(x), ref(w)));
+    return lets(v, call("f", LIST, ref(t), ref(k)), lets(w, call("f", LIST, ref(v), ref(k)), finish));
+  });
+  const { res } = run();
+  const { arms, frames } = res!.loop;
+  const [outerJump] = jumpsOf(arms[0]!.body);
+  const outer = frames!.sites[outerJump!.frame!]!;
+  const [innerJump] = jumpsOf(outer.hole);
+  const inner = frames!.sites[innerJump!.frame!]!;
+  const x = inner.saved[1]!;
+  expect(x.hint).toBe("x");
+  expect(frames!.sites).toHaveLength(2);
+  expect(innerJump!.frame).not.toBe(outerJump!.frame);
+  expect(inner).toEqual({ ends: true, saved: [v, x], hole: lets(w, listResult(frames!.r), listMatch(ref(v), ref(w), cons(ref(x), ref(w)))) });
+  const k = arms[0]!.params[1]!.v;
+  expect(outer).toEqual({ ends: true, saved: [k, x], hole: lets(v, listResult(frames!.r), { $: "Jump", to: 0, args: [ref(v), ref(k)], ty: LIST, frame: innerJump!.frame }) });
+});
+
+test("loops: a strict make in a binding reads r where the call was and saves its other operand", () => {
+  const u = unit();
+  const v = fresh(u, "v", LIST);
+  const { run } = walk(u, (x, t, _xs, k) => lets(v, cons(ref(x), call("f", LIST, ref(t), ref(k))), ref(v)));
+  const { res } = run();
+  const frames = res!.loop.frames!;
+  const x = frames.sites[0]!.saved[0]!;
+  expect(x.hint).toBe("x");
+  expect(frames.sites).toEqual([{ ends: true, saved: [x], hole: lets(v, cons(ref(x), listResult(frames.r)), ref(v)) }]);
+});
+
+test("loops: a call under a thunk in a binding leaves no frame", () => {
+  const u = unit();
+  const v = fresh(u, "v", LIST);
+  const { run } = walk(u, (x, t, _xs, k) => {
+    const recur = call("f", LIST, ref(t), ref(k));
+    return listMatch(ref(t), lets(v, call("g", LIST, ref(x), { $: "Thunk", body: recur, ty: LIST }), ref(v)), recur);
+  });
+  const { res } = run();
+  expect([res!.jumps, res!.calls]).toEqual([1, 1]);
+  expect(res!.loop.frames).toBeUndefined();
+  expect(jumpsOf(res!.loop.arms[0]!.body).map((j) => j.frame)).toEqual([undefined]);
+});
+
+test("loops: a loop giving several values leaves a Let alone", () => {
+  const u = unit();
+  const vv: Ty = { k: "values", of: [LIST, U32] };
+  const v = fresh(u, "v", LIST);
+  const [a, b] = [fresh(u, "a", LIST), fresh(u, "b", U32)];
+  const end: Node = { $: "Values", vals: [nil, { $: "Lit", value: 0, ty: U32 }], ty: vv };
+  const { d, run } = walk(u, (_x, t, _xs, k) => {
+    const val: Node = { $: "BindValues", vars: [a, b], val: call("f", vv, ref(t), ref(k)), body: ref(a), ty: LIST };
+    return lets(v, val, call("f", vv, ref(v), ref(k)));
+  }, end, vv);
+  const { res } = run();
+  expect([res!.jumps, res!.calls]).toEqual([1, 1]);
+  expect(res!.loop.frames).toBeUndefined();
+
+  // A direct several-value call in a Let is not valid machine IR; exercise the pass's guard in isolation.
+  d.body = lets(v, call("f", vv, ...d.params.map((p) => ref(p.v))), end);
+  const said: string[] = [];
+  expect(toLoop(u, d, (_pass, text) => said.push(text), ops)).toBeNull();
+  expect(said).toEqual(["declined: no value it returns and no name bound on the way to one holds a call of itself: each call left is in an argument of the next round, or gives several values"]);
 });
