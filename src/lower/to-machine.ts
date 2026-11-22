@@ -1,40 +1,23 @@
 import { name_id, name_local } from "../codegen/naming.ts";
 import { show, showTail } from "../codegen/print.ts";
 import { C } from "../context.ts";
-import type { Name, Scope } from "../emit-cl.ts";
-import { markThunked } from "../frontend/file.ts";
-import { fun_of } from "../frontend/terms.ts";
-import { formCheck } from "./dup-check.ts";
-import { reportLocal, reportRef } from "../report.ts";
+import type { Scope } from "../emit-cl.ts";
 import { fresh, readsVar, ref } from "../ir/node.ts";
 import type { Def, Node, Var } from "../ir/node.ts";
 import { tyFits } from "../ir/types.ts";
-import { CHEAP_MAX, argKind, roundVars, stepsSeen } from "../pass/strict.ts";
-import type { Round } from "../pass/strict.ts";
 import { STRICT_OPS } from "../pass/strict-ops.ts";
-import type { StrictCx } from "../pass/strict.ts";
-import { TWINS } from "./heads.ts";
 import { CL_OPTIMIZED } from "./intrinsics.ts";
 import { LITS_TABLE_MIN, lits_const, lits_spare, lits_table } from "./match.ts";
 import { P, bare, unsupported } from "./to-values.ts";
 // ---- Lowering: the Value Phase to the Machine Phase ----
-// The def's body as it is emitted. A value used twice in a scope is bound once (hold): two
+// Calls and jumps take values. A value used twice in a scope is bound once (hold): two
 // values are the same when they print the same, so this lowering prints as it goes, and a
 // variable's hint is its Lisp name.
 
 interface MScope {
   names: Scope; // the def's counters for local names
   binds: { v: Var; val: Node; text: string }[];
-  d: DefCx;
-}
-// The def being lowered: its parameters, those of them that may hold a thunk, and the defs of the loop it is in.
-interface DefCx {
-  self: Name;
-  over: Var[]; // the parameters as the value-phase body names them
-  params: Var[];
-  lazy: Set<Var>;
-  loop: Name[];
-  round: Round[]; // roundVars of the def, over `over`
+  loopArms: number;
 }
 // A variable of the value phase is a variable here: the one that holds it. late: the fields to bind where the lowering
 // comes to an arm's body, of a Match around it.
@@ -48,47 +31,14 @@ class Env extends Map<Var, Var> {
 }
 
 /** The machine-phase body of the def over head's parameters, from its value-phase body over `over`. `names`: the def's scope after its parameters were named. */
-export function bodyMachine(k: Name, head: Def, body: Node, over: Var[], names: Scope): Node {
-  const d: DefCx = { self: k, over, params: head.params.map((p) => p.v), lazy: new Set(head.params.filter((p) => p.mode === "lazy").map((p) => p.v)), loop: head.loop, round: [] };
-  const lazy = (x: Name) => C.LAZY.get(x) ?? [];
-  if (head.loop.length > 0) d.round = roundVars({ id: k, params: over, body, loop: head.loop }, lazy(k));
-  const env = new Env(over.flatMap((v, i): [Var, Var][] => (v === d.params[i] ? [] : [[v, d.params[i]!]])));
-  return scoped({ names, binds: [], d }, (sc) => expr(sc, body, env));
-}
-
-// An argument for a lazy parameter (parameter `at` of `callee`, a def of this unit, or null):
-// a constant as it is; a variable passed on as it is, thunk or value; a value that is cheap
-// and total computed before the call; anything else a thunk, its body in a scope of its own.
-// At a round of the def's own loop, an argument that names a parameter whose value is made from
-// the one it is for (acc: roundVars) is computed now: kept lazy, each round's thunk would hold
-// the thunk of a round before. So is one that reads what a match took out of such a parameter.
-function lazyArg(sc: MScope, a: Node, env: Env, callee: Name, at: number, acc?: Round): Node {
-  const cx: StrictCx = {
-    ops: STRICT_OPS,
-    lazy: (d) => C.LAZY.get(d) ?? [],
-    thunk: (v) => sc.d.lazy.has(env.get(v) ?? v),
-    steps: stepsSeen(C.STEPS, sc.d.self),
-  };
-  const budget: { n: number; why?: string } = { n: CHEAP_MAX };
-  const kind = argKind(a, cx, acc, budget);
-  const site = (): string => `argument for ${(TWINS.has(callee!) ? undefined : fun_of(callee!).live[at]?.[1]) ?? `parameter ${at + 1}`} at the call in ${reportRef(name_id("$", sc.names.def))}`;
-  if (kind === "round") return expr(sc, a, env);
-  if (kind === "const") return a.$ === "Prim" && a.op === P.nil ? a : expr(sc, a, env);
-  if (kind === "pass") {
-    const to = env.get((a as Extract<Node, { $: "Var" }>).v) ?? (a as Extract<Node, { $: "Var" }>).v;
-    if (sc.d.lazy.has(to)) markThunked(callee, at, () => `${site()} is ${reportLocal(to.hint)}, which may hold a thunk`);
-    return { $: "Pass", v: to, ty: a.ty };
-  }
-  const body = scoped(sc, (inner) => expr(inner, a, env.sub()));
-  if (process.env.BEND_EMIT_IR_CHECK) formCheck(sc.names.def, body, show(body));
-  if (kind === "now") return { $: "Prim", op: P.eager, args: [body], ty: body.ty };
-  markThunked(callee, at, () => `${site()} is not cheap: ${budget.why ?? "it is not cheap and total"}`);
-  return { $: "Thunk", body, ty: body.ty };
+export function bodyMachine(head: Def, body: Node, over: Var[], names: Scope): Node {
+  const env = new Env(over.flatMap((v, i): [Var, Var][] => (v === head.params[i]!.v ? [] : [[v, head.params[i]!.v]])));
+  return scoped({ names, binds: [], loopArms: head.loop.length }, (sc) => expr(sc, body, env));
 }
 
 // What fn makes in a scope of its own, inside the let* of what it bound there.
 function scoped(sc: MScope, fn: (inner: MScope) => Node): Node {
-  const inner: MScope = { names: sc.names, binds: [], d: sc.d };
+  const inner: MScope = { names: sc.names, binds: [], loopArms: sc.loopArms };
   const body = fn(inner);
   return inner.binds.reduceRight<Node>((b, { v, val }, i) => ({ $: "Let", v, val, body: b, ty: b.ty, ...(i > 0 ? { more: true } : {}) }), body);
 }
@@ -99,7 +49,7 @@ function scoped(sc: MScope, fn: (inner: MScope) => Node): Node {
 function hold(sc: MScope, val: Node, k: string, data: boolean, named: boolean): Var {
   const text = show(val);
   const prior = sc.binds.find((b) => b.text === text && tyFits(b.v.ty, val.ty));
-  if (prior && (/^[^()\s]+$/.test(text) || val.$ === "Force" || data)) return prior.v;
+  if (prior && (/^[^()\s]+$/.test(text) || data)) return prior.v;
   const name = name_local(sc.names, k);
   if (!named) C.FL.held.add(name);
   const v = fresh(C.UNIT, name, val.ty);
@@ -161,7 +111,7 @@ function matchNumber(sc: MScope, n: Extract<Node, { $: "Match" }>, s: Var, env: 
     const given = kind === "Nat" ? [prim(P.natSub, ref(s), num(value))] : fields.length === 1 ? [word(b)] : [prim(P.wordHead, word(b)), word(b + 1)];
     return { pat: { k: "lit" as const, value, bits: b }, body: arm(sc, a.body, fields, given, env, self) };
   });
-  const text = (i: number): string => (sc.d.loop.length > 0 ? showTail(arms[i]!.body, sc.d.loop.length) : show(arms[i]!.body));
+  const text = (i: number): string => (sc.loopArms > 0 ? showTail(arms[i]!.body, sc.loopArms) : show(arms[i]!.body));
   const bare = (i: number): boolean => (rows[i]!.fields ?? []).length === 0;
   const last = arms.length - 1;
   const spare =
@@ -169,7 +119,7 @@ function matchNumber(sc: MScope, n: Extract<Node, { $: "Match" }>, s: Var, env: 
       ? lits_spare(rows.map((r) => [null as never, r.bits!, r.value, 0]), (i) => bare(i) && text(i) === text(last))
       : new Set<number>();
   const kept = arms.map((_, i) => i).filter((i) => i !== last && !spare.has(i));
-  if (kind === "U32" && sc.d.loop.length === 0 && kept.length >= LITS_TABLE_MIN && bare(last) && kept.every((i) => rows[i]!.bits! >= 32 && bare(i) && lits_const(text(i)))) {
+  if (kind === "U32" && sc.loopArms === 0 && kept.length >= LITS_TABLE_MIN && bare(last) && kept.every((i) => rows[i]!.bits! >= 32 && bare(i) && lits_const(text(i)))) {
     const at = new Map<number, string>();
     for (const i of kept) if (!at.has(rows[i]!.value)) at.set(rows[i]!.value, text(i));
     const size = Math.max(...at.keys()) + 1;
@@ -187,18 +137,14 @@ function expr(sc: MScope, n: Node, env: Env): Node {
   // a scope of its own: what it binds and names is not there for what comes after it
   const own = (x: Node, e: Env = env.sub()) => scoped(sc, (inner) => expr(inner, x, e));
   switch (n.$) {
-    case "Var": {
-      const to = env.get(n.v) ?? n.v;
-      return sc.d.lazy.has(to) ? { $: "Force", v: to, ty: to.ty } : ref(to);
-    }
+    case "Var":
+      return ref(env.get(n.v) ?? n.v);
     case "Lit":
     case "Fail":
       return n;
     case "Match": {
-      // the matched value: a variable's own, or of a parameter that may hold a thunk, forced into a binding made here
       const on = (n.on as Extract<Node, { $: "Var" }>).v;
-      const cur = env.get(on) ?? on;
-      const s = sc.d.lazy.has(cur) ? hold(sc, { $: "Force", v: cur, ty: cur.ty }, "t", false, false) : cur;
+      const s = env.get(on) ?? on;
       const self = n.self ? ([n.self, s] as const) : null;
       if (n.num) return matchNumber(sc, n, s, env, self);
       const struct = (k: string) => !CL_OPTIMIZED[C.FL.book.ctrs[k]!.f];
@@ -225,7 +171,6 @@ function expr(sc: MScope, n: Node, env: Env): Node {
         case P.if:
           return typed(n, { ...n, args: [go(n.args[0]!), own(n.args[1]!), own(n.args[2]!)] });
         case P.nil:
-        case P.eager:
         case P.store:
         case P.curSlice: // its index may be a call, which stays where it stands among the arguments around
         case P.natAdd:
@@ -248,16 +193,12 @@ function expr(sc: MScope, n: Node, env: Env): Node {
       return out;
     }
     case "Call": {
-      const lz = C.LAZY.get(n.def) ?? [];
-      const out: Node = { ...n, args: n.args.map((a, i) => (lz[i] ? lazyArg(sc, a, env, n.def, i) : go(a))) };
+      const out: Node = { ...n, args: n.args.map(go) };
       // the def's Lisp name is taken here, after its arguments' names, not where the printer comes to it
       return (name_id("$", n.def), typed(n, out));
     }
-    case "Jump": {
-      const d = sc.d.loop[n.to]!;
-      const lz = C.LAZY.get(d) ?? [];
-      return { ...n, args: n.args.map((a, i) => (lz[i] ? lazyArg(sc, a, env, d, i, d === sc.d.self ? sc.d.round[i] : undefined) : go(a))) };
-    }
+    case "Jump":
+      return { ...n, args: n.args.map(go) };
     case "Lam": {
       const v = fresh(C.UNIT, name_local(sc.names, "x"), n.params[0]!.ty);
       const e = env.sub();

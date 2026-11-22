@@ -16,7 +16,7 @@ import { loopsCl } from "./pass/loops.ts";
 import { reportNotes } from "./pass/values.ts";
 import { unitCheck, unitReset } from "./lower/heads.ts";
 import { reuseCells } from "./pass/reuse.ts";
-import { bodyLowered, settle, unreadOnSomePath } from "./pass/strict.ts";
+import { bodyLowered, unreadOnSomePath } from "./pass/strict.ts";
 import { LIMITS, decide } from "./pass/inline.ts";
 import { STRICT_OPS } from "./pass/strict-ops.ts";
 import { headOf, reachTy } from "./lower/heads.ts";
@@ -24,11 +24,10 @@ import { BEND_VERSION_FILE, CL_RUNTIME_SYMBOLS, DEBUG_MARK, HUGE_UNIT_DEFS, POLI
 import type { Names } from "./codegen/naming.ts";
 import { imageLoad, manifestRead } from "./frontend/load.ts";
 import type { Manifest } from "./frontend/load.ts";
-import { DEFPARAMS, thunkFree } from "./frontend/file.ts";
+import { DEFPARAMS } from "./frontend/file.ts";
 import { file_book, loop_of } from "./frontend/reach.ts";
 import { ctr_live, done_live, fun_of, fun_runs, intr_of, isIOType, term_any, tld_of } from "./frontend/terms.ts";
 import { arenaBar, clSlotDefault } from "./lower/arena.ts";
-import type { Var } from "./ir/node.ts";
 import { products } from "./pass/products.ts";
 import { cursors } from "./pass/cursor.ts";
 import { mergeLoop } from "./pass/merge.ts";
@@ -44,8 +43,6 @@ import type { InlineIn } from "./pass/inline.ts";
 import { headTwin } from "./lower/heads.ts";
 import { suffix } from "./pass/sig.ts";
 import type { Sig } from "./pass/sig.ts";
-import { CHEAP_MAX, cheap, stepsSeen } from "./pass/strict.ts";
-import type { StrictCx } from "./pass/strict.ts";
 import { P } from "./lower/to-values.ts";
 import { CL_LOCKED_SYMBOLS, cl_def, dup_check, f32Entry, f32Work, host_in, host_out, valuesOf } from "./lower/dup-check.ts";
 import { clTypeOf } from "./lower/emit.ts";
@@ -284,7 +281,6 @@ export async function emitCl(
   for (const p of wanted) if (!(REPORT_PASSES as readonly string[]).includes(p)) die(`unknown pass for the report: ${p} (known: ${REPORT_PASSES.join(", ")})`);
   C.REPORT = [];
   C.REPORTING = wanted.length > 0;
-  C.THUNK_WHY = new Map();
   const fullPath = path.resolve(corePath);
   // an image: the modules of a manifest, each into its own file (emitImage)
   const image = opts?.image ?? null;
@@ -441,8 +437,6 @@ export async function emitCl(
   C.PICK_SEEN = new Map();
   const TWINS_OF = new Map<Name, Name[]>();
   C.PASS_NOTES = new Map();
-  // Which parameters are lazy, which of those no call passes a thunk, and which defs are cheap to call: settled on
-  // the value-phase bodies, before any def is lowered to the machine phase (pass/strict.ts).
   // A loop of several defs that one of them can run alone is that def's loop from here on (pass/merge.ts); the
   // others are defs that call it. The one is the def some body calls; with none called, the first that can.
   {
@@ -538,24 +532,17 @@ export async function emitCl(
   }
   {
     const ins = reachableDefs.flatMap(([k]) => {
-      // a def the file does not emit, or whose body it does not lower: its parameters stay strict
       if (intr_of(k) || !bodyLowered((d) => C.DUP_STUBS.has(d), k, loop_of(k))) return [];
       const h = headOf(k);
       const body = valuesOf(k);
       return [{ id: k, params: h.params.map((q) => q.v), body, loop: h.loop }];
     });
-    const facts = settle(ins, STRICT_OPS, maxRounds, process.env.BEND_EMIT_BY_NEED !== "1");
-    C.LAZY = facts.lazy;
-    C.THUNKFREE = new Map([...facts.thunked].map(([k, v]) => [k, v.map((x) => !x)]));
-    C.STEPS = facts;
-    C.THUNK_FOUND = facts.why;
-    const scx = (thunks: ReadonlySet<Var>, self: Name): StrictCx => ({ ops: STRICT_OPS, lazy: (d) => facts.lazy.get(d) ?? [], thunk: (v) => thunks.has(v), steps: stepsSeen(facts, self) });
     const PAIR_PRIMS = new Set(["array_get", "array_get_unchecked", "array_swap", "nat_divmod"]);
+    // All parameters take values, so product flattening never asks whether early evaluation is safe.
     const pr = products(
       C.UNIT,
-      // may hold a thunk: lazy, and some call passes one
-      ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop, lazy: (facts.lazy.get(d.id) ?? []).map((lz, i) => lz && (facts.thunked.get(d.id)?.[i] === true)) })),
-      { pairPrim: (n) => n.$ === "Prim" && PAIR_PRIMS.has(n.op), pick: (n) => n.$ === "Prim" && n.op === P.if, safe: (a, thunks, self) => cheap(a, { n: CHEAP_MAX }, scx(thunks, self)), fn: (d, sig) => name_id("$", d) + (sig ? suffix(sig) : ""), local: (v) => reportLocal(v.hint) },
+      ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop, lazy: [] })),
+      { pairPrim: (n) => n.$ === "Prim" && PAIR_PRIMS.has(n.op), pick: (n) => n.$ === "Prim" && n.op === P.if, safe: () => false, fn: (d, sig) => name_id("$", d) + (sig ? suffix(sig) : ""), local: (v) => reportLocal(v.hint) },
     );
     if (C.REPORTING) for (const x of pr.notes) report("pairs", name_id("$", x.def), x.text);
     for (const d of ins) {
@@ -579,17 +566,13 @@ export async function emitCl(
       headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v, mode: "strict" })), ret: t.ret, body: null, values: t.body, loop: h.loop.length > 0 ? [t.id] : [], inline: "no", origin: { ...h.origin, variant: suffix(t.sig) } }, fname, t.of);
       (TWINS_OF.get(t.of) ?? TWINS_OF.set(t.of, []).get(t.of)!).push(t.id);
     }
-    // the same parameters are lazy; which of them a call passes a thunk, and what a def costs, are found again
-    const twinIns = [...pr.twins.values()].map((t) => ({ id: t.id, params: t.params, body: t.body, loop: headOf(t.id).loop, fixed: t.lazy }));
-    const held = (d: (typeof ins)[number]) => (facts.lazy.get(d.id) ?? []).map((lz, i) => lz && (facts.thunked.get(d.id)?.[i] === true));
-    // a twin's parameter may hold a thunk where the def's parameter it is of may
-    const heldOf = new Map(ins.map((d) => [d.id, held(d)]));
+    const twinIns = [...pr.twins.values()].map((t) => ({ id: t.id, params: t.params, body: t.body, loop: headOf(t.id).loop }));
     const rootOf = new Map<Name, Name>([...pr.twins.values()].map((t) => [t.id, t.of]));
     const cr = cursors(
       C.UNIT,
       [
-        ...ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop, lazy: facts.lazy.get(d.id) ?? [], held: held(d) })),
-        ...[...pr.twins.values()].map((t) => ({ id: t.id, params: t.params, ret: t.ret, body: t.body, loop: headOf(t.id).loop, lazy: t.lazy, held: t.lazy.map((lz, i) => lz && heldOf.get(t.of)?.[t.from[i]!] !== false) })),
+        ...ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop, lazy: [], held: [] })),
+        ...[...pr.twins.values()].map((t) => ({ id: t.id, params: t.params, ret: t.ret, body: t.body, loop: headOf(t.id).loop, lazy: [], held: [] })),
       ],
       { span: P.curSpan, end: P.idxEnd, head: P.curHead, next: P.idxNext, slice: P.curSlice, len: "string_length", curLen: P.curLen, pick: P.if, fn: (d, sig) => name_id("$", d) + (sig ? suffix(sig) : ""), local: (v) => reportLocal(v.hint), ...(process.env.BEND_EMIT_CUR_LOG ? { log: (l: string) => appendFileSync(process.env.BEND_EMIT_CUR_LOG!, l + "\n") } : {}) },
     );
@@ -614,19 +597,8 @@ export async function emitCl(
       headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v, mode: "strict" })), ret: t.ret, body: null, values: t.body, loop: loops ? [t.id] : [], inline: "no", origin: { ...h.origin, variant: (h.origin.variant ?? "") + suffix(t.sig) } }, fname, t.of);
       const root = rootOf.get(t.of) ?? t.of;
       (TWINS_OF.get(root) ?? TWINS_OF.set(root, []).get(root)!).push(t.id);
-      twinIns.push({ id: t.id, params: t.params, body: t.body, loop: loops ? [t.id] : [], fixed: t.lazy });
+      twinIns.push({ id: t.id, params: t.params, body: t.body, loop: loops ? [t.id] : [] });
     }
-    // a twin is given right after its def, as it is printed: a def given later sees what a call of it costs
-    const twinIn = new Map(twinIns.map((t) => [t.id, t]));
-    const again = settle(
-      ins.flatMap((d) => [{ ...d, fixed: facts.lazy.get(d.id) ?? [] }, ...(TWINS_OF.get(d.id) ?? []).map((t) => twinIn.get(t)!)]),
-      STRICT_OPS,
-      maxRounds * 2,
-    );
-    C.LAZY = again.lazy;
-    C.THUNKFREE = new Map([...again.thunked].map(([k, v]) => [k, v.map((x) => !x)]));
-    C.STEPS = again;
-    C.THUNK_FOUND = again.why;
     // a twin is declared inline as a def is, by its body's weight: it is given after its def, so a call of it from
     // a def given later can be inlined
     const at = new Map<Name, number>();
@@ -643,16 +615,16 @@ export async function emitCl(
       children(n).forEach((c) => calls(from, c));
     };
     for (const d of [...ins, ...twinIns]) calls(d.id, d.body);
-    const twinInline: InlineIn[] = twinIns.map((t) => ({ id: t.id, body: t.body, loop: t.loop, refs: refs.get(t.id) ?? 0, forward: forward.has(t.id), lazy: again.lazy.get(t.id) ?? [], ...(caller.has(t.id) ? { caller: caller.get(t.id)! } : {}) }));
+    const twinInline: InlineIn[] = twinIns.map((t) => ({ id: t.id, body: t.body, loop: t.loop, refs: refs.get(t.id) ?? 0, forward: forward.has(t.id), ...(caller.has(t.id) ? { caller: caller.get(t.id)! } : {}) }));
     // which defs are declared inline, on the same bodies
     C.INLINE = decide(
-      [...ins.map((d): InlineIn => ({ id: d.id, body: d.body, loop: d.loop, refs: refCount.get(d.id) ?? 0, forward: C.NO_INLINE.has(d.id), lazy: again.lazy.get(d.id) ?? [], ...(lastCaller.has(d.id) ? { caller: lastCaller.get(d.id)! } : {}) })), ...twinInline].sort(
+      [...ins.map((d): InlineIn => ({ id: d.id, body: d.body, loop: d.loop, refs: refCount.get(d.id) ?? 0, forward: C.NO_INLINE.has(d.id), ...(lastCaller.has(d.id) ? { caller: lastCaller.get(d.id)! } : {}) })), ...twinInline].sort(
         (a, b) => (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0),
       ),
       // a module of an image is counted as the unit it is when it is emitted alone
       C.IMAGE ? (d: Name) => (C.IMAGE!.mods.get(C.IMAGE!.owner.get(d) ?? "")?.defs ?? 0) > HUGE_UNIT_DEFS : reachableDefs.length > HUGE_UNIT_DEFS,
       LIMITS,
-      { pick: (n) => n.$ === "Prim" && n.op === P.if, first: (n) => n.$ === "Prim" && (n.op === P.and || n.op === P.or), delay: (n) => n.$ === "Prim" && n.op === P.eager },
+      { pick: (n) => n.$ === "Prim" && n.op === P.if, first: (n) => n.$ === "Prim" && (n.op === P.and || n.op === P.or) },
     );
     if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, twinInline.map((d) => [name_id("$", d.id), C.INLINE.size.get(d.id), C.INLINE.exp.get(d.id), C.INLINE.inline.has(d.id), C.INLINE.single.has(d.id), d.forward, d.loop.length, d.refs, C.INLINE.kept.has(d.id) ? "kept" : "", (C.INLINE.takes.get(d.id) ?? []).map((k) => name_id("$", k)).join(",")].join("\t") + "\n").join(""));
     if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, [...C.INLINE.full].map(([k, w]) => `full\t${name_id("$", k)}\t${w}\t${C.INLINE.takes.get(k)!.length}\n`).join(""));
@@ -663,7 +635,6 @@ export async function emitCl(
   C.INLINE_FNS = new Set();
   C.INLINE_ALL = new Set([...C.INLINE.inline, ...C.INLINE.kept].map((k) => name_id("$", k)));
   C.LITS_TABLES = new Map();
-  C.THUNK_WHY = new Map();
   const rawDefKeys: Name[] = [];
   for (const [k] of reachableDefs) {
     for (const d of [k, ...(TWINS_OF.get(k) ?? [])]) {
@@ -675,23 +646,6 @@ export async function emitCl(
   if (C.IMAGE) C.IMAGE.at = null;
   reportPicks(reachableDefs.map(([k]) => k));
   reportNotes(reachableDefs.flatMap(([k]) => (C.PASS_NOTES.has(k) ? [[name_id("$", k), C.PASS_NOTES.get(k)]] : [])));
-  // Where the lowering met no call that passes the parameter a thunk, the analysis held it one that may hold a thunk
-  // from a round whose tables were not the last: the report says that, and where.
-  const found = (k: Name, i: number): string | undefined => {
-    const w = C.THUNK_FOUND.get(k)?.[i];
-    return w && `parameter ${fun_of(k).live[i]?.[1] ?? i + 1} is held as one that may hold a thunk: the analysis met a thunk for it at a call in ${reportRef(name_id("$", w.from))} before it settled`;
-  };
-  // Eager arguments: each lazy parameter, thunk-free or not, and why not.
-  for (const [k] of reachableDefs) {
-    const lz = C.LAZY.get(k) ?? [];
-    fun_of(k).live.forEach(([, p], i) => {
-      if (!lz[i]) return;
-      const fn = name_id("$", k);
-      if (thunkFree(k, i)) return report("eager", fn, `applied, parameter ${p} never holds a thunk`);
-      const why = C.THUNK_WHY.get(k)?.[i] ?? found(k, i) ?? `parameter ${p} may hold a thunk: a call passed one`;
-      report("eager", fn, `declined: ${why}`);
-    });
-  }
   // each def's body is the machine-phase node of the last round
   C.UNIT.phase = "machine";
   unitCheck();

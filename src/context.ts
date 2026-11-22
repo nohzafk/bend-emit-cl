@@ -10,21 +10,6 @@ export const C = {
   // Set when the names of an emitted image were read (namesLoad): a describe of one of its modules takes symbols from them.
   NAMES: null as Map<string, Names["modules"][number]> | null,
   FL: undefined! as ReturnType<typeof file_new>,
-  // Laziness. bend computes an argument only when the callee needs it; the
-  // emitted Lisp evaluates arguments before the call. A parameter that its def's
-  // body does not read on every path is lazy: a caller passes a thunk for an
-  // argument that is not cheap, and the body reads it through bforce. The three
-  // tables are settled on the value-phase bodies before any def is lowered to
-  // the machine phase (pass/strict.ts). LAZY: per def, one flag per live parameter.
-  LAZY: new Map<Name, boolean[]>(),
-  // Thunk-free lazy parameters. A lazy parameter whose every caller passes a
-  // value, never a thunk, is read without bforce and typed like a strict one.
-  // THUNKFREE holds one flag per live parameter, false where some call of this
-  // unit passes a thunk or a variable that may hold one.
-  THUNKFREE: new Map<Name, boolean[]>(),
-  // The defs whose body is cheap and total, with what it costs, and the order the analysis had the defs in: a call
-  // of a cheap def given before the def at hand is cheap too (pass/strict.ts, stepsSeen).
-  STEPS: { steps: new Map<Name, number>(), order: new Map<Name, number>() },
   // Why a parameter may hold a thunk, as the analysis found it: for the report, where the lowering met no such call.
   THUNK_FOUND: new Map<Name, ({ from: Name } | undefined)[]>(),
   // Why a parameter got a thunk, for the report: the first call site that passed one, as the lowering met it.

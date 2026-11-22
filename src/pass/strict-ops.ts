@@ -1,8 +1,7 @@
-// ---- What the Strictness Pass Asks of the Printer's Tables ----
-// An operation or a constructor alone is its Lisp form over the variables $0, $1, ...: whether
-// the form always evaluates $i, and whether it is cheap and total (lower/emit.ts, cheapSx) and
-// how many forms it is. The answers depend on the operation, its element type and how many
-// arguments it has, so they are kept by those.
+// ---- Argument Demand and Field Access in Lisp Forms ----
+// To check whether a primitive reads argument i on every path, inspect its Lisp form
+// over placeholders $0, $1, ... . Match lowering uses a separate check to decide
+// where to bind each constructor field.
 import { formOf } from "../codegen/form.ts";
 import { C } from "../context.ts";
 import type { Node } from "../ir/node.ts";
@@ -15,16 +14,13 @@ import type { StrictOps } from "./strict.ts";
 
 type Op = Extract<Node, { $: "Prim" | "Make" }>;
 const BIG = 1 << 20;
-const ALONE = new Map<string, { form: Sx; steps: number | string }>();
-function alone(n: Op): { form: Sx; steps: number | string } {
+const ALONE = new Map<string, Sx>();
+function alone(n: Op): Sx {
   const key = n.$ === "Prim" ? `p ${n.op} ${n.elem ?? ""} ${n.args.length}` : `m ${n.ctor} ${n.args.length}`;
   let hit = ALONE.get(key);
   if (!hit) {
     const form = formOf({ ...n, args: n.args.map((_, i): Node => ({ $: "Var", v: { id: -1 - i, hint: `$${i}`, ty: { k: "any" } }, ty: { k: "any" } })) });
-    const b: { n: number; why?: string } = { n: BIG };
-    const ok = cheapSx(form, b);
-    // the form's own forms: not the arguments, which are counted where they are
-    ALONE.set(key, (hit = { form, steps: ok ? Math.max(1, BIG - b.n - n.args.length) : (b.why ?? "it is not cheap and total") }));
+    ALONE.set(key, (hit = form));
   }
   return hit;
 }
@@ -41,11 +37,9 @@ const native = (c: string) => CL_OPTIMIZED[C.FL.book.ctrs[c]!.f]?.[c];
 
 export const STRICT_OPS: StrictOps = {
   bare,
-  shape: (n) => (n.op === P.and || n.op === P.or ? "and" : n.op === P.if ? "pick" : n.op === P.eager ? "delay" : null),
+  shape: (n) => (n.op === P.and || n.op === P.or ? "and" : n.op === P.if ? "pick" : null),
   // F32.read is no form of the tables: the lowering writes a call that reads the whole string
-  reads: (n, i) => (n.$ === "Prim" && n.op === "f32_read") || sx_strict(alone(n).form, `$${i}`),
-  steps: (n) => (n.$ === "Prim" && n.op === "f32_read" ? "it reads a number out of a string" : alone(n).steps),
-  // a struct's test is its predicate, a field its accessor
-  test: (c) => template(native(c)?.cond),
+  reads: (n, i) => (n.$ === "Prim" && n.op === "f32_read") || sx_strict(alone(n), `$${i}`),
+  // a struct field is read with its accessor
   field: (c, at) => template(native(c)?.elim?.[at]),
 };

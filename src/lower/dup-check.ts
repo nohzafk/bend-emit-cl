@@ -1,7 +1,7 @@
 import { name_local } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import type { HTerm, Name, Of, Scope } from "../emit-cl.ts";
-import { DEFPARAMS, thunkFree } from "../frontend/file.ts";
+import { DEFPARAMS } from "../frontend/file.ts";
 import { ctr_flds, fun_of, intr_of, op_name, term_any, term_force, term_spine, term_strip, tld_of, ty_adt, ty_ann } from "../frontend/terms.ts";
 import { TWINS, defClTypes, headOf, headParams } from "./heads.ts";
 import { show, showArm } from "../codegen/print.ts";
@@ -217,7 +217,7 @@ function bodyOf(k: Name, names: Scope, head: Def = headOf(k)): Node {
   try {
     const own = headOf(k);
     const values = valuesOf(k);
-    const machine = bodyMachine(k, head, values, own.params.map((p) => p.v), names);
+    const machine = bodyMachine(head, values, own.params.map((p) => p.v), names);
     // BEND_EMIT_IR_DUMP=<file>: each body in both phases, appended each time it is lowered; before that, once, the
     // value-phase body as it was before the passes, where they changed it
     if (process.env.BEND_EMIT_IR_DUMP) appendFileSync(process.env.BEND_EMIT_IR_DUMP, `(body ${JSON.stringify(Bend.name_key(k))}\n  (:params${head.params.map((p) => ` (${varShow(p.v)} ${tyShow(p.v.ty)} ${p.mode})`).join("")})\n  (:values ${nodeShow(values)})\n  (:machine ${nodeShow(machine)}))\n`);
@@ -243,10 +243,7 @@ export function cl_def(k: Name): boolean {
   const live = srcNames(k);
   // the head's loop: a def that became an entry of a twin is no loop any more
   const loop = head.loop;
-  const modes = (d: Name): Mode[] => {
-    const lz = C.LAZY.get(d) ?? [];
-    return srcNames(d).map((_, i) => (!lz[i] ? "strict" : thunkFree(d, i) ? "value" : "lazy"));
-  };
+  const modes = (d: Name): Mode[] => srcNames(d).map(() => "strict");
 
   const stub = C.DUP_STUBS.has(k);
   if (stub || loop.length === 0) {
@@ -283,7 +280,7 @@ export function cl_def(k: Name): boolean {
   });
 
   // the def's body: the loop entered at its own arm with its own parameters
-  const whole: Extract<Node, { $: "Loop" }> = { $: "Loop", arms: loop.map((_, i) => ({ params: armParams[i]!, body: bodies[i]! })), entry: loop.indexOf(k), inits: head.params.map((p) => (p.mode === "lazy" ? { $: "Pass", v: p.v, ty: p.v.ty } : ref(p.v))), ty: head.ret };
+  const whole: Extract<Node, { $: "Loop" }> = { $: "Loop", arms: loop.map((_, i) => ({ params: armParams[i]!, body: bodies[i]! })), entry: loop.indexOf(k), inits: head.params.map((p) => ref(p.v)), ty: head.ret };
 
   head.body = whole;
   defClTypes(head);

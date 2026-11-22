@@ -5,8 +5,8 @@ import type { Name } from "../emit-cl.ts";
 
 // The Lisp parameters of each def, as named in its own body.
 export const DEFPARAMS = new Map<Name, string[]>();
-export function thunkFree(k: Name, i: number): boolean {
-  return (C.LAZY.get(k)?.[i] ?? false) && (C.THUNKFREE.get(k)?.[i] ?? true);
+export function thunkFree(_k: Name, _i: number): boolean {
+  return false;
 }
 export function markThunked(k: Name, i: number, why: () => string): void {
   const w = C.THUNK_WHY.get(k) ?? [];
