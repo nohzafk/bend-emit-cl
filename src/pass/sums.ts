@@ -21,7 +21,7 @@
 // The slots of a type: one for each field of its widest constructor, counted by kind. Fields that are words of
 // one type (Nat, U32, Char) share slots of that type; all others share slots of any type. A slot a constructor
 // has no field for holds 0. The fields of a constructor are computed in their order before they go to slots.
-import { children, clone, fresh, readsVar, ref, withChildren } from "../ir/node.ts";
+import { children, clone, freeVars, fresh, readsVar, ref, withChildren } from "../ir/node.ts";
 import type { CtorId, DefId, Node, Unit, Var } from "../ir/node.ts";
 import { ANY, U32 } from "../ir/types.ts";
 import type { Ty, TypeId } from "../ir/types.ts";
@@ -356,6 +356,7 @@ export function sums(u: Unit, defs: readonly SumDef[], ops: SumOps): Sums {
                   env2.set(v, sp);
                   return [sp.tag, ...sp.slots];
                 });
+                e.made++;
                 const body = conv(n.body, env2, k);
                 return { $: "BindValues", vars, val: c, body, ty: body.ty };
               } catch (x) {
@@ -394,6 +395,10 @@ export function sums(u: Unit, defs: readonly SumDef[], ops: SumOps): Sums {
             return jump(n, env);
           case "Fail":
             return { ...n, ty: tyOf(n) };
+          case "Lam":
+            // a function value keeps what it reads: the record, not its parts
+            for (const v of freeVars(n)) if (env.has(v)) throw new No("n17");
+            break;
           default:
         }
         if (k?.leaf) return k.leaf(n, env);

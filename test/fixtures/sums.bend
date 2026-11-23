@@ -268,6 +268,28 @@ def f1.go(+fuel: Nat, s: Sf, seen: List<&2, Sf>) -> Nat:
 def case_f1(+u: U32, +fuel: Nat) -> Nat:
   f1.go(fuel, SfA{u}, [])
 
+def f4.read(s: Sf, +x: U32) -> U32:
+  match s:
+    case SfA{+u}:
+      (u + x : U32)
+    case SfB{+u, +v}:
+      (u + v + x : U32)
+
+# f4 ends in a function value that reads its state
+def f4.go(+fuel: Nat, s: Sf) -> U32 -> U32:
+  match fuel:
+    case 0n:
+      (+x: U32) => f4.read(s, x)
+    case 1n+f:
+      match s:
+        case SfA{+u}:
+          f4.go(f, SfB{u, (u + 1 : U32)})
+        case SfB{+u, +v}:
+          f4.go(f, SfA{(u + v : U32)})
+
+def case_f4(+u: U32, +fuel: Nat, +x: U32) -> U32:
+  f4.go(fuel, SfA{u})(x)
+
 type Tr is Data:
   TrLeaf{v: U32}
   TrFork{l: Tr, r: Tr}

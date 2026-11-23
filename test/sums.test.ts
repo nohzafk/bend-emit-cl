@@ -79,6 +79,8 @@ const ROWS: Row[] = [
   ["case_f3", [5, 2], 0],
   ["case_f3", [5, 5], 0],
   ["case_f3", [0, 3], 9],
+  ["case_f4", [1, 3, 10], 17],
+  ["case_f4", [5, 0, 2], 7],
 ];
 // main mixes the results of every case, by `bend`
 const MAIN = 1863688;
@@ -246,7 +248,7 @@ describe("sums fixture", () => {
   // ---- declined ----
   test("f: the loops that need the record, walk a tree, or have a type too wide get no twin", () => {
     const { lisp } = variants.on;
-    for (const fn of ["$f1_go", "$f2_down", "$f3_go"]) expect(has(lisp, fn), fn).toBe(true);
+    for (const fn of ["$f1_go", "$f2_down", "$f3_go", "$f4_go"]) expect(has(lisp, fn), fn).toBe(true);
     expect(lisp).not.toMatch(/\(defun \$f\d_\w+\$t[pr]\d/);
   });
 
@@ -258,11 +260,11 @@ describe("sums fixture", () => {
       expect(of(def), def).toHaveLength(1);
       expect(of(def)[0], def).toContain("applied");
     }
-    for (const def of ["f1.go", "f2.down"]) {
+    for (const def of ["f1.go", "f2.down", "f4.go"]) {
       expect(of(def), def).toHaveLength(1);
       expect(of(def)[0], def).toContain("declined");
     }
-    // a type too wide is not a candidate at all: the pass says nothing of it, and does not apply
+    // a type too wide is declined by its width
     expect(of("f3.go").some((l) => l.includes("declined") && l.includes("more than"))).toBe(true);
   });
 
