@@ -177,3 +177,20 @@ which calls `mk` with a record it has taken apart, allocates a new record instea
 In host-app's image no def lost a twin to the frames rules for a call bound to a name or under a test: reuse is
 applied at 8 places and declined at 2 before and after. To keep both, the loop a maker becomes would take the
 cell as one more slot and fill it at its ends; not done.
+
+## A loop whose state is a sum type made anew each round
+
+The hub's json parser drives twelve states (`Sb`: BValue, BStr, BNum, BAfter, ...) from one loop, `runb`:
+each round matches the state, calls a helper, and the helper returns the next state as a new record that the
+next round takes apart. The products pass splits the (bytes, state, depth) triple, but the state is a sum and
+stays a record: 424,019 of them for one parse of the 1.36 MB benchmark input.
+
+Measured by hand on the emitted Lisp (one tagbody label per state, the fields as the loop's variables, each
+helper's body in its arm with a `go` to the next state): parse.bytes 9.5 to 7.7 ms, 35.4 to 16.7 MB a call,
+the same answer. Bend's native build takes 3.3 ms, so the rest of the distance is elsewhere (conses, byte
+buffers, the stack of open containers).
+
+Not done. It needs two things the emitter lacks: a helper that returns the state placed in the loop although
+it is over the inline weight, and a Jump whose argument is a known constructor entering that constructor's
+arm directly, which is a loop with several entries. How many loops of the image and of the hub have this
+shape is not counted; json is the one seen.
