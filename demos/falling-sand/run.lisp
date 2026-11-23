@@ -23,6 +23,7 @@
   (when secs (setf sand-demo::*quit-after* (parse-integer secs)))
   (when seed (setf sand-demo::*first-seed* (parse-integer seed)))
   (when (sb-posix:getenv "SAND_AUTOPOUR") (setf sand-demo::*autopour* t))
+  (when (sb-posix:getenv "SAND_REC") (setf sand-demo::*hud-keys* nil))
   ;; For smoke tests: load a file a second after the window opens, from another
   ;; thread, the way a REPL would.
   (when script

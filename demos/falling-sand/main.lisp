@@ -112,11 +112,13 @@
           ((and *parked* (= key 8)) (setf *park-choice* 'skip-frame))
           ((= key 27) (setf *running* nil)))))
 
+(defvar *hud-keys* t "Draw the key help line; NIL for screen recordings (SAND_REC).")
+
 (defun hud (r fps)
   (declare (type fixnum fps))
   (sdl3:set-render-draw-blend-mode r sdl3:+blend+)
   (sdl3:set-render-draw-color r 0 0 0 170)
-  (sdl3:with-frect (box 0 0 1024 156) (sdl3:render-fill-rect r box))
+  (sdl3:with-frect (box 0 0 1024 (if *hud-keys* 156 132)) (sdl3:render-fill-rect r box))
   (sdl3:set-render-scale r 2f0 2f0)
   (sdl3:set-render-draw-color r 235 235 235 255)
   ;; line 1: speed
@@ -158,9 +160,10 @@
         do (t-str (if (zerop k) " | pouring " " ")) (t-name name))
   (t-draw r 4 52)
   ;; line 6: keys
-  (t-reset)
-  (t-str "1-7 brush RMB erase U path S shader -/= speed R world C clear")
-  (t-draw r 4 64)
+  (when *hud-keys*
+    (t-reset)
+    (t-str "1-7 brush RMB erase U path S shader -/= speed R world C clear")
+    (t-draw r 4 64))
   (sdl3:set-render-scale r 1f0 1f0)
   (let ((banner *parked*))
     (when banner

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Regenerate the cell table from sand.bend, then check every proof against it.
+python3 gen_cell_facts.py > cell_facts.bend && ./bend-check PROOF.bend --verdict
