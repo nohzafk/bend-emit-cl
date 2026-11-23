@@ -623,19 +623,25 @@ export const CL_RUNTIME = `
 ;; 2^d slots of one word each: a depth whose slots pass array-total-size-limit or
 ;; whose bytes pass the whole dynamic space signals before anything is allocated.
 ;; d is compared first, so a huge d never builds 2^d itself.
+;; An Array is a simple-vector everywhere (its declared type in every ftype); new and set are inline
+;; and say so, so a write is an indexed store and no call.
+(declaim (inline array-new))
 (defun array-new (d v)
+  (declare (type (integer 0 #.most-positive-fixnum) d))
   (when (or (>= d (integer-length array-total-size-limit))
             (>= (ash 1 d) array-total-size-limit)
             (> (* (ash 1 d) sb-vm:n-word-bytes) (sb-ext:dynamic-space-size)))
     (error "bend: Array.new of depth ~d asks for 2^~d slots, more than this Lisp can allocate (~d bytes of dynamic space)"
            d d (sb-ext:dynamic-space-size)))
-  (make-array (ash 1 d) :initial-element v))
+  (make-array (the (integer 1 (#.array-total-size-limit)) (ash 1 d)) :initial-element v))
 
 (defun array-node (a b)
   (concatenate 'vector a b))
 
+(declaim (inline array-set))
 (defun array-set (a i v)
-  (setf (aref a (logand i (1- (length a)))) v)
+  (declare (type simple-vector a) (type (integer 0 #.most-positive-fixnum) i))
+  (setf (svref a (logand i (1- (length a)))) v)
   a)
 
 (defun array-get (a i)
