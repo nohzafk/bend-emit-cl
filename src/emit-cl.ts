@@ -32,6 +32,7 @@ import { products } from "./pass/products.ts";
 import { cursors } from "./pass/cursor.ts";
 import { mergeLoop } from "./pass/merge.ts";
 import { sinkCalls } from "./pass/sink.ts";
+import { sums } from "./pass/sums.ts";
 import { mapTails } from "./pass/twin.ts";
 import { size } from "./pass/inline.ts";
 import { bare } from "./lower/to-values.ts";
@@ -141,6 +142,7 @@ export function tpl(t: string, xs: string[]): string {
 export type Origin = { def: string; file: string; line: number; variant: string | null };
 
 const ORIGIN_SUFFIXES: [RegExp, string | ((twin: string) => string)][] = [
+  [/^t(?:p\d+)*(?:r\d+)*$/, "sum as tag and fields"],
   [
     /^s\d+(?:[fsx]|r\d+)*(?:_\d+(?:[fsx]|r\d+)*)*$/,
     (twin) => {
@@ -596,7 +598,37 @@ export async function emitCl(
       headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v })), ret: t.ret, body: null, values: t.body, loop: loops ? [t.id] : [], inline: "no", origin: { ...h.origin, variant: (h.origin.variant ?? "") + suffix(t.sig) } }, fname, t.of);
       const root = rootOf.get(t.of) ?? t.of;
       (TWINS_OF.get(root) ?? TWINS_OF.set(root, []).get(root)!).push(t.id);
+      rootOf.set(t.id, root);
       twinIns.push({ id: t.id, params: t.params, body: t.body, loop: loops ? [t.id] : [] });
+    }
+    // a loop whose state is a sum: the tag and the fields as values
+    if (process.env.BEND_EMIT_SUMS === "1") {
+      const sr = sums(
+        C.UNIT,
+        [...ins, ...twinIns].map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop })),
+        { pick: (n) => n.$ === "Prim" && n.op === P.if, skip: (t) => t === "Maybe", fn: (d) => name_id("$", d), ...(process.env.BEND_EMIT_SUMS_LOG ? { log: (l: string) => appendFileSync(process.env.BEND_EMIT_SUMS_LOG!, l + "\n") } : {}) },
+      );
+      if (C.REPORTING) for (const x of sr.notes) report("sums", name_id("$", x.def), x.text);
+      const wasLoopS = new Map([...sr.twins.values()].map((t) => [t.of, headOf(t.of).loop.length > 0]));
+      for (const [id, body] of sr.bodies) {
+        const h = headOf(id);
+        h.values = body;
+        h.loop = [];
+        const d = ins.find((x) => x.id === id) ?? twinIns.find((x) => x.id === id)!;
+        d.body = body;
+        d.loop = [];
+      }
+      for (const t of sr.twins.values()) {
+        const h = headOf(t.of);
+        const fname = name_id("$", t.of) + t.suffix;
+        C.FL.ids.set("$" + t.id, fname);
+        C.FL.taken.add(fname);
+        const loops = wasLoopS.get(t.of)!;
+        headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v })), ret: t.ret, body: null, values: t.body, loop: loops ? [t.id] : [], inline: "no", origin: { ...h.origin, variant: (h.origin.variant ?? "") + t.suffix } }, fname, t.of);
+        const root = rootOf.get(t.of) ?? t.of;
+        (TWINS_OF.get(root) ?? TWINS_OF.set(root, []).get(root)!).push(t.id);
+        twinIns.push({ id: t.id, params: t.params, body: t.body, loop: loops ? [t.id] : [] });
+      }
     }
     // a twin is declared inline as a def is, by its body's weight: it is given after its def, so a call of it from
     // a def given later can be inlined
