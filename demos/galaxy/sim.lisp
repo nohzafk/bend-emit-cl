@@ -3,7 +3,7 @@
 ;; Load out/galaxy.lisp and server.lisp first.
 (defpackage :galaxy
   (:use :cl)
-  (:export :start :*law-label* :*field* :*n*))
+  (:export :start :*law-label* :*field* :*shape* :*n* :*omega*))
 (in-package :galaxy)
 
 (deftype f32v () '(simple-array single-float (*)))
@@ -25,13 +25,19 @@
 (declaim (type function *field*))
 (defvar *field*
   (lambda (x y z vx vy vz time)
-    (declare (type single-float x y z vx vy vz time) (ignore vx vy vz time)
-             (optimize (speed 3) (safety 0)))
-    ;; A harmonic well: every particle orbits with the same period, so the
-    ;; arms turn as one instead of winding up into rings.
-    (let ((k (- (* (the single-float *omega*) (the single-float *omega*)))))
-      (values (* k x) (* k y) (* k z))))
-  "The force on one particle: (x y z vx vy vz time) -> fx fy fz, single-floats.")
+    (declare (ignore x y z vx vy vz time))
+    (values 0.0 0.0 0.0))
+  "The force on one particle: (x y z vx vy vz time) -> fx fy fz, single-floats.
+DEFFIELD in dsl.lisp replaces it.")
+
+(declaim (type function *shape*))
+(defvar *shape*
+  (lambda (i n)
+    (declare (ignore i n))
+    (values 0.0 0.0 0.0 0.0 0.0 0.0))
+  "Where particle I of N starts: (i n) -> x y z vx vy vz. DEFSHAPE replaces it.")
+
+(defvar *on-hello* nil "Called when a page connects, to send it the scene's label.")
 
 ;; Commands from the browser, applied by the simulation thread between frames.
 (defvar *reset* t)
@@ -39,33 +45,43 @@
 
 (defun on-message (text)
   (cond ((string= text "reset") (setf *reset* t))
+        ((string= text "hello") (when *on-hello* (funcall *on-hello*)))
         ((string= text "pause") (setf *paused* (not *paused*)))
         ((eql 0 (search "n=" text))
          (let ((n (parse-integer text :start 2 :junk-allowed t)))
            (when (and n (<= 1000 n +max-n+)) (setf *n* n *reset* t))))))
 
+(defvar *seed-state* (make-random-state t))
+
+(defun rand ()
+  "A uniform single-float in [0, 1), for shapes."
+  (random 1.0 *seed-state*))
+
+(defun gauss ()
+  "A standard normal single-float, for shapes."
+  (* (sqrt (* -2 (log (- 1.0 (rand))))) (cos (* 2 (float pi 1.0) (rand)))))
+
+(defun clamp (v limit)
+  "V as a single-float in [-LIMIT, LIMIT]; anything that is not a real number becomes 0."
+  (let ((f (if (realp v) (float v 1.0) 0.0)))
+    (if (= f f) (max (- limit) (min limit f)) 0.0)))
+
 (defun seed-galaxy (pos vel n)
-  "Three spiral arms in the x-z plane, each particle on a circular orbit."
+  "Place N particles where *SHAPE* says. The guard laws keep a particle in the
+box only once it is inside, so positions are clamped into it, and velocities
+under the speed limit of 4 per axis."
   (declare (type f32v pos vel) (type fixnum n))
-  (let ((state (make-random-state t))
-        (omega *omega*))
-    (flet ((gauss () (* (sqrt (* -2 (log (- 1.0 (random 1.0 state)))))
-                        (cos (* 2 pi (random 1.0 state))))))
-      (dotimes (i n)
-        (let* ((arm (mod i 3))
-               (r (+ 0.04 (* 0.82 (expt (random 1.0 state) 0.8))))
-               (theta (+ (* arm (/ (* 2 pi) 3)) (* 4.5 r) (* 0.35 (gauss) (- 1.1 r))))
-               (j (* 3 i))
-               (x (* r (cos theta)))
-               (z (* r (sin theta)))
-               (y (* 0.04 (gauss) (- 1.0 (* 0.8 r))))
-               (v (* omega r)))
-          (setf (aref pos j) (coerce x 'single-float)
-                (aref pos (+ j 1)) (coerce y 'single-float)
-                (aref pos (+ j 2)) (coerce z 'single-float)
-                (aref vel j) (coerce (* v (- (sin theta))) 'single-float)
-                (aref vel (+ j 1)) 0.0
-                (aref vel (+ j 2)) (coerce (* v (cos theta)) 'single-float)))))))
+  (let ((*seed-state* (make-random-state t))
+        (shape *shape*))
+    (dotimes (i n)
+      (multiple-value-bind (x y z vx vy vz) (funcall shape i n)
+        (let ((j (* 3 i)))
+          (setf (aref pos j) (clamp x 0.999)
+                (aref pos (+ j 1)) (clamp y 0.999)
+                (aref pos (+ j 2)) (clamp z 0.999)
+                (aref vel j) (clamp vx 3.99)
+                (aref vel (+ j 1)) (clamp vy 3.99)
+                (aref vel (+ j 2)) (clamp vz 3.99)))))))
 
 (defun step-all (pos vel n dt time)
   (declare (type f32v pos vel) (type fixnum n) (type single-float dt time)

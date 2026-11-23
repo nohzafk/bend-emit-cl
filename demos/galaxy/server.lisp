@@ -5,7 +5,7 @@
 
 (defpackage :galaxy-server
   (:use :cl)
-  (:export :start-server :stop-server :ws-send-binary :client-connected-p
+  (:export :start-server :stop-server :ws-send-binary :ws-send-text :client-connected-p
            :*on-message*))
 (in-package :galaxy-server)
 
@@ -100,6 +100,11 @@
   (check-type end (integer 0 #.most-positive-fixnum))
   (assert (<= end (length octets)))
   (send-frame 2 octets end))
+
+(defun ws-send-text (string)
+  "Send STRING as one text message. It conses; use it for rare messages, not frames."
+  (let ((octets (sb-ext:string-to-octets string :external-format :utf-8)))
+    (send-frame 1 octets (length octets))))
 
 (defun read-http-line (stream)
   (let ((line (make-array 0 :element-type 'character :adjustable t :fill-pointer 0)))

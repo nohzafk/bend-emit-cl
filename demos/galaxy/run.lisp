@@ -3,7 +3,7 @@
 (declaim (sb-ext:muffle-conditions sb-ext:compiler-note))
 (load (compile-file "out/handshake.lisp"))
 (load (compile-file "out/galaxy.lisp"))
-(dolist (f '("server" "sim"))
+(dolist (f '("server" "sim" "dsl"))
   (load (compile-file (format nil "~a.lisp" f)
                       :output-file (merge-pathnames (format nil "out/~a.fasl" f)))))
 
@@ -21,6 +21,13 @@
       (port (galaxy-server:start-server)))
   (when secs (setf galaxy::*quit-after* (parse-integer secs)))
   (when n (setf galaxy:*n* (parse-integer n)))
+  ;; For smoke tests: load a file a second after start, from another thread,
+  ;; the way a REPL would.
+  (let ((script (sb-posix:getenv "GALAXY_SCRIPT")))
+    (when script
+      (sb-thread:make-thread
+       (lambda () (sleep 1) (let ((*package* (find-package :galaxy))) (load script)))
+       :name "script")))
   (let ((url (format nil "http://127.0.0.1:~d/" port)))
     (format t "~&galaxy: ~a~%" url)
     (unless (sb-posix:getenv "GALAXY_NO_OPEN")

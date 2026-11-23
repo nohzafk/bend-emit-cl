@@ -113,14 +113,16 @@ window.addEventListener('resize', () => {
 });
 
 // The newest frame wins; older ones that arrive within one draw are dropped.
-let latest = null, socket = null, open = false;
+let latest = null, socket = null, open = false, sceneLabel = '';
 let stats = { frame: 0, n: 0, stepMs: 0, consed: 0, simFps: 0, bytes: 0 };
 function connect() {
   socket = new WebSocket(`ws://${location.host}/ws`);
   socket.binaryType = 'arraybuffer';
-  socket.onopen = () => { open = true; };
+  socket.onopen = () => { open = true; socket.send('hello'); };
   socket.onclose = () => { open = false; setTimeout(connect, 1000); };
-  socket.onmessage = (e) => { latest = e.data; };
+  socket.onmessage = (e) => {
+    if (typeof e.data === 'string') sceneLabel = e.data; else latest = e.data;
+  };
 }
 connect();
 const send = (text) => { if (open) socket.send(text); };
@@ -167,6 +169,7 @@ function frame() {
       `browser ${fps.toFixed(0)} FPS | SBCL ${stats.simFps.toFixed(0)} FPS | frame ${stats.frame}\n` +
       `${stats.n.toLocaleString()} particles | core step ${stats.stepMs.toFixed(2)} ms` +
       ` | consed ${stats.consed.toFixed(0)} B/frame | ${(stats.bytes / 1024).toFixed(0)} KB/frame\n` +
+      `${sceneLabel}\n` +
       `<span class="${lawClass}">${lawLabel}</span>`;
   }
 }
