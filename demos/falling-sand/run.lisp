@@ -1,7 +1,7 @@
 ;; sbcl --load run.lisp   (run.sh emits out/sand.lisp first)
 (setf *compile-verbose* nil *compile-print* nil)
 (load (compile-file "out/sand.lisp"))
-(dolist (f '("sdl3" "world" "scene" "dsl" "main"))
+(dolist (f '("sdl3" "world" "scene" "dsl" "main" "park"))
   (load (compile-file (format nil "~a.lisp" f)
                       :output-file (merge-pathnames (format nil "out/~a.fasl" f)))))
 

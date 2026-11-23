@@ -6,7 +6,7 @@
            #:set-texture-scale-mode #:update-texture #:render-clear #:render-texture
            #:render-present #:set-render-vsync #:set-render-draw-color
            #:set-render-draw-blend-mode #:render-fill-rect #:set-render-scale
-           #:render-debug-text #:poll-event #:get-mouse-state #:get-error
+           #:render-debug-text #:render-read-pixels #:destroy-surface #:poll-event #:get-mouse-state #:get-error
            #:+init-video+ #:+argb8888+ #:+streaming+ #:+event-quit+ #:+event-key-down+
            #:+blend+ #:with-frect #:event-type #:event-key #:+button-left+ #:+button-right+))
 (in-package :sdl3)
@@ -60,6 +60,9 @@
   (r sb-sys:system-area-pointer) (x sb-alien:single-float) (y sb-alien:single-float)
   (str sb-sys:system-area-pointer))     ; a NUL-terminated byte buffer, so no string is converted per call
 (defsdl poll-event "SDL_PollEvent" (sb-alien:boolean 8) (event sb-sys:system-area-pointer))
+(defsdl render-read-pixels "SDL_RenderReadPixels" sb-sys:system-area-pointer
+  (r sb-sys:system-area-pointer) (rect sb-sys:system-area-pointer))
+(defsdl destroy-surface "SDL_DestroySurface" sb-alien:void (s sb-sys:system-area-pointer))
 (defsdl get-mouse-state "SDL_GetMouseState" sb-alien:unsigned-int
   (x sb-sys:system-area-pointer) (y sb-sys:system-area-pointer))
 

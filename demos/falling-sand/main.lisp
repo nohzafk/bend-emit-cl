@@ -59,6 +59,9 @@
 (defvar *law-label* "block laws L1-L6: stated, proof pending"
   "Set by run.lisp from the result of the proof gate.")
 (defvar *quit-after* nil "Seconds to run before closing, for smoke tests.")
+(defvar *parked* nil
+  "While the simulation thread is parked (park.lisp): the banner, three simple strings.")
+(defvar *park-choice* nil "A restart the window picked: RETRY-FRAME or SKIP-FRAME.")
 (defvar *autopour* nil "Pour sand, water and lava from three fixed points, for smoke tests.")
 
 ;; Brush requests from the main thread: a ring of (x y material radius).
@@ -75,33 +78,9 @@
             (aref *ring* (+ k 2)) m (aref *ring* (+ k 3)) radius)
       (setf *ring-tail* (mod (1+ *ring-tail*) +ring+)))))
 
-(defun drain-paint ()
-  (loop until (= *ring-head* *ring-tail*) do
-    (let* ((k (* 4 *ring-head*)) (m (aref *ring* (+ k 2))) (custom *mouse-brush*))
-      (if (and (< m 0) custom)
-          (funcall (the function (third custom)) (aref *ring* k) (aref *ring* (+ k 1)))
-          (paint (aref *ring* k) (aref *ring* (+ k 1)) (aref *ring* (+ k 3)) (max 0 m))))
-    (setf *ring-head* (mod (1+ *ring-head*) +ring+))))
-
-(defun simulate ()
-  (loop while *running* do
-    (sb-thread:wait-on-semaphore *tick*)
-    (setf *time* (/ (float (- (get-internal-real-time) *t0*) 1f0)
-                    #.(float internal-time-units-per-second 1f0)))
-    (let ((b0 (sb-ext:get-bytes-consed)))
-      (sb-thread:with-mutex (*lock*)
-        (run-pending)
-        (drain-paint)
-        (unless *paused* (run-emitters)))
-      (unless *paused*
-        (let ((t0 (get-internal-real-time)))
-          (dotimes (k *steps-per-frame*) (step-world))
-          (setf *step-us* (- (get-internal-real-time) t0))))
-      (take-census)
-      (funcall (the function *shader*) *back*)
-      (setf *consed* (- (sb-ext:get-bytes-consed) b0)))
-    (sb-thread:with-mutex (*lock*)
-      (rotatef *front* *back*))))
+;; The simulation thread's loop, SIMULATE, is in park.lisp: each frame runs
+;; under restarts there.
+(declaim (ftype function simulate))
 
 ;; ---------------------------------------------------------------------------
 ;; The main thread.
@@ -129,6 +108,8 @@
           ((= key (char-code #\r)) (post #'random-scene))
           ((= key (char-code #\=)) (setf *steps-per-frame* (min 16 (1+ *steps-per-frame*))))
           ((= key (char-code #\-)) (setf *steps-per-frame* (max 1 (1- *steps-per-frame*))))
+          ((and *parked* (= key 13)) (setf *park-choice* 'retry-frame))
+          ((and *parked* (= key 8)) (setf *park-choice* 'skip-frame))
           ((= key 27) (setf *running* nil)))))
 
 (defun hud (r fps)
@@ -180,7 +161,16 @@
   (t-reset)
   (t-str "1-7 brush RMB erase U path S shader -/= speed R world C clear")
   (t-draw r 4 64)
-  (sdl3:set-render-scale r 1f0 1f0))
+  (sdl3:set-render-scale r 1f0 1f0)
+  (let ((banner *parked*))
+    (when banner
+      (sdl3:set-render-draw-color r 150 20 20 225)
+      (sdl3:with-frect (box 0 880 1024 144) (sdl3:render-fill-rect r box))
+      (sdl3:set-render-scale r 2f0 2f0)
+      (sdl3:set-render-draw-color r 255 255 255 255)
+      (loop for line in banner for y from 446 by 14
+            do (t-reset) (t-str line) (t-draw r 8 y))
+      (sdl3:set-render-scale r 1f0 1f0))))
 
 (defun dump-ppm (path)
   (with-open-file (o path :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
@@ -188,6 +178,28 @@
     (loop for p across *front*
           do (write-byte (ldb (byte 8 16) p) o) (write-byte (ldb (byte 8 8) p) o)
              (write-byte (ldb (byte 8 0) p) o))))
+
+(defvar *shot-path* nil
+  "For tests: a path; the window writes its next rendered frame there as PPM.")
+
+(defun dump-window (r path)
+  "Write what renderer R has drawn, HUD and banner included, as a PPM."
+  (let ((s (sdl3:render-read-pixels r (sb-sys:int-sap 0))))
+    (unless (zerop (sb-sys:sap-int s))
+      ;; SDL_Surface: flags, format, w, h, pitch (u32/int at 0..16), pixels at 24.
+      (let* ((fmt (sb-sys:sap-ref-32 s 4)) (w (sb-sys:signed-sap-ref-32 s 8))
+             (h (sb-sys:signed-sap-ref-32 s 12)) (pitch (sb-sys:signed-sap-ref-32 s 16))
+             (px (sb-sys:sap-ref-sap s 24)) (abgr (= fmt #x16762004)))
+        (with-open-file (o path :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
+          (loop for ch across (format nil "P6 ~a ~a 255~%" w h) do (write-byte (char-code ch) o))
+          (dotimes (y h)
+            (dotimes (x w)
+              (let* ((p (sb-sys:sap-ref-32 px (+ (* y pitch) (* 4 x))))
+                     (a (ldb (byte 8 16) p)) (b (ldb (byte 8 0) p)))
+                (write-byte (if abgr b a) o) (write-byte (ldb (byte 8 8) p) o)
+                (write-byte (if abgr a b) o)))))
+        (format t "~&shot: ~a ~ax~a format #x~x~%" path w h fmt)))
+    (sdl3:destroy-surface s)))
 
 (defun start ()
   ;; Cocoa and Metal compute with floats that SBCL's default traps turn into
@@ -235,6 +247,8 @@
             (sdl3:render-clear r)
             (sdl3:render-texture r tex null null)
             (hud r fps)
+            (let ((shot *shot-path*))
+              (when shot (setf *shot-path* nil) (dump-window r shot)))
             (sdl3:render-present r)
             (incf frames)
             (when (and *quit-after*
@@ -247,5 +261,5 @@
               (when (>= (- now t-fps) internal-time-units-per-second)
                 (setf fps frames frames 0 t-fps now))))))
       (sb-thread:signal-semaphore *tick*)
-      (sb-thread:join-thread sim :default nil))
+      (sb-thread:join-thread sim :default nil :timeout 2))
     (sdl3:quit)))
