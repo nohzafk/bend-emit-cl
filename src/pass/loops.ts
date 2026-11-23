@@ -20,6 +20,11 @@
 //
 // A call of itself that is not on such a path stays a call. A def of a loop that runs several defs is left as it is.
 //
+// A loop of one value whose every frame's hole is a list cell in front of r, `x <> f(t)` with x free of calls of
+// the def, keeps no frames: it builds the list from its first cell (Loop.cells, ir/node.ts). Each such Jump makes
+// its cell, with x, in the round and links it behind the last cell, and the round it starts fills that cell's tail.
+// x is then evaluated in the round, before the Jump's arguments, as it is written, and not after the call.
+//
 // Before that, the def is tried as a loop over a buffer, which is cheaper than frames: a def whose every end is
 // either a value without a call of the def, or characters and strings in front of its call of itself,
 // `SCon{c, f(t)}` or `"&amp;" ++ f(t)`. Such an end is a Jump with pieces (Piece, ir/node.ts): the pieces are
@@ -49,12 +54,13 @@ export const selfCalls = (n: Node, id: string): number => (n.$ === "Call" && n.d
 export interface Ops {
   all: (n: Node) => boolean; // evaluatesAll
   piece: (n: Node) => boolean | null; // a character (true) or a string (false) put in front of the node's second part; else null
+  cell: (n: Node) => boolean; // a list cell of the node's two parts: a CL cons
   name: (v: Var) => string; // a variable as a report names it
   held: (v: Var) => boolean; // the lowering bound it itself: the source has no name for it
 }
 
 export interface Looped {
-  kind: "buffer" | "frames";
+  kind: "buffer" | "frames" | "cells";
   loop: Loop;
   jumps: number; // the calls of itself that became a Jump, with a frame or without
   calls: number; // those a round still makes as calls
@@ -76,6 +82,12 @@ export const FORMS: Ops = {
     const kids = children(n);
     if (typeof f === "string" || f.length !== 3 || kids.length !== 2 || (f[0] !== "bstr-con" && f[0] !== "bstr-append") || f[1] !== formOf(kids[0]!) || f[2] !== formOf(kids[1]!)) return null;
     return f[0] === "bstr-con";
+  },
+  cell: (n) => {
+    if (n.$ !== "Make") return false;
+    const f = formOf(n);
+    const kids = children(n);
+    return typeof f !== "string" && f.length === 3 && kids.length === 2 && f[0] === "cons" && f[1] === formOf(kids[0]!) && f[2] === formOf(kids[1]!);
   },
   name: (v) => (C.FL.held.has(v.hint) ? "a value it computes on the way" : reportLocal(v.hint)),
   held: (v) => C.FL.held.has(v.hint),
@@ -249,7 +261,7 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
     if (bufferCandidate(d, body.arms[body.entry]!.body, ops)) say("fwd", "declined: it is part of a loop that runs several defs");
     return say("frames", "declined: it is part of a loop that runs several defs"), null;
   }
-  if (body.$ === "Loop" && (body.frames || body.buffer)) return null;
+  if (body.$ === "Loop" && (body.frames || body.buffer || body.cells)) return null;
   let arm: LoopArm;
   let inits: Node[];
   if (body.$ === "Loop") {
@@ -429,6 +441,19 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
     return f === whole ? site(whole) : ends(f, (e) => e);
   };
   const out = ends(arm.body, (e) => e);
+  // every frame's hole a list cell in front of r: the cells are linked forward, and there are no frames
+  const cellOf = (h: Node): Node | null => {
+    const m = unthe(h);
+    if (m.$ !== "Make" || !ops.cell(m)) return null;
+    const [e, rest] = m.args as [Node, Node];
+    return bare(rest) && selfCalls(e, d.id) === 0 ? e : null;
+  };
+  const cells = rs || sites.length === 0 ? null : sites.map((s) => (s.ends ? null : cellOf(s.hole)));
+  if (cells && cells.every((e) => e !== null)) {
+    const linked = ownJumps(out, (j) => (j.frame === undefined ? j : { $: "Jump", to: j.to, args: j.args, ty: j.ty, cell: cells[j.frame]! }));
+    const loop: Loop = { $: "Loop", arms: [{ params: arm.params, body: linked }], entry: 0, inits, ty: d.ret, cells: true };
+    return { kind: "cells", loop, jumps, calls: selfCalls(linked, d.id), was };
+  }
   if (jumps === 0) return say("frames", `declined: ${stays.size > 0 ? [...stays].join("; ") : "no value it returns and no name bound on the way to one holds a call of itself: each call left is in an argument of the next round, or gives several values"}`), null;
   const loop: Loop = { $: "Loop", arms: [{ params: arm.params, body: out }], entry: 0, inits, ty: d.ret, ...(sites.length > 0 ? { frames: { r, ...(rs ? { rs } : {}), sites } } : {}) };
   return { kind: "frames", loop, jumps, calls: selfCalls(out, d.id), was };
@@ -443,6 +468,14 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
 // A parameter that some Jump gives a character in front of something is a candidate, and is reported once.
 type Jump = Extract<Node, { $: "Jump" }>;
 const hasJump = (n: Node): boolean => n.$ === "Jump" || children(n).some(hasJump);
+// n with each Jump of its own loop replaced; a Loop inside it keeps its own
+const ownJumps = (n: Node, f: (j: Jump) => Node): Node => {
+  if (n.$ === "Jump") return f(n);
+  if (n.$ === "Loop") return n;
+  const kids = children(n);
+  const next = kids.map((k) => ownJumps(k, f));
+  return next.every((c, i) => c === kids[i]) ? n : withChildren(n, next);
+};
 const jumpsOf = (n: Node, out: Jump[] = []): Jump[] => (n.$ === "Jump" ? (out.push(n), out) : (children(n).forEach((c) => jumpsOf(c, out)), out));
 const reads = (n: Node, v: Var): number => (n.$ === "Var" && n.v === v ? 1 : 0) + children(n).reduce((k, c) => k + reads(c, v), 0);
 const deferred = (n: Node, v: Var): boolean => (n.$ === "Lam" ? reads(n, v) > 0 : children(n).some((c) => deferred(c, v)));
@@ -517,7 +550,7 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
   const armBody = unbind(arm.body);
   const cands = arm.params.map((_, k) => k).filter((k) => jumpsOf(armBody).some((j) => front(j.args[k])));
   if (cands.length === 0) return null;
-  if (loop.frames || loop.buffer || loop.own) {
+  if (loop.frames || loop.buffer || loop.cells || loop.own) {
     for (const k of cands) say(`declined: parameter ${name(k, arm.params[k]!.v)}: its loop has variables of its own or more than one form: another pass (Heap Frames, Forward String) made it`);
     return null;
   }
@@ -630,6 +663,7 @@ export function loopsCl(keys: string[]): void {
     if (res) d.body = res.loop;
     builderCl(key, d);
     if (res?.kind === "buffer") C.FWD_USED = true;
+    else if (res?.kind === "cells") say("frames", `applied as list cells linked forward, no frames: calls of itself: ${res.jumps} in the loop, ${res.calls} on the stack`);
     else if (res) say("frames", `applied, calls of itself: ${res.jumps} on the heap, ${res.calls} on the stack`);
   }
   unitCheck();

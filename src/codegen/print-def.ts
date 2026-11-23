@@ -6,7 +6,7 @@ import { clQuoteString, identSet } from "../lower/emit.ts";
 import { defClTypes } from "../lower/heads.ts";
 import { LIMITS } from "../pass/inline.ts";
 import { fnSym, hugeDecl } from "./naming.ts";
-import { showBufferLoop, showFrameLoop } from "./print-frames.ts";
+import { showBufferLoop, showCellLoop, showFrameLoop } from "./print-frames.ts";
 import { show, showLoop } from "./print.ts";
 
 const hasJump = (n: Node): boolean => n.$ === "Jump" || children(n).some(hasJump);
@@ -27,7 +27,7 @@ export function showDef(d: Def): string {
   const node = d.body;
   if (node === null) throw new Error(`bend-emit-cl: no body for ${d.id}`);
   const loop = node.$ === "Loop" ? node : null;
-  const body = loop ? (loop.buffer ? showBufferLoop(loop) : loop.frames ? showFrameLoop(loop) : showLoop(loop)) : show(node);
+  const body = loop ? (loop.buffer ? showBufferLoop(loop) : loop.cells ? showCellLoop(loop) : loop.frames ? showFrameLoop(loop) : showLoop(loop)) : show(node);
   const callees = inlineCallsIn(body);
   const over = (C.INLINE.exp.get(d.id) ?? 0) > LIMITS.caller;
   const barred = [...(over ? callees : []), ...lateInlineCallsIn(body)];

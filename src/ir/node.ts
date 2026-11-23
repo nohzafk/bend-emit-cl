@@ -57,14 +57,19 @@ type Shape =
   // value goes to that site's hole. Without it the Jump is the round's last step, as in any Loop.
   // pieces: in a Loop with a buffer, the characters and strings this Jump writes to the buffer, in order, before the
   // round it starts: they are in front of that round's value.
-  | { $: "Jump"; to: number; args: Node[]; ty: Ty; frame?: number; pieces?: Piece[] }
+  // cell: in a Loop with cells, the value of the list cell this Jump makes and links behind the cells made before,
+  // evaluated before the arguments: the round it starts gives the rest of the list, the cell's tail.
+  | { $: "Jump"; to: number; args: Node[]; ty: Ty; frame?: number; pieces?: Piece[]; cell?: Node }
   // the machine phase only
   // one arm for each def of the loop; starts at arms[entry] with inits
   // buffer: the loop's value is a string, and the loop has a buffer the Jumps with pieces write forward into; a
   // round that ends in a value ends the loop with what was written in front of that value.
   // own: the last `own` parameters of the one arm are slots of the loop's own, not parameters of the def: they
   // start as the last `own` inits say, and each Jump gives their next values like any other argument.
-  | { $: "Loop"; arms: LoopArm[]; entry: number; inits: Node[]; ty: Ty; frames?: Frames; buffer?: true; own?: number }
+  // cells: the loop's value is a list, and it keeps its first cell and its last: a Jump with a cell links a new
+  // cell into the last one's tail, or makes it the first; a round that ends in a value puts the value in the last
+  // cell's tail and ends the loop with the first cell, or with the value when the loop made no cell.
+  | { $: "Loop"; arms: LoopArm[]; entry: number; inits: Node[]; ty: Ty; frames?: Frames; buffer?: true; own?: number; cells?: true }
   | { $: "Field"; ctor: CtorId; index: number; of: Node; ty: Ty }
   // Writes the fields into the record held by into and returns it; same[i] skips a field that already holds args[i].
   | { $: "Fill"; into: Node; ctor: CtorId; args: Node[]; ty: Ty; same?: readonly boolean[] }
@@ -198,7 +203,7 @@ export function children(n: Node): Node[] {
     case "Make":
       return n.args;
     case "Jump":
-      return [...(n.pieces?.map((p) => p.e) ?? []), ...n.args];
+      return [...(n.cell ? [n.cell] : []), ...(n.pieces?.map((p) => p.e) ?? []), ...n.args];
     case "Apply":
       return [n.f, ...n.args];
     case "Lam":
@@ -232,8 +237,9 @@ export function withChildren(n: Node, kids: Node[]): Node {
     case "Make":
       return { ...n, args: kids };
     case "Jump": {
-      const k = n.pieces?.length ?? 0;
-      return { ...n, args: kids.slice(k), ...(n.pieces ? { pieces: n.pieces.map((p, i) => ({ char: p.char, e: kids[i]! })) } : {}) };
+      const c = n.cell ? 1 : 0;
+      const k = c + (n.pieces?.length ?? 0);
+      return { ...n, args: kids.slice(k), ...(n.cell ? { cell: kids[0]! } : {}), ...(n.pieces ? { pieces: n.pieces.map((p, i) => ({ char: p.char, e: kids[c + i]! })) } : {}) };
     }
     case "Apply":
       return { ...n, f: kids[0]!, args: kids.slice(1) };

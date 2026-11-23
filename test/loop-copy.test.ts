@@ -8,7 +8,7 @@ import { U32 } from "../src/ir/types.ts";
 import { validate } from "../src/ir/validate.ts";
 import { toLoop } from "../src/pass/loops.ts";
 
-const OPS = { all: () => true, piece: () => null, name: (v: Var) => v.hint, held: () => false };
+const OPS = { all: () => true, piece: () => null, cell: () => false, name: (v: Var) => v.hint, held: () => false };
 const lit: Node = { $: "Lit", value: 0, ty: U32 };
 const bind = (v: Var, val: Node, body: Node): Node => ({ $: "Let", v, val, body, ty: U32 });
 function unit(): Unit {

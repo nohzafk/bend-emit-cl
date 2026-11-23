@@ -49,7 +49,9 @@ test("closures that share one computed value, each called once on its own thread
   expect(lisp).toContain("($share _c_0 ($a_w ($slowa _n_0 ($a_bump _a_0))))");
   const share = lisp.match(/^\(defun \$share [\s\S]*?(?=^\()/m)?.[0] ?? "";
   expect(share).toContain("(type bend-u32 $1)");
-  expect(share).toContain("(the bend-u32 (cl:pop $k))");
+  // the closure is the value of a list cell, made in the round and linked forward: no frame saves x
+  expect(share).toContain("(cl:setq $last $cell)");
+  expect(share).not.toContain("$k");
   expect(share).not.toMatch(/\b(?:make-bthunk|bforce|bpass|beager)\b/);
   const proc = Bun.spawn([SBCL, "--script", path.join(ROOT, "test/fixtures/thunk-share.lisp"), path.join(dir, "thunk_share.lisp"), dir + "/"], { stdout: "pipe", stderr: "pipe", timeout: 120_000 });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);

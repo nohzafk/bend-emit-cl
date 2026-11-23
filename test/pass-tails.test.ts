@@ -91,7 +91,7 @@ test("tails: a type said around the call a function with no declared result ends
   expect(says.body).toEqual(the("bend-u32", call("says", U32, ref(x))));
 });
 
-test("tails: a round of a loop with frames ends in the loop, not the def; a Jump is no end", () => {
+test("tails: a round of a loop with frames or cells ends in the loop, not the def; a Jump is no end", () => {
   const u = unitNew();
   const k = fresh(u, "k", FN);
   const x = fresh(u, "x", U32);
@@ -102,6 +102,8 @@ test("tails: a round of a loop with frames ends in the loop, not the def; a Jump
   const framed: Node = { ...plain, frames: { r, sites: [] } } as Node;
   expect(ends(plain).map((n) => n.$)).toEqual(["Apply"]);
   expect(ends(framed).map((n) => n.$)).toEqual(["Loop"]);
+  // the value of a round of a loop with cells goes into the last cell's tail
+  expect(ends({ ...plain, cells: true } as Node).map((n) => n.$)).toEqual(["Loop"]);
   const a = def("a", [k, x], U32, plain);
   const b = def("b", [k, x], U32, framed);
   tailsCl([a, b]);

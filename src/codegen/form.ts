@@ -131,7 +131,7 @@ function form(n: Node): Sx {
       return ["error", '"bend: runtime fail-stop"'];
     case "Jump":
       // a round of the loop: the slots' names and the def it goes to are not in the form
-      return ["cl:progn", ["cl:psetq", ...n.args.map(formOf)], ["cl:go", ":loop"]];
+      return ["cl:progn", ...(n.cell ? [cellLink(formOf(n.cell))] : []), ["cl:psetq", ...n.args.map(formOf)], ["cl:go", ":loop"]];
     case "Field": {
       const ty = readTy(n.ty);
       const typed = (read: Sx, any: boolean): Sx => (any && ty !== null ? ["the", ty, read] : read);
@@ -158,6 +158,11 @@ function form(n: Node): Sx {
     default:
       throw new Error(`bend-emit-cl: no form for ${n.$}`);
   }
+}
+
+/** What a Jump of a Loop with cells does before it goes round: a cell holding e, linked behind the last cell or made the first. */
+export function cellLink(e: Sx): Sx {
+  return ["cl:let", [["$cell", ["cons", e, "nil"]]], ["cl:if", "$last", ["cl:setf", ["cl:cdr", "$last"], "$cell"], ["cl:setq", "$head", "$cell"]], ["cl:setq", "$last", "$cell"]];
 }
 
 /** A form sx_parse read, less each (declare ...) and with a loop's exits taken off: what formOf gives for the node it was printed from. */

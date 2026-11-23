@@ -3,6 +3,11 @@ import Base
 # Functions that call themselves and then go on with the answer. The Heap
 # Frames Pass makes each a loop that keeps what the rest of the work needs on a
 # list, the values a frame's hole reads, instead of a closure per frame.
+# A cons in front of the call needs no frame: it is a loop that links the cells
+# forward (cells.bend). So inc, zeros and sub put their values in front through
+# put, a def, whose call is a hole as a cons was.
+def put(x: U32, ys: List<&2, U32>) -> List<&2, U32>:
+  x <> ys
 
 # One site; its hole reads one value.
 def inc(xs: List<&2, U32>) -> List<&2, U32>:
@@ -10,7 +15,7 @@ def inc(xs: List<&2, U32>) -> List<&2, U32>:
     case []:
       []
     case x <> t:
-      (x + 1 : U32) <> inc(t)
+      put((x + 1 : U32), inc(t))
 
 # One site; its hole reads no value: a frame is one cons all the same.
 def zeros(xs: List<&2, U32>) -> List<&2, U32>:
@@ -18,7 +23,7 @@ def zeros(xs: List<&2, U32>) -> List<&2, U32>:
     case []:
       []
     case x <> t:
-      0 <> zeros(t)
+      put(0, zeros(t))
 
 # Two sites in one function, each with its own hole and values.
 def two(xs: List<&2, U32>, +k: U32) -> List<&2, U32>:
@@ -38,7 +43,7 @@ def sub(xs: List<&2, U32>, +k: U32) -> List<&2, U32>:
     case []:
       []
     case x <> t:
-      (x - k : U32) <> sub(t, (k + 1 : U32))
+      put((x - k : U32), sub(t, (k + 1 : U32)))
 
 # A pair result whose hole takes the pair apart, through a function that does.
 def total.con(x: U32, r: List<&2, U32> & U32) -> List<&2, U32> & U32:

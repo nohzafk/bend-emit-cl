@@ -59,7 +59,7 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "boundary", "strings", "cursor", "cursor_cap", "cursor_suffix", "cursor_spans", "cursor_refused", "cursor_capture", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "rebuild", "f32", "pipe", "records", "lits", "tails"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "boundary", "strings", "cursor", "cursor_cap", "cursor_suffix", "cursor_spans", "cursor_refused", "cursor_capture", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "cells", "rebuild", "f32", "pipe", "records", "lits", "tails"] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
 // Keep eager.bend's helper calls intact so the test can inspect their argument expressions.
@@ -1233,6 +1233,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       return src.slice(i, j < 0 ? undefined : j);
     };
     // $cons_c's hole calls $c: a function's name, not the pass's variable
+    // a cons in front of the call is a cell loop (cells.bend): inc, zeros and sub put their values through put to keep frames
     for (const f of ["$inc", "$zeros", "$two", "$sub", "$total$mv", "$chain$mv", "$cons_c"]) {
       const d = defOf(lispSrc, f);
       expect(d, f).toContain(":unwind");
@@ -1241,7 +1242,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       expect(d.split(`(${f} `).length, `${f} calls itself`).toBe(1);
     }
     // a declaration of a parameter the body does not read names the slot the defun has now
-    expect(defOf(lispSrc, "$spare")).toContain(":unwind");
+    // spare's cons is a cell loop
+    expect(defOf(lispSrc, "$spare")).toContain(":done");
     expect(defOf(lispSrc, "$spare")).toContain("(declare (ignorable $1))");
     // one site, one value: one cons a frame
     expect(defOf(lispSrc, "$inc").match(/\(cl:push /g)?.length).toBe(1);
@@ -1263,10 +1265,11 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(defOf(lispSrc, "$chain$mv")).toContain("(cl:return (values $ra $rb))");
   });
 
-  test("frames: a recursive argument under a multiple-value binding still becomes a frame loop", () => {
+  test("frames: a recursive argument under a multiple-value binding still becomes a loop, here one with cells", () => {
     const src = fs.readFileSync(emitted.frames.lispPath, "utf8");
     const twin = defText(src, "$fltf_go$s1");
-    expect(twin).toContain(":unwind");
+    expect(twin).toContain("(cl:setq $last $cell)");
+    expect(twin).not.toContain("$k");
     expect(twin).not.toContain("($fltf_go$s1 ");
   });
 
@@ -1317,6 +1320,48 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const r = await runCmd([SBCL, "--noinform", "--non-interactive", "--load", emitted.frames.faslPath, "--eval", `(progn ${script})`, "--quit"]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("FRAMES_OK");
+  }, 60_000);
+
+  test("cells: a cons in front of a call of itself is a loop that links its cells forward, with no frame; 1,000,000 cells run in SBCL's default control stack", async () => {
+    const src = fs.readFileSync(emitted.cells.lispPath, "utf8");
+    for (const f of ["$scale", "$add", "$take", "$bump", "$nonzero", "$pows"]) {
+      const d = defText(src, f);
+      expect(d, f).toContain("(cl:setq $last $cell)");
+      expect(d, f).not.toContain("$k");
+      expect(d, f).not.toContain(":unwind");
+      expect(d.split(`(${f} `).length, `${f} calls itself`).toBe(1);
+    }
+    // two sites with a cell each
+    expect(defText(src, "$bump").match(/\(\$cell \(cons /g)?.length).toBe(2);
+    // a list given back at the end is the last cell's tail
+    expect(defText(src, "$add")).toContain("(cl:setq $r _b_0)");
+    // the cell's value is computed in the round, before the next round's arguments: written first, computed first
+    const pows = defText(src, "$pows").replace(/\s+/g, " ");
+    expect(pows).toContain("(cl:let (($cell (cons ($pow2 _x_0) nil))) (cl:if $last (cl:setf (cl:cdr $last) $cell) (cl:setq $head $cell)) (cl:setq $last $cell)) (cl:psetq $0 _t_0) (cl:go :loop)");
+    const script = [
+      "(defun u32 (x) (logand x #xffffffff))",
+      "(assert (equal (bend.cells:main) '(25 31 25 12)) () \"main ~a\" (bend.cells:main))",
+      "(assert (equal (bend.cells:add '(1 2) '(10 20 30 40)) '(11 22 30 40)))",
+      "(assert (equal (bend.cells:add '(1 2 3) '(10)) '(11 2 3)))",
+      "(assert (equal (bend.cells:add nil '(5)) '(5)))",
+      "(assert (equal (bend.cells:take 0 '(1 2)) nil))",
+      "(assert (equal (bend.cells:pows '(0 1 10)) '(1 2 1024)))",
+      // the cap: 2^60 is past the largest Nat
+      "(assert (handler-case (progn (bend.cells:pows '(3 60)) nil) (error () t)))",
+      // 1,000,000 elements: a frame of the control stack each overflowed it
+      "(let ((xs (loop for i below 1000000 collect (u32 (* i 2654435761)))))",
+      "  (assert (equal (bend.cells:scale 3 xs) (mapcar (lambda (x) (u32 (* x 3))) xs)))",
+      "  (assert (equal (bend.cells:add xs xs) (mapcar (lambda (x) (u32 (* x 2))) xs)))",
+      "  (assert (equal (bend.cells:take 999999 xs) (butlast xs)))",
+      "  (assert (equal (bend.cells:bump xs) (mapcar (lambda (x) (if (= x 0) 100 (u32 (1+ (* x 3))))) xs)))",
+      "  (assert (equal (bend.cells:nonzero xs) (remove 0 xs)))",
+      "  (assert (equal (bend.cells:pows (mapcar (lambda (x) (mod x 40)) xs)) (mapcar (lambda (x) (expt 2 (mod x 40))) xs))))",
+      '(write-line "CELLS_OK")',
+    ].join("\n");
+    // SBCL's default control stack: no --control-stack-size
+    const r = await runCmd([SBCL, "--noinform", "--non-interactive", "--load", emitted.cells.faslPath, "--eval", `(progn ${script})`, "--quit"]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("CELLS_OK");
   }, 60_000);
 
   test("rebuild: a record made from its own fields, in order, is the record; any other record is made", async () => {
@@ -1513,7 +1558,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
   });
 
   test("frames: saved Nat values are typed when popped from the frame", async () => {
-    // The frame saves m and the two Nat fields of q for the hole.
+    // The frame saves m and the two Nat fields of q for the hole, a call of put: a cons there would be a cell loop.
     const src = [
       "import Base",
       "",
@@ -1530,12 +1575,15 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       "  (q, s) = r",
       "  (x + y + q + s + v : Nat)",
       "",
+      "def put(x: Nat, r: List<&2, Nat>) -> List<&2, Nat>:",
+      "  x <> r",
+      "",
       "def rec(n: Nat, +m: Nat, +c: Bool, +b: Box) -> List<&2, Nat>:",
       "  match n:",
       "    case 0n: []",
       "    case 1n+p:",
       "      q = Nat.divmod(m, 2n)",
-      "      add_box(b, q, use(c, m)) <> rec(p, (m + 1n : Nat), c, b)",
+      "      put(add_box(b, q, use(c, m)), rec(p, (m + 1n : Nat), c, b))",
       "",
       "def main() -> List<&2, Nat>:",
       "  rec(4n, 4n, True{}, Box{7n, 2n})",

@@ -43,7 +43,7 @@ fi
 # list; each one's output is held in its own file and printed whole, in this order, as soon
 # as it and those before it are done. The conformance runs share test/fixtures: each writes
 # its bend driver there under a name of its own.
-FIXTURES="basic carried_user strings cursor cursor_cap cursor_suffix cursor_refused cursor_capture cursor_literal cursor_pass2_literal symbols module_user nested_pairs frames rebuild pairs pick loops lazy higher_order pair_slots f32 build fwd eager arena pipe reuse rebuild_type records lits tails sink merge rounds report report_unsafe report_nomaker report_passes"
+FIXTURES="basic carried_user strings cursor cursor_cap cursor_suffix cursor_refused cursor_capture cursor_literal cursor_pass2_literal symbols module_user nested_pairs frames cells rebuild pairs pick loops lazy higher_order pair_slots f32 build fwd eager arena pipe reuse rebuild_type records lits tails sink merge rounds report report_unsafe report_nomaker report_passes"
 all=$(mktemp)
 one=$(mktemp)
 out=$(mktemp -d)

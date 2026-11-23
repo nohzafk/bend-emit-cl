@@ -20,12 +20,15 @@ function unit(): Unit {
   u.ctors.set("Nil", { id: "Nil", type: "List", rep: "native", fields: [] });
   u.ctors.set("SCon", { id: "SCon", type: "String", rep: "native", fields: [{ name: "head", ty: U32 }, { name: "tail", ty: LIST }] });
   u.ctors.set("True", { id: "True", type: "Bool", rep: "native", fields: [] });
+  u.ctors.set("Box", { id: "Box", type: "Box", rep: "struct", fields: [{ name: "head", ty: U32 }, { name: "tail", ty: LIST }] });
   return u;
 }
 const prim = (op: string, ty: Ty, ...args: Node[]): Node => ({ $: "Prim", op, args, ty });
 const call = (def: string, ty: Ty, ...args: Node[]): Node => ({ $: "Call", def, args, ty });
 const cons = (h: Node, t: Node): Node => ({ $: "Make", ctor: "Cons", args: [h, t], ty: LIST });
 const nil: Node = { $: "Make", ctor: "Nil", args: [], ty: LIST };
+// a constructor of two fields that is no list cell: a frame's hole, where a cons would be a cell loop's
+const box = (h: Node, t: Node): Node => ({ $: "Make", ctor: "Box", args: [h, t], ty: LIST });
 const field = (i: number, of: Var): Node => ({ $: "Field", ctor: "Cons", index: i, of: ref(of), ty: i === 0 ? U32 : LIST });
 const lets = (v: Var, val: Node, body: Node): Node => ({ $: "Let", v, val, body, ty: body.ty });
 // every call, make and operation of these tests evaluates all its parts; a :beager does not count as one. An SCon
@@ -33,6 +36,7 @@ const lets = (v: Var, val: Node, body: Node): Node => ({ $: "Let", v, val, body,
 const ops: Ops = {
   all: () => true,
   piece: (n) => (n.$ === "Make" && n.ctor === "SCon" ? true : n.$ === "Prim" && n.op === "append" ? false : null),
+  cell: (n) => n.$ === "Make" && n.ctor === "Cons",
   name: (v) => v.hint,
   held: () => false,
 };
@@ -134,7 +138,7 @@ test("builder: leaves a compound Jump argument after the string argument in the 
 
 test("loops: a call of itself under a make is a Jump with a frame that saves what the rest of the make reads", () => {
   const u = unit();
-  const { run } = walk(u, (x, t, _xs, k) => cons(prim("add", U32, ref(x), ref(k)), call("f", LIST, ref(t), ref(k))));
+  const { run } = walk(u, (x, t, _xs, k) => box(prim("add", U32, ref(x), ref(k)), call("f", LIST, ref(t), ref(k))));
   const { res, said } = run();
   expect(said).toEqual([]);
   expect([res!.jumps, res!.calls, res!.was]).toEqual([1, 0, false]);
@@ -148,7 +152,7 @@ test("loops: a call of itself under a make is a Jump with a frame that saves wha
   expect(j!.args.map((a) => (a as Extract<Node, { $: "Var" }>).v.hint)).toEqual(["t", "k"]);
   // the hole reads x, the round's k and r; t is read by the call only, so it is not saved
   expect(frames!.sites.map((s) => s.saved.map((v) => v.hint))).toEqual([["x", "k"]]);
-  expect(nodeShow(frames!.sites[0]!.hole)).toBe(`(make Cons (prim add x#2 k#${arms[0]!.params[1]!.v.id}) $r#${frames!.r.id})`);
+  expect(nodeShow(frames!.sites[0]!.hole)).toBe(`(make Box (prim add x#2 k#${arms[0]!.params[1]!.v.id}) $r#${frames!.r.id})`);
 });
 
 test("loops: a call that is the whole value is a Jump without a frame; with no frame the loop has none", () => {
@@ -165,7 +169,7 @@ test("loops: a call that is the whole value is a Jump without a frame; with no f
 
 test("loops: a call in the other end of a Bool.pick is found as well", () => {
   const u = unit();
-  const { run } = walk(u, (x, t, _xs, k) => prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), cons(ref(x), nil), cons(ref(x), call("f", LIST, ref(t), ref(k)))));
+  const { run } = walk(u, (x, t, _xs, k) => prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), cons(ref(x), nil), box(ref(x), call("f", LIST, ref(t), ref(k)))));
   const { res } = run();
   expect([res!.jumps, res!.calls, res!.loop.frames!.sites.length]).toEqual([1, 0, 1]);
 });
@@ -187,7 +191,7 @@ test("loops: two sites have a frame each; a site with two calls takes the last, 
 
 test("loops: a loop of one def with a call of itself left takes frames; one of several defs is left", () => {
   const u = unit();
-  const { d, run } = walk(u, (x, t, _xs, k) => cons(ref(x), call("f", LIST, ref(t), ref(k))));
+  const { d, run } = walk(u, (x, t, _xs, k) => box(ref(x), call("f", LIST, ref(t), ref(k))));
   // as the lowering leaves a def that also calls itself last: its body is the loop
   const params = d.params.map((p) => ({ v: fresh(u, p.v.hint, p.v.ty) }));
   const body = clone(u, d.body!, new Map(d.params.map((p, i) => [p.v, params[i]!.v])));
@@ -211,7 +215,7 @@ test("loops: a loop of one def with a call of itself left takes frames; one of s
 
 test("loops: the validator on frames: what a Jump saves is in scope, its site exists, a hole reads only r and what was saved", () => {
   const u = unit();
-  const { d, run } = walk(u, (x, t, _xs, k) => cons(prim("add", U32, ref(x), ref(k)), call("f", LIST, ref(t), ref(k))));
+  const { d, run } = walk(u, (x, t, _xs, k) => box(prim("add", U32, ref(x), ref(k)), call("f", LIST, ref(t), ref(k))));
   const { res } = run();
   const loop = res!.loop;
   const fr = loop.frames!;
@@ -235,7 +239,7 @@ test("loops: the validator on frames: what a Jump saves is in scope, its site ex
   expect(validate(u)).toEqual(["f: a Loop with frames and 2 arms"]);
   // a hole is outside the round: it does not read a parameter of the def either
   const [xs0] = d.params.map((p) => p.v);
-  expect(errs({ r: fr.r, sites: [{ saved: fr.sites[0]!.saved, hole: cons(prim("len", U32, ref(xs0!)), fr.sites[0]!.hole) }] })).toEqual([`f: xs#${xs0!.id} is read outside its scope`]);
+  expect(errs({ r: fr.r, sites: [{ saved: fr.sites[0]!.saved, hole: box(prim("len", U32, ref(xs0!)), fr.sites[0]!.hole) }] })).toEqual([`f: xs#${xs0!.id} is read outside its scope`]);
   // the loop binds r, and its holes are parts of it
   d.body = loop;
   expect(freeVars(loop).has(fr.r)).toBe(false);
@@ -544,4 +548,112 @@ test("loops: a Bool.pick that goes round at an end on a test that holds a call: 
   expect(jumpsOf(rest).map((j) => j.frame)).toEqual([undefined]);
   // the frame saves what the next round's arguments read
   expect(sites[0]!.saved.map((v) => v.hint).sort()).toEqual(["t", "x"]);
+});
+
+// ---- Cell loops: every frame's hole a list cell in front of r ----
+
+const kindOf = (res: ReturnType<typeof toLoop>): [string | undefined, boolean, boolean] => [res?.kind, res?.loop.cells === true, res?.loop.frames !== undefined];
+
+test("cells: a call of itself in the tail of a cons is a Jump with a cell, in a loop with no frames", () => {
+  const u = unit();
+  // pick(x == k, f(t, k), cons(x + k, f(t, k))): one Jump without a cell, one with
+  const { run } = walk(u, (x, t, _xs, k) => prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), call("f", LIST, ref(t), ref(k)), cons(prim("add", U32, ref(x), ref(k)), call("f", LIST, ref(t), ref(k)))));
+  const { res, said } = run();
+  expect(said).toEqual([]);
+  expect(kindOf(res)).toEqual(["cells", true, false]);
+  expect([res!.jumps, res!.calls, res!.was]).toEqual([2, 0, false]);
+  const kk = res!.loop.arms[0]!.params[1]!.v.id;
+  const js = jumpsOf(res!.loop.arms[0]!.body);
+  expect(js.map((j) => j.frame)).toEqual([undefined, undefined]);
+  // the cell's value is computed in the round, before the arguments: it is the Jump's first part
+  expect(js.map(nodeShow)).toEqual([`(jump 0 t#3 k#${kk})`, `(jump 0 (cell (prim add x#2 k#${kk})) t#3 k#${kk})`]);
+  expect(nodeShow(children(js[1]!)[0]!)).toBe(`(prim add x#2 k#${kk})`);
+  // a loop with cells is done: it is not made again
+  expect(run().res).toBeNull();
+});
+
+test("cells: a declared type around the cell or around the call does not hide it", () => {
+  const listTy = (n: Node): Node => prim(P.the, LIST, { $: "Lit", value: "list", ty: { k: "any" } }, n);
+  for (const step of [
+    (x: Var, t: Var, k: Var) => listTy(cons(ref(x), call("f", LIST, ref(t), ref(k)))),
+    (x: Var, t: Var, k: Var) => cons(ref(x), listTy(call("f", LIST, ref(t), ref(k)))),
+  ]) {
+    const u = unit();
+    const { run } = walk(u, (x, t, _xs, k) => step(x, t, k));
+    const { res } = run();
+    expect(kindOf(res)).toEqual(["cells", true, false]);
+    expect(nodeShow(jumpsOf(res!.loop.arms[0]!.body)[0]!)).toStartWith("(jump 0 (cell x#2) t#3 k#");
+  }
+});
+
+test("cells: a call under a binding in the tail: the cell's value is bound first, as it is written first", () => {
+  const u = unit();
+  const v = fresh(u, "v", U32);
+  // cons(x + k, (v = k + 1; f(t, v)))
+  const { run } = walk(u, (x, t, _xs, k) => cons(prim("add", U32, ref(x), ref(k)), lets(v, prim("add", U32, ref(k), { $: "Lit", value: 1, ty: U32 }), call("f", LIST, ref(t), ref(v)))));
+  const { res } = run();
+  expect(kindOf(res)).toEqual(["cells", true, false]);
+  const text = nodeShow(res!.loop.arms[0]!.body).replace(/#\d+/g, "");
+  expect(text).toContain("(let ($fl0 u32) (prim add x k) (let (v u32) (prim add k 1) (jump 0 (cell $fl0) t v)))");
+});
+
+test("cells: anything but a cons in front of r at every site with a frame and one value stays a frame loop", () => {
+  const vv: Ty = { k: "values", of: [LIST, U32] };
+  const cases: [string, (x: Var, t: Var, xs: Var, k: Var, u: Unit) => Node, Node?, Ty?][] = [
+    ["another constructor", (x, t, _xs, k) => box(ref(x), call("f", LIST, ref(t), ref(k)))],
+    ["a cons at one site and another constructor at the other", (x, t, _xs, k) => prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), cons(ref(x), call("f", LIST, ref(t), ref(k))), box(ref(x), call("f", LIST, ref(t), ref(k))))],
+    ["a cons in front of a cons in front of r", (x, t, _xs, k) => cons(ref(x), cons(ref(k), call("f", LIST, ref(t), ref(k))))],
+    ["a cons at one site and a bound call (an ends site) at the other", (x, t, _xs, k, u) => ((v) => prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), cons(ref(x), call("f", LIST, ref(t), ref(k))), lets(v, call("f", LIST, ref(t), ref(k)), cons(ref(x), ref(v)))))(fresh(u, "v", LIST))],
+    ["a cell's value that calls the def", (x, t, xs, k) => cons(prim("len", U32, call("f", LIST, ref(xs), ref(x))), call("f", LIST, ref(t), ref(k)))],
+    ["several values", (x, t, _xs, k, u) => ((a, b): Node => ({ $: "BindValues", vars: [a, b], val: call("f", vv, ref(t), ref(k)), body: { $: "Values", vals: [cons(ref(x), ref(a)), ref(b)], ty: vv }, ty: vv }))(fresh(u, "a", LIST), fresh(u, "b", U32)), { $: "Values", vals: [nil, { $: "Lit", value: 0, ty: U32 }], ty: vv }, vv],
+  ];
+  for (const [what, step, end, ret] of cases) {
+    const u = unit();
+    const { run } = walk(u, (x, t, xs, k) => step(x, t, xs, k, u), end, ret);
+    const { res } = run();
+    expect(kindOf(res), what).toEqual(["frames", false, true]);
+  }
+});
+
+test("cells: the validator refuses a loop with cells of several values, a cell outside one, and cells beside frames or a buffer", () => {
+  const u = unit();
+  const { d, run } = walk(u, (x, t, _xs, k) => cons(ref(x), call("f", LIST, ref(t), ref(k))));
+  const loop = run().res!.loop;
+  const vv: Ty = { k: "values", of: [LIST, U32] };
+  d.body = { ...loop, ty: vv };
+  expect(validate(u)).toContain("f: a Loop with cells that gives several values");
+  d.body = { ...loop, cells: undefined };
+  expect(validate(u)).toEqual(["f: a Jump that makes a cell in a Loop without cells"]);
+  d.body = { ...loop, frames: { r: fresh(u, "$r", LIST), sites: [{ saved: [], hole: nil }] } };
+  expect(validate(u)).toEqual(["f: a Loop with cells and frames"]);
+  d.body = { ...loop, buffer: true };
+  expect(validate(u)).toEqual(["f: a Loop with cells and a buffer"]);
+  d.body = loop;
+  expect(validate(u)).toEqual([]);
+});
+
+test("cells: the dump shows the loop's cells and the Jump's cell, and a copy or a rebuild keeps them", () => {
+  const u = unit();
+  const { d, run } = walk(u, (x, t, _xs, k) => cons(prim("add", U32, ref(x), ref(k)), call("f", LIST, ref(t), ref(k))));
+  const loop = run().res!.loop;
+  const text = nodeShow(loop);
+  expect(text).toContain("(cells)");
+  expect(text).toMatch(/\(jump 0 \(cell \(prim add x#2 k#\d+\)\) t#3 k#\d+\)/);
+  // the same tree over its own children is the same tree
+  expect(nodeShow(withChildren(loop, children(loop)))).toBe(text);
+  // a copy has variables of its own, and the same shape
+  const copy = clone(u, loop);
+  expect(nodeShow(copy).replace(/#\d+/g, "")).toBe(text.replace(/#\d+/g, ""));
+  d.body = lets(fresh(u, "unused", LIST), loop, copy);
+  expect(validate(u)).toEqual([]);
+});
+
+test("cells: the builder leaves a loop with cells alone", () => {
+  const u = unit();
+  const [n, acc] = [fresh(u, "n", U32), fresh(u, "acc", LIST)];
+  const next = prim("add", U32, ref(n), { $: "Lit", value: 1, ty: U32 });
+  const loop: Extract<Node, { $: "Loop" }> = { $: "Loop", arms: [{ params: [n, acc].map((v) => ({ v })), body: { $: "Jump", to: 0, args: [next, scon(ref(n), ref(acc))], ty: LIST, cell: ref(n) } }], entry: 0, inits: [{ $: "Lit", value: 65, ty: U32 }, nil], ty: LIST, cells: true };
+  const said: string[] = [];
+  expect(toBuilder(u, loop, (s) => said.push(s), (k, v) => v?.hint ?? String(k), ops)).toBeNull();
+  expect(said).toEqual(["declined: parameter acc: its loop has variables of its own or more than one form: another pass (Heap Frames, Forward String) made it"]);
 });

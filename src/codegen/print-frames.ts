@@ -3,9 +3,10 @@ import type { Node, Var } from "../ir/node.ts";
 import { readTy } from "../lower/heads.ts";
 import { P } from "../lower/to-values.ts";
 import { FWD_PROG } from "../opt/forward-string.ts";
-import { sx_show } from "../opt/frames.ts";
+import { sx_flat, sx_show } from "../opt/frames.ts";
 import { sx_parse } from "../opt/strictness.ts";
 import type { Sx } from "../opt/strictness.ts";
+import { cellLink } from "./form.ts";
 import { show, showArm, showSub } from "./print.ts";
 
 const jumps = (n: Node): boolean => n.$ === "Jump" || children(n).some(jumps);
@@ -109,6 +110,39 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
   // a rest of a round goes where it ends: with nothing but those, nothing comes after the frame's step
   const after: Sx[] = sites.every((s) => s.ends) ? [] : [["cl:go", ":unwind"]];
   return sx_show(["cl:prog", vars, ":loop", out, ":unwind", ["cl:when", ["cl:null", "$k"], ["cl:return", result]], unwind, ...after], 2);
+}
+
+// ---- A Loop with Cells ----
+// The loop keeps the first cell of the list it builds in $head and the last in $last. A Jump with a cell makes the
+// cell, (cons e nil), links it into $last's tail or makes it $head, sets the slots and goes to :loop. A round that
+// ends in a value sets $r and goes to :done, which returns $r when the loop made no cell, and else puts $r in the
+// last cell's tail and returns $head. The cells are the loop's own until it returns: no one else sees a tail set.
+export function showCellLoop(loop: Extract<Node, { $: "Loop" }>): string {
+  const arm = loop.arms[0];
+  if (!loop.cells || !arm || loop.arms.length !== 1) throw new Error("bend-emit-cl: showCellLoop takes a loop of one arm with cells");
+  const tail = (x: Node): string => {
+    switch (x.$) {
+      case "Let":
+      case "Match":
+      case "BindValues":
+        return showSub(x, tail);
+      case "Fail":
+        return show(x);
+      case "Jump": {
+        const steps = [...(x.cell ? [sx_flat(cellLink(one(show(x.cell))))] : []), `(cl:psetq ${x.args.map((a, i) => `$${i} ${show(a)}`).join(" ")})`, "(cl:go :loop)"];
+        return `(cl:progn ${steps.join(" ")})`;
+      }
+      default:
+        // a choice that goes round at one end, and a type said around one: each end is written as an end
+        if (x.$ === "Prim" && x.op === P.if && jumps(x)) return `(if ${show(x.args[0]!)} ${tail(x.args[1]!)} ${tail(x.args[2]!)})`;
+        if (x.$ === "Prim" && x.op === P.the && jumps(x.args[1]!)) return tail(x.args[1]!);
+        return `(cl:progn (cl:setq $r ${show(x)}) (cl:go :done))`;
+    }
+  };
+  const out = one(showArm(arm.params.map((p) => p.v.hint), arm.body, 1, tail));
+  const vars: Sx[] = [["$head", "nil"], ["$last", "nil"], ["$r", "nil"]];
+  const decl: Sx = ["declare", ["type", "list", "$head", "$r"], ["type", ["or", "null", "cons"], "$last"]];
+  return sx_show(["cl:prog", vars, decl, ":loop", out, ":done", ["cl:when", ["cl:null", "$last"], ["cl:return", "$r"]], ["cl:setf", ["cl:cdr", "$last"], "$r"], ["cl:return", "$head"]], 2);
 }
 
 // ---- A Loop with a Buffer ----

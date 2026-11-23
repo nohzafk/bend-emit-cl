@@ -16,6 +16,7 @@ interface Ctx {
   want: number | null; // how many values are expected here; null: one, as a single value
   frames?: Frames | null; // the frames of the loop a Jump here would go round
   buffer?: boolean; // that loop has a buffer
+  cells?: boolean; // that loop links list cells
   closure?: "Lam"; // the innermost closure containing this node
   fill?: { targets: ReadonlySet<Var>; err: Err; late?: true }; // only for the machine-phase def body; late: something of the def runs after what is a last step here
 }
@@ -246,9 +247,9 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
       args(n.inits, first?.params, "a Loop's start");
       for (const a of n.arms) {
         // an arm sees its own parameters, not another arm's
-        // a round's last step is the def's only when the Loop is, and nothing (a frame's hole, the buffer's end) comes after the rounds
-        const late = cx.fill && (!cx.tail || n.frames || n.buffer) ? { ...cx.fill, late: true as const } : cx.fill;
-        const cx2: Ctx = { ...inner(), loop: n.arms.map((x) => x.params), tail: true, frames: n.frames ?? null, buffer: n.buffer === true, ...(late ? { fill: late } : {}) };
+        // a round's last step is the def's only when the Loop is, and nothing (a frame's hole, the buffer's end, the last cell's tail) comes after the rounds
+        const late = cx.fill && (!cx.tail || n.frames || n.buffer || n.cells) ? { ...cx.fill, late: true as const } : cx.fill;
+        const cx2: Ctx = { ...inner(), loop: n.arms.map((x) => x.params), tail: true, frames: n.frames ?? null, buffer: n.buffer === true, cells: n.cells === true, ...(late ? { fill: late } : {}) };
         for (const p of a.params) bind(p.v, cx2);
         check(u, a.body, cx2, bind, err);
       }
@@ -256,6 +257,8 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
       if (n.buffer && n.ty.k === "values") err("a Loop with a buffer that gives several values");
       if (n.frames && (n.ty.k === "values" ? n.frames.rs?.length !== n.ty.of.length : n.frames.rs !== undefined)) err("a Loop with frames whose result variables are not as many as the values it gives");
       if (n.buffer && (n.frames || n.arms.length !== 1)) err(n.frames ? "a Loop with a buffer and frames" : `a Loop with a buffer and ${n.arms.length} arms`);
+      if (n.cells && n.ty.k === "values") err("a Loop with cells that gives several values");
+      if (n.cells && (n.frames || n.buffer || n.own || n.arms.length !== 1)) err(n.frames ? "a Loop with cells and frames" : n.buffer ? "a Loop with cells and a buffer" : n.own ? "a Loop with cells and slots of its own" : `a Loop with cells and ${n.arms.length} arms`);
       if (n.frames) {
         if (n.arms.length !== 1) err(`a Loop with frames and ${n.arms.length} arms`);
         if (n.frames.sites.length === 0) err("a Loop with frames and no site");
@@ -279,6 +282,10 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
       else {
         if (!cx.tail) err("a Jump that is not the last thing its Loop's round does");
         if (!to) err(`a Jump to arm ${n.to} of a Loop with ${cx.loop.length}`);
+      }
+      if (n.cell) {
+        if (!cx.cells) err("a Jump that makes a cell in a Loop without cells");
+        go(n.cell);
       }
       if (n.pieces) {
         if (!cx.buffer) err("a Jump that writes pieces in a Loop without a buffer");

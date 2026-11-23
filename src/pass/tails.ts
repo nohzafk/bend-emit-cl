@@ -21,8 +21,8 @@ function last(n: Node, i: number): boolean {
     case "Match":
       return i > 0;
     case "Loop":
-      // a round of a loop with frames or a buffer ends in the loop, which goes on with its value
-      return !n.frames && !n.buffer && i >= n.inits.length;
+      // a round of a loop with frames, a buffer or cells ends in the loop, which goes on with its value
+      return !n.frames && !n.buffer && !n.cells && i >= n.inits.length;
     case "Prim":
       return n.op === P.if ? i > 0 : n.op === P.the || n.op === P.and || n.op === P.or ? i === 1 : false;
     default:

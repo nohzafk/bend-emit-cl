@@ -167,7 +167,7 @@ test("report: every line of build, fwd, rebuild, frames and pick for report_pass
     "frames fw.tree [$fw_tree]: applied, calls of itself: 1 on the heap, 0 on the stack",
     "frames fw.named [$fw_named$cur0]: declined: Forward String writes it as a loop over a buffer",
     "frames fw.inf [$fw_inf]: declined: a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a test, or a call other than of a def, a constructor, cons or arithmetic",
-    "frames fr.inc [$fr_inc]: applied, calls of itself: 1 on the heap, 0 on the stack",
+    "frames fr.inc [$fr_inc]: applied as list cells linked forward, no frames: calls of itself: 1 in the loop, 0 on the stack",
     "frames fr.deep [$fr_deep]: applied, calls of itself: 1 on the heap, 0 on the stack",
     "frames fr.first [$fr_first]: applied, calls of itself: 1 on the heap, 0 on the stack",
     "frames fr.round [$fr_round]: declined: no value it returns and no name bound on the way to one holds a call of itself: each call left is in an argument of the next round, or gives several values",

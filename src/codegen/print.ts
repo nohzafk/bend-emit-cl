@@ -67,6 +67,7 @@ export function showArm(params: string[], body: Node, n: number, tail: (x: Node)
  *  The slots up to the entry arm's arity are the parameters of the defun the loop is the body of. */
 export function showLoop(loop: Extract<Node, { $: "Loop" }>): string {
   if (loop.frames) throw new Error("bend-emit-cl: a loop with frames is written by showFrameLoop");
+  if (loop.cells) throw new Error("bend-emit-cl: a loop with cells is written by showCellLoop");
   const n = loop.arms.length;
   // The arms of several defs share the slots, so a slot has no type of its own: each arm's read of a slot says
   // the type of the parameter it is there.
