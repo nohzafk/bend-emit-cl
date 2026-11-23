@@ -89,12 +89,38 @@ constructors that are visible; it saves one dispatch, not an allocation.
 
 ## What is not known
 
-- How many defs outside json have the shape. A count over the image and the hub packages comes
-  first (step 0).
 - Whether the split reaches the hand-edited copy's 16.7 MB and 7.9 ms; the copy also skips the
   dispatch.
 - How the cursor pass and record reuse meet a split sum. Reuse fills a record in place; a split
   value has no record to fill, so a def that reuse serves today must not lose it.
+
+## Step 0: the count
+
+A probe on the values-phase IR after the twins are made; a def and its twins count once. "Sum"
+leaves out Bool, enums without fields, List and Maybe. A loop is counted when its head matches on a
+parameter of a sum type; it is a **state machine** when at least one jump passes a state that was
+just made (a constructor, or the result of a call), and a **traversal** when every jump passes a
+part of the input.
+
+| Corpus | defs | loops over a sum | state machines | traversals |
+|---|---:|---:|---:|---:|
+| host-app image, 81 modules | 17,906 | 20 | 8 | 12 |
+| hub pure packages, 549 units | 58,104 | 200 | 101 (in 42 units) | 99 |
+| bench/text (csv, json, markdown) | 11,313 | 4 | 4 | 0 |
+
+- **Width:** of the hub's 101 state machines, 93 have a widest constructor of at most 4 fields, 1
+  has 5 or 6, 7 have 7 or more. A limit of 6 fields covers 94.
+- **Constructors:** 49 have two, 43 three or four, 9 five or more.
+- **Where the state comes from:** mostly the result of a call (json `runb`: 10 of 10 jumps; cbor,
+  utf8, jpeg's Huffman walk, the hub's other `run` loops the same). regex's `dfab` and `dfas` pass a
+  constructor written at the jump.
+- **Makers:** defs that are no loop and whose every return is a constructor of such a sum or a call
+  of another such def: 406 in the image. Each can return its values without a record.
+- A traversal gains nothing: its state is a record that exists already.
+- List and Maybe loops (145 in the image, 744 in the hub) are left to the passes that have them
+  (cells loops, cursors); a Maybe result as two values is a later question.
+
+The probe took a def with a product parameter into account only where a twin already splits it.
 
 ## Steps
 
