@@ -448,7 +448,7 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
     const [e, rest] = m.args as [Node, Node];
     return bare(rest) && selfCalls(e, d.id) === 0 ? e : null;
   };
-  const cells = rs || sites.length === 0 ? null : sites.map((s) => (s.ends ? null : cellOf(s.hole)));
+  const cells = sites.length === 0 ? null : sites.map((s) => (s.ends ? null : cellOf(s.hole)));
   if (cells && cells.every((e) => e !== null)) {
     const linked = ownJumps(out, (j) => (j.frame === undefined ? j : { $: "Jump", to: j.to, args: j.args, ty: j.ty, cell: cells[j.frame]! }));
     const loop: Loop = { $: "Loop", arms: [{ params: arm.params, body: linked }], entry: 0, inits, ty: d.ret, cells: true };
@@ -663,7 +663,7 @@ export function loopsCl(keys: string[]): void {
     if (res) d.body = res.loop;
     builderCl(key, d);
     if (res?.kind === "buffer") C.FWD_USED = true;
-    else if (res?.kind === "cells") say("frames", `applied as list cells linked forward, no frames: calls of itself: ${res.jumps} in the loop, ${res.calls} on the stack`);
+    else if (res?.kind === "cells") say("frames", `applied, as list cells linked forward, no frames: calls of itself: ${res.jumps} in the loop, ${res.calls} on the stack`);
     else if (res) say("frames", `applied, calls of itself: ${res.jumps} on the heap, ${res.calls} on the stack`);
   }
   unitCheck();
