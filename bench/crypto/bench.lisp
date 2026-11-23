@@ -23,31 +23,12 @@
            (bytes (- (sb-ext:get-bytes-consed) c0)))
       (format t "~a~c~d~c~a~c~d~%" name #\Tab (- t1 t0) #\Tab (funcall check result) #\Tab bytes))))
 
-;; op: the input cx.bend builds for it, and the check that turns its digest into hex
-(defparameter *bend-ops*
-  '(("sha256" "INPUT-LIST" "CHECK-BYTES")
-    ("sha256.packed" "INPUT-BE" "CHECK-BE8")
-    ("sha512" "INPUT-LIST" "CHECK-BYTES")
-    ("sha3_256" "INPUT-LIST" "CHECK-BYTES")
-    ("blake2b" "INPUT-LE" "CHECK-LE16")
-    ("blake2s" "INPUT-LE" "CHECK-LE8")
-    ("blake3" "INPUT-LE" "CHECK-LE8")
-    ("chacha20" "INPUT-ARGS" "CHECK-CIPHER")
-    ("poly1305" "INPUT-ARGS" "CHECK-MAC")
-    ("chacha20poly1305" "INPUT-ARGS" "CHECK-AEAD")
-    ("aes256" "INPUT-BLOCKS" "CHECK-AES")
-    ("aes256gcm" "INPUT-ARGS" "CHECK-AEAD")
-    ("hmac_sha256" "INPUT-ARGS" "CHECK-BYTES")))
+(load (merge-pathnames "bend-op.lisp" *load-truename*))
 
 (defun bend-lane (fasl reps op size)
   (load fasl)
-  (flet ((cx (name) (symbol-function (find-symbol name "BEND.CX"))))
-    (destructuring-bind (input check) (or (cdr (assoc op *bend-ops* :test #'string=))
-                                          (error "no op ~a" op))
-      (let ((input (cx input)))
-        (timed op reps (lambda () (funcall input size))
-               (cx (concatenate 'string "OP-" (substitute #\- #\. (string-upcase op))))
-               (cx check))))))
+  (multiple-value-bind (prepare call check) (bend-op op size)
+    (timed op reps prepare call check)))
 
 ;; op: Ironclad's digest of the same algorithm
 (defparameter *ironclad-ops*

@@ -3,7 +3,8 @@
 # Bend, the Common Lisp bend-emit-cl emits under SBCL, and Ironclad. See
 # README.md.
 #
-#   bench/crypto/bench.sh [--reps N]
+#   bench/crypto/bench.sh [--reps N] [op ...]
+# With no op names, runs all 13.
 #
 # COLLECTIONS   a copy of bend-collections whose src/ is measured, in place of
 #               the BendHub package at the version cx.bend imports
@@ -23,36 +24,28 @@ case $bend in
   */*) bend=$(cd "$(dirname "$bend")" && pwd)/$(basename "$bend") ;;
 esac
 
-# Each op and the bytes of its message. Byte i of every message is i mod 251.
-ops="sha256:1048576 sha256.packed:1048576 sha512:1048576 sha3_256:1048576 blake2b:1048576 blake2s:1048576 blake3:1048576"
-ops="$ops chacha20:1048576 poly1305:1048576 chacha20poly1305:1048576 aes256:1048576 aes256gcm:1048576 hmac_sha256:1048576"
-
-reps=7
+. "$HERE/build.sh"
+reps=7 only=()
 while [ $# -gt 0 ]; do
   case $1 in
-    --reps) reps=$2; shift 2 ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
-    *) echo "unknown argument $1" >&2; exit 2 ;;
+    --reps) [ $# -ge 2 ] || fail "--reps needs a positive integer"; reps=$2; shift 2 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -*) fail "unknown argument $1" ;;
+    *) only+=("$1"); shift ;;
   esac
 done
-collections=${COLLECTIONS:-}
-emit=${BEND_EMIT_CL:-$ROOT}
+[[ $reps =~ ^[1-9][0-9]*$ ]] || fail "--reps needs a positive integer"
+select_ops ${only[@]+"${only[@]}"}
+setup_build
 libs=${CL_LIBS:-$ROOT/bench/.qlot}
-if [ -n "$collections" ] && [ ! -f "$collections/src/crypto/sha/sha256.bend" ]; then
-  echo "no $collections/src/crypto/sha/sha256.bend: COLLECTIONS is not a copy of bend-collections" >&2; exit 2
-fi
-[ -f "$emit/src/cli.js" ] || { echo "no $emit/src/cli.js: BEND_EMIT_CL is not a bend-emit-cl checkout" >&2; exit 2; }
 
 # Everything but Ironclad's compiled files is rebuilt on each run.
 mkdir -p "$OUT"
 find "$OUT" -mindepth 1 -maxdepth 1 ! -name fasl -exec rm -rf {} +
-mkdir -p "$OUT/src" "$OUT/res"
-cp "$HERE/cx.bend" "$HERE/bench.bend" "$OUT/src/"
+stage_core
+mkdir -p "$OUT/res"
+cp "$HERE/bench.bend" "$OUT/src/"
 if [ -n "$collections" ]; then
-  # The copy's sources take the place of the package: the imports name them.
-  mkdir -p "$OUT/src/collections"
-  cp -R "$collections/src" "$OUT/src/collections/"
-  sed 's|^import bend-collections@[0-9.]*/|import ./collections/|' "$HERE/cx.bend" > "$OUT/src/cx.bend"
   echo "bend-collections: $collections, $reps calls per op"
 else
   echo "bend-collections: $(sed -n 's|^import \(bend-collections@[0-9.]*\)/.*|\1|p' "$HERE/cx.bend" | head -1) of BendHub, $reps calls per op"
@@ -63,8 +56,7 @@ fi
 lanes="native cl ironclad"
 echo "lane native: $("$bend" version), build and run each op"
 : > "$OUT/res/native.tsv"
-for entry in $ops; do
-  op=${entry%%:*} size=${entry#*:}
+for op in $ops; do
   printf 'import Base\nimport ./bench.bend as B\n\ndef main() -> IO(Unit):\n  B.start(~B.op.%s)\n' "$op" \
     > "$OUT/src/main.bend"
   rm -f "$OUT/bench"
@@ -75,17 +67,10 @@ for entry in $ops; do
 done
 
 echo "lane cl: emit with $emit, compile, sbcl $(sbcl --version | cut -d' ' -f2)"
-(cd "$OUT/src" && bun "$emit/src/cli.js" cx.bend "$OUT/cl" --package bend.cx > "$OUT/emit.log" 2>&1) \
-  || { tail -20 "$OUT/emit.log"; exit 2; }
-sbcl --non-interactive --eval "(compile-file \"$OUT/cl/cx.lisp\")" > "$OUT/compile.log" 2>&1 || true
-if [ ! -f "$OUT/cl/cx.fasl" ] || grep -a -q 'caught ERROR' "$OUT/compile.log"; then
-  grep -a -A8 'caught ERROR' "$OUT/compile.log" | tail -40
-  echo "lane cl: compile failed, see $OUT/compile.log" >&2; exit 2
-fi
+build_core
 echo "lane cl: run each op"
 : > "$OUT/res/cl.tsv"
-for entry in $ops; do
-  op=${entry%%:*} size=${entry#*:}
+for op in $ops; do
   sbcl --dynamic-space-size 4096 --script "$HERE/bench.lisp" bend "$OUT/cl/cx.fasl" "$reps" "$op" "$size" \
     < /dev/null >> "$OUT/res/cl.tsv"
 done
@@ -93,8 +78,7 @@ done
 if ls -d "$libs"/dists/*/software/ironclad* > /dev/null 2>&1; then
   echo "lane ironclad: $(basename "$(ls -d "$libs"/dists/*/software/ironclad* | head -1)"), run each op"
   : > "$OUT/res/ironclad.tsv"
-  for entry in $ops; do
-    op=${entry%%:*} size=${entry#*:}
+  for op in $ops; do
     sbcl --dynamic-space-size 4096 --script "$HERE/bench.lisp" ironclad "$libs/" "$OUT/fasl/" "$reps" "$op" "$size" \
       < /dev/null >> "$OUT/res/ironclad.tsv"
   done
@@ -111,10 +95,9 @@ echo
 echo "fastest of $reps calls, ms; x = cl / native; cl MB = heap allocated by the last cl call"
 files=()
 for l in $lanes; do files+=("$OUT/res/$l.tsv"); done
-awk -F'\t' -v lanes="$lanes" -v ops="$ops" '
+awk -F'\t' -v lanes="$lanes" -v ops="$ops" -v size="$size" '
   BEGIN { n = split(lanes, L, " "); k = 0
-          m = split(ops, O, " ")
-          for (j = 1; j <= m; j++) { split(O[j], p, ":"); order[j] = p[1]; size[p[1]] = p[2] } }
+          m = split(ops, order, " ") }
   FNR == 1 { lane = L[++k] }
   { op = $1; key = lane SUBSEP op
     if (!(key in best) || $2 + 0 < best[key]) best[key] = $2 + 0
@@ -139,7 +122,7 @@ awk -F'\t' -v lanes="$lanes" -v ops="$ops" '
       else if (ref != "") check = "ok, = ironclad"
       else check = "ok, native = cl, no reference"
       x = (("native" SUBSEP op) in best && ("cl" SUBSEP op) in best && nat > 0) ? sprintf("%.1f", cl / nat) : "-"
-      printf "%-16s %7d %9s %9s %6s %7s %9s  %s\n", op, size[op], cell("native" SUBSEP op, 1000), \
+      printf "%-16s %7d %9s %9s %6s %7s %9s  %s\n", op, size, cell("native" SUBSEP op, 1000), \
         cell("cl" SUBSEP op, 1000), x, ((("cl" SUBSEP op) in mb) ? sprintf("%.1f", mb["cl" SUBSEP op]) : "-"), \
         cell("ironclad" SUBSEP op, 1000), check
       if (!agree || missing) failed = failed " " op

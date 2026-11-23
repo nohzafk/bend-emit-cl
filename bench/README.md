@@ -4,7 +4,7 @@
 
 | Files | What they do |
 |---|---|
-| [`crypto/`](crypto/README.md) | bend-collections' SHA-2, SHA-3 and BLAKE hashes: native Bend, emitted Lisp and Ironclad. |
+| [`crypto/`](crypto/README.md) | bend-collections' hashes, ciphers and MACs: native Bend, emitted Lisp and Ironclad, with an emitted-Lisp allocation census. |
 | [`hash/`](hash/README.md) | bend-kit's `hash`: native Bend, emitted Lisp and Ironclad. |
 | [`regex/`](regex/README.md) | bend-kit's `regex`: a differential test against Go's `regexp`, and speed of emitted Lisp against native Bend, Bend's JS build and cl-ppcre. |
 | [`text/`](text/README.md) | bend-kit's text packages (JSON, CSV and Markdown): native Bend and emitted Lisp. |

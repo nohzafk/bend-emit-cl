@@ -4,11 +4,14 @@ The speed of the hashes, ciphers and MACs in BendHub's `bend-collections` packag
 the same bytes: built natively by Bend, emitted to Common Lisp by bend-emit-cl, and Ironclad.
 
 ```sh
-bench/crypto/bench.sh             # 7 calls per op
-bench/crypto/bench.sh --reps 15
+bench/crypto/bench.sh [--reps N] [op ...]
+bench/crypto/census.sh [op ...]
 ```
 
-It prints, per op, the bytes of its message, the fastest call of each lane in ms, the emitted Lisp as
+With no op names, both scripts run all 13 ops. For example, `bench/crypto/bench.sh poly1305 sha256`
+runs just those two ops in each lane. The benchmark makes 7 calls per op by default.
+
+The benchmark prints, per op, the bytes of its message, the fastest call of each lane in ms, the emitted Lisp as
 a multiple of the native lane, the heap the last emitted-Lisp call allocated, whether the answers
 check, and then each op's answer. It exits 1 when an op's answers differ or a lane printed none for
 it, naming the op; 2 when a build fails. The first run also compiles Ironclad.
@@ -76,6 +79,29 @@ hex is not timed.
 The native lane reads bend-kit's `Time.mono.us`, the Lisp lanes `get-internal-real-time`, both in
 µs. Each Lisp lane runs a full GC before its first call of an op. The heap allocated is
 `sb-ext:get-bytes-consed` across the timed call.
+
+## Allocation census
+
+`bench/crypto/census.sh [op ...]` reports allocations by type for one call per op in the emitted
+Lisp lane. Like the [text census](../text/README.md#allocation-census), it emits the core in heap
+mode, warms up the op and prepares its fresh input outside an SBCL arena, then runs one call inside
+the arena where nothing is collected. It counts the objects left there by type, sorted by bytes.
+All cons cells count as `CONS`, regardless of their use. The total is in bytes; compare it with
+`bench.sh`'s `cl MB` (decimal MB, rounded to one decimal place). Small allocations can register as
+zero in the benchmark's heap counter even when the arena counts objects. The census runs separately
+and does not affect benchmark timings. It honors `COLLECTIONS` and `BEND_EMIT_CL`; it does not load
+Ironclad or use `CL_LIBS`.
+
+For example, `bench/crypto/census.sh poly1305`:
+
+```text
+crypto poly1305: 2096.1 MB in the arena, 131007450 objects
+
+     count        bytes  share  type
+ 131007449   2096119184 100.0%  CONS
+         1           32   0.0%  BEND-SOME
+ 131007450   2096119216 100.0%  total
+```
 
 ## How answers are checked
 
