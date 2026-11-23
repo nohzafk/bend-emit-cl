@@ -86,7 +86,7 @@
     (sb-thread:with-mutex (*lock*)
       (case *pending*
         (:clear (clear-world))
-        (:scene (default-scene)))
+        (:scene (random-scene)))
       (setf *pending* nil)
       (drain-paint))
     (unless *paused*
@@ -149,6 +149,7 @@
         do (t-str name) (t-int (aref *census* e))
            (t-str (if (= (aref *census* e) (aref *ledger* e)) " ok" " !="))
            (unless (= (aref *census* e) (aref *ledger* e)) (t-int (aref *ledger* e))))
+  (t-str "  | seed ") (t-int *scene-seed*)
   (t-draw r 4 16)
   ;; line 3: what is proved, and which path runs
   (t-reset)
@@ -160,7 +161,7 @@
   (t-str "brush: ") (t-str (fourth *brush*))
   (t-str (if *paused* " PAUSED" ""))
   (t-str " x") (t-int *steps-per-frame*)
-  (t-str " | 1-6 material  RMB erase  U path  -/= speed  R scene  C clear")
+  (t-str " | 1-6 material  RMB erase  U path  -/= speed  R new world  C clear")
   (t-draw r 4 40)
   (sdl3:set-render-scale r 1f0 1f0))
 
@@ -186,7 +187,7 @@
     (when (zerop (sb-sys:sap-int tex)) (error "SDL_CreateTexture: ~a" (sdl3:get-error)))
     (sdl3:set-texture-scale-mode tex 0)
     (sdl3:set-render-vsync r 1)
-    (default-scene)
+    (random-scene (or *first-seed* (new-seed)))
     (setf *running* t)
     (let ((sim (sb-thread:make-thread #'simulate :name "simulation"))
           (frames 0) (fps 0) (t-fps (get-internal-real-time)))
@@ -221,8 +222,8 @@
             (incf frames)
             (when (and *quit-after*
                        (> (get-internal-real-time) (* *quit-after* internal-time-units-per-second)))
-              (format t "~&smoke: fps ~a step-us ~a consed ~a census ~a ledger ~a~%"
-                      fps *step-us* *consed* *census* *ledger*)
+              (format t "~&smoke: seed ~a fps ~a step-us ~a consed ~a census ~a ledger ~a~%"
+                      *scene-seed* fps *step-us* *consed* *census* *ledger*)
               (dump-ppm "/tmp/sand-frame.ppm")
               (setf *running* nil))
             (let ((now (get-internal-real-time)))

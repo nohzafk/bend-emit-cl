@@ -127,16 +127,6 @@ eraser (m = empty) cover everything."
 (defun clear-world ()
   (dotimes (i +n+) (put-cell i +empty+)))
 
-(defun default-scene ()
-  "A floor, two ledges and a basin, so the first pour has something to land on."
-  (clear-world)
-  (loop for x from 0 below +w+ do (put-cell (+ x (* (1- +w+) +w+)) +wall+))
-  (loop for x from 60 below 220 do (put-cell (+ x (* 300 +w+)) +wall+))
-  (loop for x from 290 below 450 do (put-cell (+ x (* 220 +w+)) +wall+))
-  (loop for y from 400 below 511 do
-    (put-cell (+ 150 (* y +w+)) +wall+)
-    (put-cell (+ 360 (* y +w+)) +wall+)))
-
 ;; ---------------------------------------------------------------------------
 ;; Colours, ARGB.
 
