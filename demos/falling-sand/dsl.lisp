@@ -83,7 +83,11 @@
 (defmacro defshader (name (&rest vars) &body body)
   "VARS names the per-cell values BODY reads, any of: cell (its code), x, y,
 i (grid index), frame, time (seconds, single-float). BODY returns the ARGB
-pixel; inside it (base cell) is the classic colour of a cell."
+pixel; inside it (base cell) is the classic colour of a cell, and (near dx dy)
+is the code of the cell dx right and dy down, clamped at the grid's edges.
+(around ((dx dy w) ...) (material value) ...) adds up, over the listed
+neighbours, w times the value of the neighbour's material (0 if unlisted); the
+list is literal and unrolled when the shader compiles."
   (dolist (v vars)
     (unless (member (string v) *shader-vars* :test #'string=)
       (error "defshader ~a: ~s is not one of~{ ~(~a~)~}." name v *shader-vars*)))
@@ -96,7 +100,13 @@ pixel; inside it (base cell) is the classic colour of a cell."
            (declare (type pixels out) (optimize (speed 3) (safety 1)))
            (let ((,g *grid*) (,pal *palette*) (,frame *frame*) (,time *time*))
              (declare (ignorable ,frame ,time))
-             (macrolet ((base (c) `(aref ,',pal ,c)))
+             (macrolet ((base (c) `(aref ,',pal ,c))
+                        (near (dx dy)
+                          `(aref ,',g (+ (max 0 (min (1- +w+) (+ ,',x ,dx)))
+                                         (* +w+ (max 0 (min (1- +w+) (+ ,',y ,dy)))))))
+                        (around (taps &rest values)
+                          `(+ ,@(loop for (dx dy w) in taps
+                                      collect `(* ,w (cell-case (near ,dx ,dy) ,@values (t 0)))))))
                (dotimes (,i +n+)
                  (let* ((,cell (aref ,g ,i)) (,x (logand ,i (1- +w+))) (,y (ash ,i -9)))
                    (declare (ignorable ,cell ,x ,y))

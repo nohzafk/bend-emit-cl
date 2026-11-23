@@ -12,6 +12,26 @@
     (sand (rgb 72 62 46))
     (t (base cell))))
 
+;; Light: lava and steam light up the cells around them, through walls too.
+;; Each cell looks at three rings of 8 cells, 3, 8 and 16 away, the nearer
+;; counting more; whatever no light reaches is dimmed, so the glow carries
+;; the picture.
+(defshader ember-glow (cell i time)
+  (let ((heat (around ((-3 0 4) (3 0 4) (0 -3 4) (0 3 4)
+                       (-2 -2 4) (2 -2 4) (-2 2 4) (2 2 4)
+                       (-8 0 2) (8 0 2) (0 -8 2) (0 8 2)
+                       (-6 -6 2) (6 -6 2) (-6 6 2) (6 6 2)
+                       (-16 0 1) (16 0 1) (0 -16 1) (0 16 1)
+                       (-11 -11 1) (11 -11 1) (-11 11 1) (11 11 1))
+                      (lava 3) (steam 1))))
+    (cell-case cell
+      (lava (let ((f (+ 0.8 (* 0.2 (sin (+ (* 5.0 time) (/ (hash i) 30.0)))))))
+              (rgb 255 (* 210 f) (* 90 f f))))
+      (t (let ((c (base cell)))
+           (rgb (+ (ash (* 3 (ldb (byte 8 16) c)) -3) (* 3 heat))
+                (+ (ash (* 3 (ldb (byte 8 8) c)) -3) heat)
+                (+ (ash (* 3 (ldb (byte 8 0) c)) -3) (ash heat -2))))))))
+
 ;; Back to the classic colours; S in the window cycles through every shader.
 ;; (use-shader 'classic)
 
