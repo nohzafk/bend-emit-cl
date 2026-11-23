@@ -18,6 +18,9 @@
     (setf (sb-sys:sap-ref-8 *text-sap* *text-len*) (char-code ch))
     (incf *text-len*)))
 (defun t-str (s) (declare (type simple-string s)) (loop for ch across s do (t-char ch)))
+(defun t-name (sym)
+  "SYM's name in lower case, without making a new string."
+  (loop for ch across (the simple-string (symbol-name sym)) do (t-char (char-downcase ch))))
 (defun t-int (n &optional (width 0))
   "N in decimal, right-aligned in WIDTH, thousands separated by commas."
   (declare (type fixnum n width))
@@ -41,17 +44,17 @@
 ;; ---------------------------------------------------------------------------
 ;; Shared state between the two threads.
 
-(defvar *lock* (sb-thread:make-mutex :name "frame"))
 (defvar *tick* (sb-thread:make-semaphore :name "tick"))
 (declaim (type pixels *front* *back*))
 (defvar *front* (make-array +n+ :element-type '(unsigned-byte 32)))
 (defvar *back* (make-array +n+ :element-type '(unsigned-byte 32)))
 (defvar *running* t)
+(defvar *t0* (get-internal-real-time))
 (defvar *paused* nil)
 (declaim (type fixnum *steps-per-frame* *step-us* *consed* *census-frame*))
 (defvar *steps-per-frame* 2)
 (defvar *step-us* 0 "Wall time of the last frame's sweeps, in microseconds.")
-(defvar *consed* 0 "Bytes consed by the last frame's sweeps.")
+(defvar *consed* 0 "Bytes consed by the last frame on the simulation thread: brushes, sweeps, census, shader.")
 (defvar *census-frame* 0)
 (defvar *law-label* "block laws L1-L6: stated, proof pending"
   "Set by run.lisp from the result of the proof gate.")
@@ -74,29 +77,29 @@
 
 (defun drain-paint ()
   (loop until (= *ring-head* *ring-tail*) do
-    (let ((k (* 4 *ring-head*)))
-      (paint (aref *ring* k) (aref *ring* (+ k 1)) (aref *ring* (+ k 3)) (aref *ring* (+ k 2))))
+    (let* ((k (* 4 *ring-head*)) (m (aref *ring* (+ k 2))) (custom *mouse-brush*))
+      (if (and (< m 0) custom)
+          (funcall (the function (third custom)) (aref *ring* k) (aref *ring* (+ k 1)))
+          (paint (aref *ring* k) (aref *ring* (+ k 1)) (aref *ring* (+ k 3)) (max 0 m))))
     (setf *ring-head* (mod (1+ *ring-head*) +ring+))))
-
-(defvar *pending* nil "A whole-world action (:clear or :scene) for the simulation thread.")
 
 (defun simulate ()
   (loop while *running* do
     (sb-thread:wait-on-semaphore *tick*)
-    (sb-thread:with-mutex (*lock*)
-      (case *pending*
-        (:clear (clear-world))
-        (:scene (random-scene)))
-      (setf *pending* nil)
-      (drain-paint))
-    (unless *paused*
-      (let ((t0 (get-internal-real-time))
-            (b0 (sb-ext:get-bytes-consed)))
-        (dotimes (k *steps-per-frame*) (step-world))
-        (setf *consed* (- (sb-ext:get-bytes-consed) b0)
-              *step-us* (- (get-internal-real-time) t0))))
-    (take-census)
-    (paint-pixels *back*)
+    (setf *time* (/ (float (- (get-internal-real-time) *t0*) 1f0)
+                    #.(float internal-time-units-per-second 1f0)))
+    (let ((b0 (sb-ext:get-bytes-consed)))
+      (sb-thread:with-mutex (*lock*)
+        (run-pending)
+        (drain-paint)
+        (unless *paused* (run-emitters)))
+      (unless *paused*
+        (let ((t0 (get-internal-real-time)))
+          (dotimes (k *steps-per-frame*) (step-world))
+          (setf *step-us* (- (get-internal-real-time) t0))))
+      (take-census)
+      (funcall (the function *shader*) *back*)
+      (setf *consed* (- (sb-ext:get-bytes-consed) b0)))
     (sb-thread:with-mutex (*lock*)
       (rotatef *front* *back*))))
 
@@ -117,10 +120,13 @@
 (defun handle-key (key)
   (let ((m (find key *materials* :key #'first)))
     (cond (m (setf *brush* m))
+          ((and (= key (char-code #\7)) *mouse-brush*)
+           (setf *brush* (list key -1 (second *mouse-brush*) (string-downcase (first *mouse-brush*)))))
+          ((= key (char-code #\s)) (next-shader))
           ((= key (char-code #\u)) (setf *mv* (not *mv*)))
           ((= key (char-code #\Space)) (setf *paused* (not *paused*)))
-          ((= key (char-code #\c)) (setf *pending* :clear))
-          ((= key (char-code #\r)) (setf *pending* :scene))
+          ((= key (char-code #\c)) (post #'clear-world))
+          ((= key (char-code #\r)) (post #'random-scene))
           ((= key (char-code #\=)) (setf *steps-per-frame* (min 16 (1+ *steps-per-frame*))))
           ((= key (char-code #\-)) (setf *steps-per-frame* (max 1 (1- *steps-per-frame*))))
           ((= key 27) (setf *running* nil)))))
@@ -129,7 +135,7 @@
   (declare (type fixnum fps))
   (sdl3:set-render-draw-blend-mode r sdl3:+blend+)
   (sdl3:set-render-draw-color r 0 0 0 170)
-  (sdl3:with-frect (box 0 0 1024 92) (sdl3:render-fill-rect r box))
+  (sdl3:with-frect (box 0 0 1024 156) (sdl3:render-fill-rect r box))
   (sdl3:set-render-scale r 2f0 2f0)
   (sdl3:set-render-draw-color r 235 235 235 255)
   ;; line 1: speed
@@ -147,22 +153,33 @@
   (loop for e from 0 below 4
         for name in '("SAND " "  H2O " "  ROCK " "  WALL ")
         do (t-str name) (t-int (aref *census* e))
-           (t-str (if (= (aref *census* e) (aref *ledger* e)) " ok" " !="))
-           (unless (= (aref *census* e) (aref *ledger* e)) (t-int (aref *ledger* e))))
-  (t-str "  | seed ") (t-int *scene-seed*)
+           (t-str (if (= (aref *census* e) (aref *ledger-seen* e)) " ok" " !="))
+           (unless (= (aref *census* e) (aref *ledger-seen* e)) (t-int (aref *ledger-seen* e))))
   (t-draw r 4 16)
   ;; line 3: what is proved, and which path runs
   (t-reset)
   (t-str *law-label*)
-  (t-str (if *mv* " | path: $step_block$mv" " | path: $step_block (boxed)"))
   (t-draw r 4 28)
-  ;; line 4: keys
+  ;; line 4: what runs
   (t-reset)
-  (t-str "brush: ") (t-str (fourth *brush*))
-  (t-str (if *paused* " PAUSED" ""))
-  (t-str " x") (t-int *steps-per-frame*)
-  (t-str " | 1-6 material  RMB erase  U path  -/= speed  R new world  C clear")
+  (t-str (if *mv* "path $step_block$mv" "path $step_block (boxed)"))
+  (t-str " | shader ") (t-str *shader-name*)
+  (if *scene-name*
+      (progn (t-str " | world ") (t-str *scene-name*))
+      (progn (t-str " | seed ") (t-int *scene-seed*)))
   (t-draw r 4 40)
+  ;; line 5: brush
+  (t-reset)
+  (t-str "brush ") (t-str (fourth *brush*))
+  (t-str " x") (t-int *steps-per-frame*)
+  (t-str (if *paused* " PAUSED" ""))
+  (loop for (name) in *emitters* for k from 0
+        do (t-str (if (zerop k) " | pouring " " ")) (t-name name))
+  (t-draw r 4 52)
+  ;; line 6: keys
+  (t-reset)
+  (t-str "1-7 brush RMB erase U path S shader -/= speed R world C clear")
+  (t-draw r 4 64)
   (sdl3:set-render-scale r 1f0 1f0))
 
 (defun dump-ppm (path)
@@ -223,7 +240,7 @@
             (when (and *quit-after*
                        (> (get-internal-real-time) (* *quit-after* internal-time-units-per-second)))
               (format t "~&smoke: seed ~a fps ~a step-us ~a consed ~a census ~a ledger ~a~%"
-                      *scene-seed* fps *step-us* *consed* *census* *ledger*)
+                      *scene-seed* fps *step-us* *consed* *census* *ledger-seen*)
               (dump-ppm "/tmp/sand-frame.ppm")
               (setf *running* nil))
             (let ((now (get-internal-real-time)))

@@ -9,6 +9,7 @@
 (declaim (type (unsigned-byte 32) *rng*))
 (defvar *rng* 1 "The scene's own xorshift state; the sweep's *seed* is not touched.")
 (defvar *scene-seed* 0 "The seed of the world on screen.")
+(defvar *scene-name* nil "The named scene on screen, or NIL for a seeded random one.")
 (defvar *first-seed* nil "Set from SAND_SEED by run.lisp; NIL draws one from the clock.")
 
 (defun new-seed ()
@@ -98,7 +99,7 @@ other. Returns the lava lake's centre column."
 ;; ---------------------------------------------------------------------------
 
 (defun random-scene (&optional (seed (new-seed)))
-  (setf *scene-seed* seed
+  (setf *scene-seed* seed *scene-name* nil
         *rng* (if (zerop seed) 1 seed))
   (dotimes (k 8) (xorshift *rng*))
   (clear-world)

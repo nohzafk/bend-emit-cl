@@ -67,6 +67,21 @@
 (def-sweep sweep-mv t)
 (def-sweep sweep-boxed nil)
 
+;; The lock the simulation thread holds while it changes the world outside a
+;; sweep; work from other threads reaches the grid only through POST.
+(defvar *lock* (sb-thread:make-mutex :name "frame"))
+(defvar *pending* '() "Closures for the simulation thread, newest first.")
+
+(defun post (fn)
+  "Run FN on the simulation thread before its next frame."
+  (sb-thread:with-mutex (*lock*) (push fn *pending*)))
+
+(defun run-pending ()
+  "Called by the simulation thread with *lock* held."
+  (let ((fns (reverse *pending*)))
+    (setf *pending* '())
+    (dolist (f fns) (funcall (the function f)))))
+
 (defvar *mv* t "True: the values twin. False: the boxed public entry ([U]).")
 
 ;; The block grid cycles through four offsets, (0,0) (1,0) (0,1) (1,1): x
@@ -80,7 +95,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Elements: what the laws count. 0 sand, 1 water+steam, 2 lava+stone, 3 wall.
 
-(declaim (type (simple-array fixnum (4)) *census* *ledger*))
+(declaim (type (simple-array fixnum (4)) *census* *ledger* *ledger-seen*))
 (defvar *census* (make-array 4 :element-type 'fixnum :initial-element 0))
 (defvar *ledger* (make-array 4 :element-type 'fixnum :initial-element 0)
   "What the counts must be: every cell a brush put in, minus every cell it replaced.")
@@ -90,8 +105,13 @@
   (declare (type (unsigned-byte 8) c))
   (case c (1 0) ((2 4) 1) ((3 5) 2) (6 3) (t -1)))
 
+(defvar *ledger-seen* (make-array 4 :element-type 'fixnum :initial-element 0)
+  "The ledger as it stood when the census was taken: the pair the HUD compares.
+Brushes on the simulation thread move *ledger* while the window draws.")
+
 (defun take-census ()
   (let ((g *grid*) (v *census*))
+    (replace *ledger-seen* *ledger*)
     (fill v 0)
     (loop for c of-type (unsigned-byte 8) across g
           for e of-type fixnum = (element-of c)
@@ -135,16 +155,3 @@ eraser (m = empty) cover everything."
   (make-array 7 :element-type '(unsigned-byte 32)
                 :initial-contents '(#xff101318 #xffd8b46a #xff2f6fd6 #xffff5a1a
                                     #xffc8d0dc #xff4a4a52 #xff7c8796)))
-
-(defun paint-pixels (out)
-  (declare (type pixels out))
-  (let ((g *grid*) (pal *palette*))
-    (dotimes (i +n+)
-      (let* ((c (aref g i))
-             (base (aref pal c)))
-        ;; A fixed per-position grain on sand and stone, so piles read as texture.
-        (setf (aref out i)
-              (if (or (= c +sand+) (= c +stone+))
-                  (let ((h (logand (ash (* (logand i #xffff) 2654435761) -28) 15)))
-                    (- base (* h #x020202)))
-                  base))))))

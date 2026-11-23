@@ -1,0 +1,35 @@
+;; Act 3: evaluate these one at a time (C-M-x in SLY) while the window runs.
+(in-package :sand-demo)
+
+;; A heat picture: lava flickers, steam glows, everything cold goes dark.
+(defshader thermal-glow (cell i x y time)
+  (cell-case cell
+    (lava (let ((f (+ 0.75 (* 0.25 (sin (+ (* 6.0 time) (* 0.05 (+ x y)) (/ (hash i) 40.0)))))))
+            (rgb (* 255 f) (* 150 f f) (* 40 f f f))))
+    (steam (rgb 255 (+ 170 (ash (hash i) -3)) 110))
+    (stone (rgb 95 42 30))
+    (water (rgb 18 28 (+ 55 (ash (hash i) -3))))
+    (sand (rgb 72 62 46))
+    (t (base cell))))
+
+;; Back to the classic colours; S in the window cycles through every shader.
+;; (use-shader 'classic)
+
+;; An emitter that sweeps across the top, pouring lava and sand.
+(defbrush volcano :radius 6 :mix ((lava 7) (sand 3)) :rate 4
+  :at ((+ 256 (* 150 (sin (* 0.7 time)))) 30))
+
+;; (stop 'volcano)
+
+;; A mouse brush on key 7: sand, water and lava at once.
+(defbrush confetti :radius 14 :mix ((sand 1) (water 1) (lava 1)))
+
+;; An hourglass full of sand.
+(defscene hourglass
+  (bar 136 60 378 60)
+  (bar 136 60 252 250) (bar 376 60 260 250)
+  (bar 252 256 136 450) (bar 260 256 376 450)
+  (bar 136 450 378 450)
+  (loop for y from 70 to 225
+        for half = (- 120 (round (* (- y 60) 116) 190))
+        do (rect (+ (- 256 half) 6) y (- (+ 256 half) 6) y sand)))
