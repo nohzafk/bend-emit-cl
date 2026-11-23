@@ -779,7 +779,9 @@ export async function emitCl(
           return `  (${s.name} ${init}${typeSpec}${C.REUSED.has(ck) ? "" : " :read-only t"})`;
         })
         .join("\n");
+      // SBCL calls a structure's constructor out of line unless it is declared inline.
       structLines.push(
+        `(declaim (inline make-${sym}))`,
         `(defstruct (${sym} (:constructor make-${sym} (${slotNames.join(" ")})) (:copier nil))\n${slotDefs})`,
       );
       registerSym(sym);
