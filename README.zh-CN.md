@@ -46,7 +46,7 @@
   - `pairCl` 将 `Sigma` 对与单构造器 `is Data` 记录（含嵌套积类型与跨函数透传）拆解为 SBCL 多返回值（`cl:values`）与多参数，消除热路径上的结构体堆分配；
   - `reuseCl` 对 `is Type` 线性记录在安全路径上执行就地槽位覆写，避免重复分配；
   - `rebuildCl` 自动消除“拆开后原样重建”的冗余构造。
-- **栈安全控制流（Tarjan SCC 尾循环 + 去闭包化堆帧）**：自尾递归与互尾递归 SCC 编译为 $O(1)$ 栈深的 `cl:prog`/`cl:psetq`/`cl:go` 状态机；非尾自递归由 `unwindCl` 转为显式堆帧循环（仅保存洞口读取的值，而非分配闭包）。
+- **栈安全控制流（Tarjan SCC 尾循环 + 去闭包化堆帧）**：自尾递归与互尾递归 SCC 编译为 $O(1)$ 栈深的 `cl:prog`/`cl:psetq`/`cl:go` 状态机；非尾自递归由 `unwindCl` 转为显式堆帧循环（仅保存洞口读取的值，而非分配闭包）；结果为 `List` 的 def 若每处这样的调用前面只是一个列表单元（`x <> f(t)`），则成为向前链接单元的循环，不保留帧。
 - **稠密 `U32` 查表与 IEEE-754 `F32` 语义**：稠密常量 `U32` 模式匹配自动下沉为常量数组 `aref` 查找表；通过 `ieee-floats` 宏与 NaN 安全的 `f32-*` 比较函数对齐 Bend 的 IEEE-754 行为（`NaN`/`inf` 而非触发 SBCL 默认浮点异常）。
 - **可诊断优化报告、调试构建与源码映射**：支持 `--report` 逐候选报告各优化 Pass 命中或拒绝的具体原因；支持 `--debug` 与 `src/backtrace.ts` + `<stem>.map.json`，可将 SBCL 运行时回溯直接翻译回原始 Bend 函数与源码行号。
 - **SBCL 工程硬化与包卫生**：自动避让全部 ANSI `CL` 锁定符号与运行时符号（`bend-*`、`*-p-slot`、`*-type`），内置内联展开预算（按 IR 函数体的权重：24，展开后 96）与超大函数优化降级，支持 `--arena` 在 SBCL Arena 中执行符合条件的公开入口。
@@ -120,7 +120,7 @@ Options:
 <pass> <Bend def> [<Lisp name>]: declined: <condition>
 ```
 
-支持的 10 个 Pass：`pairs`（对与 `is Data` 记录拆为多值）、`reuse`（`is Type` 记录就地复用）、`build`（尾循环字符串缓冲）、`fwd`（前向字符串写入循环）、`rebuild`（消除原样重建）、`frames`（非尾递归堆帧）、`pick`（`Bool.pick` 下沉为 `if`）、`peel`（字符串就地索引与跨调用游标）、`loop`（多个 def 组成的循环由其中一个独自运行）、`sink`（小 def 的函数体在调用处展开，实参放到函数体读它的地方）。
+支持的 10 个 Pass：`pairs`（对与 `is Data` 记录拆为多值）、`reuse`（`is Type` 记录就地复用）、`build`（尾循环字符串缓冲）、`fwd`（前向字符串写入循环）、`rebuild`（消除原样重建）、`frames`（非尾递归堆帧，或向前链接的列表单元）、`pick`（`Bool.pick` 下沉为 `if`）、`peel`（字符串就地索引与跨调用游标）、`loop`（多个 def 组成的循环由其中一个独自运行）、`sink`（小 def 的函数体在调用处展开，实参放到函数体读它的地方）。
 
 ### 调试构建（`--debug`）与回溯翻译
 

@@ -138,6 +138,11 @@ allocated on the last call of the emitted-Lisp lane, rounded to one decimal plac
 | aes256gcm | 1,048,576 | 194.78 | 254.26 | 1.3 | 202.4 | 12.74 |
 | hmac_sha256 | 1,048,576 | 5.18 | 11.70 | 2.3 | 0.0 | 5.75 |
 
+Since this table was measured, the emitter builds a list whose def puts a cell in front of its call of
+itself by linking the cells forward, without the frames it kept for each cell; on the same machine
+one run of `poly1305` takes 105.5 ms and 785 MB a call in the emitted-Lisp lane, where the table says
+292.65 ms and 2,096.1 MB, and the native and Ironclad lanes are unchanged.
+
 Every call of every lane printed the same answer for its op, and for every op but `blake3` and
 `chacha20poly1305` it was Ironclad's:
 

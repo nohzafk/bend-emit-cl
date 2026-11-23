@@ -44,7 +44,7 @@ Done. `decide` chooses inline declarations by the weight of value-phase bodies b
 | Pass-2.2 | The normalizer gets "Match of a known constructor" and "alias Let, dead binding"; a twin's body is the def's body with the parameter replaced by a Make, normalized | Done (src/pass/normal.ts), for a twin's body only: two reviews found the rules unsound on a def in general. |
 | Pass-2.4 | Product and cursor specialization | Done: the cursor pass runs on original definitions and applicable product twins. |
 | Pass-3 | Register a reuse twin as a definition and validate in-place updates | `headTwin` registers the twin. The validator checks the update target and disallows `Fill` inside a lambda; it does not check linear use across the IR. |
-| Pass-4.2 | A third loop kind for `cons` contexts (destination passing) | Agreed as a later addition, after counting what the 93 loops allocate in frames today. |
+| Pass-4.2 | A third loop kind for `cons` contexts (destination passing) | Done for list cells: a def whose result is a List, that gives one value, and whose every frame's hole is a list cell in front of its call of itself (the cell's value free of calls of the def, no rest-of-round frame) is a loop that links the cells forward and keeps no frames (`Loop.cells`). Holes of other constructors are open (see Order from here). |
 
 ### SBCL
 
@@ -62,7 +62,7 @@ Done: value-phase parameter demand for sinking, inlining by IR size, typed value
 2. Declarations:
    - Done: the printer emits loop parameter declarations and typed reads from shared loop slots directly from IR.
    - Open: freezing struct types, and unchecked type assertions.
-3. Additions: cons loops; a rest of a string returned
+3. Additions: cons loops (done for list cells, Pass-4.2); a rest of a string returned
    in a pair, as an index.
    - Measured before doing them, on host-app's image (241 loops with frames):
      - A rest returned in a pair: of the 753 twins that give several values, 2 make a slice. Nothing to gain.
@@ -70,10 +70,22 @@ Done: value-phase parameter demand for sinking, inlining by IR size, typed value
        destination in the cell would spare): 29 loops have only `cons` holes, 48 only holes of
        one constructor, 18 some. Their frames, counted at each push in host-app’s image benchmark, are at
        most 1% of what a workload allocates (toml 0.4%, the two regex batches 0.5% and 0.2%,
-       wire 1%). Not worth a pass on these workloads.
+       wire 1%). Not worth a pass on these workloads. That count stands for these workloads; the
+       decision is superseded for list holes by bench/crypto's poly1305: as cell loops, 1 MiB takes 105.5 ms and 785 MB a call where it took
+       about 290 ms and 2,096 MB. In the host image (81 modules) 107 defs became cell loops, the
+       loop count stayed 543, allocation fell by 1% to 14% on 7 of the 31 benchmark rows and
+       rose on none, and times did not move beyond the noise.
      - Where frames are a large share: wire (chat stream, 9,212 events) allocates 1.0 MB, 86% of it
        frames, 71% in loops whose holes are no constructor and 14% in loops that give several
        values; the regex batches 7.5% and 8.7%, most of it in loops with holes of both kinds.
+4. Open after the cell loops:
+   - Cell loops for holes that are other constructors. A struct slot is read-only unless record
+     reuse fills it, so the loop needs writable slots to link into.
+   - List fusion. By hand on poly1305 (1 MiB): 298 → 200 ms alone, 2,096 → 1,233 MB; on top of
+     the cell loops 106 → 55 ms, 785 → 376 MB. A count of the strict shape "a list built by one
+     def and consumed once, element by element, by another" finds 31 sites in the host image and
+     205 in BendHub's 549 units.
+   - On poly1305 one def rebuilds a list it has just matched.
 
 ## Type declarations: where SBCL loses a type
 
