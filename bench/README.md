@@ -6,7 +6,7 @@
 |---|---|
 | [`crypto/`](crypto/README.md) | bend-collections' hashes, ciphers and MACs: native Bend, emitted Lisp and Ironclad, with an emitted-Lisp allocation census. |
 | [`hash/`](hash/README.md) | bend-kit's `hash`: native Bend, emitted Lisp and Ironclad. |
-| [`regex/`](regex/README.md) | bend-kit's `regex`: a differential test against Go's `regexp`, and speed of emitted Lisp against native Bend, Bend's JS build and cl-ppcre. |
+| [`regex/`](regex/README.md) | bend-kit's `regex`: a differential test against Go's `regexp`, and speed of emitted Lisp against native Bend and cl-ppcre. |
 | [`text/`](text/README.md) | bend-kit's text packages (JSON, CSV and Markdown): native Bend and emitted Lisp. |
 | `qlfile`, `qlfile.lock`, `bench-refs.asd` | Reference libraries for the crypto, hash and regex benchmarks; run `qlot install` once in `bench/` to populate the ignored `bench/.qlot`. |
 | `hub-sweep.py` | See [BendHub's pure packages](#bendhubs-pure-packages). |

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Speed of bend-kit's regex in four lanes: native Bend, Bend's JS build under
-# bun, the Common Lisp bend-emit-cl emits under SBCL, and cl-ppcre. See README.md.
+# Speed of bend-kit's regex in three lanes: native Bend, the Common Lisp
+# bend-emit-cl emits under SBCL, and cl-ppcre. See README.md.
 #
 #   bench/regex/bench.sh [--reps N] [--case-reps N] [--short N] [--medium N] [SEED]
 #
@@ -110,7 +110,7 @@ bend_lane() {
   done < "$OUT/spec.tsv"
 }
 
-lanes="native js cl ppcre"
+lanes="native cl ppcre"
 . "$HERE/../cores.sh"
 cores_open "$OUT/cores.tsv"
 echo "lane native: $("$bend" version), build"
@@ -118,10 +118,6 @@ echo "lane native: $("$bend" version), build"
 echo "lane native: run"
 bend_lane native "$OUT/bench"
 
-echo "lane js: build, bun $(bun --version)"
-(cd "$OUT/src" && "$bend" bench.bend -o "$OUT/bench.js")
-echo "lane js: run"
-bend_lane js bun "$OUT/bench.js"
 
 echo "lane cl: emit with $emit, compile, sbcl $(sbcl --version | cut -d' ' -f2)"
 (cd "$OUT/src" && bun "$emit/src/cli.js" rx.bend "$OUT/cl" --package bend.rx > "$OUT/emit.log" 2>&1) \
@@ -141,7 +137,7 @@ if ls -d "$libs"/dists/*/software/cl-ppcre* > /dev/null 2>&1; then
     "$OUT/fasl/" "$OUT/spec.tsv" > "$OUT/res/ppcre.tsv"
 else
   echo "lane ppcre: skipped (no cl-ppcre under $libs: run qlot install in $ROOT/bench, or set CL_LIBS)"
-  lanes="native js cl"
+  lanes="native cl"
 fi
 
 # The table: best ms of each lane, then which lanes' answers differ from native's.
@@ -169,6 +165,6 @@ paste "$OUT/label.tsv" "${files[@]}" | awk -F'\t' -v lanes="$lanes" '
     }
     printf "  %s\n", (note == "" ? "agree" : note)
     print $0 > "'"$OUT"'/results.tsv" }
-  END { if (n < 4) print "ppcre: skipped"
+  END { if (n < 3) print "ppcre: skipped"
         printf "%d unexpected disagreements; cases: str = find and is_match on a String, all = also on Bytes (ppcre: str only, its answers not compared)\n", bad }'
 cores_report

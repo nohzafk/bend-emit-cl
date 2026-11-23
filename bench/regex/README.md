@@ -43,7 +43,7 @@ from its own generator:
 
 ## Speed: bench.sh
 
-`bench.sh` times bend-kit's `regex` in four lanes on the same inputs and prints, per row, the best of
+`bench.sh` times bend-kit's `regex` in three lanes on the same inputs and prints, per row, the best of
 N runs in ms and whether each lane's answer agrees with the native lane's.
 
 ```sh
@@ -63,7 +63,6 @@ is `find` and `is_match` on a String per case, `all` adds the two `Bytes` calls.
 | lane | what runs |
 |---|---|
 | native | `bench.bend` built with `bend -o` |
-| js | `bench.bend` built with `bend -o bench.js`, run by bun |
 | cl | `rx.bend` emitted by bend-emit-cl, compiled by SBCL, timed by `bench.lisp` |
 | ppcre | cl-ppcre at a2ea581 under SBCL, timed by `bench.lisp` |
 
@@ -123,9 +122,6 @@ Every lane is meant to be timed on one core. Bend's native programs run a parall
 ```text
 cores: CPU seconds / wall seconds of each lane's processes
   native     40 processes, wall    18.60 s, CPU    18.31 s, at most 1.00: one core
-  js         40 processes, wall    38.85 s, CPU    52.59 s, at most 1.71: MORE THAN ONE CORE in 20 of them
   cl          1 processes, wall     6.32 s, CPU     6.38 s, at most 1.01: one core
   ppcre       1 processes, wall    21.50 s, CPU    21.49 s, at most 1.00: one core
 ```
-
-The `js` lane is over one core: bun compiles and collects on helper threads while the program runs, so its times are not those of one core. The other three lanes are.
