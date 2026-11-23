@@ -95,12 +95,12 @@ Ironclad or use `CL_LIBS`.
 For example, `bench/crypto/census.sh poly1305`:
 
 ```text
-crypto poly1305: 2096.1 MB in the arena, 131007450 objects
+crypto poly1305: 785.4 MB in the arena, 49087192 objects
 
      count        bytes  share  type
- 131007449   2096119184 100.0%  CONS
+  49087191    785395056 100.0%  CONS
          1           32   0.0%  BEND-SOME
- 131007450   2096119216 100.0%  total
+  49087192    785395088 100.0%  total
 ```
 
 ## How answers are checked
@@ -119,29 +119,24 @@ says which check an op passed.
 ## Results
 
 Apple M3 Max, macOS 27.2.1, 2026-11-23. `bend-collections` 1.0.0.0, Bend 2.0.40, bend-emit-cl
-0163c5b, SBCL 2.6.10, Ironclad 0.61. Fastest of 7 calls, ms; `x` is cl ÷ native. cl MB is heap
+fdf40b3, SBCL 2.6.10, Ironclad 0.61. Fastest of 7 calls, ms; `x` is cl ÷ native. cl MB is heap
 allocated on the last call of the emitted-Lisp lane, rounded to one decimal place.
 
 | op | bytes | native | cl | x | cl MB/call | ironclad |
 |---|---:|---:|---:|---:|---:|---:|
-| sha256 | 1,048,576 | 4.98 | 11.66 | 2.3 | 0.0 | 5.89 |
-| sha256.packed | 1,048,576 | 2.24 | 9.59 | 4.3 | 0.0 | 5.75 |
-| sha512 | 1,048,576 | 21.41 | 21.93 | 1.0 | 63.3 | 4.34 |
-| sha3_256 | 1,048,576 | 17.76 | 11.87 | 0.7 | 39.8 | 3.12 |
-| blake2b | 1,048,576 | 1.92 | 8.02 | 4.2 | 0.0 | 2.19 |
-| blake2s | 1,048,576 | 1.30 | 4.73 | 3.7 | 0.0 | 3.84 |
-| blake3 | 1,048,576 | 0.99 | 4.35 | 4.4 | 0.2 | — |
-| chacha20 | 1,048,576 | 25.98 | 21.10 | 0.8 | 84.7 | 7.62 |
-| poly1305 | 1,048,576 | 439.23 | 292.65 | 0.7 | 2096.1 | 0.98 |
-| chacha20poly1305 | 1,048,576 | 492.90 | 355.59 | 0.7 | 2214.4 | — |
-| aes256 | 1,048,576 | 134.01 | 199.40 | 1.5 | 37.7 | 6.11 |
-| aes256gcm | 1,048,576 | 194.78 | 254.26 | 1.3 | 202.4 | 12.74 |
-| hmac_sha256 | 1,048,576 | 5.18 | 11.70 | 2.3 | 0.0 | 5.75 |
-
-Since this table was measured, the emitter builds a list whose def puts a cell in front of its call of
-itself by linking the cells forward, without the frames it kept for each cell; on the same machine
-one run of `poly1305` takes 105.5 ms and 785 MB a call in the emitted-Lisp lane, where the table says
-292.65 ms and 2,096.1 MB, and the native and Ironclad lanes are unchanged.
+| sha256 | 1,048,576 | 6.04 | 11.72 | 1.9 | 0.0 | 5.81 |
+| sha256.packed | 1,048,576 | 2.40 | 9.62 | 4.0 | 0.0 | 5.79 |
+| sha512 | 1,048,576 | 26.75 | 19.45 | 0.7 | 46.5 | 4.41 |
+| sha3_256 | 1,048,576 | 22.45 | 9.50 | 0.4 | 23.1 | 3.17 |
+| blake2b | 1,048,576 | 2.06 | 7.88 | 3.8 | 0.0 | 2.18 |
+| blake2s | 1,048,576 | 1.62 | 4.85 | 3.0 | 0.0 | 3.84 |
+| blake3 | 1,048,576 | 1.02 | 4.36 | 4.2 | 0.2 | — |
+| chacha20 | 1,048,576 | 33.80 | 15.51 | 0.5 | 51.1 | 7.56 |
+| poly1305 | 1,048,576 | 460.63 | 108.55 | 0.2 | 785.4 | 0.99 |
+| chacha20poly1305 | 1,048,576 | 514.28 | 173.02 | 0.3 | 870.0 | — |
+| aes256 | 1,048,576 | 135.65 | 199.06 | 1.5 | 37.7 | 5.83 |
+| aes256gcm | 1,048,576 | 196.34 | 234.78 | 1.2 | 135.3 | 12.82 |
+| hmac_sha256 | 1,048,576 | 5.14 | 11.49 | 2.2 | 0.0 | 5.75 |
 
 Every call of every lane printed the same answer for its op, and for every op but `blake3` and
 `chacha20poly1305` it was Ironclad's:
