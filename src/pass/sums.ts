@@ -81,6 +81,7 @@ const letIn = (v: Var, val: Node, body: Node): Node => ({ $: "Let", v, val, body
 export function sums(u: Unit, defs: readonly SumDef[], ops: SumOps): Sums {
   const byId = new Map(defs.map((d) => [d.id, d]));
   const lays = new Map<TypeId, Layout | null>();
+  const wide = new Map<TypeId, number>(); // the types that need more values than the limit, and how many
   const layOf = (ty: Ty): Layout | null => {
     if (ty.k !== "adt") return null;
     if (lays.has(ty.id)) return lays.get(ty.id)!;
@@ -104,6 +105,7 @@ export function sums(u: Unit, defs: readonly SumDef[], ops: SumOps): Sums {
           }),
         );
       }
+      if (tys.length > SUM.slots) wide.set(ty.id, 1 + tys.length);
       return tys.length > SUM.slots ? null : { id: ty.id, ctors: t.ctors, tys, at };
     })();
     lays.set(ty.id, made);
@@ -419,7 +421,11 @@ export function sums(u: Unit, defs: readonly SumDef[], ops: SumOps): Sums {
     for (const d of defs) {
       if (d.loop.length !== 1 || d.loop[0] !== d.id) continue;
       const cand = d.params.flatMap((p, i) => (layOf(p.ty) ? [i] : []));
-      if (cand.length === 0) continue;
+      if (cand.length === 0) {
+        const w = d.params.filter((p) => p.ty.k === "adt" && wide.has(p.ty.id));
+        if (w.length > 0) out.notes.push({ def: d.id, text: `declined: ${w.map((p) => `${p.hint} would be ${wide.get((p.ty as { id: TypeId }).id)} values`).join(", ")}, more than ${1 + SUM.slots}` });
+        continue;
+      }
       // a parameter by itself: whether the loop can do without the record, and whether a round makes one
       const alone = cand.map((i) => [i, tried(() => want(d.id, [i], []))] as const);
       const ok = alone.flatMap(([i, e]) => (e && e.made > 0 ? [i] : []));
