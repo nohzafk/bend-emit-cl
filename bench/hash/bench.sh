@@ -50,10 +50,12 @@ else
 fi
 
 lanes="native cl ironclad"
+. "$HERE/../cores.sh"
+cores_open "$OUT/cores.tsv"
 echo "lane native: $("$bend" version), build"
 (cd "$OUT/src" && "$bend" bench.bend -o "$OUT/bench")
 echo "lane native: run"
-"$OUT/bench" "$reps" > "$OUT/res/native.tsv"
+timed native "$OUT/bench" "$reps" > "$OUT/res/native.tsv"
 
 echo "lane cl: emit with $emit, compile, sbcl $(sbcl --version | cut -d' ' -f2)"
 (cd "$OUT/src" && bun "$emit/src/cli.js" hx.bend "$OUT/cl" --package bend.hx > "$OUT/emit.log" 2>&1) \
@@ -64,11 +66,11 @@ if [ ! -f "$OUT/cl/hx.fasl" ] || grep -a -q 'caught ERROR' "$OUT/compile.log"; t
   echo "lane cl: compile failed, see $OUT/compile.log" >&2; exit 2
 fi
 echo "lane cl: run"
-sbcl --dynamic-space-size 4096 --script "$HERE/bench.lisp" bend "$OUT/cl/hx.fasl" "$reps" > "$OUT/res/cl.tsv"
+timed cl sbcl --dynamic-space-size 4096 --script "$HERE/bench.lisp" bend "$OUT/cl/hx.fasl" "$reps" > "$OUT/res/cl.tsv"
 
 if ls -d "$libs"/dists/*/software/ironclad* > /dev/null 2>&1; then
   echo "lane ironclad: $(basename "$(ls -d "$libs"/dists/*/software/ironclad* | head -1)"), run"
-  sbcl --dynamic-space-size 4096 --script "$HERE/bench.lisp" ironclad "$libs/" "$OUT/fasl/" "$reps" \
+  timed ironclad sbcl --dynamic-space-size 4096 --script "$HERE/bench.lisp" ironclad "$libs/" "$OUT/fasl/" "$reps" \
     > "$OUT/res/ironclad.tsv"
 else
   echo "lane ironclad: skipped (no Ironclad under $libs: run qlot install in $ROOT/bench, or set CL_LIBS)"
@@ -108,4 +110,6 @@ awk -F'\t' -v lanes="$lanes" '
     }
     printf "%d ops with a lane whose hash differs from the native one\n", bad
     exit bad > 0
-  }' "${files[@]}" | tee "$OUT/results.txt"
+  }' "${files[@]}" | tee "$OUT/results.txt" && status=0 || status=$?
+cores_report | tee -a "$OUT/results.txt"
+exit "$status"

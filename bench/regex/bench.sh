@@ -101,7 +101,7 @@ bend_lane() {
   : > "$res"
   while IFS=$'\t' read -r mode a b c d; do
     if [ "$mode" = one ]; then args=(one "$a" "$d" "$c" "$b"); else args=(cases "$a" "$c" "$b"); fi
-    if "${cmd[@]}" "${args[@]}" < /dev/null > "$log" 2>&1; then
+    if timed "$name" "${cmd[@]}" "${args[@]}" < /dev/null > "$log" 2>&1; then
       awk '/^result /{r=substr($0,8)} /^ms /{if(b==""||$2+0<b+0)b=$2} END{printf "%s\t%s\n", b, r}' "$log" >> "$res"
     else
       echo "lane $name: failed on: ${args[*]}" >&2; tail -3 "$log" >&2
@@ -111,6 +111,8 @@ bend_lane() {
 }
 
 lanes="native js cl ppcre"
+. "$HERE/../cores.sh"
+cores_open "$OUT/cores.tsv"
 echo "lane native: $("$bend" version), build"
 (cd "$OUT/src" && "$bend" bench.bend -o "$OUT/bench")
 echo "lane native: run"
@@ -130,12 +132,12 @@ if [ ! -f "$OUT/cl/rx.fasl" ] || grep -a -q 'caught ERROR' "$OUT/compile.log"; t
   echo "lane cl: compile failed, see $OUT/compile.log" >&2; exit 2
 fi
 echo "lane cl: run"
-sbcl --dynamic-space-size 4096 --control-stack-size 64MB --script "$HERE/bench.lisp" bend "$OUT/cl/rx.fasl" \
+timed cl sbcl --dynamic-space-size 4096 --control-stack-size 64MB --script "$HERE/bench.lisp" bend "$OUT/cl/rx.fasl" \
   "$OUT/spec.tsv" > "$OUT/res/cl.tsv"
 
 if ls -d "$libs"/dists/*/software/cl-ppcre* > /dev/null 2>&1; then
   echo "lane ppcre: $(basename "$(ls -d "$libs"/dists/*/software/cl-ppcre* | head -1)"), run"
-  sbcl --dynamic-space-size 4096 --control-stack-size 64MB --script "$HERE/bench.lisp" ppcre "$libs/" \
+  timed ppcre sbcl --dynamic-space-size 4096 --control-stack-size 64MB --script "$HERE/bench.lisp" ppcre "$libs/" \
     "$OUT/fasl/" "$OUT/spec.tsv" > "$OUT/res/ppcre.tsv"
 else
   echo "lane ppcre: skipped (no cl-ppcre under $libs: run qlot install in $ROOT/bench, or set CL_LIBS)"
@@ -169,3 +171,4 @@ paste "$OUT/label.tsv" "${files[@]}" | awk -F'\t' -v lanes="$lanes" '
     print $0 > "'"$OUT"'/results.tsv" }
   END { if (n < 4) print "ppcre: skipped"
         printf "%d unexpected disagreements; cases: str = find and is_match on a String, all = also on Bytes (ppcre: str only, its answers not compared)\n", bad }'
+cores_report

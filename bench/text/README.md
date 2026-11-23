@@ -165,3 +165,13 @@ the types of their components; `--rows` sets the number of types to list (defaul
   bytes), 160,000 `BYTES` (23.5%) and 100,000 `SPAN` (22.0%).
 - CSV `encode`: 31.10 MB and 1,400,456 objects, including 988,454 `CONS` (50.9%
   of bytes) and 268,001 `BYTES` (27.6%).
+
+## Cores
+
+Every lane is meant to be timed on one core. Bend's native programs run a parallel call (`a b = f(x) g(y)`) on several cores, and the emitted Lisp runs every call in order on one, so a package that uses parallel calls would not be compared like for like. `bench.sh` therefore records each lane process's wall and CPU seconds (`../cores.sh`, kept in `bench-out/cores.tsv`) and ends its output with a line per lane: a process with more CPU seconds than wall seconds used more than one core, and the line says so. A run on 2026-11-23:
+
+```text
+cores: CPU seconds / wall seconds of each lane's processes
+  native     11 processes, wall     3.35 s, CPU     1.62 s, at most 0.58: one core
+  cl         11 processes, wall     2.76 s, CPU     2.69 s, at most 1.00: one core
+```

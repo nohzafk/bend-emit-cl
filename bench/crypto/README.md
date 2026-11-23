@@ -201,3 +201,14 @@ the lane is skipped with a message, and no op has a reference. Everything the ru
 | `cx.bend` | per op: its input, the one call, the answer as hex; the core both Bend lanes build |
 | `bench.bend` | the native lane's driver |
 | `bench.lisp` | the Lisp lanes' driver |
+
+## Cores
+
+Every lane is meant to be timed on one core. Bend's native programs run a parallel call (`a b = f(x) g(y)`) on several cores, and the emitted Lisp runs every call in order on one, so a package that uses parallel calls would not be compared like for like. `bench.sh` therefore records each lane process's wall and CPU seconds (`../cores.sh`, kept in `bench-out/cores.tsv`) and ends its output with a line per lane: a process with more CPU seconds than wall seconds used more than one core, and the line says so. A run on 2026-11-23:
+
+```text
+cores: CPU seconds / wall seconds of each lane's processes
+  native     13 processes, wall    10.77 s, CPU    10.05 s, at most 0.99: one core
+  cl         13 processes, wall     7.30 s, CPU     7.17 s, at most 1.00: one core
+  ironclad   13 processes, wall     4.39 s, CPU     4.29 s, at most 1.00: one core
+```

@@ -54,6 +54,8 @@ fi
 # One native program an op, with a main that starts that op and nothing else:
 # the code bend makes for an op changes with what else the program can reach.
 lanes="native cl ironclad"
+. "$HERE/../cores.sh"
+cores_open "$OUT/cores.tsv"
 echo "lane native: $("$bend" version), build and run each op"
 : > "$OUT/res/native.tsv"
 for op in $ops; do
@@ -63,7 +65,7 @@ for op in $ops; do
   (cd "$OUT/src" && "$bend" main.bend -o "$OUT/bench") > "$OUT/build-$op.log" 2>&1 \
     || { tail -20 "$OUT/build-$op.log"; echo "lane native: $op: build failed" >&2; exit 2; }
   [ -x "$OUT/bench" ] || { tail -20 "$OUT/build-$op.log"; echo "lane native: $op: no executable" >&2; exit 2; }
-  "$OUT/bench" "$reps" "$size" < /dev/null >> "$OUT/res/native.tsv"
+  timed native "$OUT/bench" "$reps" "$size" < /dev/null >> "$OUT/res/native.tsv"
 done
 
 echo "lane cl: emit with $emit, compile, sbcl $(sbcl --version | cut -d' ' -f2)"
@@ -71,7 +73,7 @@ build_core
 echo "lane cl: run each op"
 : > "$OUT/res/cl.tsv"
 for op in $ops; do
-  sbcl --dynamic-space-size 4096 --script "$HERE/bench.lisp" bend "$OUT/cl/cx.fasl" "$reps" "$op" "$size" \
+  timed cl sbcl --dynamic-space-size 4096 --script "$HERE/bench.lisp" bend "$OUT/cl/cx.fasl" "$reps" "$op" "$size" \
     < /dev/null >> "$OUT/res/cl.tsv"
 done
 
@@ -79,7 +81,7 @@ if ls -d "$libs"/dists/*/software/ironclad* > /dev/null 2>&1; then
   echo "lane ironclad: $(basename "$(ls -d "$libs"/dists/*/software/ironclad* | head -1)"), run each op"
   : > "$OUT/res/ironclad.tsv"
   for op in $ops; do
-    sbcl --dynamic-space-size 4096 --script "$HERE/bench.lisp" ironclad "$libs/" "$OUT/fasl/" "$reps" "$op" "$size" \
+    timed ironclad sbcl --dynamic-space-size 4096 --script "$HERE/bench.lisp" ironclad "$libs/" "$OUT/fasl/" "$reps" "$op" "$size" \
       < /dev/null >> "$OUT/res/ironclad.tsv"
   done
 else
@@ -132,4 +134,6 @@ awk -F'\t' -v lanes="$lanes" -v ops="$ops" -v size="$size" '
     if (bad) printf "%d ops whose answers differ or are missing:%s\n", bad, failed
     else print "every call of every lane printed the same answer for its op"
     exit bad > 0
-  }' "${files[@]}" | tee "$OUT/results.txt"
+  }' "${files[@]}" | tee "$OUT/results.txt" && status=0 || status=$?
+cores_report | tee -a "$OUT/results.txt"
+exit "$status"

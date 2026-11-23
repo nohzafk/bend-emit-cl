@@ -90,3 +90,14 @@ the run writes is in `bench-out/`, which git ignores; `bench-out/res/<lane>.tsv`
 | `hx.bend` | one call of one hash on a buffer: the core both Bend lanes build |
 | `bench.bend` | the native lane's driver |
 | `bench.lisp` | the Lisp lanes' driver |
+
+## Cores
+
+Every lane is meant to be timed on one core. Bend's native programs run a parallel call (`a b = f(x) g(y)`) on several cores, and the emitted Lisp runs every call in order on one, so a package that uses parallel calls would not be compared like for like. `bench.sh` therefore records each lane process's wall and CPU seconds (`../cores.sh`, kept in `bench-out/cores.tsv`) and ends its output with a line per lane: a process with more CPU seconds than wall seconds used more than one core, and the line says so. A run on 2026-11-23:
+
+```text
+cores: CPU seconds / wall seconds of each lane's processes
+  native      1 processes, wall     2.62 s, CPU     0.74 s, at most 0.28: one core
+  cl          1 processes, wall     1.31 s, CPU     1.30 s, at most 0.99: one core
+  ironclad    1 processes, wall     1.10 s, CPU     1.06 s, at most 0.96: one core
+```

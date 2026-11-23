@@ -38,6 +38,8 @@ case $bend in
   */*) bend=$(cd "$(dirname "$bend")" && pwd)/$(basename "$bend") ;;
 esac
 mkdir -p "$OUT"
+. "$HERE/../cores.sh"
+cores_open "$OUT/cores.tsv"
 
 echo "lane native: $("$bend" version)" >&2
 echo "lane cl: $emit, $(sbcl --version), $mode" >&2
@@ -83,7 +85,7 @@ for ops in "${ops_files[@]}"; do
     rm -f "$work/bench"
     (cd "$work/src" && "$bend" main.bend -o "$work/bench")
     [ -x "$work/bench" ] || fail "$name native $op: no executable produced"
-    "$work/bench" "$reps" "$work/input" < /dev/null >> "$work/res/native.tsv"
+    timed native "$work/bench" "$reps" "$work/input" < /dev/null >> "$work/res/native.tsv"
   done < "$ops"
 
   (cd "$work/src" && bun "$emit/src/emit-cl.ts" core.bend "$work/cl" --package "bend.text-$name" ${arena[@]+"${arena[@]}"}) \
@@ -95,12 +97,13 @@ for ops in "${ops_files[@]}"; do
   fi
   : > "$work/res/cl.tsv"
   while read -r op || [ -n "$op" ]; do
-    sbcl --dynamic-space-size 4096 --script "$HERE/bench.lisp" "$work/cl/core.fasl" \
+    timed cl sbcl --dynamic-space-size 4096 --script "$HERE/bench.lisp" "$work/cl/core.fasl" \
       "$dir/bench.lisp" "$reps" "$work/input" "$op" < /dev/null >> "$work/res/cl.tsv"
   done < "$ops"
 done
 
 status=0
 python3 "$HERE/report.py" "$OUT" "$reps" "$mode" "${ops_files[@]}" > "$OUT/results.txt" || status=$?
+cores_report >> "$OUT/results.txt"
 cat "$OUT/results.txt"
 case $status in 0|1) exit "$status" ;; *) exit 2 ;; esac

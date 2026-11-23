@@ -115,3 +115,17 @@ Everything `run.sh` writes is in `out/`, which git ignores.
 | `main.bend` | the native lane's driver: stdin to stdout |
 | `drive.lisp` | the cl lane's driver |
 | `bench.sh`, `bench.bend`, `bench.lisp`, `gen/benchtext/` | the speed comparison: its script, the Bend lanes' driver, the Lisp lanes' driver, its text generator |
+
+## Cores
+
+Every lane is meant to be timed on one core. Bend's native programs run a parallel call (`a b = f(x) g(y)`) on several cores, and the emitted Lisp runs every call in order on one, so a package that uses parallel calls would not be compared like for like. `bench.sh` therefore records each lane process's wall and CPU seconds (`../cores.sh`, kept in `bench-out/cores.tsv`) and ends its output with a line per lane: a process with more CPU seconds than wall seconds used more than one core, and the line says so. A run on 2026-11-23:
+
+```text
+cores: CPU seconds / wall seconds of each lane's processes
+  native     40 processes, wall    18.60 s, CPU    18.31 s, at most 1.00: one core
+  js         40 processes, wall    38.85 s, CPU    52.59 s, at most 1.71: MORE THAN ONE CORE in 20 of them
+  cl          1 processes, wall     6.32 s, CPU     6.38 s, at most 1.01: one core
+  ppcre       1 processes, wall    21.50 s, CPU    21.49 s, at most 1.00: one core
+```
+
+The `js` lane is over one core: bun compiles and collects on helper threads while the program runs, so its times are not those of one core. The other three lanes are.
