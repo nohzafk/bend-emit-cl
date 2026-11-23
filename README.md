@@ -230,7 +230,7 @@ bun test ./test
 
 ### What the comparison counts
 
-The value is taken from `bend` (the checker's normalizer, which answers on the most inputs); Bend's native build is asked only about a limit. For each generated case:
+The value is taken from `bend` (the checker's normalizer, which answers on the most inputs); Bend's native build is asked about a limit, and about a case `bend` gives no answer for (its stack, its time). For each generated case:
 
 | `bend` | the Lisp | Bend's native build | counted as |
 |---|---|---|---|
@@ -239,7 +239,10 @@ The value is taken from `bend` (the checker's normalizer, which answers on the m
 | anything | an error that is no limit | not run | fails, also on a case `bend` did not run |
 | a value | a limit | a value | fails: `LIMIT WHERE BEND'S NATIVE BUILD ANSWERS` |
 | a value | a limit | no value | `LIMIT`: listed and counted, no failure |
-| no answer | a value or a limit | not run | not run |
+| no answer | a value | the same value | equal (the reference of this case is the native build) |
+| no answer | a value | another value | `DIFF from bend's native build`, fails |
+| no answer | a limit | a value | fails, as above |
+| no answer | a value or a limit | no value | not run |
 
 A limit is the `Nat` cap, the control stack, the heap (an `Array` too large to allocate with it) or the case's time. The summary line ends `<n> differ, <n> not run, <n> limit`. A limit case costs one native build and up to ten seconds, the witness's time limit.
 

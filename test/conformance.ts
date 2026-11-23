@@ -1239,7 +1239,8 @@ if (NATIVE && BI?.full.vals) {
 //   the Lisp an error that is no limit               fails, also on a case bend did not run
 //   the Lisp a limit, the native build a value       fails
 //   the Lisp a limit, the native build none          LIMIT: counted and listed
-//   bend no answer                                   not run
+//   bend no answer, the native build a value         compared with it as with bend's
+//   neither an answer                                not run
 type Limit = "cap" | "stack" | "heap" | "timeout";
 function lispLimit(s: string): Limit | "error" | null {
   if (!s.startsWith("<lisp: ")) return null;
@@ -1253,6 +1254,7 @@ let same = 0;
 let diff = 0;
 let unrun = 0;
 let limit = 0;
+let byNative = 0; // of the equal cases, those bend did not run and its native build answered
 {
   for (const [i, f] of tested.entries()) {
     const cs = cases.get(f.key)!;
@@ -1262,13 +1264,26 @@ let limit = 0;
     const lost: [number, string][] = []; // a limit on a call the native build answers
     const met: [number, Limit, string][] = []; // a limit the native build does not answer either
     const blind: number[] = []; // an error on a case bend did not run
+    const wrong: [number, string][] = []; // another value than the native build's, on a case bend did not run
     let unbuilt = 0; // a limit whose witness did not build: a failure, and no DIFF to shrink
     for (const j of cs.keys()) {
       const l = le[j];
       const k = l === null ? null : lispLimit(l);
-      if (be[j] === null || l === null) {
-        if (k === "error") blind.push(j);
-        else unrun++;
+      if (l === null) unrun++;
+      else if (k === "error" && be[j] === null) blind.push(j);
+      else if (be[j] === null) {
+        // bend gave no answer (its stack, its time): the native build is the reference of this case
+        const w = nativeFn(f) ? null : await nativeRun([{ f, js: [j] }]);
+        if (w === null) unrun++;
+        else if (w.built === false) {
+          say(`NATIVE BUILD FAILED for ${f.key}, a case bend did not run:
+${(w.out + w.err).slice(0, 2000)}`);
+          fail = true;
+          unbuilt++;
+        } else if (!w.vals) unrun++;
+        else if (w.vals[0][0] === l) (same++, byNative++);
+        else if (k !== null) lost.push([j, w.vals[0][0]]);
+        else wrong.push([j, w.vals[0][0]]);
       } else if (be[j] === l) same++;
       else if (k === null || k === "error" || nativeFn(f)) bad.push(j);
       else {
@@ -1281,7 +1296,7 @@ let limit = 0;
         else met.push([j, k, firstLine(w)]);
       }
     }
-    diff += bad.length + lost.length + blind.length + unbuilt;
+    diff += bad.length + lost.length + blind.length + wrong.length + unbuilt;
     limit += met.length;
     if (bad.length) {
       const j = bad[0];
@@ -1291,6 +1306,13 @@ let limit = 0;
     if (lost.length) {
       const [j, v] = lost[0];
       say(`LIMIT WHERE BEND'S NATIVE BUILD ANSWERS ${f.key}: ${lost.length}/${cs.length} cases\n  input: ${cs[j].input}\n  bend:  ${be[j]}\n  native: ${v}\n  lisp:  ${le[j]}${caseTrace(Lr.traces, f.key, j, le[j], MAPS)}`);
+    }
+    if (wrong.length) {
+      const [j, v] = wrong[0];
+      say(`DIFF from bend's native build ${f.key}: ${wrong.length}/${cs.length} cases bend did not run
+  input: ${cs[j].input}
+  native: ${v}
+  lisp:  ${le[j]}`);
     }
     if (blind.length) {
       const j = blind[0];
@@ -1304,8 +1326,8 @@ let limit = 0;
   }
   // the reference's whole output, its lanes' answers in the order of the Lisp's
   const whole = `Out{${Bgot.map((g) => `[${g.join(", ")}]`).join(", ")}}`;
-  const lim = limit ? `, ${limit} at a limit` : "";
-  if (diff === 0 && unrun === 0 && limit === 0 && whole === Lr.full.out.trim()) say(`equal: ${same} cases, byte for byte`);
+  const lim = (limit ? `, ${limit} at a limit` : "") + (byNative ? `; ${byNative} of the equal against bend's native build` : "");
+  if (diff === 0 && unrun === 0 && limit === 0 && byNative === 0 && whole === Lr.full.out.trim()) say(`equal: ${same} cases, byte for byte`);
   else if (diff === 0) say(`equal: ${same} cases; ${unrun} not run${lim}`);
   else {
     say(`${same} cases equal, ${diff} differ, ${unrun} not run${lim}`);

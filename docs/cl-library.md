@@ -138,7 +138,8 @@ Two separate claims, never merged into one:
 2. **The Lisp answers as bend does.** `test/conformance.ts` runs every public function under
    bend and under the emitted Lisp on generated inputs, with each optional pass on and off.
    A value that differs fails; so does a limit the Lisp meets on a call Bend's native build
-   answers. A limit neither answers is counted and listed.
+   answers. A limit neither answers is counted and listed. A case bend itself cannot run
+   is compared with the native build's answer.
    The regex is also compared with Go's `regexp` on 43,000 cases. This is testing, not
    proof.
 
