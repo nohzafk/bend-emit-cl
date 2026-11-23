@@ -20,11 +20,9 @@ type Block is Data:
 # ---------------------------------------------------------------------------
 # Cell properties
 
-# Stone and walls never move.
+# Walls never move; everything else can.
 def mobile(c: Cell) -> Bool:
   match c:
-    case Stone{}:
-      False{}
     case Wall{}:
       False{}
     case _:
@@ -49,8 +47,8 @@ def is_empty(c: Cell) -> Bool:
     case _:
       False{}
 
-# Density: steam < empty < water = lava < sand. Fixed cells never compare,
-# because only mobile cells move.
+# Density: steam < empty < water = lava < sand < stone. Stone sinks through
+# everything that moves; walls never compare, because they never move.
 def rank(c: Cell) -> Nat:
   match c:
     case Steam{}:
@@ -129,7 +127,8 @@ def flows(go: Bool, +a: Cell, oka: Bool, +b: Cell, okb: Bool) -> Bool:
 # ---------------------------------------------------------------------------
 # Transformations. Each keeps the element a cell is made of.
 
-# Lava touching water: lava cools to stone, water boils to steam.
+# Lava touching water: the water boils to steam. Usually the lava stays hot
+# and boils the next water too; one contact in 64 it also cools to stone.
 def heat(+c: Cell) -> Cell:
   match c:
     case Lava{}:
@@ -148,15 +147,29 @@ def lava_water(+a: Cell, +b: Cell) -> Bool:
     case _ _:
       False{}
 
-def react_if(g: Bool, +a: Cell, +b: Cell) -> Cell & Cell:
+def boil(+c: Cell) -> Cell:
+  match c:
+    case Water{}:
+      Steam{}
+    case _:
+      c
+
+def react_how(s: Bool, +a: Cell, +b: Cell) -> Cell & Cell:
+  match s:
+    case True{}:
+      (heat(a), heat(b))
+    case False{}:
+      (boil(a), boil(b))
+
+def react_if(g: Bool, +s: Bool, +a: Cell, +b: Cell) -> Cell & Cell:
   match g:
     case False{}:
       (a, b)
     case True{}:
-      (heat(a), heat(b))
+      react_how(s, a, b)
 
-def react(+a: Cell, +b: Cell) -> Cell & Cell:
-  react_if(lava_water(a, b), a, b)
+def react(+s: Bool, +a: Cell, +b: Cell) -> Cell & Cell:
+  react_if(lava_water(a, b), s, a, b)
 
 # Steam condenses back to water.
 def condense1(+c: Cell) -> Cell:
@@ -199,15 +212,15 @@ def diag_b_put(p: Cell & Cell, tl: Cell, br: Cell) -> Block:
 # ---------------------------------------------------------------------------
 # Stages
 
-def react_rows(b: Block) -> Block:
+def react_rows(+s: Bool, b: Block) -> Block:
   match b:
     case Block{tl, tr, bl, br}:
-      row_put(react(tl, tr), react(bl, br))
+      row_put(react(s, tl, tr), react(s, bl, br))
 
-def react_cols(b: Block) -> Block:
+def react_cols(+s: Bool, b: Block) -> Block:
   match b:
     case Block{tl, tr, bl, br}:
-      col_put(react(tl, bl), react(tr, br))
+      col_put(react(s, tl, bl), react(s, tr, br))
 
 def condense_all(+g: Bool, b: Block) -> Block:
   match b:
@@ -244,8 +257,9 @@ def spread(+go: Bool, b: Block) -> Block:
 
 # ---------------------------------------------------------------------------
 # The random word r: bit 0 picks the diagonal, sideways flow happens unless
-# bits 1..3 are all zero (7 blocks in 8), and steam condenses when bits 4..9
-# are all zero (1 block in 64).
+# bits 1..3 are all zero (7 blocks in 8), steam condenses when bits 4..9 are
+# all zero (1 block in 64), and lava that boils water also turns to stone when
+# bits 10..15 are all zero (1 block in 64).
 
 def bit_set(+r: U32, +m: U32) -> Bool:
   Bool.not(U32.is_eq(U32.and(r, m), 0))
@@ -253,8 +267,11 @@ def bit_set(+r: U32, +m: U32) -> Bool:
 def condenses(+r: U32) -> Bool:
   U32.is_eq(U32.and(r, 1008), 0)
 
+def solidifies(+r: U32) -> Bool:
+  U32.is_eq(U32.and(r, 64512), 0)
+
 def step(+r: U32, b: Block) -> Block:
-  spread(bit_set(r, 14), slide(bit_set(r, 1), fall(condense_all(condenses(r), react_cols(react_rows(b))))))
+  spread(bit_set(r, 14), slide(bit_set(r, 1), fall(condense_all(condenses(r), react_cols(solidifies(r), react_rows(solidifies(r), b))))))
 
 # The entry point the host calls once per block.
 def step_block(+r: U32, tl: Cell, tr: Cell, bl: Cell, br: Cell) -> Block:
@@ -342,19 +359,18 @@ def walls(b: Block) -> Mask:
     case Block{tl, tr, bl, br}:
       Mask{is_wall(tl), is_wall(tr), is_wall(bl), is_wall(br)}
 
-# False only when a was stone and b is not.
-def stone_kept1(a: Cell, b: Cell) -> Bool:
-  match a:
+def stone1(c: Cell) -> Nat:
+  match c:
     case Stone{}:
-      is_stone(b)
+      1n
     case _:
-      True{}
+      0n
 
-# Every position that held stone in x holds stone in y.
-def stone_kept(x: Block, y: Block) -> Bool:
-  match x y:
-    case Block{xtl, xtr, xbl, xbr} Block{ytl, ytr, ybl, ybr}:
-      Bool.and(Bool.and(stone_kept1(xtl, ytl), stone_kept1(xtr, ytr)), Bool.and(stone_kept1(xbl, ybl), stone_kept1(xbr, ybr)))
+# How many of the block's four cells are stone.
+def stones(b: Block) -> Nat:
+  match b:
+    case Block{tl, tr, bl, br}:
+      Nat.add(Nat.add(stone1(tl), stone1(bl)), Nat.add(stone1(tr), stone1(br)))
 
 def bottom_left(b: Block) -> Cell:
   match b:

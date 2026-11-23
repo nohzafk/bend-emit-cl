@@ -33,3 +33,13 @@
   (loop for y from 70 to 225
         for half = (- 120 (round (* (- y 60) 116) 190))
         do (rect (+ (- 256 half) 6) y (- (+ 256 half) 6) y sand)))
+
+;; Act 4: a shader with a bug. Every 64th column divides by zero, so the first
+;; frame that draws lava there parks the world on the live stack.
+(defshader heat-wave (cell x)
+  (cell-case cell
+    (lava (rgb 255 (truncate 2048 (mod x 64)) 0))
+    (t (base cell))))
+
+;; The fix: re-evaluate it with (1+ (mod x 64)), then pick RETRY-FRAME in the
+;; SLY debugger (or press Enter in the window when no SLY is connected).

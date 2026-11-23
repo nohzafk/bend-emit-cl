@@ -12,161 +12,141 @@ import ./nat_facts.bend as N
 # abstract: every lemma holds for every value of them.
 
 # ---------------------------------------------------------------------------
-# Bool facts
+# Counting. ctally(k, b) counts the block's cells under k (F.cnt): the cells
+# made of one element (tally), or the stone cells (stones). Every stage but
+# the two reactions keeps every count; a reaction keeps each element's count
+# and adds stones.
 
-def TrueOk(b: Bool) -> Type:
+def ctally(+k: F.Count, b: S.Block) -> Nat:
   match b:
-    case False{}:
-      Empty
-    case True{}:
-      Unit
+    case S.Block{tl, tr, bl, br}:
+      Nat.add(Nat.add(F.cnt(k, tl), F.cnt(k, bl)), Nat.add(F.cnt(k, tr), F.cnt(k, br)))
 
-def tf_empty(h: {True{} == False{} : Bool}) -> Empty:
-  %h : TrueOk(_)
-  Unit{}
-
-def and_l(+x: Bool, +y: Bool, h: {True{} == Bool.and(x, y) : Bool}) -> {True{} == x : Bool}:
-  match x:
-    case False{}:
-      h
-    case True{}:
+def tally_c(+e: S.Element, b: S.Block) -> {ctally(F.Of{e}, b) == S.tally(e, b) : Nat}:
+  match b:
+    case S.Block{tl, tr, bl, br}:
       {==}
 
-def and_r(+x: Bool, +y: Bool, h: {True{} == Bool.and(x, y) : Bool}) -> {True{} == y : Bool}:
-  match x:
-    case False{}:
-      Empty.absurd({True{} == y : Bool}, tf_empty(h))
-    case True{}:
-      h
+def stones_c(b: S.Block) -> {ctally(F.Stones{}, b) == S.stones(b) : Nat}:
+  match b:
+    case S.Block{tl, tr, bl, br}:
+      {==}
 
-def and_i(+x: Bool, +y: Bool, hx: {True{} == x : Bool}, hy: {True{} == y : Bool}) -> {True{} == Bool.and(x, y) : Bool}:
-  %hx : {True{} == Bool.and(_, y) : Bool}
-  hy
-
-def and4(+a: Bool, +b: Bool, +c: Bool, +d: Bool, ha: {True{} == a : Bool}, hb: {True{} == b : Bool}, hc: {True{} == c : Bool}, hd: {True{} == d : Bool}) -> {True{} == Bool.and(Bool.and(a, b), Bool.and(c, d)) : Bool}:
-  and_i(Bool.and(a, b), Bool.and(c, d), and_i(a, b, ha, hb), and_i(c, d, hc, hd))
-
-def get1(+a: Bool, +b: Bool, +c: Bool, +d: Bool, h: {True{} == Bool.and(Bool.and(a, b), Bool.and(c, d)) : Bool}) -> {True{} == a : Bool}:
-  and_l(a, b, and_l(Bool.and(a, b), Bool.and(c, d), h))
-
-def get2(+a: Bool, +b: Bool, +c: Bool, +d: Bool, h: {True{} == Bool.and(Bool.and(a, b), Bool.and(c, d)) : Bool}) -> {True{} == b : Bool}:
-  and_r(a, b, and_l(Bool.and(a, b), Bool.and(c, d), h))
-
-def get3(+a: Bool, +b: Bool, +c: Bool, +d: Bool, h: {True{} == Bool.and(Bool.and(a, b), Bool.and(c, d)) : Bool}) -> {True{} == c : Bool}:
-  and_l(c, d, and_r(Bool.and(a, b), Bool.and(c, d), h))
-
-def get4(+a: Bool, +b: Bool, +c: Bool, +d: Bool, h: {True{} == Bool.and(Bool.and(a, b), Bool.and(c, d)) : Bool}) -> {True{} == d : Bool}:
-  and_r(c, d, and_r(Bool.and(a, b), Bool.and(c, d), h))
-
-# ---------------------------------------------------------------------------
-# elements_kept: every stage keeps each element's tally.
-
-def swap_if_psum(+e: S.Element, g: Bool, +a: S.Cell, +b: S.Cell) -> {Nat.add(S.made_of(e, a), S.made_of(e, b)) == F.psum(e, S.swap_if(g, a, b)) : Nat}:
+def swap_if_psum(+k: F.Count, g: Bool, +a: S.Cell, +b: S.Cell) -> {Nat.add(F.cnt(k, a), F.cnt(k, b)) == F.psum(k, S.swap_if(g, a, b)) : Nat}:
   match g:
     case False{}:
       {==}
     case True{}:
-      N.add_comm(S.made_of(e, a), S.made_of(e, b))
+      N.add_comm(F.cnt(k, a), F.cnt(k, b))
 
-def swap_psum(+e: S.Element, +w: Bool, +a: S.Cell, +b: S.Cell) -> {Nat.add(S.made_of(e, a), S.made_of(e, b)) == F.psum(e, S.swap_when(w, a, b)) : Nat}:
-  swap_if_psum(e, Bool.and(S.mobile(a), Bool.and(S.mobile(b), w)), a, b)
+def swap_psum(+k: F.Count, +w: Bool, +a: S.Cell, +b: S.Cell) -> {Nat.add(F.cnt(k, a), F.cnt(k, b)) == F.psum(k, S.swap_when(w, a, b)) : Nat}:
+  swap_if_psum(k, Bool.and(S.mobile(a), Bool.and(S.mobile(b), w)), a, b)
 
-def row_t(+e: S.Element, p: S.Cell & S.Cell, q: S.Cell & S.Cell) -> {Nat.add(F.psum(e, p), F.psum(e, q)) == S.tally(e, S.row_put(p, q)) : Nat}:
+def row_t(+k: F.Count, p: S.Cell & S.Cell, q: S.Cell & S.Cell) -> {Nat.add(F.psum(k, p), F.psum(k, q)) == ctally(k, S.row_put(p, q)) : Nat}:
   match p:
     case (a, b):
       match q:
         case (c, d):
-          N.add_swap_mid(S.made_of(e, a), S.made_of(e, b), S.made_of(e, c), S.made_of(e, d))
+          N.add_swap_mid(F.cnt(k, a), F.cnt(k, b), F.cnt(k, c), F.cnt(k, d))
 
-def col_t(+e: S.Element, p: S.Cell & S.Cell, q: S.Cell & S.Cell) -> {Nat.add(F.psum(e, p), F.psum(e, q)) == S.tally(e, S.col_put(p, q)) : Nat}:
+def col_t(+k: F.Count, p: S.Cell & S.Cell, q: S.Cell & S.Cell) -> {Nat.add(F.psum(k, p), F.psum(k, q)) == ctally(k, S.col_put(p, q)) : Nat}:
   match p:
     case (a, b):
       match q:
         case (c, d):
           {==}
 
-def diag_a_t(+e: S.Element, p: S.Cell & S.Cell, +tr: S.Cell, +bl: S.Cell) -> {Nat.add(F.psum(e, p), Nat.add(S.made_of(e, bl), S.made_of(e, tr))) == S.tally(e, S.diag_a_put(p, tr, bl)) : Nat}:
+def diag_a_t(+k: F.Count, p: S.Cell & S.Cell, +tr: S.Cell, +bl: S.Cell) -> {Nat.add(F.psum(k, p), Nat.add(F.cnt(k, bl), F.cnt(k, tr))) == ctally(k, S.diag_a_put(p, tr, bl)) : Nat}:
   match p:
     case (x, y):
-      N.add_arr_a(S.made_of(e, x), S.made_of(e, y), S.made_of(e, bl), S.made_of(e, tr))
+      N.add_arr_a(F.cnt(k, x), F.cnt(k, y), F.cnt(k, bl), F.cnt(k, tr))
 
-def diag_b_t(+e: S.Element, p: S.Cell & S.Cell, +tl: S.Cell, +br: S.Cell) -> {Nat.add(F.psum(e, p), Nat.add(S.made_of(e, tl), S.made_of(e, br))) == S.tally(e, S.diag_b_put(p, tl, br)) : Nat}:
+def diag_b_t(+k: F.Count, p: S.Cell & S.Cell, +tl: S.Cell, +br: S.Cell) -> {Nat.add(F.psum(k, p), Nat.add(F.cnt(k, tl), F.cnt(k, br))) == ctally(k, S.diag_b_put(p, tl, br)) : Nat}:
   match p:
     case (x, y):
-      N.add_arr_b(S.made_of(e, x), S.made_of(e, y), S.made_of(e, tl), S.made_of(e, br))
+      N.add_arr_b(F.cnt(k, x), F.cnt(k, y), F.cnt(k, tl), F.cnt(k, br))
 
-def rows_t(+e: S.Element, b: S.Block) -> {S.tally(e, b) == S.tally(e, S.react_rows(b)) : Nat}:
+def cond_t(+k: F.Count, +g: Bool, b: S.Block) -> {ctally(k, b) == ctally(k, S.condense_all(g, b)) : Nat}:
   match b:
     case S.Block{+tl, +tr, +bl, +br}:
-      %row_t(e, S.react(tl, tr), S.react(bl, br)) : {S.tally(e, S.Block{tl, tr, bl, br}) == _ : Nat}
-      %F.react_psum(e, tl, tr) : {S.tally(e, S.Block{tl, tr, bl, br}) == Nat.add(_, F.psum(e, S.react(bl, br))) : Nat}
-      %F.react_psum(e, bl, br) : {S.tally(e, S.Block{tl, tr, bl, br}) == Nat.add(Nat.add(S.made_of(e, tl), S.made_of(e, tr)), _) : Nat}
-      N.add_swap_mid(S.made_of(e, tl), S.made_of(e, bl), S.made_of(e, tr), S.made_of(e, br))
-
-def cols_t(+e: S.Element, b: S.Block) -> {S.tally(e, b) == S.tally(e, S.react_cols(b)) : Nat}:
-  match b:
-    case S.Block{+tl, +tr, +bl, +br}:
-      %col_t(e, S.react(tl, bl), S.react(tr, br)) : {S.tally(e, S.Block{tl, tr, bl, br}) == _ : Nat}
-      %F.react_psum(e, tl, bl) : {S.tally(e, S.Block{tl, tr, bl, br}) == Nat.add(_, F.psum(e, S.react(tr, br))) : Nat}
-      %F.react_psum(e, tr, br) : {S.tally(e, S.Block{tl, tr, bl, br}) == Nat.add(Nat.add(S.made_of(e, tl), S.made_of(e, bl)), _) : Nat}
+      %F.condense_m(k, g, tl) : {ctally(k, S.Block{tl, tr, bl, br}) == Nat.add(Nat.add(_, F.cnt(k, S.condense(g, bl))), Nat.add(F.cnt(k, S.condense(g, tr)), F.cnt(k, S.condense(g, br)))) : Nat}
+      %F.condense_m(k, g, bl) : {ctally(k, S.Block{tl, tr, bl, br}) == Nat.add(Nat.add(F.cnt(k, tl), _), Nat.add(F.cnt(k, S.condense(g, tr)), F.cnt(k, S.condense(g, br)))) : Nat}
+      %F.condense_m(k, g, tr) : {ctally(k, S.Block{tl, tr, bl, br}) == Nat.add(Nat.add(F.cnt(k, tl), F.cnt(k, bl)), Nat.add(_, F.cnt(k, S.condense(g, br)))) : Nat}
+      %F.condense_m(k, g, br) : {ctally(k, S.Block{tl, tr, bl, br}) == Nat.add(Nat.add(F.cnt(k, tl), F.cnt(k, bl)), Nat.add(F.cnt(k, tr), _)) : Nat}
       {==}
 
-def cond_t(+e: S.Element, +g: Bool, b: S.Block) -> {S.tally(e, b) == S.tally(e, S.condense_all(g, b)) : Nat}:
+def fall_t(+k: F.Count, b: S.Block) -> {ctally(k, b) == ctally(k, S.fall(b)) : Nat}:
   match b:
     case S.Block{+tl, +tr, +bl, +br}:
-      %F.condense_m(e, g, tl) : {S.tally(e, S.Block{tl, tr, bl, br}) == Nat.add(Nat.add(_, S.made_of(e, S.condense(g, bl))), Nat.add(S.made_of(e, S.condense(g, tr)), S.made_of(e, S.condense(g, br)))) : Nat}
-      %F.condense_m(e, g, bl) : {S.tally(e, S.Block{tl, tr, bl, br}) == Nat.add(Nat.add(S.made_of(e, tl), _), Nat.add(S.made_of(e, S.condense(g, tr)), S.made_of(e, S.condense(g, br)))) : Nat}
-      %F.condense_m(e, g, tr) : {S.tally(e, S.Block{tl, tr, bl, br}) == Nat.add(Nat.add(S.made_of(e, tl), S.made_of(e, bl)), Nat.add(_, S.made_of(e, S.condense(g, br)))) : Nat}
-      %F.condense_m(e, g, br) : {S.tally(e, S.Block{tl, tr, bl, br}) == Nat.add(Nat.add(S.made_of(e, tl), S.made_of(e, bl)), Nat.add(S.made_of(e, tr), _)) : Nat}
+      %col_t(k, S.swap_when(S.sinks(tl, bl), tl, bl), S.swap_when(S.sinks(tr, br), tr, br)) : {ctally(k, S.Block{tl, tr, bl, br}) == _ : Nat}
+      %swap_psum(k, S.sinks(tl, bl), tl, bl) : {ctally(k, S.Block{tl, tr, bl, br}) == Nat.add(_, F.psum(k, S.swap_when(S.sinks(tr, br), tr, br))) : Nat}
+      %swap_psum(k, S.sinks(tr, br), tr, br) : {ctally(k, S.Block{tl, tr, bl, br}) == Nat.add(Nat.add(F.cnt(k, tl), F.cnt(k, bl)), _) : Nat}
       {==}
 
-def fall_t(+e: S.Element, b: S.Block) -> {S.tally(e, b) == S.tally(e, S.fall(b)) : Nat}:
+def slide_a_t(+k: F.Count, b: S.Block) -> {ctally(k, b) == ctally(k, S.slide_a(b)) : Nat}:
   match b:
     case S.Block{+tl, +tr, +bl, +br}:
-      %col_t(e, S.swap_when(S.sinks(tl, bl), tl, bl), S.swap_when(S.sinks(tr, br), tr, br)) : {S.tally(e, S.Block{tl, tr, bl, br}) == _ : Nat}
-      %swap_psum(e, S.sinks(tl, bl), tl, bl) : {S.tally(e, S.Block{tl, tr, bl, br}) == Nat.add(_, F.psum(e, S.swap_when(S.sinks(tr, br), tr, br))) : Nat}
-      %swap_psum(e, S.sinks(tr, br), tr, br) : {S.tally(e, S.Block{tl, tr, bl, br}) == Nat.add(Nat.add(S.made_of(e, tl), S.made_of(e, bl)), _) : Nat}
-      {==}
+      %diag_a_t(k, S.swap_when(S.sinks(tl, br), tl, br), tr, bl) : {ctally(k, S.Block{tl, tr, bl, br}) == _ : Nat}
+      %swap_psum(k, S.sinks(tl, br), tl, br) : {ctally(k, S.Block{tl, tr, bl, br}) == Nat.add(_, Nat.add(F.cnt(k, bl), F.cnt(k, tr))) : Nat}
+      Equal.sym(Nat, Nat.add(Nat.add(F.cnt(k, tl), F.cnt(k, br)), Nat.add(F.cnt(k, bl), F.cnt(k, tr))), Nat.add(Nat.add(F.cnt(k, tl), F.cnt(k, bl)), Nat.add(F.cnt(k, tr), F.cnt(k, br))), N.add_arr_a(F.cnt(k, tl), F.cnt(k, br), F.cnt(k, bl), F.cnt(k, tr)))
 
-def slide_a_t(+e: S.Element, b: S.Block) -> {S.tally(e, b) == S.tally(e, S.slide_a(b)) : Nat}:
+def slide_b_t(+k: F.Count, b: S.Block) -> {ctally(k, b) == ctally(k, S.slide_b(b)) : Nat}:
   match b:
     case S.Block{+tl, +tr, +bl, +br}:
-      %diag_a_t(e, S.swap_when(S.sinks(tl, br), tl, br), tr, bl) : {S.tally(e, S.Block{tl, tr, bl, br}) == _ : Nat}
-      %swap_psum(e, S.sinks(tl, br), tl, br) : {S.tally(e, S.Block{tl, tr, bl, br}) == Nat.add(_, Nat.add(S.made_of(e, bl), S.made_of(e, tr))) : Nat}
-      Equal.sym(Nat, Nat.add(Nat.add(S.made_of(e, tl), S.made_of(e, br)), Nat.add(S.made_of(e, bl), S.made_of(e, tr))), Nat.add(Nat.add(S.made_of(e, tl), S.made_of(e, bl)), Nat.add(S.made_of(e, tr), S.made_of(e, br))), N.add_arr_a(S.made_of(e, tl), S.made_of(e, br), S.made_of(e, bl), S.made_of(e, tr)))
+      %diag_b_t(k, S.swap_when(S.sinks(tr, bl), tr, bl), tl, br) : {ctally(k, S.Block{tl, tr, bl, br}) == _ : Nat}
+      %swap_psum(k, S.sinks(tr, bl), tr, bl) : {ctally(k, S.Block{tl, tr, bl, br}) == Nat.add(_, Nat.add(F.cnt(k, tl), F.cnt(k, br))) : Nat}
+      N.add_arr_b(F.cnt(k, tl), F.cnt(k, bl), F.cnt(k, tr), F.cnt(k, br))
 
-def slide_b_t(+e: S.Element, b: S.Block) -> {S.tally(e, b) == S.tally(e, S.slide_b(b)) : Nat}:
-  match b:
-    case S.Block{+tl, +tr, +bl, +br}:
-      %diag_b_t(e, S.swap_when(S.sinks(tr, bl), tr, bl), tl, br) : {S.tally(e, S.Block{tl, tr, bl, br}) == _ : Nat}
-      %swap_psum(e, S.sinks(tr, bl), tr, bl) : {S.tally(e, S.Block{tl, tr, bl, br}) == Nat.add(_, Nat.add(S.made_of(e, tl), S.made_of(e, br))) : Nat}
-      N.add_arr_b(S.made_of(e, tl), S.made_of(e, bl), S.made_of(e, tr), S.made_of(e, br))
-
-def slide_t(+e: S.Element, d: Bool, +b: S.Block) -> {S.tally(e, b) == S.tally(e, S.slide(d, b)) : Nat}:
+def slide_t(+k: F.Count, d: Bool, +b: S.Block) -> {ctally(k, b) == ctally(k, S.slide(d, b)) : Nat}:
   match d:
     case False{}:
-      slide_a_t(e, b)
+      slide_a_t(k, b)
     case True{}:
-      slide_b_t(e, b)
+      slide_b_t(k, b)
 
-def spread_t(+e: S.Element, +d: Bool, b: S.Block) -> {S.tally(e, b) == S.tally(e, S.spread(d, b)) : Nat}:
+def spread_t(+k: F.Count, +d: Bool, b: S.Block) -> {ctally(k, b) == ctally(k, S.spread(d, b)) : Nat}:
   match b:
     case S.Block{+tl, +tr, +bl, +br}:
-      %row_t(e, S.swap_when(S.flows(d, tl, S.holds(bl), tr, S.holds(br)), tl, tr), S.swap_when(S.flows(d, bl, S.liquid(tl), br, S.liquid(tr)), bl, br)) : {S.tally(e, S.Block{tl, tr, bl, br}) == _ : Nat}
-      %swap_psum(e, S.flows(d, tl, S.holds(bl), tr, S.holds(br)), tl, tr) : {S.tally(e, S.Block{tl, tr, bl, br}) == Nat.add(_, F.psum(e, S.swap_when(S.flows(d, bl, S.liquid(tl), br, S.liquid(tr)), bl, br))) : Nat}
-      %swap_psum(e, S.flows(d, bl, S.liquid(tl), br, S.liquid(tr)), bl, br) : {S.tally(e, S.Block{tl, tr, bl, br}) == Nat.add(Nat.add(S.made_of(e, tl), S.made_of(e, tr)), _) : Nat}
+      %row_t(k, S.swap_when(S.flows(d, tl, S.holds(bl), tr, S.holds(br)), tl, tr), S.swap_when(S.flows(d, bl, S.liquid(tl), br, S.liquid(tr)), bl, br)) : {ctally(k, S.Block{tl, tr, bl, br}) == _ : Nat}
+      %swap_psum(k, S.flows(d, tl, S.holds(bl), tr, S.holds(br)), tl, tr) : {ctally(k, S.Block{tl, tr, bl, br}) == Nat.add(_, F.psum(k, S.swap_when(S.flows(d, bl, S.liquid(tl), br, S.liquid(tr)), bl, br))) : Nat}
+      %swap_psum(k, S.flows(d, bl, S.liquid(tl), br, S.liquid(tr)), bl, br) : {ctally(k, S.Block{tl, tr, bl, br}) == Nat.add(Nat.add(F.cnt(k, tl), F.cnt(k, tr)), _) : Nat}
+      N.add_swap_mid(F.cnt(k, tl), F.cnt(k, bl), F.cnt(k, tr), F.cnt(k, br))
+
+# The stages after the reactions keep every count.
+def moves_t(+k: F.Count, +c: Bool, +d1: Bool, +d2: Bool, +b: S.Block) -> {ctally(k, b) == ctally(k, S.spread(d2, S.slide(d1, S.fall(S.condense_all(c, b))))) : Nat}:
+  %spread_t(k, d2, S.slide(d1, S.fall(S.condense_all(c, b)))) : {ctally(k, b) == _ : Nat}
+  %slide_t(k, d1, S.fall(S.condense_all(c, b))) : {ctally(k, b) == _ : Nat}
+  %fall_t(k, S.condense_all(c, b)) : {ctally(k, b) == _ : Nat}
+  cond_t(k, c, b)
+
+# ---------------------------------------------------------------------------
+# elements_kept: the reactions keep each element's tally too.
+
+def rows_t(+e: S.Element, +s: Bool, b: S.Block) -> {ctally(F.Of{e}, b) == ctally(F.Of{e}, S.react_rows(s, b)) : Nat}:
+  match b:
+    case S.Block{+tl, +tr, +bl, +br}:
+      %row_t(F.Of{e}, S.react(s, tl, tr), S.react(s, bl, br)) : {ctally(F.Of{e}, S.Block{tl, tr, bl, br}) == _ : Nat}
+      %F.react_psum(e, s, tl, tr) : {ctally(F.Of{e}, S.Block{tl, tr, bl, br}) == Nat.add(_, F.psum(F.Of{e}, S.react(s, bl, br))) : Nat}
+      %F.react_psum(e, s, bl, br) : {ctally(F.Of{e}, S.Block{tl, tr, bl, br}) == Nat.add(Nat.add(S.made_of(e, tl), S.made_of(e, tr)), _) : Nat}
       N.add_swap_mid(S.made_of(e, tl), S.made_of(e, bl), S.made_of(e, tr), S.made_of(e, br))
 
-def chain_t(+e: S.Element, +c: Bool, +d1: Bool, +d2: Bool, +b: S.Block) -> {S.tally(e, b) == S.tally(e, S.spread(d2, S.slide(d1, S.fall(S.condense_all(c, S.react_cols(S.react_rows(b))))))) : Nat}:
-  %spread_t(e, d2, S.slide(d1, S.fall(S.condense_all(c, S.react_cols(S.react_rows(b)))))) : {S.tally(e, b) == _ : Nat}
-  %slide_t(e, d1, S.fall(S.condense_all(c, S.react_cols(S.react_rows(b))))) : {S.tally(e, b) == _ : Nat}
-  %fall_t(e, S.condense_all(c, S.react_cols(S.react_rows(b)))) : {S.tally(e, b) == _ : Nat}
-  %cond_t(e, c, S.react_cols(S.react_rows(b))) : {S.tally(e, b) == _ : Nat}
-  %cols_t(e, S.react_rows(b)) : {S.tally(e, b) == _ : Nat}
-  rows_t(e, b)
+def cols_t(+e: S.Element, +s: Bool, b: S.Block) -> {ctally(F.Of{e}, b) == ctally(F.Of{e}, S.react_cols(s, b)) : Nat}:
+  match b:
+    case S.Block{+tl, +tr, +bl, +br}:
+      %col_t(F.Of{e}, S.react(s, tl, bl), S.react(s, tr, br)) : {ctally(F.Of{e}, S.Block{tl, tr, bl, br}) == _ : Nat}
+      %F.react_psum(e, s, tl, bl) : {ctally(F.Of{e}, S.Block{tl, tr, bl, br}) == Nat.add(_, F.psum(F.Of{e}, S.react(s, tr, br))) : Nat}
+      %F.react_psum(e, s, tr, br) : {ctally(F.Of{e}, S.Block{tl, tr, bl, br}) == Nat.add(Nat.add(S.made_of(e, tl), S.made_of(e, bl)), _) : Nat}
+      {==}
+
+def chain_t(+e: S.Element, +s: Bool, +c: Bool, +d1: Bool, +d2: Bool, +b: S.Block) -> {ctally(F.Of{e}, b) == ctally(F.Of{e}, S.spread(d2, S.slide(d1, S.fall(S.condense_all(c, S.react_cols(s, S.react_rows(s, b))))))) : Nat}:
+  %moves_t(F.Of{e}, c, d1, d2, S.react_cols(s, S.react_rows(s, b))) : {ctally(F.Of{e}, b) == _ : Nat}
+  %cols_t(e, s, S.react_rows(s, b)) : {ctally(F.Of{e}, b) == _ : Nat}
+  rows_t(e, s, b)
 
 def step_t(+e: S.Element, +r: U32, +b: S.Block) -> {S.tally(e, b) == S.tally(e, S.step(r, b)) : Nat}:
-  chain_t(e, S.condenses(r), S.bit_set(r, 1), S.bit_set(r, 14), b)
+  %tally_c(e, S.step(r, b)) : {S.tally(e, b) == _ : Nat}
+  %tally_c(e, b) : {_ == ctally(F.Of{e}, S.step(r, b)) : Nat}
+  chain_t(e, S.solidifies(r), S.condenses(r), S.bit_set(r, 1), S.bit_set(r, 14), b)
 
 def Laws.elements_kept(e, r, tl, tr, bl, br):
   step_t(e, r, S.Block{tl, tr, bl, br})
@@ -222,20 +202,20 @@ def db_w(p: S.Cell & S.Cell, +tl: S.Cell, +br: S.Cell) -> {mdb(F.pw(p), S.is_wal
     case (b, c):
       {==}
 
-def rows_w(b: S.Block) -> {S.walls(b) == S.walls(S.react_rows(b)) : S.Mask}:
+def rows_w(+s: Bool, b: S.Block) -> {S.walls(b) == S.walls(S.react_rows(s, b)) : S.Mask}:
   match b:
     case S.Block{+tl, +tr, +bl, +br}:
-      %row_w(S.react(tl, tr), S.react(bl, br)) : {S.walls(S.Block{tl, tr, bl, br}) == _ : S.Mask}
-      %F.react_pw(tl, tr) : {S.walls(S.Block{tl, tr, bl, br}) == mrow(_, F.pw(S.react(bl, br))) : S.Mask}
-      %F.react_pw(bl, br) : {S.walls(S.Block{tl, tr, bl, br}) == mrow((S.is_wall(tl), S.is_wall(tr)), _) : S.Mask}
+      %row_w(S.react(s, tl, tr), S.react(s, bl, br)) : {S.walls(S.Block{tl, tr, bl, br}) == _ : S.Mask}
+      %F.react_pw(s, tl, tr) : {S.walls(S.Block{tl, tr, bl, br}) == mrow(_, F.pw(S.react(s, bl, br))) : S.Mask}
+      %F.react_pw(s, bl, br) : {S.walls(S.Block{tl, tr, bl, br}) == mrow((S.is_wall(tl), S.is_wall(tr)), _) : S.Mask}
       {==}
 
-def cols_w(b: S.Block) -> {S.walls(b) == S.walls(S.react_cols(b)) : S.Mask}:
+def cols_w(+s: Bool, b: S.Block) -> {S.walls(b) == S.walls(S.react_cols(s, b)) : S.Mask}:
   match b:
     case S.Block{+tl, +tr, +bl, +br}:
-      %col_w(S.react(tl, bl), S.react(tr, br)) : {S.walls(S.Block{tl, tr, bl, br}) == _ : S.Mask}
-      %F.react_pw(tl, bl) : {S.walls(S.Block{tl, tr, bl, br}) == mcol(_, F.pw(S.react(tr, br))) : S.Mask}
-      %F.react_pw(tr, br) : {S.walls(S.Block{tl, tr, bl, br}) == mcol((S.is_wall(tl), S.is_wall(bl)), _) : S.Mask}
+      %col_w(S.react(s, tl, bl), S.react(s, tr, br)) : {S.walls(S.Block{tl, tr, bl, br}) == _ : S.Mask}
+      %F.react_pw(s, tl, bl) : {S.walls(S.Block{tl, tr, bl, br}) == mcol(_, F.pw(S.react(s, tr, br))) : S.Mask}
+      %F.react_pw(s, tr, br) : {S.walls(S.Block{tl, tr, bl, br}) == mcol((S.is_wall(tl), S.is_wall(bl)), _) : S.Mask}
       {==}
 
 def cond_w(+g: Bool, b: S.Block) -> {S.walls(b) == S.walls(S.condense_all(g, b)) : S.Mask}:
@@ -284,159 +264,82 @@ def spread_w(+d: Bool, b: S.Block) -> {S.walls(b) == S.walls(S.spread(d, b)) : S
       %F.swap_pw(S.flows(d, bl, S.liquid(tl), br, S.liquid(tr)), bl, br) : {S.walls(S.Block{tl, tr, bl, br}) == mrow((S.is_wall(tl), S.is_wall(tr)), _) : S.Mask}
       {==}
 
-def chain_w(+c: Bool, +d1: Bool, +d2: Bool, +b: S.Block) -> {S.walls(b) == S.walls(S.spread(d2, S.slide(d1, S.fall(S.condense_all(c, S.react_cols(S.react_rows(b))))))) : S.Mask}:
-  %spread_w(d2, S.slide(d1, S.fall(S.condense_all(c, S.react_cols(S.react_rows(b)))))) : {S.walls(b) == _ : S.Mask}
-  %slide_w(d1, S.fall(S.condense_all(c, S.react_cols(S.react_rows(b))))) : {S.walls(b) == _ : S.Mask}
-  %fall_w(S.condense_all(c, S.react_cols(S.react_rows(b)))) : {S.walls(b) == _ : S.Mask}
-  %cond_w(c, S.react_cols(S.react_rows(b))) : {S.walls(b) == _ : S.Mask}
-  %cols_w(S.react_rows(b)) : {S.walls(b) == _ : S.Mask}
-  rows_w(b)
+def chain_w(+s: Bool, +c: Bool, +d1: Bool, +d2: Bool, +b: S.Block) -> {S.walls(b) == S.walls(S.spread(d2, S.slide(d1, S.fall(S.condense_all(c, S.react_cols(s, S.react_rows(s, b))))))) : S.Mask}:
+  %spread_w(d2, S.slide(d1, S.fall(S.condense_all(c, S.react_cols(s, S.react_rows(s, b)))))) : {S.walls(b) == _ : S.Mask}
+  %slide_w(d1, S.fall(S.condense_all(c, S.react_cols(s, S.react_rows(s, b))))) : {S.walls(b) == _ : S.Mask}
+  %fall_w(S.condense_all(c, S.react_cols(s, S.react_rows(s, b)))) : {S.walls(b) == _ : S.Mask}
+  %cond_w(c, S.react_cols(s, S.react_rows(s, b))) : {S.walls(b) == _ : S.Mask}
+  %cols_w(s, S.react_rows(s, b)) : {S.walls(b) == _ : S.Mask}
+  rows_w(s, b)
 
 def step_w(+r: U32, +b: S.Block) -> {S.walls(b) == S.walls(S.step(r, b)) : S.Mask}:
-  chain_w(S.condenses(r), S.bit_set(r, 1), S.bit_set(r, 14), b)
+  chain_w(S.solidifies(r), S.condenses(r), S.bit_set(r, 1), S.bit_set(r, 14), b)
 
 def Laws.walls_stay(r, tl, tr, bl, br):
   step_w(r, S.Block{tl, tr, bl, br})
 
 # ---------------------------------------------------------------------------
-# stone_stays: every stage keeps stone, and keeping stone is transitive.
+# stone_stays: a reaction adds stones (pgain per pair, never negative) and
+# every other stage keeps the stone count, so the count after the update is
+# the count before plus the two reactions' gains.
 
-def sk_trans_st(+b: S.Cell, +c: S.Cell, h1: {True{} == S.is_stone(b) : Bool}, h2: {True{} == S.stone_kept1(b, c) : Bool}) -> {True{} == S.is_stone(c) : Bool}:
+def rgain(+s: Bool, b: S.Block) -> Nat:
   match b:
-    case S.Empty{}:
-      Empty.absurd({True{} == S.is_stone(c) : Bool}, tf_empty(h1))
-    case S.Sand{}:
-      Empty.absurd({True{} == S.is_stone(c) : Bool}, tf_empty(h1))
-    case S.Water{}:
-      Empty.absurd({True{} == S.is_stone(c) : Bool}, tf_empty(h1))
-    case S.Lava{}:
-      Empty.absurd({True{} == S.is_stone(c) : Bool}, tf_empty(h1))
-    case S.Steam{}:
-      Empty.absurd({True{} == S.is_stone(c) : Bool}, tf_empty(h1))
-    case S.Stone{}:
-      h2
-    case S.Wall{}:
-      Empty.absurd({True{} == S.is_stone(c) : Bool}, tf_empty(h1))
+    case S.Block{+tl, +tr, +bl, +br}:
+      Nat.add(F.pgain(s, tl, tr), F.pgain(s, bl, br))
 
-def sk_trans(+a: S.Cell, +b: S.Cell, +c: S.Cell, h1: {True{} == S.stone_kept1(a, b) : Bool}, h2: {True{} == S.stone_kept1(b, c) : Bool}) -> {True{} == S.stone_kept1(a, c) : Bool}:
-  match a:
-    case S.Empty{}:
-      {==}
-    case S.Sand{}:
-      {==}
-    case S.Water{}:
-      {==}
-    case S.Lava{}:
-      {==}
-    case S.Steam{}:
-      {==}
-    case S.Stone{}:
-      sk_trans_st(b, c, h1, h2)
-    case S.Wall{}:
+def cgain(+s: Bool, b: S.Block) -> Nat:
+  match b:
+    case S.Block{+tl, +tr, +bl, +br}:
+      Nat.add(F.pgain(s, tl, bl), F.pgain(s, tr, br))
+
+def rows_g(+s: Bool, b: S.Block) -> {Nat.add(ctally(F.Stones{}, b), rgain(s, b)) == ctally(F.Stones{}, S.react_rows(s, b)) : Nat}:
+  match b:
+    case S.Block{+tl, +tr, +bl, +br}:
+      %row_t(F.Stones{}, S.react(s, tl, tr), S.react(s, bl, br)) : {Nat.add(ctally(F.Stones{}, S.Block{tl, tr, bl, br}), rgain(s, S.Block{tl, tr, bl, br})) == _ : Nat}
+      %F.react_gain(s, tl, tr) : {Nat.add(ctally(F.Stones{}, S.Block{tl, tr, bl, br}), rgain(s, S.Block{tl, tr, bl, br})) == Nat.add(_, F.psum(F.Stones{}, S.react(s, bl, br))) : Nat}
+      %F.react_gain(s, bl, br) : {Nat.add(ctally(F.Stones{}, S.Block{tl, tr, bl, br}), rgain(s, S.Block{tl, tr, bl, br})) == Nat.add(Nat.add(Nat.add(S.stone1(tl), S.stone1(tr)), F.pgain(s, tl, tr)), _) : Nat}
+      %N.add_swap_mid(Nat.add(S.stone1(tl), S.stone1(tr)), Nat.add(S.stone1(bl), S.stone1(br)), F.pgain(s, tl, tr), F.pgain(s, bl, br)) : {Nat.add(ctally(F.Stones{}, S.Block{tl, tr, bl, br}), rgain(s, S.Block{tl, tr, bl, br})) == _ : Nat}
+      %N.add_swap_mid(S.stone1(tl), S.stone1(tr), S.stone1(bl), S.stone1(br)) : {Nat.add(_, Nat.add(F.pgain(s, tl, tr), F.pgain(s, bl, br))) == Nat.add(Nat.add(Nat.add(S.stone1(tl), S.stone1(tr)), Nat.add(S.stone1(bl), S.stone1(br))), Nat.add(F.pgain(s, tl, tr), F.pgain(s, bl, br))) : Nat}
       {==}
 
-def blk_trans(x: S.Block, y: S.Block, z: S.Block, +h1: {True{} == S.stone_kept(x, y) : Bool}, +h2: {True{} == S.stone_kept(y, z) : Bool}) -> {True{} == S.stone_kept(x, z) : Bool}:
-  match x y z:
-    case S.Block{+a1, +a2, +a3, +a4} S.Block{+b1, +b2, +b3, +b4} S.Block{+c1, +c2, +c3, +c4}:
-      and4(S.stone_kept1(a1, c1), S.stone_kept1(a2, c2), S.stone_kept1(a3, c3), S.stone_kept1(a4, c4), sk_trans(a1, b1, c1, get1(S.stone_kept1(a1, b1), S.stone_kept1(a2, b2), S.stone_kept1(a3, b3), S.stone_kept1(a4, b4), h1), get1(S.stone_kept1(b1, c1), S.stone_kept1(b2, c2), S.stone_kept1(b3, c3), S.stone_kept1(b4, c4), h2)), sk_trans(a2, b2, c2, get2(S.stone_kept1(a1, b1), S.stone_kept1(a2, b2), S.stone_kept1(a3, b3), S.stone_kept1(a4, b4), h1), get2(S.stone_kept1(b1, c1), S.stone_kept1(b2, c2), S.stone_kept1(b3, c3), S.stone_kept1(b4, c4), h2)), sk_trans(a3, b3, c3, get3(S.stone_kept1(a1, b1), S.stone_kept1(a2, b2), S.stone_kept1(a3, b3), S.stone_kept1(a4, b4), h1), get3(S.stone_kept1(b1, c1), S.stone_kept1(b2, c2), S.stone_kept1(b3, c3), S.stone_kept1(b4, c4), h2)), sk_trans(a4, b4, c4, get4(S.stone_kept1(a1, b1), S.stone_kept1(a2, b2), S.stone_kept1(a3, b3), S.stone_kept1(a4, b4), h1), get4(S.stone_kept1(b1, c1), S.stone_kept1(b2, c2), S.stone_kept1(b3, c3), S.stone_kept1(b4, c4), h2)))
-
-def row_k(+tl: S.Cell, +tr: S.Cell, +bl: S.Cell, +br: S.Cell, p: S.Cell & S.Cell, q: S.Cell & S.Cell, hp: {True{} == F.pk(tl, tr, p) : Bool}, hq: {True{} == F.pk(bl, br, q) : Bool}) -> {True{} == S.stone_kept(S.Block{tl, tr, bl, br}, S.row_put(p, q)) : Bool}:
-  match p:
-    case (+a, +b):
-      match q:
-        case (+c, +d):
-          and_i(Bool.and(S.stone_kept1(tl, a), S.stone_kept1(tr, b)), Bool.and(S.stone_kept1(bl, c), S.stone_kept1(br, d)), hp, hq)
-
-def col_k(+tl: S.Cell, +tr: S.Cell, +bl: S.Cell, +br: S.Cell, p: S.Cell & S.Cell, q: S.Cell & S.Cell, +hp: {True{} == F.pk(tl, bl, p) : Bool}, +hq: {True{} == F.pk(tr, br, q) : Bool}) -> {True{} == S.stone_kept(S.Block{tl, tr, bl, br}, S.col_put(p, q)) : Bool}:
-  match p:
-    case (+a, +b):
-      match q:
-        case (+c, +d):
-          and4(S.stone_kept1(tl, a), S.stone_kept1(tr, c), S.stone_kept1(bl, b), S.stone_kept1(br, d), and_l(S.stone_kept1(tl, a), S.stone_kept1(bl, b), hp), and_l(S.stone_kept1(tr, c), S.stone_kept1(br, d), hq), and_r(S.stone_kept1(tl, a), S.stone_kept1(bl, b), hp), and_r(S.stone_kept1(tr, c), S.stone_kept1(br, d), hq))
-
-def da_k(+tl: S.Cell, +tr: S.Cell, +bl: S.Cell, +br: S.Cell, p: S.Cell & S.Cell, +hp: {True{} == F.pk(tl, br, p) : Bool}) -> {True{} == S.stone_kept(S.Block{tl, tr, bl, br}, S.diag_a_put(p, tr, bl)) : Bool}:
-  match p:
-    case (+a, +d):
-      and4(S.stone_kept1(tl, a), S.stone_kept1(tr, tr), S.stone_kept1(bl, bl), S.stone_kept1(br, d), and_l(S.stone_kept1(tl, a), S.stone_kept1(br, d), hp), F.sk_refl(tr), F.sk_refl(bl), and_r(S.stone_kept1(tl, a), S.stone_kept1(br, d), hp))
-
-def db_k(+tl: S.Cell, +tr: S.Cell, +bl: S.Cell, +br: S.Cell, p: S.Cell & S.Cell, +hp: {True{} == F.pk(tr, bl, p) : Bool}) -> {True{} == S.stone_kept(S.Block{tl, tr, bl, br}, S.diag_b_put(p, tl, br)) : Bool}:
-  match p:
-    case (+b, +c):
-      and4(S.stone_kept1(tl, tl), S.stone_kept1(tr, b), S.stone_kept1(bl, c), S.stone_kept1(br, br), F.sk_refl(tl), and_l(S.stone_kept1(tr, b), S.stone_kept1(bl, c), hp), and_r(S.stone_kept1(tr, b), S.stone_kept1(bl, c), hp), F.sk_refl(br))
-
-def rows_k(+b: S.Block) -> {True{} == S.stone_kept(b, S.react_rows(b)) : Bool}:
+def cols_g(+s: Bool, b: S.Block) -> {Nat.add(ctally(F.Stones{}, b), cgain(s, b)) == ctally(F.Stones{}, S.react_cols(s, b)) : Nat}:
   match b:
     case S.Block{+tl, +tr, +bl, +br}:
-      row_k(tl, tr, bl, br, S.react(tl, tr), S.react(bl, br), F.react_pk(tl, tr), F.react_pk(bl, br))
+      %col_t(F.Stones{}, S.react(s, tl, bl), S.react(s, tr, br)) : {Nat.add(ctally(F.Stones{}, S.Block{tl, tr, bl, br}), cgain(s, S.Block{tl, tr, bl, br})) == _ : Nat}
+      %F.react_gain(s, tl, bl) : {Nat.add(ctally(F.Stones{}, S.Block{tl, tr, bl, br}), cgain(s, S.Block{tl, tr, bl, br})) == Nat.add(_, F.psum(F.Stones{}, S.react(s, tr, br))) : Nat}
+      %F.react_gain(s, tr, br) : {Nat.add(ctally(F.Stones{}, S.Block{tl, tr, bl, br}), cgain(s, S.Block{tl, tr, bl, br})) == Nat.add(Nat.add(Nat.add(S.stone1(tl), S.stone1(bl)), F.pgain(s, tl, bl)), _) : Nat}
+      %N.add_swap_mid(Nat.add(S.stone1(tl), S.stone1(bl)), Nat.add(S.stone1(tr), S.stone1(br)), F.pgain(s, tl, bl), F.pgain(s, tr, br)) : {Nat.add(ctally(F.Stones{}, S.Block{tl, tr, bl, br}), cgain(s, S.Block{tl, tr, bl, br})) == _ : Nat}
+      {==}
 
-def cols_k(+b: S.Block) -> {True{} == S.stone_kept(b, S.react_cols(b)) : Bool}:
-  match b:
-    case S.Block{+tl, +tr, +bl, +br}:
-      col_k(tl, tr, bl, br, S.react(tl, bl), S.react(tr, br), F.react_pk(tl, bl), F.react_pk(tr, br))
+# The stone count after the stages is the count before plus the two gains.
+def chain_g(+s: Bool, +c: Bool, +d1: Bool, +d2: Bool, +b: S.Block) -> {False{} == Nat.is_lt(ctally(F.Stones{}, S.spread(d2, S.slide(d1, S.fall(S.condense_all(c, S.react_cols(s, S.react_rows(s, b))))))), ctally(F.Stones{}, b)) : Bool}:
+  %moves_t(F.Stones{}, c, d1, d2, S.react_cols(s, S.react_rows(s, b))) : {False{} == Nat.is_lt(_, ctally(F.Stones{}, b)) : Bool}
+  %cols_g(s, S.react_rows(s, b)) : {False{} == Nat.is_lt(_, ctally(F.Stones{}, b)) : Bool}
+  %rows_g(s, b) : {False{} == Nat.is_lt(Nat.add(_, cgain(s, S.react_rows(s, b))), ctally(F.Stones{}, b)) : Bool}
+  %Equal.sym(Nat, Nat.add(Nat.add(ctally(F.Stones{}, b), rgain(s, b)), cgain(s, S.react_rows(s, b))), Nat.add(ctally(F.Stones{}, b), Nat.add(rgain(s, b), cgain(s, S.react_rows(s, b)))), N.add_assoc(ctally(F.Stones{}, b), rgain(s, b), cgain(s, S.react_rows(s, b)))) : {False{} == Nat.is_lt(_, ctally(F.Stones{}, b)) : Bool}
+  Equal.sym(Bool, Nat.is_lt(Nat.add(ctally(F.Stones{}, b), Nat.add(rgain(s, b), cgain(s, S.react_rows(s, b)))), ctally(F.Stones{}, b)), False{}, N.not_lt_of_le(ctally(F.Stones{}, b), Nat.add(ctally(F.Stones{}, b), Nat.add(rgain(s, b), cgain(s, S.react_rows(s, b)))), N.le_add_right(ctally(F.Stones{}, b), Nat.add(rgain(s, b), cgain(s, S.react_rows(s, b))))))
 
-def cond_k(+g: Bool, +b: S.Block) -> {True{} == S.stone_kept(b, S.condense_all(g, b)) : Bool}:
-  match b:
-    case S.Block{+tl, +tr, +bl, +br}:
-      and4(S.stone_kept1(tl, S.condense(g, tl)), S.stone_kept1(tr, S.condense(g, tr)), S.stone_kept1(bl, S.condense(g, bl)), S.stone_kept1(br, S.condense(g, br)), F.condense_k(g, tl), F.condense_k(g, tr), F.condense_k(g, bl), F.condense_k(g, br))
-
-def fall_k(+b: S.Block) -> {True{} == S.stone_kept(b, S.fall(b)) : Bool}:
-  match b:
-    case S.Block{+tl, +tr, +bl, +br}:
-      col_k(tl, tr, bl, br, S.swap_when(S.sinks(tl, bl), tl, bl), S.swap_when(S.sinks(tr, br), tr, br), F.swap_pk(S.sinks(tl, bl), tl, bl), F.swap_pk(S.sinks(tr, br), tr, br))
-
-def slide_a_k(+b: S.Block) -> {True{} == S.stone_kept(b, S.slide_a(b)) : Bool}:
-  match b:
-    case S.Block{+tl, +tr, +bl, +br}:
-      da_k(tl, tr, bl, br, S.swap_when(S.sinks(tl, br), tl, br), F.swap_pk(S.sinks(tl, br), tl, br))
-
-def slide_b_k(+b: S.Block) -> {True{} == S.stone_kept(b, S.slide_b(b)) : Bool}:
-  match b:
-    case S.Block{+tl, +tr, +bl, +br}:
-      db_k(tl, tr, bl, br, S.swap_when(S.sinks(tr, bl), tr, bl), F.swap_pk(S.sinks(tr, bl), tr, bl))
-
-def slide_k(d: Bool, +b: S.Block) -> {True{} == S.stone_kept(b, S.slide(d, b)) : Bool}:
-  match d:
-    case False{}:
-      slide_a_k(b)
-    case True{}:
-      slide_b_k(b)
-
-def spread_k(+d: Bool, +b: S.Block) -> {True{} == S.stone_kept(b, S.spread(d, b)) : Bool}:
-  match b:
-    case S.Block{+tl, +tr, +bl, +br}:
-      row_k(tl, tr, bl, br, S.swap_when(S.flows(d, tl, S.holds(bl), tr, S.holds(br)), tl, tr), S.swap_when(S.flows(d, bl, S.liquid(tl), br, S.liquid(tr)), bl, br), F.swap_pk(S.flows(d, tl, S.holds(bl), tr, S.holds(br)), tl, tr), F.swap_pk(S.flows(d, bl, S.liquid(tl), br, S.liquid(tr)), bl, br))
-
-def chain_k(+c: Bool, +d1: Bool, +d2: Bool, +b: S.Block) -> {True{} == S.stone_kept(b, S.spread(d2, S.slide(d1, S.fall(S.condense_all(c, S.react_cols(S.react_rows(b))))))) : Bool}:
-  +x1 = S.react_rows(b)
-  +x2 = S.react_cols(x1)
-  +x3 = S.condense_all(c, x2)
-  +x4 = S.fall(x3)
-  +x5 = S.slide(d1, x4)
-  +x6 = S.spread(d2, x5)
-  k2 = blk_trans(b, x1, x2, rows_k(b), cols_k(x1))
-  k3 = blk_trans(b, x2, x3, k2, cond_k(c, x2))
-  k4 = blk_trans(b, x3, x4, k3, fall_k(x3))
-  k5 = blk_trans(b, x4, x5, k4, slide_k(d1, x4))
-  blk_trans(b, x5, x6, k5, spread_k(d2, x5))
-
-def step_k(+r: U32, +b: S.Block) -> {True{} == S.stone_kept(b, S.step(r, b)) : Bool}:
-  chain_k(S.condenses(r), S.bit_set(r, 1), S.bit_set(r, 14), b)
+def step_g(+r: U32, +b: S.Block) -> {False{} == Nat.is_lt(S.stones(S.step(r, b)), S.stones(b)) : Bool}:
+  %stones_c(S.step(r, b)) : {False{} == Nat.is_lt(_, S.stones(b)) : Bool}
+  %stones_c(b) : {False{} == Nat.is_lt(ctally(F.Stones{}, S.step(r, b)), _) : Bool}
+  chain_g(S.solidifies(r), S.condenses(r), S.bit_set(r, 1), S.bit_set(r, 14), b)
 
 def Laws.stone_stays(r, tl, tr, bl, br):
-  step_k(r, S.Block{tl, tr, bl, br})
+  step_g(r, S.Block{tl, tr, bl, br})
 
 # ---------------------------------------------------------------------------
-# sand_falls_left / sand_falls_right: the case tables in cell_facts.bend cover
-# every cell of the other column, walls included, so the premise is not used.
+# sand_falls_left / sand_falls_right: the case tables in cell_facts.bend split
+# every cell of the other column; a wall or stone there refutes the premise.
 
-def step_sl(+r: U32, +tr: S.Cell, +br: S.Cell) -> {S.Sand{} == S.bottom_left(S.step(r, S.Block{S.Sand{}, tr, S.Empty{}, br})) : S.Cell}:
-  F.sand_left(tr, br, S.condenses(r), S.bit_set(r, 1), S.bit_set(r, 14))
+def step_sl(+r: U32, +tr: S.Cell, +br: S.Cell, h: {False{} == Bool.or(Bool.or(S.is_wall(tr), S.is_stone(tr)), Bool.or(S.is_wall(br), S.is_stone(br))) : Bool}) -> {S.Sand{} == S.bottom_left(S.step(r, S.Block{S.Sand{}, tr, S.Empty{}, br})) : S.Cell}:
+  F.sand_left(tr, br, S.solidifies(r), S.condenses(r), S.bit_set(r, 1), S.bit_set(r, 14), h)
 
-def step_sr(+r: U32, +tl: S.Cell, +bl: S.Cell) -> {S.Sand{} == S.bottom_right(S.step(r, S.Block{tl, S.Sand{}, bl, S.Empty{}})) : S.Cell}:
-  F.sand_right(tl, bl, S.condenses(r), S.bit_set(r, 1), S.bit_set(r, 14))
+def step_sr(+r: U32, +tl: S.Cell, +bl: S.Cell, h: {False{} == Bool.or(Bool.or(S.is_wall(tl), S.is_stone(tl)), Bool.or(S.is_wall(bl), S.is_stone(bl))) : Bool}) -> {S.Sand{} == S.bottom_right(S.step(r, S.Block{tl, S.Sand{}, bl, S.Empty{}})) : S.Cell}:
+  F.sand_right(tl, bl, S.solidifies(r), S.condenses(r), S.bit_set(r, 1), S.bit_set(r, 14), h)
 
 def Laws.sand_falls_left(r, tr, br, h):
-  step_sl(r, tr, br)
+  step_sl(r, tr, br, h)
 
 def Laws.sand_falls_right(r, tl, bl, h):
-  step_sr(r, tl, bl)
+  step_sr(r, tl, bl, h)

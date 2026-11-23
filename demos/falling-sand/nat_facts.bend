@@ -1,7 +1,8 @@
 import Base
 
-# Nat addition facts PROOF.bend needs. add_zero, add_succ, add_comm and
-# add_left_comm are bend-mathlib's statements and proofs (nat.bend), kept here
+# Nat facts PROOF.bend needs. add_zero, add_succ, add_comm, add_left_comm,
+# add_assoc, le, internal_false_ne_true, zero_le, le_add_right and
+# not_lt_of_le are bend-mathlib's statements and proofs (nat.bend), kept here
 # so the proof does not depend on a bendlib checkout.
 
 law add_zero:
@@ -105,3 +106,69 @@ def add_arr_b(a, b, c, d):
   %Equal.sym(Nat, Nat.add(Nat.add(c, b), Nat.add(a, d)), Nat.add(Nat.add(c, a), Nat.add(b, d)), add_swap_mid(c, b, a, d)) : {Nat.add(Nat.add(a, b), Nat.add(c, d)) == _ : Nat}
   %add_comm(a, c) : {Nat.add(Nat.add(a, b), Nat.add(c, d)) == Nat.add(_, Nat.add(b, d)) : Nat}
   add_swap_mid(a, b, c, d)
+
+# (a + b) + c = a + (b + c). bend-mathlib's add_assoc.
+law add_assoc:
+  for a: Nat
+  for -b: Nat
+  for -c: Nat
+  {Nat.add(Nat.add(a, b), c) == Nat.add(a, Nat.add(b, c)) : Nat}
+
+def add_assoc(a, b, c):
+  match a:
+    case 0n:
+      {==}
+    case 1n+p:
+      %add_assoc(p, b, c) : {1n+Nat.add(Nat.add(p, b), c) == 1n+_ : Nat}
+      {==}
+
+# The order a <= b, and the facts below about it, are bend-mathlib's.
+def le(a: Nat, b: Nat) -> Data:
+  {Nat.is_le(a, b) == True{} : Bool}
+
+def internal_false_ne_true(e: {False{} == True{} : Bool}) -> Empty:
+  %e : Bool.pick(Type, _, Empty, Unit)
+  Unit{}
+
+# 0 <= b.
+law zero_le:
+  for b: Nat
+  le(0n, b)
+
+def zero_le(b):
+  match b:
+    case 0n:
+      {==}
+    case 1n+p:
+      {==}
+
+# n <= n + k.
+law le_add_right:
+  for n: Nat
+  for k: Nat
+  le(n, Nat.add(n, k))
+
+def le_add_right(n, k):
+  match n:
+    case 0n:
+      zero_le(k)
+    case 1n+p:
+      le_add_right(p, k)
+
+# a <= b implies that b < a is false.
+law not_lt_of_le:
+  for a: Nat
+  for b: Nat
+  for h: le(a, b)
+  {Nat.is_lt(b, a) == False{} : Bool}
+
+def not_lt_of_le(a, b, h):
+  match a b:
+    case 0n 0n:
+      {==}
+    case 0n 1n+q:
+      {==}
+    case 1n+p 0n:
+      Empty.absurd({Nat.is_lt(0n, 1n+p) == False{} : Bool}, internal_false_ne_true(h))
+    case 1n+p 1n+q:
+      not_lt_of_le(p, q, h)
