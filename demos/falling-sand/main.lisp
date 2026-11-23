@@ -209,12 +209,14 @@
 
 (defun start-1 ()
   (unless (sdl3:init sdl3:+init-video+) (error "SDL_Init: ~a" (sdl3:get-error)))
-  (let* ((win (sdl3:create-window "Proved falling sand - Bend 2 -> bend-emit-cl -> SBCL" 1024 1024 0))
+  (let* ((win (sdl3:create-window "Proved falling sand - Bend 2 -> bend-emit-cl -> SBCL" 1024 1024 sdl3:+window-resizable+))
          (r (sdl3:create-renderer win nil))
          (tex (sdl3:create-texture r sdl3:+argb8888+ sdl3:+streaming+ +w+ +w+))
          (null (sb-sys:int-sap 0)))
     (when (zerop (sb-sys:sap-int tex)) (error "SDL_CreateTexture: ~a" (sdl3:get-error)))
     (sdl3:set-texture-scale-mode tex 0)
+    ;; Drawing stays in 1024x1024 coordinates whatever size the window is given.
+    (sdl3:set-render-logical-presentation r 1024 1024 sdl3:+logical-letterbox+)
     (sdl3:set-render-vsync r 1)
     (random-scene (or *first-seed* (new-seed)))
     (setf *running* t)
@@ -229,8 +231,12 @@
                 (#.sdl3:+event-quit+ (setf *running* nil))
                 (#.sdl3:+event-key-down+ (handle-key (sdl3:event-key ev)))))
             (let* ((buttons (sdl3:get-mouse-state mxy (sb-sys:sap+ mxy 4)))
+                   (_ (sdl3:render-coordinates-from-window
+                       r (sb-sys:sap-ref-single mxy 0) (sb-sys:sap-ref-single mxy 4)
+                       mxy (sb-sys:sap+ mxy 4)))
                    (x (floor (sb-sys:sap-ref-single mxy 0) 2))
                    (y (floor (sb-sys:sap-ref-single mxy 4) 2)))
+              (declare (ignore _))
               (cond ((logtest buttons sdl3:+button-left+)
                      (request-paint x y (second *brush*) (third *brush*)))
                     ((logtest buttons sdl3:+button-right+)
@@ -244,6 +250,7 @@
               (let ((front *front*))
                 (sb-sys:with-pinned-objects (front)
                   (sdl3:update-texture tex null (sb-sys:vector-sap front) (* 4 +w+)))))
+            (sdl3:set-render-draw-color r 0 0 0 255) ; the letterbox bars
             (sdl3:render-clear r)
             (sdl3:render-texture r tex null null)
             (hud r fps)

@@ -6,7 +6,8 @@
            #:set-texture-scale-mode #:update-texture #:render-clear #:render-texture
            #:render-present #:set-render-vsync #:set-render-draw-color
            #:set-render-draw-blend-mode #:render-fill-rect #:set-render-scale
-           #:render-debug-text #:render-read-pixels #:destroy-surface #:poll-event #:get-mouse-state #:get-error
+           #:render-debug-text #:render-read-pixels #:set-render-logical-presentation
+           #:render-coordinates-from-window #:+window-resizable+ #:+logical-letterbox+ #:destroy-surface #:poll-event #:get-mouse-state #:get-error
            #:+init-video+ #:+argb8888+ #:+streaming+ #:+event-quit+ #:+event-key-down+
            #:+blend+ #:with-frect #:event-type #:event-key #:+button-left+ #:+button-right+))
 (in-package :sdl3)
@@ -21,6 +22,8 @@
 (defconstant +blend+ 1)
 (defconstant +button-left+ 1)
 (defconstant +button-right+ 4)
+(defconstant +window-resizable+ #x20)
+(defconstant +logical-letterbox+ 2)
 
 (defmacro defsdl (lisp-name c-name result &rest args)
   `(sb-alien:define-alien-routine (,c-name ,lisp-name) ,result ,@args))
@@ -63,6 +66,11 @@
 (defsdl render-read-pixels "SDL_RenderReadPixels" sb-sys:system-area-pointer
   (r sb-sys:system-area-pointer) (rect sb-sys:system-area-pointer))
 (defsdl destroy-surface "SDL_DestroySurface" sb-alien:void (s sb-sys:system-area-pointer))
+(defsdl set-render-logical-presentation "SDL_SetRenderLogicalPresentation" (sb-alien:boolean 8)
+  (r sb-sys:system-area-pointer) (w sb-alien:int) (h sb-alien:int) (mode sb-alien:int))
+(defsdl render-coordinates-from-window "SDL_RenderCoordinatesFromWindow" (sb-alien:boolean 8)
+  (r sb-sys:system-area-pointer) (wx sb-alien:single-float) (wy sb-alien:single-float)
+  (x sb-sys:system-area-pointer) (y sb-sys:system-area-pointer))
 (defsdl get-mouse-state "SDL_GetMouseState" sb-alien:unsigned-int
   (x sb-sys:system-area-pointer) (y sb-sys:system-area-pointer))
 
