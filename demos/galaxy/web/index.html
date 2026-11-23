@@ -29,6 +29,10 @@
 <div id="hud">connecting…</div>
 <div id="park"></div>
 <div id="keys">drag: orbit · wheel: zoom · R: new galaxy · space: pause · B: bloom · 1/2/3: 10k/50k/200k particles</div>
+<script>
+  // ?rec: the screen-recording view, without the key help line.
+  if (new URLSearchParams(location.search).has("rec")) document.getElementById("keys").remove();
+</script>
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
