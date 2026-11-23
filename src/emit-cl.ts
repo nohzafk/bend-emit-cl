@@ -602,7 +602,7 @@ export async function emitCl(
       twinIns.push({ id: t.id, params: t.params, body: t.body, loop: loops ? [t.id] : [] });
     }
     // a loop whose state is a sum: the tag and the fields as values
-    if (process.env.BEND_EMIT_SUMS === "1") {
+    if (process.env.BEND_EMIT_SUMS !== "0") {
       const sr = sums(
         C.UNIT,
         [...ins, ...twinIns].map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop })),
