@@ -87,6 +87,25 @@ Ironclad's:
 | blake2s | `627d07f94f87954340a1215d9be99e5c7263ab96e569369613d2811f9ae71b64` |
 | blake3 | `74cb441fd087764ca9c3694da742ebe30cbeb3060a17009ca81825c7a8d10343` |
 
+## Where the time of the array ops goes
+
+Looked at for `blake2s`: 87% of the call is in one def, the round of the compression function with its
+state and message as 32 `U32` parameters and 16 results; the emitted Lisp is a straight line of adds,
+xors and shifts and allocates nothing. SBCL computes them on tagged fixnums: an add of two `U32` is two
+instructions (add, mask) and a rotation written as two shifts and an or is five, where C has one each,
+and most of the 32 arguments and 16 results go through the stack.
+
+Two variants of the emitted file, edited by hand and timed alone (fastest of 15, ms):
+
+| | blake2s | blake3 | blake2b | sha256.packed |
+|---|---:|---:|---:|---:|
+| as emitted | 4.72 | 4.34 | 7.82 | 9.34 |
+| the rotations as `sb-rotate-byte:rotate-byte` (64 places) | 4.36 | 4.33 | 7.84 | 9.35 |
+| and the round inline in the loop over blocks | 27.30 | 12.56 | 7.82 | 9.36 |
+
+`blake2b`'s 64-bit words are records of two `U32`. `sha256.packed` spends its time across some tens of
+small defs, one a round, each a wide call.
+
 ## Inputs and requirements
 
 | | default | override |
