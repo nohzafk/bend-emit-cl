@@ -1,6 +1,7 @@
-# bend-collections' hashes as bench.sh times them. For each op: the input it
-# takes, built from a byte count; op.<name>, which calls the package's hash
-# and nothing else; and the check that turns the digest into lowercase hex.
+# bend-collections' hashes, ciphers and MACs as bench.sh times them. For each
+# op: the input it takes, built from a byte count; op.<name>, which calls the
+# package's function and nothing else; and the check that turns the result
+# into lowercase hex.
 # The native lane calls these from bench.bend; the Common Lisp lane is this
 # file emitted by bend-emit-cl.
 import Base
@@ -11,6 +12,12 @@ import bend-collections@1.0.0.0/src/crypto/sha3/sha3_256.bend as SHA3
 import bend-collections@1.0.0.0/src/crypto/blake/blake2b/blake2b.bend as BLAKE2b
 import bend-collections@1.0.0.0/src/crypto/blake/blake2s/blake2s.bend as BLAKE2s
 import bend-collections@1.0.0.0/src/crypto/blake/blake3/blake3.bend as BLAKE3
+import bend-collections@1.0.0.0/src/crypto/chacha/chacha20.bend as ChaCha20
+import bend-collections@1.0.0.0/src/crypto/poly1305/poly1305.bend as Poly1305
+import bend-collections@1.0.0.0/src/crypto/aead/chacha20poly1305.bend as ChaCha20Poly1305
+import bend-collections@1.0.0.0/src/crypto/aes/aes.bend as AES
+import bend-collections@1.0.0.0/src/crypto/aesgcm.bend as AESGCM
+import bend-collections@1.0.0.0/src/crypto/mac.bend as MAC
 
 # ---------------------------------------------------------------- input
 
@@ -73,6 +80,56 @@ def input.be(+n: U32) -> Array<U32> & Nat:
 def input.le(+n: U32) -> Array<U32> & Nat:
   input.words(False{}, n)
 
+def count.go(k: Nat, +i: U32, acc: List<&2, U32>) -> List<&2, U32>:
+  match k:
+    case 0n:
+      acc
+    case 1n+p:
+      +j = (i - 1 : U32)
+      count.go(p, j, j <> acc)
+
+# The n bytes 0, 1, ..., n - 1: byte i is i.
+def counting(+n: U32) -> List<&2, U32>:
+  count.go(U32.to_nat(n), n, Nil{})
+
+# The inputs of the cipher and MAC ops: a 32-byte key, a 12-byte nonce and
+# 13 bytes of associated data, byte i of each being i, and the n message
+# bytes. An op takes what its algorithm needs.
+type Args is Data:
+  Args{key: List<&2, U32>, nonce: List<&2, U32>, aad: List<&2, U32>, msg: List<&2, U32>}
+
+def input.args(+n: U32) -> Args:
+  Args{counting(32), counting(12), counting(13), input.list(n)}
+
+def block.go(k: Nat, +i: U32, acc: List<&2, U32>) -> List<&2, U32>:
+  match k:
+    case 0n:
+      acc
+    case 1n+p:
+      +j = (i - 1 : U32)
+      block.go(p, j, byte(j) <> acc)
+
+# Bytes 16j to 16j + 15 of the message.
+def block(+j: U32) -> List<&2, U32>:
+  block.go(16n, ((j + 1) * 16 : U32), Nil{})
+
+def blocks.go(k: Nat, +j: U32, acc: List<&2, List<&2, U32>>) -> List<&2, List<&2, U32>>:
+  match k:
+    case 0n:
+      acc
+    case 1n+p:
+      +i = (j - 1 : U32)
+      blocks.go(p, i, block(i) <> acc)
+
+# The 32-byte key of input.args and the n message bytes as 16-byte blocks
+# (n a multiple of 16).
+type Blocks is Data:
+  Blocks{key: List<&2, U32>, blocks: List<&2, List<&2, U32>>}
+
+def input.blocks(+n: U32) -> Blocks:
+  +k = (n / 16 : U32)
+  Blocks{counting(32), blocks.go(U32.to_nat(k), k, Nil{})}
+
 # ---------------------------------------------------------------- ops
 
 def op.sha256(bytes: List<&2, U32>) -> List<&2, U32>:
@@ -99,6 +156,63 @@ def op.blake2s(x: Array<U32> & Nat) -> Maybe<&1, Array<U32>>:
 def op.blake3(x: Array<U32> & Nat) -> Maybe<&1, Array<U32>>:
   (a, n) = x
   BLAKE3.blake3(a, n)
+
+# ChaCha20 of RFC 8439 with block counter 1, the counter its AEAD starts the
+# message at.
+def op.chacha20(x: Args) -> Maybe<&2, List<&2, U32>>:
+  match x:
+    case Args{k, n, a, m}:
+      ChaCha20.chacha20(k, 1, n, m)
+
+def op.poly1305(x: Args) -> Maybe<&2, List<&2, U32>>:
+  match x:
+    case Args{k, n, a, m}:
+      Poly1305.poly1305(k, m)
+
+def op.chacha20poly1305(x: Args) -> Maybe<&2, List<&2, U32>>:
+  match x:
+    case Args{k, n, a, m}:
+      ChaCha20Poly1305.encrypt(k, n, a, m)
+
+def block.of(m: Maybe<&2, List<&2, U32>>) -> List<&2, U32>:
+  match m:
+    case None{}:
+      Nil{}
+    case Some{c}:
+      c
+
+# Each block encrypted with AES.encrypt_block, onto acc: the ciphertext
+# blocks, the last first.
+def aes.go(+sched: AES.Schedule, xs: List<&2, List<&2, U32>>, acc: List<&2, List<&2, U32>>) -> List<&2, List<&2, U32>>:
+  match xs:
+    case Nil{}:
+      acc
+    case b <> rest:
+      aes.go(sched, rest, block.of(AES.encrypt_block(sched, b)) <> acc)
+
+def aes.with(m: Maybe<&2, AES.Schedule>, xs: List<&2, List<&2, U32>>) -> Maybe<&2, List<&2, List<&2, U32>>>:
+  match m:
+    case None{}:
+      None{}
+    case Some{sched}:
+      Some{aes.go(sched, xs, Nil{})}
+
+# The package has AES as a block cipher and in GCM, no other mode: this op
+# is the key expansion and the block primitive over consecutive blocks, ECB.
+def op.aes256(x: Blocks) -> Maybe<&2, List<&2, List<&2, U32>>>:
+  match x:
+    case Blocks{k, bs}:
+      aes.with(AES.expand_key(k), bs)
+
+def op.aes256gcm(x: Args) -> Maybe<&2, List<&2, U32>>:
+  match x:
+    case Args{k, n, a, m}:
+      AESGCM.aes256_gcm_encrypt(k, n, a, m)
+
+def op.hmac_sha256(x: Args) -> List<&2, U32>:
+  match x:
+    case Args{k, n, a, m}:
+      MAC.sign(k, m)
 
 # ---------------------------------------------------------------- checks
 
@@ -150,3 +264,51 @@ def check.le8(m: Maybe<&1, Array<U32>>) -> String:
 
 def check.le16(m: Maybe<&1, Array<U32>>) -> String:
   check.words(16n, False{}, m)
+
+# The first 16 and the last 16 bytes of a ciphertext, as FIRST:LAST.
+def ends(+xs: List<&2, U32>) -> String:
+  +n = List.length(&2, U32, xs)
+  check.bytes(List.take(&2, U32, xs, 16n)) ++ ":" ++ check.bytes(List.drop(&2, U32, xs, Nat.sub(n, 16n)))
+
+def check.cipher(m: Maybe<&2, List<&2, U32>>) -> String:
+  match m:
+    case None{}:
+      "none"
+    case Some{xs}:
+      ends(xs)
+
+# ciphertext || tag as FIRST:LAST:TAG.
+def check.aead(m: Maybe<&2, List<&2, U32>>) -> String:
+  match m:
+    case None{}:
+      "none"
+    case Some{+xs}:
+      +n = Nat.sub(List.length(&2, U32, xs), 16n)
+      ends(List.take(&2, U32, xs, n)) ++ ":" ++ check.bytes(List.drop(&2, U32, xs, n))
+
+# A tag.
+def check.mac(m: Maybe<&2, List<&2, U32>>) -> String:
+  match m:
+    case None{}:
+      "none"
+    case Some{xs}:
+      check.bytes(xs)
+
+def last(xs: List<&2, List<&2, U32>>, cur: List<&2, U32>) -> List<&2, U32>:
+  match xs:
+    case Nil{}:
+      cur
+    case b <> rest:
+      last(rest, b)
+
+# The ciphertext blocks of op.aes256, the last first, as FIRST:LAST.
+def check.aes(m: Maybe<&2, List<&2, List<&2, U32>>>) -> String:
+  match m:
+    case None{}:
+      "none"
+    case Some{rev}:
+      match rev:
+        case Nil{}:
+          ""
+        case +b <> rest:
+          check.bytes(last(rest, b)) ++ ":" ++ check.bytes(b)

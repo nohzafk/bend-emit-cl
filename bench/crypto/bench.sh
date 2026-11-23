@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Speed of bend-collections' hashes in three lanes: native Bend, the Common
-# Lisp bend-emit-cl emits under SBCL, and Ironclad. See README.md.
+# Speed of bend-collections' hashes, ciphers and MACs in three lanes: native
+# Bend, the Common Lisp bend-emit-cl emits under SBCL, and Ironclad. See
+# README.md.
 #
 #   bench/crypto/bench.sh [--reps N]
 #
@@ -22,14 +23,15 @@ case $bend in
   */*) bend=$(cd "$(dirname "$bend")" && pwd)/$(basename "$bend") ;;
 esac
 
-# Each op and the bytes it hashes. Byte i of every input is i mod 251.
+# Each op and the bytes of its message. Byte i of every message is i mod 251.
 ops="sha256:1048576 sha256.packed:1048576 sha512:1048576 sha3_256:1048576 blake2b:1048576 blake2s:1048576 blake3:1048576"
+ops="$ops chacha20:1048576 poly1305:1048576 chacha20poly1305:1048576 aes256:1048576 aes256gcm:1048576 hmac_sha256:1048576"
 
 reps=7
 while [ $# -gt 0 ]; do
   case $1 in
     --reps) reps=$2; shift 2 ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -102,8 +104,9 @@ else
 fi
 
 # The table: the fastest call of each lane, cl as a multiple of native, and
-# whether every call of every lane printed the same digest as Ironclad, the
-# reference. An op Ironclad lacks (BLAKE3) is checked by agreement alone.
+# whether every call of every lane printed the same answer as Ironclad, the
+# reference. An op Ironclad lacks (BLAKE3, ChaCha20-Poly1305) is checked by
+# agreement alone.
 echo
 echo "fastest of $reps calls, ms; x = cl / native; cl MB = heap allocated by the last cl call"
 files=()
@@ -120,7 +123,7 @@ awk -F'\t' -v lanes="$lanes" -v ops="$ops" '
     if (NF >= 4) mb[key] = $4 / 1e6 }
   function cell(key, div) { return (key in best) ? sprintf("%.2f", best[key] / div) : "-" }
   END {
-    printf "%-14s %6s %9s %9s %6s %7s %9s  %s\n", "op", "bytes", "native", "cl", "x", "cl MB", "ironclad", "check"
+    printf "%-16s %7s %9s %9s %6s %7s %9s  %s\n", "op", "bytes", "native", "cl", "x", "cl MB", "ironclad", "check"
     for (j = 1; j <= m; j++) {
       op = order[j]; nat = best["native" SUBSEP op]; cl = best["cl" SUBSEP op]
       ref = ""; agree = 1; missing = 0
@@ -136,14 +139,14 @@ awk -F'\t' -v lanes="$lanes" -v ops="$ops" '
       else if (ref != "") check = "ok, = ironclad"
       else check = "ok, native = cl, no reference"
       x = (("native" SUBSEP op) in best && ("cl" SUBSEP op) in best && nat > 0) ? sprintf("%.1f", cl / nat) : "-"
-      printf "%-14s %6d %9s %9s %6s %7s %9s  %s\n", op, size[op], cell("native" SUBSEP op, 1000), \
+      printf "%-16s %7d %9s %9s %6s %7s %9s  %s\n", op, size[op], cell("native" SUBSEP op, 1000), \
         cell("cl" SUBSEP op, 1000), x, ((("cl" SUBSEP op) in mb) ? sprintf("%.1f", mb["cl" SUBSEP op]) : "-"), \
         cell("ironclad" SUBSEP op, 1000), check
       if (!agree || missing) failed = failed " " op
     }
     print ""
-    for (j = 1; j <= m; j++) { op = order[j]; printf "%-14s %s\n", op, got[op, "native"] }
-    if (bad) printf "%d ops whose digests differ or are missing:%s\n", bad, failed
-    else print "every call of every lane printed the same digest for its op"
+    for (j = 1; j <= m; j++) { op = order[j]; printf "%-16s %s\n", op, got[op, "native"] }
+    if (bad) printf "%d ops whose answers differ or are missing:%s\n", bad, failed
+    else print "every call of every lane printed the same answer for its op"
     exit bad > 0
   }' "${files[@]}" | tee "$OUT/results.txt"

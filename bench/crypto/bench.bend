@@ -72,3 +72,21 @@ def op.blake2s(n: Nat, size: U32) -> IO(Unit):
 
 def op.blake3(n: Nat, size: U32) -> IO(Unit):
   calls(~(s => timed(Array<U32> & Nat, Maybe<&1, Array<U32>>, "blake3", C.input.le(s), C.op.blake3, C.check.le8)), n, size)
+
+def op.chacha20(n: Nat, size: U32) -> IO(Unit):
+  calls(~(s => timed(C.Args, Maybe<&2, List<&2, U32>>, "chacha20", C.input.args(s), C.op.chacha20, C.check.cipher)), n, size)
+
+def op.poly1305(n: Nat, size: U32) -> IO(Unit):
+  calls(~(s => timed(C.Args, Maybe<&2, List<&2, U32>>, "poly1305", C.input.args(s), C.op.poly1305, C.check.mac)), n, size)
+
+def op.chacha20poly1305(n: Nat, size: U32) -> IO(Unit):
+  calls(~(s => timed(C.Args, Maybe<&2, List<&2, U32>>, "chacha20poly1305", C.input.args(s), C.op.chacha20poly1305, C.check.aead)), n, size)
+
+def op.aes256(n: Nat, size: U32) -> IO(Unit):
+  calls(~(s => timed(C.Blocks, Maybe<&2, List<&2, List<&2, U32>>>, "aes256", C.input.blocks(s), C.op.aes256, C.check.aes)), n, size)
+
+def op.aes256gcm(n: Nat, size: U32) -> IO(Unit):
+  calls(~(s => timed(C.Args, Maybe<&2, List<&2, U32>>, "aes256gcm", C.input.args(s), C.op.aes256gcm, C.check.aead)), n, size)
+
+def op.hmac_sha256(n: Nat, size: U32) -> IO(Unit):
+  calls(~(s => timed(C.Args, List<&2, U32>, "hmac_sha256", C.input.args(s), C.op.hmac_sha256, C.check.bytes)), n, size)
