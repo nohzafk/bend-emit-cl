@@ -1,0 +1,19 @@
+#!/bin/sh
+# bend-check <file.bend> [args]: the checker under a limit of 10 s of CPU.
+# CPU time, not wall-clock time: a loaded machine stretches wall time without
+# the Bend changing. A check past the limit is a problem to fix, not a limit to
+# raise. A checker that waits without computing is stopped after 60 s of wall
+# time. macOS ships no `timeout`; coreutils provides it as `gtimeout`.
+CPU=10
+WALL=60
+TO=timeout; command -v timeout >/dev/null || TO=gtimeout
+if ! command -v "$TO" >/dev/null; then
+  echo "bend-check: no timeout or gtimeout on PATH; install coreutils" >&2
+  exit 127
+fi
+"$TO" "$WALL" sh -c 'ulimit -t "$0" && exec bend "$@"' "$CPU" "$@"
+rc=$?
+[ "$rc" = 124 ] && echo "bend-check: did not finish in $WALL s of wall time on: $*" >&2
+[ "$rc" -gt 128 ] && [ "$(kill -l $((rc - 128)))" = XCPU ] &&
+  echo "bend-check: used more than $CPU s of CPU on: $*" >&2
+exit "$rc"
