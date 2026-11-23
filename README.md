@@ -104,7 +104,7 @@ Options:
   --image <manifest>      Emit every module the manifest names in one run, each into <outdir>/<id>.lisp in its own
                           package, with Base, the runtime (runtime.lisp) and the names of it all (NAMES.json)
   --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;
-                          default: all of pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop, sink):
+                          default: all of pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop, sink, sums):
                           whether the pass applied, or what stopped it
   --arena                 Run each public function in an arena (SBCL), where its types allow it
   --debug                 Compile for tracing a failure back to Bend: safety 3, debug 2, speed 1, every
@@ -138,6 +138,7 @@ where `<Bend def>` is the def as its file names it (as in the `;; bend:` origin 
 - `loop` (a loop of several defs run by one of them): defs that call each other in tail position. Applied: the def that runs the loop alone, with the other defs' bodies in place of its jumps to them. Declined: bodies call more than one def of the loop, or no def can run it alone (an argument that is not a variable would be evaluated twice, or ahead of its read).
 - `sink` (a small def's body at its call): each def with a call that passes a computed argument to a parameter the callee does not read on every path, where the callee is small, is no loop and does not call itself. Applied: the callees whose bodies took a call's place, each argument where the body reads it; and whether a call of the def itself now ends a path, which makes the def a loop. A call is left as it is, with no line, when the body reads the parameter twice on a path or in a function value, or when an argument every path reads calls the def.
 - `peel` (strings read in place): string loops converted to fixnum index loops (`its string read in place`) or carrying cursors `(base, idx, end)` across callees, noting any remaining escape sites that materialize a slice.
+- `sums` (sum state kept as a tag and fields): loops with a sum state that may be split into multiple values instead of a record. Applied: the parameters split and their value counts. Declined: too many slots, the record is still needed, or no round makes it anew.
 
 A pass that reads a def's Lisp back (`pairs`, `reuse`, `build`, `fwd`, `peel`) declines a def whose Lisp has a `|` or `\` inside a symbol.
 

@@ -178,19 +178,22 @@ In host-app's image no def lost a twin to the frames rules for a call bound to a
 applied at 8 places and declined at 2 before and after. To keep both, the loop a maker becomes would take the
 cell as one more slot and fill it at its ends; not done.
 
-## A loop whose state is a sum type made anew each round
+## A loop whose state is a sum type made anew each round (done)
 
-The hub's json parser drives twelve states (`Sb`: BValue, BStr, BNum, BAfter, ...) from one loop, `runb`:
-each round matches the state, calls a helper, and the helper returns the next state as a new record that the
-next round takes apart. The products pass splits the (bytes, state, depth) triple, but the state is a sum and
-stays a record: 424,019 of them for one parse of the 1.36 MB benchmark input.
+The sums pass keeps the JSON parser's `parse.bytes` loop state as a tag and fields rather than
+allocating a record each round. It does not need a jump straight to a known constructor's arm:
+helper twins return the tag and fields as multiple values. See [A sum passed as its tag and fields](sum-state-plan.md#result).
 
-Measured by hand on the emitted Lisp (one tagbody label per state, the fields as the loop's variables, each
-helper's body in its arm with a `go` to the next state): parse.bytes 9.5 to 7.7 ms, 35.4 to 16.7 MB a call,
-the same answer. Bend's native build takes 3.3 ms, so the rest of the distance is elsewhere (conses, byte
-buffers, the stack of open containers).
+## Dispatch on the tag of a split sum
 
-Not done. It needs two things the emitter lacks: a helper that returns the state placed in the loop although
-it is over the inline weight, and a Jump whose argument is a known constructor entering that constructor's
-arm directly, which is a loop with several entries. How many loops of the image and of the hub have this
-shape is not counted; json is the one seen.
+The match on the tag prints as a chain of comparisons. Emit a jump table instead.
+
+## Type declarations for non-word slots of a split sum
+
+A non-word slot is typed `t` even where every constructor's field there has the same type.
+Keep the common field type in that case.
+
+## Sum state in the two sides of a Bool.pick call
+
+The sums pass does not see a loop whose jumps sit in the two sides of a `Bool.pick` call.
+Recognize those jumps, too.

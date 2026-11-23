@@ -28,7 +28,7 @@ This gives the Lisp backend three properties by construction:
    - Public exports exclude top-level `IO` functions (`isIOType`).
    - Standalone emission starts at the root module’s public entrypoints and keeps its public ADT constructors. Image emission starts at every module’s public entrypoints and the runnable non-IO Base definitions not supplied by the runtime, and keeps each module’s public ADT constructors. In both modes `file_book` follows references across imports unless the emitter implements the referenced definition as an intrinsic.
 4. **Prepare value-phase bodies**: lower the reachable definitions from checked Bend terms, and run the record rebuild pass once per body. Run the sink pass using value-phase parameter demand.
-5. **Specialize calls**: run the product pass and then the cursor pass, which can specialize both ordinary definitions and product twins. Decide inline declarations by the weight of these value-phase bodies.
+5. **Specialize calls**: run the product pass and then the cursor pass, which can specialize both ordinary definitions and product twins. Run the sum pass after the cursor twins. Decide inline declarations by the weight of these value-phase bodies.
 6. **Lower definitions**: lower the bodies to machine IR and check the unit in the machine phase.
 7. **Form loops and reuse cells**: `loopsCl` turns eligible self-calls into loops and can add a reverse string builder. `reuseCells` rewrites eligible record returns. Both update the definition body and check the unit.
 8. **Print definitions**: call `showDef` once per definition in order, with any reuse twin directly after its maker. No pass takes or returns a definition's Lisp text.
@@ -117,6 +117,39 @@ The product pass in `src/pass/products.ts` works on pairs and on one-constructor
 ```lisp
 (multiple-value-bind (_t_0 _t_1) ($min_max$mv _a_0 _b_0) ($spread_of$s0 _t_0 _t_1))
 ```
+
+### A Sum Passed as Its Tag and Fields (`pass/sums.ts`)
+
+A loop can make a sum record each round only for the next round's match to take it apart. The
+value-phase sum pass gives the loop a twin that takes the constructor tag and field slots as
+separate parameters. The tag is the constructor’s number within its type. The match reads the
+tag, and its arms read fields from the slots. The original entry takes the record apart once and
+calls the twin. A def that makes a next state can return the
+tag and slots as multiple values instead. A def that takes the state can take its parts if it only
+matches on them, returns them or passes them on.
+
+Constructors share slots by kind: `Nat`, `U32` and `Char` each have their own kind, and other fields
+share slots of type `t`. Fields are computed in constructor order before they go to slots; unused slots
+hold zero. The pass allows at most 6 slots besides the tag, 4 twins per def, and 12 attempts with
+restarts.
+
+A twin is made only if the value never needs to be a record. There is no twin if the value is a
+field of another constructor, an argument of a def without a suitable twin, read by a function
+value, or read whole by an arm of the match. Only a parameter that some round makes anew is split,
+whether the jump passes a constructor or a call’s result. A loop that only walks its input is left
+alone. The emitter explicitly skips `Maybe`. `List` has
+its own IR type, not the ADT type the pass looks for.
+
+On Apple M3 Max with SBCL 2.6.10, `bench/text` JSON `parse.bytes` went from 7.95 to 7.29 ms and
+from 35.4 to 16.8 MB per call. A hand-written version of the JSON loop reached 16.7 MB. JSON
+`encode.bytes` went from 6.3 to 4.1 MB, and CSV parse from 21.6 to 20.3 MB, with no change in time
+for either. Markdown was unchanged. On an 81-module image, the pass applied to 17 loops and declined
+41. The median time ratio across 85 benchmark cells was 1.00; regex allocation was 1.3–3.8% lower,
+and the fasl was 0.68% larger.
+
+On that image, five literal-search regex rows measured 5–15% slower with the pass on, though they
+run no loop the pass changed and their hot function's code is identical; the difference did not
+reproduce in a smaller image and is attributed to code placement, which was not measured directly.
 
 ---
 

@@ -136,3 +136,23 @@ The probe took a def with a product parameter into account only where a twin alr
    and compile time; unit tests per rule with mutants; the 73 cores against Bend.
 
 Each step is committed with its tests; 2 and 3 go to review together.
+
+## Result
+
+The pass is on by default. It needs no new IR node: the tag is a `U32`, the match on it is a numeric
+`Match`, and `Values` and `BindValues` carry the parts as multiple values. Constructors share field
+slots by kind. A twin is made only if it can be made whole, without rebuilding the record at a use
+that needs it.
+
+On Apple M3 Max with SBCL 2.6.10, `bench/text` JSON `parse.bytes` went from 7.95 to 7.29 ms and
+from 35.4 to 16.8 MB per call. A hand-written version of the JSON loop reached 16.7 MB. JSON
+`encode.bytes` went from 6.3 to 4.1 MB, and CSV parse from 21.6 to 20.3 MB, with no change in time
+for either. Markdown was unchanged. On an 81-module image, the pass applied to 17 loops and declined
+41. The median time ratio across 85 benchmark cells was 1.00; regex allocation was 1.3–3.8% lower,
+and the fasl was 0.68% larger.
+
+Not done:
+
+- The match on the tag prints as a chain of comparisons, not a jump table.
+- A non-word slot is typed `t` even where every constructor's field there has the same type.
+- A loop whose jumps sit in the two sides of a `Bool.pick` call is not seen.
