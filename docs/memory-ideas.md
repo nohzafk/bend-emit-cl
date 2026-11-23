@@ -47,41 +47,10 @@ one.
 
 **The idea:** allocate a call's temporary data in a region and free the whole region at once.
 Jai resets its temporary storage once per frame. Here the "frame" is one call of a public
-function, and the region is an SBCL arena (`sb-vm:new-arena`).
+function, and the region is an SBCL arena.
 
-**What was measured:**
-
-| Test | Heap | Arena | Note |
-|---|---|---|---|
-| regex core, 1M chars | — | 0–14% faster | GC was ~5% of the time |
-| markdown, one 300 KB document | 317 ms | 171 ms | GC was 148 ms; needed a 2.5 GB arena |
-| markdown, 74 × 4 KB | 189 ms | 137 ms | |
-| csv, one file / 400 small | 265 / 187 ms | 211 / 180 ms | |
-| json, one array / 224 lines | 93 / 95 ms | 88 / 91 ms | |
-| host-app's 72 cores, session load | — | 25% slower | 1949 of 1957 functions eligible, 71/71 conform |
-
-**What it showed:**
-- The gain was close to the GC time in every row. A larger nursery did not get the same gain;
-  a 4 MB nursery made the heavy regex cases 2.5 times slower.
-- Small calls that keep little alive gain little or lose. That is the case for host-app's cores,
-  where taking and returning an arena costs more than the GC it saves.
-
-**Hazards found:**
-- **Copying the result out:** one copy per reference grows exponentially on a value that reuses
-  a subtree. Fixed with a table from each arena object to its copy.
-- **Errors:** a condition signalled during the call, and anything a `handler-bind` handler or
-  the debugger makes, lives in the arena. The host must not hold such a thing past
-  `arena-reclaim`.
-- **The pointer checker:** `sb-vm:c-find-heap->arena` sees nothing once an arena is rewound,
-  so every "no pointers into the arena" result taken after a rewind was no evidence. The check
-  now runs before the rewind (`*arena-check*`).
-- **Fatal on ARM64:** running out of an arena ends the process, and so does nesting
-  `with-arena` on the arena already current.
-- **Caches:** writes that cache a value (`bstr-flatten` caching into a heap rope) can leave a
-  heap object pointing into an arena.
-
-**Status:** merged as the opt-in flag `--arena`, not used for host-app. `*arena-check*`
-hangs in host-app's multithreaded harness; the cause is unknown.
+**Status:** an opt-in flag, not chosen automatically and not used for host-app. The
+measurements, the hazards and the reasons are in [`arena.md`](./arena.md).
 
 ## Stack allocation (`dynamic-extent`)
 

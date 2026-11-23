@@ -209,6 +209,7 @@ const info = await describe("src/core.bend");
 - Detailed architecture, lowering passes, optimizations, and BendHub sweep data: [`docs/techniques.md`](./docs/techniques.md).
 - Compiler improvement suggestions (S1–S5), code references, and validation goals: [`docs/compiler-improvements.md`](./docs/compiler-improvements.md).
 - Typed IR & records unboxing RFC: [`docs/ir-records-rfc.md`](./docs/ir-records-rfc.md).
+- Arenas: what `--arena` does, when it can pay, why it is a manual flag: [`docs/arena.md`](./docs/arena.md).
 - Memory model findings (arenas, `dynamic-extent`, Goose ideas): [`docs/memory-ideas.md`](./docs/memory-ideas.md).
 - Open regex performance notes: [`docs/regex-open.md`](./docs/regex-open.md).
 - SIMD fold experiment conclusions: [`docs/simd-fold-experiment.md`](./docs/simd-fold-experiment.md).

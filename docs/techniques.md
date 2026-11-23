@@ -79,6 +79,8 @@ Internal functions assume native Bend representations (`bend-str` slices/ropes, 
 
 ### Arena Calls (`--arena`)
 
+A manual flag; the emitter does not choose it. When it can pay and what was measured: [`arena.md`](./arena.md).
+
 With `--arena`, the wrapper of an eligible public function runs the internal call in an SBCL arena (`sb-vm:new-arena`): memory the collector does not manage, emptied after the call. The internal call allocates in the arena; argument conversion and the copy out of the arena run outside it.
 - **Eligible:** `arenaBar` accepts the scalar types in `ARENA_SCALARS`, strings, words, and types whose live fields are eligible. It checks list elements and array result elements recursively. An input array can only hold scalars: an in-place update to an input array of pointers could store an arena pointer in a heap object. Functions and types the emitter cannot see through keep the wrapper on the heap. The CLI prints which functions stay on the heap and why.
 - **Result:** `arena-out` copies every part of the result that lies in the arena to the heap; a non-string part on the heap, such as a record argument handed back, stays as it is. When copying visits a string slice or rope it flattens it; a flat string already on the heap is returned unchanged. A part reached twice is copied once and shared, as it was in the arena (a table from each arena object to its copy); copying it per reference would grow a result that reuses a value exponentially. A function in a result is an error.

@@ -1,25 +1,32 @@
-# Where an arena pays: deciding it from types
+# Arenas (`--arena`)
 
-Status: stage 0 measured; the design stops there. `--arena` stays a manual flag and no automatic
-decision is built. The reasons are in "Stage 0 results".
+The one document on arenas: what the flag does, what an arena can and cannot save, what was
+measured, and why the emitter does not decide it by itself.
 
-## The problem
+## Decision
 
-`--arena` is one flag for a whole emission. Every public function whose types allow it runs in an
-SBCL arena, and its result is copied to the heap afterwards. That is right for some calls and
-three to six times slower for others (`bench/text`, fastest of 15 calls, ms):
+- **`--arena` stays a manual flag.** It is kept as a control for a caller who has measured their own
+  program. It is off by default and host-app does not use it.
+- **The emitter does not choose arenas automatically.** The types say soundly where an arena cannot
+  pay. Where they admit one, the measured gain is 0 to 8%, and a larger nursery gives more to the
+  same calls without changing the program. A decision that rests on the deployment's heap is not one
+  an emitter that analyzes Bend source should make.
+- **What the source does decide, for every Bend program, is how much is allocated.** That is where
+  the work goes: no state record per round of a loop whose state is a sum type, list fusion, record
+  reuse by a def that became a loop (`docs/ir-pass-backlog.md`).
+- **A larger nursery is the first thing to try** for a program whose GC time shows:
+  `(setf (sb-ext:bytes-consed-between-gcs) ...)` at 4 times the default made the two encoders below
+  14% and 21% faster.
 
-| op | result | heap | arena |
-|---|---|---:|---:|
-| csv `parse` | the whole parse tree | 5.60 | 16.85 |
-| json `parse.bytes` | a value tree | 7.95 | 20.78 |
-| json `unique.keys` | a value tree | 2.34 | 10.51 |
-| csv `encode` | one `Bytes` | 7.88 | 8.51 |
-| markdown `to_html` | one `String` | 3.99 | 4.15 |
+## What the flag does
 
-In arena mode about 84% of a csv `parse` is the copy of the result to the heap.
-
-The emitter should use an arena only where it pays, and decide that itself.
+With `--arena`, every public function whose parameter and result types allow it (no function, no
+type variable: `src/lower/arena.ts`) gets a wrapper. When no arena is current on the thread, the
+call runs in an SBCL arena (`sb-vm`; a first block of 64 MB kept between calls), `arena-out` copies
+every part of the result that lies in the arena to the heap, and the arena is emptied. Arguments
+stay on the heap. A public function called from inside an arena runs in that arena. The flag
+switches record reuse off for the unit (`src/pass/reuse.ts`). `*use-arena*` nil runs the same code
+on the heap; `*arena-check*` verifies before each rewind that no heap object points into the arena.
 
 ## What an arena saves, and what it does not
 
@@ -61,10 +68,11 @@ where an arena *cannot* pay. Whether it pays elsewhere is measured.
   function value and no data-proportional runtime primitive reachable means the call allocates a
   bounded amount.
 
-## The rule
+## Where an arena can pay
 
-For each candidate def, the first line that holds decides. The lines are what `--report arena`
-prints.
+This is the rule an automatic decision would have used. It was not built (see "Decision"); it is
+here as the guide for whoever sets the flag. For a public function, the first line that holds
+decides.
 
 | # | Line | Kind |
 |---|---|---|
@@ -110,30 +118,7 @@ arena" stays on every pointer, whatever the types say.
 - **Not allocating** (reuse, products, builders, fusion) is better than any arena wherever it
   applies: it is the only thing that lowers the time of the fastest call.
 
-## Stages
-
-0. **Measure; no compiler change.**
-   - A steady-state benchmark: many rounds of prepare and call timed as a whole, with total GC
-     time, on the heap and in an arena.
-   - The same with record reuse equal in both modes (today's json `encode.bytes` row in arena mode
-     measures reuse switched off: 6.3 MB on the heap, 39.4 MB in the arena).
-   - A larger nursery (`bytes-consed-between-gcs`) as a third lane.
-   - Stop here if the winner among the admitted ops changes with the state of the heap, or a larger
-     nursery matches the arena: then the source does not decide it, and an emitter that analyzes
-     Bend source should not pretend to.
-1. `--arena=auto` with rules 1 to 5 and `--report arena`; reuse stays on by rule 2.
-2. The runtime size gate of rule 6, and counters per entry (bytes in the arena, bytes copied).
-3. On evidence only: recursive results (a forwarding copy), inner defs through `without-arena`.
-
-## What would overturn this
-
-- The arena loses in steady state on csv `encode` and markdown: there is no niche.
-- A larger nursery matches the arena: the knob replaces the feature.
-- A host entry with a recursive but small result and megabytes of garbage per call: stage 3 comes
-  first.
-- A `Fill` that writes a heap record not reached through an argument: rule 2 is unsound.
-
-## Stage 0 results
+## Steady state
 
 Apple M3 Max, SBCL 2.6.10. One fresh process per cell; N rounds of prepare and call timed as a
 whole (3 to 10 s), two runs in opposite lane order, the first shown; the second is within 6%.
@@ -171,13 +156,40 @@ What it says:
 For the two encoders a round includes 7 to 14 ms of preparing the input on the heap, in every
 lane; the arena covers the op alone.
 
-## Decision
+## Hazards
 
-No automatic arena. The types can say soundly where an arena cannot pay; where they admit one, the
-gain is a few percent, and a larger nursery gives more to the same calls and to every other call.
-`--arena` stays as it is, a manual flag for a caller who has measured their own program. Stages 1
-to 3 are not built.
+- **Fatal on arm64:** a call that outgrows its arena ends the process, and so does entering an arena
+  while one is current.
+- **Errors:** a condition signalled during the call, and anything a `handler-bind` handler or the
+  debugger makes, lives in the arena. The host must not hold such a thing past `arena-reclaim`.
+- **The pointer checker:** `sb-vm:c-find-heap->arena` sees nothing once an arena is rewound, so the
+  check runs before the rewind. `*arena-check*` hangs in host-app's multithreaded harness; the
+  cause is unknown.
+- **Caches:** a write that caches a value (a string's flat form cached into a heap rope) can leave a
+  heap object pointing into an arena.
+- **Shared parts of a result:** one copy per reference grows exponentially on a value that uses a
+  subtree twice; hence the table in `arena-out`.
 
-What the source does decide, for every Bend program, is how much is allocated. That is where the
-work goes: no state record per round of a loop whose state is a sum type, list fusion, record reuse
-by a def that became a loop (`docs/ir-pass-backlog.md`).
+## Earlier measurements
+
+Taken when parameters could be delayed and most of the allocation was thunks, on SBCL 2.6.9; kept
+as history. The gain was close to the GC time in every row.
+
+| Test | Heap | Arena |
+|---|---|---|
+| regex core, 1M chars | — | 0–14% faster |
+| markdown, one 300 KB document | 317 ms | 171 ms (GC was 148 ms; needed a 2.5 GB arena) |
+| markdown, 74 × 4 KB | 189 ms | 137 ms |
+| csv, one file / 400 small | 265 / 187 ms | 211 / 180 ms |
+| json, one array / 224 lines | 93 / 95 ms | 88 / 91 ms |
+| host-app's 72 cores, session load | — | 25% slower |
+
+A larger nursery did not match the arena then; with no thunks it now does better (above).
+
+## Not built
+
+An automatic choice was designed in three steps and stopped after the measurement: `--arena=auto`
+by the rule above with `--report arena` and reuse kept on; a size gate at run time with counters
+per entry; recursive results by a forwarding copy and inner defs through `sb-vm:without-arena`.
+What would reopen it: a class of calls, told from the types, where an arena beats both the heap and
+a larger nursery by a margin worth 64 MB per thread.

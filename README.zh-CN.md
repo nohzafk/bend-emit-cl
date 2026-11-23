@@ -192,6 +192,7 @@ const info = await describe("src/core.bend");
 - **当前编译管线、优化技术与 BendHub 扫描数据**：[`docs/techniques.md`](./docs/techniques.md)
 - **编译器改进提案（S1–S5）**：[`docs/compiler-improvements.md`](./docs/compiler-improvements.md)
 - **Typed IR 与记录拆包 RFC**：[`docs/ir-records-rfc.md`](./docs/ir-records-rfc.md)
+- **Arena（`--arena`）：做什么、何时可能划算、为什么保持手动开关**：[`docs/arena.md`](./docs/arena.md)
 - **内存模型实验结论（Arena / `dynamic-extent` / Goose 思想）**：[`docs/memory-ideas.md`](./docs/memory-ideas.md)
 - **正则引擎热点分析与未决项**：[`docs/regex-open.md`](./docs/regex-open.md)
 - **SIMD 折叠实验结论**：[`docs/simd-fold-experiment.md`](./docs/simd-fold-experiment.md)

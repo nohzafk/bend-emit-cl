@@ -134,6 +134,9 @@ above. Both modes use 15 calls per op and agree on the answers for every op.
 
 ### Arena (`--arena`)
 
+These are fastest calls. Steady-state times with GC, and why a result that is a tree is three to six
+times slower here, are in [`docs/arena.md`](../../docs/arena.md).
+
 | package | op | native | cl | x | mean | MB | GC | arena MB | answer |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | csv | `parse` | 4.978 | 16.853 | 3.4 | 18.653 | 36.2 | 0.686 | 21.6 | 2571236663 |
