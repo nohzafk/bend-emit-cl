@@ -106,6 +106,16 @@ export function sums(u: Unit, defs: readonly SumDef[], ops: SumOps): Sums {
         );
       }
       if (tys.length > SUM.slots) wide.set(ty.id, 1 + tys.length);
+      // a slot every constructor fills with one type has that type
+      tys.forEach((t, k) => {
+        if (t.k !== "any") return;
+        const held = cs.map((c) => {
+          const f = at.get(c!.id)!.indexOf(k);
+          return f < 0 ? null : c!.fields[f]!.ty;
+        });
+        const one = held[0];
+        if (one && one.k !== "any" && held.every((h) => h !== null && JSON.stringify(h) === JSON.stringify(one))) tys[k] = one;
+      });
       return tys.length > SUM.slots ? null : { id: ty.id, ctors: t.ctors, tys, at };
     })();
     lays.set(ty.id, made);

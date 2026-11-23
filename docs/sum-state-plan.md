@@ -153,6 +153,5 @@ and the fasl was 0.68% larger.
 
 Not done:
 
-- The match on the tag prints as a chain of comparisons, not a jump table.
-- A non-word slot is typed `t` even where every constructor's field there has the same type.
+- A non-word slot some constructor leaves empty is typed `t`; one every constructor fills with one type has that type.
 - A loop whose jumps sit in the two sides of a `Bool.pick` call is not seen.

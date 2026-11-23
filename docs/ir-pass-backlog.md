@@ -186,12 +186,15 @@ helper twins return the tag and fields as multiple values. See [A sum passed as 
 
 ## Dispatch on the tag of a split sum
 
-The match on the tag prints as a chain of comparisons. Emit a jump table instead.
+Nothing to do. The match on the tag prints as a chain of `(= tag k)` tests, and SBCL 2.6.10 compiles
+such a chain on a word-typed variable to the jump table it makes for `case`: a 12-way function written
+both ways has the same machine code and the same time.
 
 ## Type declarations for non-word slots of a split sum
 
-A non-word slot is typed `t` even where every constructor's field there has the same type.
-Keep the common field type in that case.
+A non-word slot has the fields' type when every constructor fills it and with one type. A slot some
+constructor leaves empty is typed `t`, since the 0 it then holds is no value of the type; a value of
+the type to put there (an empty string for a String) would let it keep the type.
 
 ## Sum state in the two sides of a Bool.pick call
 
