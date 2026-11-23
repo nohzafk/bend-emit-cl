@@ -4,7 +4,7 @@ import "../src/emit-cl.ts";
 import { nodeShow } from "../src/ir/dump.ts";
 import { children, clone, freeVars, fresh, ref, unitNew, uses, withChildren } from "../src/ir/node.ts";
 import type { Def, Node, Unit, Var } from "../src/ir/node.ts";
-import { BOOL, U32 } from "../src/ir/types.ts";
+import { ANY, BOOL, U32 } from "../src/ir/types.ts";
 import type { Ty } from "../src/ir/types.ts";
 import { validate } from "../src/ir/validate.ts";
 import { P } from "../src/lower/to-values.ts";
@@ -628,6 +628,28 @@ test("cells: the validator refuses a loop with cells of several values, a cell o
   expect(validate(u)).toEqual(["f: a Loop with cells and frames"]);
   d.body = { ...loop, buffer: true };
   expect(validate(u)).toEqual(["f: a Loop with cells and a buffer"]);
+  d.body = loop;
+  expect(validate(u)).toEqual([]);
+});
+
+test("cells: a cons in front of r in a def whose result is no List (a type that depends on an argument: List on one arm, U32 on the other) stays a frame loop", () => {
+  const u = unit();
+  // f(xs, k) = match xs: Nil -> 42; x <> t -> x <> f(t, k), with the result erased to any
+  const { run } = walk(u, (x, t, _xs, k) => cons(ref(x), call("f", LIST, ref(t), ref(k))), { $: "Lit", value: 42, ty: U32 }, ANY);
+  const { res } = run();
+  expect(kindOf(res)).toEqual(["frames", false, true]);
+  expect(res!.loop.ty).toEqual(ANY);
+});
+
+test("cells: the validator refuses a loop with cells that gives no List", () => {
+  const u = unit();
+  const { d, run } = walk(u, (x, t, _xs, k) => cons(ref(x), call("f", LIST, ref(t), ref(k))));
+  const loop = run().res!.loop;
+  expect(loop.cells).toBe(true);
+  for (const ty of [ANY, U32]) {
+    d.body = { ...loop, ty };
+    expect(validate(u)).toContain("f: a Loop with cells that gives no List");
+  }
   d.body = loop;
   expect(validate(u)).toEqual([]);
 });

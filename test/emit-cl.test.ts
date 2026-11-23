@@ -59,7 +59,7 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "boundary", "strings", "cursor", "cursor_cap", "cursor_suffix", "cursor_spans", "cursor_refused", "cursor_capture", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "cells", "rebuild", "f32", "pipe", "records", "lits", "tails"] as const;
+const FIXTURE_NAMES = ["basic", "lazy", "boundary", "strings", "cursor", "cursor_cap", "cursor_suffix", "cursor_spans", "cursor_refused", "cursor_capture", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "cells", "cells_dep", "rebuild", "f32", "pipe", "records", "lits", "tails"] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
 // Keep eager.bend's helper calls intact so the test can inspect their argument expressions.
@@ -1362,6 +1362,40 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const r = await runCmd([SBCL, "--noinform", "--non-interactive", "--load", emitted.cells.faslPath, "--eval", `(progn ${script})`, "--quit"]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("CELLS_OK");
+  }, 60_000);
+
+  test("cells: a def whose result type depends on an argument, List on one arm and no List on the other, is no cell loop; the file compiles clean and main is bend's", async () => {
+    const { lispPath } = emitted.cells_dep;
+    const src = fs.readFileSync(lispPath, "utf8");
+    // bad_cur is taken as a cursor: its twin holds the loop
+    expect(src).toContain("(defun $bad_cur$cur1 ");
+    for (const f of ["$bad", "$bad_poly", "$bad_cur", "$bad_cur$cur1"]) {
+      const d = defText(src, f);
+      expect(d, f).not.toContain("$head");
+      expect(d, f).not.toContain("$last");
+    }
+    // a cell loop declares its head a list: here a U32 or an argument's value
+    const fasl = path.join(tmpDir, "cells_dep_own.fasl");
+    const compile = [
+      "(let ((w-count 0))",
+      "  (handler-bind ((sb-ext:compiler-note #'muffle-warning)",
+      "                 (warning (lambda (c) (declare (ignore c)) (incf w-count))))",
+      `    (multiple-value-bind (o w f) (compile-file ${JSON.stringify(lispPath)} :output-file ${JSON.stringify(fasl)} :verbose nil :print nil)`,
+      "      (declare (ignore o))",
+      '      (format t "~%WARNINGS=~D W=~A F=~A~%" w-count w f))))',
+    ].join("\n");
+    const c = await sbclEval(compile);
+    expect(c.code, c.err + "\n" + c.out).toBe(0);
+    expect(c.out).toContain("WARNINGS=0 W=NIL F=NIL");
+    const version = fs.readFileSync(path.join(ROOT, "BEND_VERSION"), "utf8").trim();
+    const toolchain = path.join(os.homedir(), "projects/.toolchains/bend-" + version, "bin/bend");
+    const bend = process.env.BEND ?? (fs.existsSync(toolchain) ? toolchain : "bend");
+    const b = await runCmd([bend, path.join(FIXTURES, "cells_dep.bend")]);
+    expect(b.code, b.err + "\n" + b.out).toBe(0);
+    expect(b.out.trim()).toBe("5718072");
+    const r = await runCmd([SBCL, "--noinform", "--non-interactive", "--load", fasl, "--eval", '(format t "~D~%" (bend.cells_dep:main))', "--quit"]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out.trim()).toBe(b.out.trim());
   }, 60_000);
 
   test("rebuild: a record made from its own fields, in order, is the record; any other record is made", async () => {

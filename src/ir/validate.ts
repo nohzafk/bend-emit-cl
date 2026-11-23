@@ -258,6 +258,7 @@ function check(u: Unit, n: Node, cx: Ctx, bind: Bind, err: Err, allowedRead = fa
       if (n.frames && (n.ty.k === "values" ? n.frames.rs?.length !== n.ty.of.length : n.frames.rs !== undefined)) err("a Loop with frames whose result variables are not as many as the values it gives");
       if (n.buffer && (n.frames || n.arms.length !== 1)) err(n.frames ? "a Loop with a buffer and frames" : `a Loop with a buffer and ${n.arms.length} arms`);
       if (n.cells && n.ty.k === "values") err("a Loop with cells that gives several values");
+      if (n.cells && n.ty.k !== "values" && n.ty.k !== "list") err("a Loop with cells that gives no List");
       if (n.cells && (n.frames || n.buffer || n.own || n.arms.length !== 1)) err(n.frames ? "a Loop with cells and frames" : n.buffer ? "a Loop with cells and a buffer" : n.own ? "a Loop with cells and slots of its own" : `a Loop with cells and ${n.arms.length} arms`);
       if (n.frames) {
         if (n.arms.length !== 1) err(`a Loop with frames and ${n.arms.length} arms`);
