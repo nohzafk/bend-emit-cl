@@ -53,3 +53,21 @@
 ;; Back to the start:
 ;; (fields well)
 ;; (use-shape 'spiral)
+
+;; Act 4: a ripple meant to push particles outward past r = 0.5. Inside that
+;; radius (- r 0.5) is negative, and in Common Lisp the square root of a
+;; negative number is a complex number, not NaN. A field must return real
+;; numbers, so the first frame signals a TYPE-ERROR inside FIELD-RIPPLE and
+;; the galaxy parks on that frame.
+(deffield ripple ((strength 0.9))
+  (let ((s (* strength (sqrt (- r 0.5)))))
+    (values (* s x) (* s y) (* s z))))
+
+;; The fix: no push inside r = 0.5. Evaluate it, then pick RETRY-FRAME.
+;; (deffield ripple ((strength 0.9))
+;;   (let ((s (* strength (sqrt (max 0.0 (- r 0.5))))))
+;;     (values (* s x) (* s y) (* s z))))
+
+;; By contrast, (/ 1.0 0.0) parks nothing: float traps are masked, so it is
+;; +Inf, and the core's guard keeps the particle in the box anyway.
+;; (deffield kick () (values (/ 1.0 (- r r)) 0.0 0.0))

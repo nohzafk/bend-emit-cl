@@ -11,16 +11,19 @@
 ;; distance from the centre, all single-floats. Each INIT is evaluated once,
 ;; when the field is compiled, and its value is fixed into the code.
 ;;
-;; Every active field adds its force. All of them are fused into one compiled
-;; function that becomes *FIELD*, so a frame makes one call per particle
-;; whatever the number of fields. Defining a field makes it active;
-;; redefining an active one replaces it in place.
+;; Each field is compiled into its own function, named FIELD-<NAME>, so a
+;; backtrace shows which field failed. Every active field adds its force: one
+;; compiled function that becomes *FIELD* calls each of them in turn. Defining
+;; a field makes it active; redefining an active one replaces it in place.
+;; A field must return three real numbers; anything else is a TYPE-ERROR
+;; signalled inside FIELD-<NAME>, and act 4 parks the frame there.
 ;;
 ;; A field is host code: no law covers it. Whatever it returns, Inf and NaN
 ;; included, the core's guard laws still keep every particle in the box and
 ;; under the speed limit.
 
 (defvar *field-defs* (make-hash-table) "Field name -> (params . body).")
+(defvar *field-fns* (make-hash-table) "Field name -> its compiled function.")
 (defvar *active-fields* '() "Names of the fields in *FIELD*, in the order they add.")
 (defvar *shapes* (make-hash-table) "Shape name -> function (i n) -> x y z vx vy vz.")
 (defvar *shape-name* nil)
@@ -30,20 +33,31 @@
           *active-fields* *shape-name*))
 
 (defun announce ()
-  (galaxy-server:ws-send-text (label))
+  (galaxy-server:ws-send-text (format nil "label~%~a" (label)))
   (label))
 
 (setf *on-hello* #'announce)
 
-(defun field-code (name)
-  "The local function that computes one field's force."
+(defun field-symbol (name)
+  (intern (format nil "FIELD-~a" (symbol-name name)) :galaxy))
+
+(defun compile-field (name)
+  "Compile the field NAME into the function FIELD-<NAME>: (x y z vx vy vz time r)
+-> fx fy fz, single-floats."
   (destructuring-bind (params . body) (gethash name *field-defs*)
-    `(,name ()
-       (let ,(loop for (p init) in params
-                   collect `(,p ,(float (eval init) 1.0)))
-         (declare (type single-float ,@(mapcar #'first params))
-                  (ignorable ,@(mapcar #'first params)))
-         ,@body))))
+    (setf (gethash name *field-fns*)
+          (let ((*error-output* (make-broadcast-stream)))
+            (compile nil
+                     `(sb-int:named-lambda ,(field-symbol name) (x y z vx vy vz time r)
+                        (declare (type single-float x y z vx vy vz time r)
+                                 (ignorable x y z vx vy vz time r)
+                                 (optimize (speed 3) (safety 1) (debug 1)))
+                        (let ,(loop for (p init) in params
+                                    collect `(,p ,(float (eval init) 1.0)))
+                          (declare (type single-float ,@(mapcar #'first params))
+                                   (ignorable ,@(mapcar #'first params)))
+                          (multiple-value-bind (ax ay az) (progn ,@body)
+                            (values (float ax 1.0) (float ay 1.0) (float az 1.0))))))))))
 
 (defun fuse (names)
   "The source of one function summing the forces of the fields NAMES."
@@ -54,12 +68,12 @@
      (let ((r (sqrt (the (single-float 0.0) (+ (* x x) (* y y) (* z z)))))
            (fx 0.0) (fy 0.0) (fz 0.0))
        (declare (type single-float r fx fy fz) (ignorable r))
-       (flet ,(mapcar #'field-code names)
-         ,@(loop for name in names
-                 collect `(multiple-value-bind (ax ay az) (,name)
-                            (incf fx (float ax 1.0))
-                            (incf fy (float ay 1.0))
-                            (incf fz (float az 1.0)))))
+       ,@(loop for name in names
+               collect `(multiple-value-bind (ax ay az)
+                            (funcall (the function ',(gethash name *field-fns*))
+                                     x y z vx vy vz time r)
+                          (declare (type single-float ax ay az))
+                          (incf fx ax) (incf fy ay) (incf fz az)))
        (values fx fy fz))))
 
 (defun install-fields (names)
@@ -77,6 +91,7 @@
   `(progn
      (setf (gethash ',name *field-defs*)
            '(,(mapcar (lambda (p) (if (consp p) p (list p 0.0))) params) ,@body))
+     (compile-field ',name)
      (install-fields (if (member ',name *active-fields*)
                          *active-fields*
                          (append *active-fields* (list ',name))))))

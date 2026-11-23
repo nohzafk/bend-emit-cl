@@ -38,6 +38,9 @@ DEFFIELD in dsl.lisp replaces it.")
   "Where particle I of N starts: (i n) -> x y z vx vy vz. DEFSHAPE replaces it.")
 
 (defvar *on-hello* nil "Called when a page connects, to send it the scene's label.")
+(defvar *parked* nil "While a frame is parked (park.lisp): the banner's lines.")
+(defvar *park-choice* nil "A restart the page picked for a parked frame.")
+(declaim (ftype function step-guarded))
 
 ;; Commands from the browser, applied by the simulation thread between frames.
 (defvar *reset* t)
@@ -47,6 +50,8 @@ DEFFIELD in dsl.lisp replaces it.")
   (cond ((string= text "reset") (setf *reset* t))
         ((string= text "hello") (when *on-hello* (funcall *on-hello*)))
         ((string= text "pause") (setf *paused* (not *paused*)))
+        ((string= text "retry") (when *parked* (setf *park-choice* 'retry-frame)))
+        ((string= text "drop") (when *parked* (setf *park-choice* 'drop-field)))
         ((eql 0 (search "n=" text))
          (let ((n (parse-integer text :start 2 :junk-allowed t)))
            (when (and n (<= 1000 n +max-n+)) (setf *n* n *reset* t))))))
@@ -127,6 +132,14 @@ under the speed limit of 4 per axis."
      (/ internal-time-units-per-second 1000.0)))
 
 (defvar *quit-after* nil "Seconds to run before returning, for smoke tests.")
+(defvar *run-start* 0)
+(defvar *last-consed* 0.0 "Bytes consed by the last frame, for tests and the REPL.")
+(defvar *last-frame* 0 "The last frame number sent.")
+
+(defun quit-due-p ()
+  (and *quit-after*
+       (> (- (get-internal-real-time) *run-start*)
+          (* *quit-after* internal-time-units-per-second))))
 
 (defun run ()
   "The simulation loop, 60 frames per second, until *QUIT-AFTER* seconds pass."
@@ -139,26 +152,25 @@ under the speed limit of 4 per axis."
          (next start) (fps-t0 start) (fps-frames 0))
     (declare (type fixnum n frame-no period next fps-t0 fps-frames)
              (type single-float time step-ms consed fps))
-    (setf galaxy-server:*on-message* #'on-message)
+    (setf galaxy-server:*on-message* #'on-message
+          *run-start* start)
     (sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero :inexact :underflow)
       (loop
-        (when (and *quit-after*
-                   (> (- (get-internal-real-time) start)
-                      (* *quit-after* internal-time-units-per-second)))
-          (return))
+        (when (quit-due-p) (return))
         (when *reset*
           (setf *reset* nil n *n* frame-no 0 time 0.0)
           (seed-galaxy pos vel n))
         (let ((b0 (sb-ext:get-bytes-consed))
               (t0 (get-internal-real-time)))
           (unless *paused*
-            (step-all pos vel n *dt* time)
-            (incf time *dt*)
-            (incf frame-no))
+            (when (step-guarded pos vel n *dt* time frame-no)
+              (incf time *dt*)
+              (incf frame-no)))
           (setf step-ms (ms-since t0))
           (pack frame pos vel n frame-no step-ms consed fps)
           (galaxy-server:ws-send-binary frame (+ +header+ (* +stride+ n)))
-          (setf consed (float (- (sb-ext:get-bytes-consed) b0) 1.0)))
+          (setf consed (float (- (sb-ext:get-bytes-consed) b0) 1.0)
+                *last-consed* consed *last-frame* frame-no))
         (incf fps-frames)
         (let ((now (get-internal-real-time)))
           (when (>= (- now fps-t0) internal-time-units-per-second)

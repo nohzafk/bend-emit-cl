@@ -3,7 +3,7 @@
 (declaim (sb-ext:muffle-conditions sb-ext:compiler-note))
 (load (compile-file "out/handshake.lisp"))
 (load (compile-file "out/galaxy.lisp"))
-(dolist (f '("server" "sim" "dsl"))
+(dolist (f '("server" "sim" "dsl" "park"))
   (load (compile-file (format nil "~a.lisp" f)
                       :output-file (merge-pathnames (format nil "out/~a.fasl" f)))))
 
