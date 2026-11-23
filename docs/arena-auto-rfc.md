@@ -1,6 +1,7 @@
 # Where an arena pays: deciding it from types
 
-Status: design adopted; stage 0 (measurement) in progress. Nothing in the compiler has changed yet.
+Status: stage 0 measured; the design stops there. `--arena` stays a manual flag and no automatic
+decision is built. The reasons are in "Stage 0 results".
 
 ## The problem
 
@@ -117,8 +118,9 @@ arena" stays on every pointer, whatever the types say.
    - The same with record reuse equal in both modes (today's json `encode.bytes` row in arena mode
      measures reuse switched off: 6.3 MB on the heap, 39.4 MB in the arena).
    - A larger nursery (`bytes-consed-between-gcs`) as a third lane.
-   - A census of the host's public entries: bytes allocated per call, and the class of the result.
-   - Stop here if no arena lane wins in steady state, or a larger nursery matches it.
+   - Stop here if the winner among the admitted ops changes with the state of the heap, or a larger
+     nursery matches the arena: then the source does not decide it, and an emitter that analyzes
+     Bend source should not pretend to.
 1. `--arena=auto` with rules 1 to 5 and `--report arena`; reuse stays on by rule 2.
 2. The runtime size gate of rule 6, and counters per entry (bytes in the arena, bytes copied).
 3. On evidence only: recursive results (a forwarding copy), inner defs through `without-arena`.
@@ -133,4 +135,49 @@ arena" stays on every pointer, whatever the types say.
 
 ## Stage 0 results
 
-Not measured yet.
+Apple M3 Max, SBCL 2.6.10. One fresh process per cell; N rounds of prepare and call timed as a
+whole (3 to 10 s), two runs in opposite lane order, the first shown; the second is within 6%.
+Cells are ms per round / GC ms per round.
+
+- **heap:** the `--arena` build with `*use-arena*` nil (record reuse off, as in the arena lane).
+- **arena:** the same build in an arena.
+- **plain:** the ordinary build (record reuse on).
+- **4x, 16x:** as heap, with `bytes-consed-between-gcs` at 4 and 16 times its default of 205 MB.
+
+| op | result | heap | arena | plain | 4x nursery | 16x nursery |
+|---|---|---:|---:|---:|---:|---:|
+| csv `encode` | flat | 18.80 / 3.55 | 17.34 / 0.85 | 16.72 / 1.43 | 16.15 / 0.78 | 15.95 / 0.18 |
+| markdown `to_html` | flat | 4.19 / 0.07 | 4.22 / 0.00 | 4.29 / 0.07 | 4.13 / 0.03 | 4.21 / 0.01 |
+| json `encode.bytes` | flat | 21.34 / 5.54 | 20.01 / 3.14 | 17.83 / 3.27 | 16.77 / 1.32 | 16.06 / 0.37 |
+| csv `parse` | recursive | 7.36 / 0.30 | 20.74 / 1.97 | 7.39 / 0.31 | 7.08 / 0.07 | 7.42 / 0.03 |
+| json `parse.bytes` | recursive | 11.93 / 0.99 | 28.40 / 3.41 | 11.65 / 0.80 | 11.04 / 0.14 | 11.25 / 0.05 |
+
+With 200 MB of small objects kept live before the loop, every cell is within 3% of the table
+above, and no lane changes place.
+
+What it says:
+
+- **The rule's exclusions are right.** The two recursive results are 2.4 to 2.8 times slower in an
+  arena, in steady state too.
+- **Where the rule admits, the arena gains little.** Against the same build on the heap: 6 to 8%
+  on the two encoders, nothing on markdown.
+- **A larger nursery does better in every row**, the admitted ones included, with no change to the
+  program: 14% and 21% on the two encoders at 4 times the default. That is a setting of the
+  deployment, not a decision the emitter can read from Bend source.
+- **Record reuse is worth more than the arena** on json `encode.bytes` (plain 17.83 against arena
+  20.01).
+- The state of the heap did not change any ordering here.
+
+For the two encoders a round includes 7 to 14 ms of preparing the input on the heap, in every
+lane; the arena covers the op alone.
+
+## Decision
+
+No automatic arena. The types can say soundly where an arena cannot pay; where they admit one, the
+gain is a few percent, and a larger nursery gives more to the same calls and to every other call.
+`--arena` stays as it is, a manual flag for a caller who has measured their own program. Stages 1
+to 3 are not built.
+
+What the source does decide, for every Bend program, is how much is allocated. That is where the
+work goes: no state record per round of a loop whose state is a sum type, list fusion, record reuse
+by a def that became a loop (`docs/ir-pass-backlog.md`).
