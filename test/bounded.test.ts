@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { fresh, ref, unitNew } from "../src/ir/node.ts";
 import type { Node } from "../src/ir/node.ts";
 import { NAT } from "../src/ir/types.ts";
+import type { Ty } from "../src/ir/types.ts";
 import { bounded, fuelOf } from "../src/pass/bounded.ts";
 import type { BoundedDef } from "../src/pass/bounded.ts";
 
@@ -27,9 +28,15 @@ const ROWS: Record<string, Row[]> = {
   f: [[[0, 7], 17], [[6, 7], 21]],
   h: [[[11, 2, false], 126], [[3, 0, true], 14]],
   i: [[[false, 8], 2870404916], [[true, 8], 1160168967]],
+  j: [[[], 128000]],
+  k: [[[3], 13], [[7], 17]],
+  l: [[[3], 14], [[7], 18]],
+  m: [[[], 19]],
+  n: [[[3], 24], [[7], 56]],
+  o: [[[], 128756]],
 };
 const PAIRS = [[0, 35, 24], [9, 116, 267]] as const;
-const MAIN = 2870407105;
+const MAIN = 2870663931;
 const CAP = "bend: a Nat past the largest immediate 2^48-1";
 const ALLOC = "more than this Lisp can allocate";
 
@@ -194,6 +201,64 @@ describe("bounded recursion", () => {
     compare("i");
   });
 
+  test("j: closure re-entry uses heap frames and runs at depth 500 on SBCL's default stack", () => {
+    for (const mode of MODES) {
+      noTwin(mode, "$reenter_a");
+      frameLoop(mode, "$reenter_a");
+      expect(body(mode, "$reenter_b")).toContain("($reenter_a 256 ");
+    }
+    compare("j");
+  });
+
+  test("k: only the inner loop gets a twin when the outer loop names its fuel", () => {
+    twin("$nested_inner", 1);
+    for (const mode of MODES) {
+      noTwin(mode, "$nested_outer");
+      frameLoop(mode, "$nested_outer");
+      expect(caller(mode, "k")).toContain("($nested_outer 3 ");
+    }
+    expect(body("on", "$nested_outer")).toContain("($nested_inner$st 4 ");
+    expect(body("off", "$nested_outer")).toContain("($nested_inner 4 ");
+    compare("k");
+  });
+
+  test("l: a call naming fuel two helpers away still rules out a twin", () => {
+    for (const mode of MODES) {
+      noTwin(mode, "$nested_indirect");
+      expect(caller(mode, "l")).toContain("($nested_indirect 2 ");
+      expect(body(mode, "$nested_indirect")).toContain("($nested_first ");
+      expect(body(mode, "$nested_first")).toContain("($nested_second ");
+    }
+    expect(body("on", "$nested_second")).toContain("($nested_inner$st 5 ");
+    expect(body("off", "$nested_second")).toContain("($nested_inner 5 ");
+    compare("l");
+  });
+
+  test("m: the sums entry point calls an emitted bounded twin with tag and fields", () => {
+    twin("$sum_fuel_helper$tp1", 1);
+    expect(body("on", "$sum_fuel_run$tp1")).toContain("($sum_fuel_helper$tp1$st 4 _s_tag_0 _s_0_0 _s_1_0)");
+    expect(body("off", "$sum_fuel_run$tp1")).toContain("($sum_fuel_helper$tp1 4 ");
+    compare("m");
+  });
+
+  test("n: a self-call inside a lambda rules out a twin", () => {
+    for (const mode of MODES) {
+      noTwin(mode, "$lambda_go");
+      expect(caller(mode, "n")).toContain("($lambda_go 3 ");
+      expect(body(mode, "$lambda_go")).toMatch(/\(lambda \([^)]*\) \(\$lambda_go /);
+    }
+    compare("n");
+  });
+
+  test("o: an unsafe sibling re-entering a fuel def uses heap frames", () => {
+    for (const mode of MODES) {
+      noTwin(mode, "$mutual_a");
+      frameLoop(mode, "$mutual_a");
+      expect(body(mode, "$mutual_b")).toContain("($mutual_a 256 ");
+    }
+    compare("o");
+  });
+
   test("main mixes every case and gives Bend's result with the pass on and off", () => {
     for (const mode of MODES) run(mode, [`(assert (= ${call("main", [])} ${MAIN}))`]);
   });
@@ -216,25 +281,25 @@ describe("bounded recursion", () => {
 // conversion, and a scrutinized variable in the Bend fixture can arrive as a reconstruction.
 const natLit = (value: number): Node => ({ $: "Lit", value, ty: NAT });
 const natCall = (def: string, ...args: Node[]): Node => ({ $: "Call", def, args, ty: NAT });
-function counter(wrongFuel = false) {
-  const u = unitNew();
+function counter(wrongFuel = false, u = unitNew(), id = "counter") {
   const fuel = fresh(u, "fuel", NAT), other = fresh(u, "other", NAT), pred = fresh(u, "pred", NAT);
   const d: BoundedDef = {
-    id: "counter", params: [fuel, other], ret: NAT, loop: ["counter"],
+    id, params: [fuel, other], ret: NAT, loop: [id],
     body: { $: "Match", num: "Nat", on: ref(fuel), ty: NAT, arms: [
       { pat: { k: "lit", value: 0 }, body: ref(other) },
       { pat: { k: "lit", value: 1, fields: [pred] },
-        body: { $: "Prim", op: "nat_add", ty: NAT, args: [natCall("counter", ref(wrongFuel ? other : pred), ref(other)), natLit(1)] } },
+        body: { $: "Prim", op: "nat_add", ty: NAT, args: [natCall(id, ref(wrongFuel ? other : pred), ref(other)), natLit(1)] } },
     ] },
   };
-  return { u, d };
+  return { u, d, other, pred };
 }
+
+const literalCaller = (id: string, target: string, fuel: number): BoundedDef =>
+  ({ id, params: [], ret: NAT, loop: [], body: natCall(target, natLit(fuel), natLit(0)) });
 
 test("bounded IR: 257 as a Nat Lit is rejected even though 256 is accepted", () => {
   const { u, d } = counter();
-  const caller = (id: string, fuel: number): BoundedDef =>
-    ({ id, params: [], ret: NAT, loop: [], body: natCall(d.id, natLit(fuel), natLit(0)) });
-  const { twins, bodies } = bounded(u, [d, caller("within", 256), caller("outside", 257)]);
+  const { twins, bodies } = bounded(u, [d, literalCaller("within", d.id, 256), literalCaller("outside", d.id, 257)]);
   expect(twins.map(({ id, calls }) => [id, calls])).toEqual([["counter$st", 1]]);
   expect(bodies.get("within")).toEqual(natCall("counter$st", natLit(256), natLit(0)));
   expect([...bodies.keys()]).toEqual(["within"]);
@@ -242,4 +307,67 @@ test("bounded IR: 257 as a Nat Lit is rejected even though 256 is accepted", () 
 
 test("bounded IR: another Nat variable is not the predecessor", () => {
   expect(fuelOf(counter(true).d)).toBe(-1);
+});
+
+
+test("bounded IR: a body fits at the width limit, but not one node past it", () => {
+  const { u, d } = counter();
+  const defs = [d, literalCaller("caller", d.id, 4)];
+  // The match and its scrutinee, the base result, and five nodes in the recursive arm.
+  const within = bounded(u, defs, 256, 8);
+  expect(within.twins.map(({ id }) => id)).toEqual(["counter$st"]);
+  const outside = bounded(u, defs, 256, 7);
+  expect(outside.twins).toEqual([]);
+  expect(outside.bodies.size).toBe(0);
+  expect(outside.dropped).toEqual([d.id]);
+});
+
+test("bounded IR: a helper calling back with computed fuel still rules out a twin", () => {
+  const { u, d, other } = counter();
+  const m = d.body;
+  if (m.$ !== "Match") throw new Error("expected a Nat match");
+  m.arms[0] = { ...m.arms[0]!, body: natCall("helper", ref(other)) };
+  const n = fresh(u, "n", NAT);
+  const helper: BoundedDef = { id: "helper", params: [n], ret: NAT, loop: [], body: natCall(d.id, ref(n), natLit(0)) };
+  expect(fuelOf(d)).toBe(0);
+  const { twins, bodies, dropped } = bounded(u, [d, helper, literalCaller("caller", d.id, 4)]);
+  expect(twins).toEqual([]);
+  expect(bodies.size).toBe(0);
+  expect(dropped).toEqual([d.id]);
+});
+
+test("bounded IR: reachable Apply or a named fuel rules out a twin, but an over-limit literal does not", () => {
+  const { u, d, other } = counter();
+  const { d: inner } = counter(false, u, "inner");
+  const m = d.body;
+  if (m.$ !== "Match") throw new Error("expected a Nat match");
+  m.arms[0] = { ...m.arms[0]!, body: natCall("helper", ref(other)) };
+  const n = fresh(u, "n", NAT);
+  const fn: Ty = { k: "fn", params: [], ret: NAT };
+  const lam: Node = { $: "Lam", params: [], body: ref(n), ty: fn };
+  const through = (body: Node) => {
+    const helper: BoundedDef = { id: "helper", params: [n], ret: NAT, loop: [], body };
+    return bounded(u, [d, helper, inner, literalCaller("caller", d.id, 4)]);
+  };
+  const applied = through({ $: "Apply", f: lam, args: [], ty: NAT });
+  expect(applied.twins).toEqual([]);
+  expect(applied.dropped).toEqual([d.id]);
+  const named = through(natCall(inner.id, natLit(256), ref(n)));
+  expect(named.twins.map(({ id }) => id)).toEqual(["inner$st"]);
+  expect(named.dropped).toEqual([d.id]);
+  const over = through(natCall(inner.id, natLit(257), ref(n)));
+  expect(over.twins.map(({ id }) => id)).toEqual(["counter$st"]);
+  expect(over.dropped).toEqual([]);
+});
+
+test("bounded IR: even passing the matched predecessor inside a lambda disqualifies fuel", () => {
+  const { u, d, other, pred } = counter();
+  const m = d.body;
+  if (m.$ !== "Match") throw new Error("expected a Nat match");
+  const arm = m.arms[1]!;
+  const n = fresh(u, "n", NAT);
+  const fn: Ty = { k: "fn", params: [NAT], ret: NAT };
+  const lam: Node = { $: "Lam", params: [n], body: natCall(d.id, ref(pred), ref(n)), ty: fn };
+  m.arms[1] = { ...arm, body: { $: "Prim", op: "nat_add", args: [arm.body, { $: "Apply", f: lam, args: [ref(other)], ty: NAT }], ty: NAT } };
+  expect(fuelOf(d)).toBe(-1);
 });

@@ -8,6 +8,14 @@
 // def calls itself at most as deep as the fuel it is given. A call from elsewhere that writes the fuel as a
 // literal of at most DEPTH goes to a twin of the def that calls itself on the machine stack. The def itself stays
 // the loop it is, for every other call: one that computes the fuel, one from outside the unit.
+//
+// The stack a twin takes has a bound only when nothing it calls comes back to a twin. So a def gets a twin only
+// when no def it reaches, itself included, applies a function value, calls the def again, or holds a call that
+// names a fuel (a call that could go to a twin): a twin's levels are never on the stack under another twin's.
+// And only when its body is at most WIDTH nodes, as a level holds no more values than the body has nodes.
+//
+// A twin computes the arguments of a call in the order they are written. The frame loop of the def computes
+// the call of itself first, so where two of them fail, the twin and the def may report different ones.
 import { children, clone, fresh, withChildren } from "../ir/node.ts";
 import type { DefId, Node, Unit, Var } from "../ir/node.ts";
 import type { Ty } from "../ir/types.ts";
@@ -29,6 +37,8 @@ export interface BoundedTwin {
 }
 /** The deepest fuel a call may name to go to the twin. */
 export const DEPTH = 256;
+/** The most nodes a def's body has for it to get a twin. */
+export const WIDTH = 200;
 export const BOUNDED_SUFFIX = "$st";
 
 /** The place of the def's fuel parameter, or -1. */
@@ -44,6 +54,14 @@ export function fuelOf(d: BoundedDef): number {
   let self = 0; // the calls of itself whose result the def goes on with: what a frame would hold
   let ok = true;
   const walk = (n: Node): void => {
+    if (n.$ === "Lam") {
+      // a call of itself in a function value is made when the value is applied, at no known depth
+      const inLam = (x: Node): void => {
+        if ((x.$ === "Call" && x.def === d.id) || x.$ === "Jump") ok = false;
+        children(x).forEach(inLam);
+      };
+      return inLam(n);
+    }
     if ((n.$ === "Jump" && n.to === 0) || (n.$ === "Call" && n.def === d.id)) {
       if (n.$ === "Call") self++;
       const x = n.args[i];
@@ -56,7 +74,8 @@ export function fuelOf(d: BoundedDef): number {
 }
 
 /** The twins, and each def's body where a call of it changed. */
-export function bounded(u: Unit, defs: readonly BoundedDef[], depth: number = DEPTH): { twins: BoundedTwin[]; bodies: Map<DefId, Node> } {
+export function bounded(u: Unit, defs: readonly BoundedDef[], depth: number = DEPTH, width: number = WIDTH): { twins: BoundedTwin[]; bodies: Map<DefId, Node>; dropped: DefId[] } {
+  const dropped: DefId[] = []; // has a fuel, and what it reaches may come back to a twin, or it is too wide
   const fuel = new Map<DefId, number>();
   for (const d of defs) {
     const i = fuelOf(d);
@@ -64,6 +83,44 @@ export function bounded(u: Unit, defs: readonly BoundedDef[], depth: number = DE
   }
   const twins = new Map<DefId, BoundedTwin>();
   const byId = new Map(defs.map((d) => [d.id, d]));
+  const named = (m: Node, from: DefId): m is Extract<Node, { $: "Call" }> => {
+    if (m.$ !== "Call" || m.def === from || !fuel.has(m.def)) return false;
+    const x = m.args[fuel.get(m.def)!];
+    return !!x && x.$ === "Lit" && typeof x.value === "number" && Number.isInteger(x.value) && x.value >= 0 && x.value <= depth;
+  };
+  // of a def: the defs it calls, whether it applies a function value or names a fuel, its nodes
+  const facts = new Map(
+    defs.map((d) => {
+      const calls = new Set<DefId>();
+      let bad = false;
+      let size = 0;
+      const walk = (n: Node): void => {
+        size++;
+        if (n.$ === "Apply" || named(n, d.id)) bad = true;
+        if (n.$ === "Call" && n.def !== d.id) calls.add(n.def);
+        children(n).forEach(walk);
+      };
+      walk(d.body);
+      return [d.id, { calls, bad, size }];
+    }),
+  );
+  const alone = (id: DefId): boolean => {
+    const f0 = facts.get(id)!;
+    if (f0.size > width) return false;
+    const seen = new Set<DefId>([id]);
+    const todo = [id];
+    while (todo.length > 0) {
+      const f = facts.get(todo.pop()!);
+      if (!f) continue; // a def with no body here: a primitive of the runtime
+      if (f.bad) return false;
+      for (const c of f.calls) {
+        if (c === id) return false;
+        if (!seen.has(c)) seen.add(c), todo.push(c);
+      }
+    }
+    return true;
+  };
+  for (const id of [...fuel.keys()]) if (!alone(id)) fuel.delete(id), dropped.push(id);
   const twin = (id: DefId): BoundedTwin => {
     const had = twins.get(id);
     if (had) return had;
@@ -92,9 +149,7 @@ export function bounded(u: Unit, defs: readonly BoundedDef[], depth: number = DE
     const go = (n: Node): Node => {
       const kids = children(n);
       const m = kids.length === 0 ? n : withChildren(n, kids.map(go));
-      if (m.$ !== "Call" || m.def === d.id || !fuel.has(m.def)) return m;
-      const x = m.args[fuel.get(m.def)!];
-      if (!x || x.$ !== "Lit" || typeof x.value !== "number" || x.value > depth) return m;
+      if (!named(m, d.id)) return m;
       const t = twin(m.def);
       t.calls++;
       changed = true;
@@ -103,5 +158,5 @@ export function bounded(u: Unit, defs: readonly BoundedDef[], depth: number = DE
     const b = go(d.body);
     if (changed) bodies.set(d.id, b);
   }
-  return { twins: [...twins.values()], bodies };
+  return { twins: [...twins.values()], bodies, dropped };
 }

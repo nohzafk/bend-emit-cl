@@ -629,12 +629,13 @@ export async function emitCl(
         headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v })), ret: t.ret, body: null, values: t.body, loop: loops ? [t.id] : [], inline: "no", origin: { ...h.origin, variant: (h.origin.variant ?? "") + t.suffix } }, fname, t.of);
         const root = rootOf.get(t.of) ?? t.of;
         (TWINS_OF.get(root) ?? TWINS_OF.set(root, []).get(root)!).push(t.id);
+        rootOf.set(t.id, root);
         twinIns.push({ id: t.id, params: t.params, body: t.body, loop: loops ? [t.id] : [] });
       }
     }
     // a call that names a small fuel: the twin that calls itself on the machine stack
+    C.ON_STACK = new Set();
     if (process.env.BEND_EMIT_BOUNDED !== "0") {
-      C.ON_STACK = new Set();
       const br = bounded(
         C.UNIT,
         [...ins, ...twinIns].map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop })),
@@ -651,6 +652,7 @@ export async function emitCl(
         headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v })), ret: t.ret, body: null, values: t.body, loop: [], inline: "no", origin: { ...h.origin, variant: (h.origin.variant ?? "") + BOUNDED_SUFFIX } }, fname, t.of);
         const root = rootOf.get(t.of) ?? t.of;
         (TWINS_OF.get(root) ?? TWINS_OF.set(root, []).get(root)!).push(t.id);
+        rootOf.set(t.id, root);
         twinIns.push({ id: t.id, params: t.params, body: t.body, loop: [] });
         C.ON_STACK.add(t.id);
         if (C.REPORTING) report("frames", name_id("$", t.of), `applied, ${t.calls} call${t.calls === 1 ? "" : "s"} that name${t.calls === 1 ? "s" : ""} its depth: a twin that calls itself on the machine stack`);

@@ -145,6 +145,121 @@ def deep.go(+fuel: Nat, skip: Bool, +a: U32, +b: U32, +c: U32, +d: U32, +e: U32,
 def case_i(skip: Bool, +x: U32) -> U32:
   deep.go(256n, skip, x, (x + 1 : U32), (x + 2 : U32), (x + 3 : U32), (x + 4 : U32), (x + 5 : U32))
 
+# j. The function value re-enters through b, so a must use heap frames.
+def reenter.a(+fuel: Nat, +x: U32, k: U32 -> U32) -> U32:
+  match fuel:
+    case 0n:
+      k(x)
+    case 1n+f:
+      (reenter.a(f, x, k) + 1 : U32)
+
+def reenter.b(+n: Nat, +x: U32) -> U32:
+  match n:
+    case 0n:
+      x
+    case 1n+m:
+      reenter.a(256n, x, (u: U32) => reenter.b(m, u))
+
+def case_j() -> U32:
+  reenter.b(500n, 0)
+
+# k. The outer loop names the depth of the inner loop.
+def nested.inner(+fuel: Nat, +x: U32) -> U32:
+  match fuel:
+    case 0n:
+      x
+    case 1n+f:
+      (nested.inner(f, x) + 1 : U32)
+
+def nested.outer(+fuel: Nat, +x: U32) -> U32:
+  match fuel:
+    case 0n:
+      nested.inner(4n, x)
+    case 1n+f:
+      (nested.outer(f, x) + 2 : U32)
+
+def case_k(+x: U32) -> U32:
+  nested.outer(3n, x)
+
+# l. Only the second helper names a depth; the restriction follows both calls.
+def nested.second(+x: U32) -> U32:
+  nested.inner(5n, x)
+
+def nested.first(+x: U32) -> U32:
+  nested.second(x)
+
+def nested.indirect(+fuel: Nat, +x: U32) -> U32:
+  match fuel:
+    case 0n:
+      nested.first(x)
+    case 1n+f:
+      (nested.indirect(f, x) + 3 : U32)
+
+def case_l(+x: U32) -> U32:
+  nested.indirect(2n, x)
+
+# m. The caller passes sum state as a tag and fields to a bounded twin.
+type S is Data:
+  A{v: U32}
+  B{v: U32, w: U32}
+
+def sum_fuel.helper(+fuel: Nat, +s: S) -> U32:
+  match fuel:
+    case 0n:
+      match s:
+        case A{+v}: v
+        case B{+v, +w}: (v + w : U32)
+    case 1n+f:
+      (sum_fuel.helper(f, s) + 1 : U32)
+
+def sum_fuel.next(s: S) -> S:
+  match s:
+    case A{+v}: B{(v + 1 : U32), v}
+    case B{+v, +w}: A{(v + w : U32)}
+
+def sum_fuel.run(+n: Nat, +s: S, +acc: U32) -> U32:
+  match n:
+    case 0n:
+      acc
+    case 1n+k:
+      sum_fuel.run(k, sum_fuel.next(s), (acc + sum_fuel.helper(4n, s) : U32))
+
+def case_m() -> U32:
+  sum_fuel.run(3n, A{1}, 0)
+
+# n. A self-call inside a function value has no known depth at its application.
+def lambda.use(k: U32 -> U32, +x: U32) -> U32:
+  k(x)
+
+def lambda.go(+fuel: Nat, +x: U32) -> U32:
+  match fuel:
+    case 0n:
+      x
+    case 1n+f:
+      (lambda.go(f, x) + lambda.use((u: U32) => lambda.go(f, u), x) : U32)
+
+def case_n(+x: U32) -> U32:
+  lambda.go(3n, x)
+
+# o. A sibling can re-enter the fuel def before its first invocation returns.
+# conformance: skip mutual.a mutual.b -- random U32 inputs can require billions of re-entries; case_o uses 500
+@unsafe
+def mutual.a(+fuel: Nat, +x: U32) -> U32:
+  match fuel:
+    case 0n:
+      match x:
+        case 0: 0
+        case _: (mutual.b((x - 1 : U32)) + 1 : U32)
+    case 1n+f:
+      (mutual.a(f, x) + 1 : U32)
+
+@unsafe
+def mutual.b(+x: U32) -> U32:
+  mutual.a(256n, x)
+
+def case_o() -> U32:
+  mutual.b(500)
+
 # Keep the generated tree small and the randomized allocations in the safe range.
 # conformance: nat-max 6
 
@@ -154,4 +269,5 @@ def mix(r: U32 & U32) -> Nat:
   Nat.add(U32.to_nat(words), Nat.add(case_f(2n, 7), case_h(11n, 2n, False{})))
 
 def main() -> Nat:
-  mix(case_g(9))
+  +words = (case_j() + case_k(3) + case_l(3) + case_m() + case_n(3) + case_o() : U32)
+  Nat.add(mix(case_g(9)), U32.to_nat(words))
