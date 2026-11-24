@@ -98,6 +98,8 @@ export function bounded(u: Unit, defs: readonly BoundedDef[], depth: number = DE
         size++;
         if (n.$ === "Apply" || named(n, d.id)) bad = true;
         if (n.$ === "Call" && n.def !== d.id) calls.add(n.def);
+        // a jump to another def of the loop reaches that def as a call does
+        if (n.$ === "Jump" && d.loop[n.to] !== undefined && d.loop[n.to] !== d.id) calls.add(d.loop[n.to]!);
         children(n).forEach(walk);
       };
       walk(d.body);

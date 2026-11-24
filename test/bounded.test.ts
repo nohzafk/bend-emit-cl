@@ -371,3 +371,18 @@ test("bounded IR: even passing the matched predecessor inside a lambda disqualif
   m.arms[1] = { ...arm, body: { $: "Prim", op: "nat_add", args: [arm.body, { $: "Apply", f: lam, args: [ref(other)], ty: NAT }], ty: NAT } };
   expect(fuelOf(d)).toBe(-1);
 });
+
+test("bounded IR: a jump to another def of a loop is followed as a call is", () => {
+  const { u, d, other } = counter();
+  const m = d.body;
+  if (m.$ !== "Match") throw new Error("expected a Nat match");
+  m.arms[0] = { ...m.arms[0]!, body: natCall("ping", ref(other)) };
+  const n = fresh(u, "n", NAT), k = fresh(u, "k", NAT);
+  // ping jumps to pong, and only pong calls the fuel def again
+  const ping: BoundedDef = { id: "ping", params: [n], ret: NAT, loop: ["ping", "pong"], body: { $: "Jump", to: 1, args: [ref(n)], ty: NAT } };
+  const pong: BoundedDef = { id: "pong", params: [k], ret: NAT, loop: ["ping", "pong"], body: natCall(d.id, ref(k), natLit(0)) };
+  const { twins, bodies, dropped } = bounded(u, [d, ping, pong, literalCaller("caller", d.id, 4)]);
+  expect(twins).toEqual([]);
+  expect(bodies.size).toBe(0);
+  expect(dropped).toEqual([d.id]);
+});

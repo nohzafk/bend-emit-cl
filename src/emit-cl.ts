@@ -674,7 +674,7 @@ export async function emitCl(
       children(n).forEach((c) => calls(from, c));
     };
     for (const d of [...ins, ...twinIns]) calls(d.id, d.body);
-    const twinInline: InlineIn[] = twinIns.map((t) => ({ id: t.id, body: t.body, loop: t.loop, refs: refs.get(t.id) ?? 0, forward: forward.has(t.id), ...(caller.has(t.id) ? { caller: caller.get(t.id)! } : {}) }));
+    const twinInline: InlineIn[] = twinIns.map((t) => ({ id: t.id, body: t.body, loop: t.loop, refs: refs.get(t.id) ?? 0, forward: forward.has(t.id), ...(C.ON_STACK.has(t.id) ? { stack: true } : {}), ...(caller.has(t.id) ? { caller: caller.get(t.id)! } : {}) }));
     // which defs are declared inline, on the same bodies
     C.INLINE = decide(
       [...ins.map((d): InlineIn => ({ id: d.id, body: d.body, loop: d.loop, refs: refCount.get(d.id) ?? 0, forward: C.NO_INLINE.has(d.id), ...(lastCaller.has(d.id) ? { caller: lastCaller.get(d.id)! } : {}) })), ...twinInline].sort(
