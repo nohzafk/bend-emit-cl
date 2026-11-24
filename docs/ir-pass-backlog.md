@@ -216,3 +216,27 @@ three bench/text packages):
   forward the field would hold the first and the last cell, and no def may read the field between the
   cons and the reverse, which is an analysis across defs. On json `parse.bytes` the reverses are about
   1 MB of 16.8 MB and 5% of the time.
+
+## An `Array<U32>` as a 32-bit array (measured, not done)
+
+Today every array is a `simple-vector`. A hand edit of generated Lisp made the U32 arrays on three
+benchmarks' hot paths `(simple-array (unsigned-byte 32) (*))`, alternated twice with the emitted code,
+answers the same:
+
+- regex, 20,000 short cases: 268 to 267 ms; 1,255 to 1,168 MB (the DFA transition tables are half the size).
+- crypto's hashes on U32 arrays (`sha256.packed`, `blake2b`, `blake2s`, `blake3`): within 1% either way.
+  Their time is arithmetic on tagged words and wide calls, not the array reads.
+- hash: `xxh32` 6 to 13% faster, `siphash13` 6%, `crc32_short` 4%; the other six rows within 2%.
+
+Doing it means the element type follows an array through tuples, records and every twin (regex's DFA loops
+pass a U32 table next to a table of records), a typed path in the runtime's writers, and the arena's
+copy-out taking the new arrays. Not worth it for these numbers.
+
+## regex: 20,000 short cases against cl-ppcre (looked at, closed)
+
+274 ms against cl-ppcre's about 205 ms; Bend's native build takes about 720 ms. Each case compiles its
+pattern, and building the program is 58% of the time. What is left is the library's own structures: the
+first-byte bitmap asks `item.has` for each of 128 bytes of a case-folded or property set; the
+instructions go into a persistent binary trie, one new path a put (332 MB of nodes, 183 MB of `Some`
+held in them, of 1,449 MB a batch); each run makes a 1,024-entry transition table. Nothing the emitter
+decides from the source.
