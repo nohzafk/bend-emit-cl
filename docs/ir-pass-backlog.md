@@ -200,6 +200,7 @@ the type to put there (an empty string for a String) would let it keep the type.
 
 The sums pass does not see a loop whose jumps sit in the two sides of a `Bool.pick` call.
 Recognize those jumps, too.
+
 ## A list gathered back to front and reversed at the end
 
 Not done. Two shapes, counted on the reachable value IR (host image of 81 modules / 549 hub units / the
