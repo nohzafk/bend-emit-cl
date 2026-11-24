@@ -186,7 +186,8 @@ function taken(defs: readonly InlineIn[], sizes: Map<DefId, number>, calls: Map<
   // the defs a loop may name
   const cand = new Set<DefId>();
   for (const d of defs) {
-    if (inline.has(d.id) || single.has(d.id) || (d.loop.length > 0 && !own(d))) continue;
+    // a def that calls itself and is no loop has no expansion that ends
+    if (inline.has(d.id) || single.has(d.id) || (d.loop.length > 0 && !own(d)) || (d.loop.length === 0 && (calls.get(d.id) ?? []).includes(d.id))) continue;
     if (exp.get(d.id)! <= limits.round) cand.add(d.id);
   }
   const none: ReadonlySet<DefId> = new Set();

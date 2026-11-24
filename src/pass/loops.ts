@@ -659,7 +659,7 @@ export function loopsCl(keys: string[]): void {
     if (!d.body) continue;
     const fn = name_id("$", key);
     const say = (pass: "fwd" | "frames", text: string) => report(pass, fn, text);
-    const res = toLoop(C.UNIT, d, say);
+    const res = C.ON_STACK.has(key) ? null : toLoop(C.UNIT, d, say);
     if (res) d.body = res.loop;
     builderCl(key, d);
     if (res?.kind === "buffer") C.FWD_USED = true;

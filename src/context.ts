@@ -40,6 +40,7 @@ export const C = {
   // Each public function of the last emitCl run with the arena on, and why it
   // stays on the heap, or null when it runs in an arena.
   ARENA_REPORT: [] as [Name, string | null][],
+  ON_STACK: new Set<string>(), // the defs that call themselves on the machine stack: no loop is made of them
   INLINE_FNS: new Set<string>(), // the Lisp names of the defs declared inline so far
   INLINE_ALL: new Set<string>(), // the Lisp names of all the defs that are declared inline
   NO_INLINE: new Set<Name>(),

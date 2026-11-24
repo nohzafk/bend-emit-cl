@@ -33,6 +33,7 @@ import { cursors } from "./pass/cursor.ts";
 import { mergeLoop } from "./pass/merge.ts";
 import { sinkCalls } from "./pass/sink.ts";
 import { sums } from "./pass/sums.ts";
+import { bounded, BOUNDED_SUFFIX } from "./pass/bounded.ts";
 import { mapTails } from "./pass/twin.ts";
 import { size } from "./pass/inline.ts";
 import { bare } from "./lower/to-values.ts";
@@ -143,6 +144,7 @@ export type Origin = { def: string; file: string; line: number; variant: string 
 
 const ORIGIN_SUFFIXES: [RegExp, string | ((twin: string) => string)][] = [
   [/^t(?:p\d+)*(?:r\d+)*$/, "sum as tag and fields"],
+  [/^st$/, "recursion on the machine stack"],
   [
     /^s\d+(?:[fsx]|r\d+)*(?:_\d+(?:[fsx]|r\d+)*)*$/,
     (twin) => {
@@ -628,6 +630,30 @@ export async function emitCl(
         const root = rootOf.get(t.of) ?? t.of;
         (TWINS_OF.get(root) ?? TWINS_OF.set(root, []).get(root)!).push(t.id);
         twinIns.push({ id: t.id, params: t.params, body: t.body, loop: loops ? [t.id] : [] });
+      }
+    }
+    // a call that names a small fuel: the twin that calls itself on the machine stack
+    if (process.env.BEND_EMIT_BOUNDED !== "0") {
+      C.ON_STACK = new Set();
+      const br = bounded(
+        C.UNIT,
+        [...ins, ...twinIns].map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop })),
+      );
+      for (const [id, body] of br.bodies) {
+        headOf(id).values = body;
+        (ins.find((x) => x.id === id) ?? twinIns.find((x) => x.id === id)!).body = body;
+      }
+      for (const t of br.twins) {
+        const h = headOf(t.of);
+        const fname = name_id("$", t.of) + BOUNDED_SUFFIX;
+        C.FL.ids.set("$" + t.id, fname);
+        C.FL.taken.add(fname);
+        headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v })), ret: t.ret, body: null, values: t.body, loop: [], inline: "no", origin: { ...h.origin, variant: (h.origin.variant ?? "") + BOUNDED_SUFFIX } }, fname, t.of);
+        const root = rootOf.get(t.of) ?? t.of;
+        (TWINS_OF.get(root) ?? TWINS_OF.set(root, []).get(root)!).push(t.id);
+        twinIns.push({ id: t.id, params: t.params, body: t.body, loop: [] });
+        C.ON_STACK.add(t.id);
+        if (C.REPORTING) report("frames", name_id("$", t.of), `applied, ${t.calls} call${t.calls === 1 ? "" : "s"} that name${t.calls === 1 ? "s" : ""} its depth: a twin that calls itself on the machine stack`);
       }
     }
     // a twin is declared inline as a def is, by its body's weight: it is given after its def, so a call of it from
