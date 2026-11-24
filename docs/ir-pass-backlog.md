@@ -200,3 +200,18 @@ the type to put there (an empty string for a String) would let it keep the type.
 
 The sums pass does not see a loop whose jumps sit in the two sides of a `Bool.pick` call.
 Recognize those jumps, too.
+## A list gathered back to front and reversed at the end
+
+Not done. Two shapes, counted on the reachable value IR (host image of 81 modules / 549 hub units / the
+three bench/text packages):
+
+- A loop's list parameter that every jump only conses onto and every exit reverses, read nowhere else:
+  0 / 32 / 0 (21 of the 32 are called with an empty list everywhere). Such a loop could link its cells
+  forward as the cells loops do and drop the reverse. 213 more hub loops are near it and cannot change:
+  in 146 some exit gives the accumulator back as it is.
+- A list in a record's field, consed onto by one def and reversed by another: 3 / 31 / 8 fields. This is
+  what the parsers do: json's `after.b` conses onto `OArr.xs` and `OObj.kvs` and `sep.b.close`
+  reverses them; toml's `CArr.items`, `St.buf`, `St.parts`; six fields of markdown. To link these
+  forward the field would hold the first and the last cell, and no def may read the field between the
+  cons and the reverse, which is an analysis across defs. On json `parse.bytes` the reverses are about
+  1 MB of 16.8 MB and 5% of the time.
