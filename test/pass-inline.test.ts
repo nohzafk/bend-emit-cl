@@ -160,6 +160,17 @@ test("round inline: a U32 state match over the caller limit names no helpers", (
   expect(r.full.has("loop")).toBe(false);
 });
 
+test("round inline: over the caller limit a U32 state match names what every state calls", () => {
+  const common = def("d", ops(5));
+  const arm = (id: string): Node => jump({ $: "Call", def: id, args: [call("d")], ty: U32 });
+  const defs = [common, ...states, loop(stateMatch(arm("a"), arm("b"), arm("c")))];
+  const all = decide(defs, false, { ...limits, caller: 1000 });
+  expectRounds(all, [["loop", ["a", "b", "c", "d"]]], ["a", "b", "c", "d"]);
+  const r = decide(defs, false, { ...limits, caller: all.full.get("loop")! - 1 });
+  expectRounds(r, [["loop", ["d"]]], ["d"]);
+  expect(r.full.get("loop")!).toBeLessThan(all.full.get("loop")!);
+});
+
 test("round inline: follow an inline def to the heavy def it always calls", () => {
   const r = decide([heavy, def("small", call("heavy")), loop(jump(call("small")))], false, limits);
   expect(r.inline.has("small")).toBe(true);

@@ -140,7 +140,9 @@ export function decide(defs: readonly InlineIn[], manyDefs: boolean | ((d: DefId
 // it may run no round, and its expansion brings the names of its own rounds with it.
 // A loop that matches a word of three or more values is a machine of that many states (the tag of a sum passed
 // as its parts, pass/sums.ts): a state's arm is a round of its own, and no def is called in every state. There
-// the loop names what each arm that jumps back calls every time.
+// the loop names what each arm that jumps back calls every time, and so does such a match inside an arm. Where
+// that is too much for the loop (full past the limit of a caller), the loop names what all its states call, as
+// a loop with no such match does. A loop that takes more names weighs more where another loop names it.
 // What counts as called: the body of a function value runs when the value is applied, and the second
 // operand of and/or only if the first does not decide; neither is a guaranteed call of the round.
 // A call is followed only to a def given before the def that makes it: the expansion of a later def is not there
@@ -215,6 +217,7 @@ function taken(defs: readonly InlineIn[], sizes: Map<DefId, number>, calls: Map<
     }
   };
   // the candidates called whenever the tree is evaluated and ends in a jump of d; null: the tree has no jump
+  let states = true; // whether the arms of a match on a word are rounds of their own
   const round = (n: Node, from: number): ReadonlySet<DefId> | null => {
     const alts = (first: Node, rest: readonly Node[]): ReadonlySet<DefId> | null => {
       const rs = rest.map((x) => round(x, from)).filter((x): x is ReadonlySet<DefId> => x !== null);
@@ -229,7 +232,7 @@ function taken(defs: readonly InlineIn[], sizes: Map<DefId, number>, calls: Map<
         return union(args(n.args, from));
       case "Match": {
         // a loop that goes by a word's value: each arm is a round of its own
-        if (n.num === "U32" && n.on.$ === "Var" && n.arms.length >= limits.states) {
+        if (states && n.num === "U32" && n.on.$ === "Var" && n.arms.length >= limits.states) {
           const rs = n.arms.map((a) => round(a.body, from)).filter((x): x is ReadonlySet<DefId> => x !== null);
           return rs.length === 0 ? null : union(rs);
         }
@@ -247,12 +250,16 @@ function taken(defs: readonly InlineIn[], sizes: Map<DefId, number>, calls: Map<
   defs.forEach((d, i) => {
     if (own(d)) {
       if (exp.get(d.id)! <= limits.caller) {
-        const ks = [...(round(d.body, i) ?? none)];
-        const w = ks.length > 0 ? weigh(d, i, ks) : 0;
-        if (ks.length > 0 && w <= limits.caller) {
-          takes.set(d.id, ks);
-          full.set(d.id, w);
+        for (states of [true, false]) {
+          const ks = [...(round(d.body, i) ?? none)];
+          const w = ks.length > 0 ? weigh(d, i, ks) : 0;
+          if (ks.length > 0 && w <= limits.caller) {
+            takes.set(d.id, ks);
+            full.set(d.id, w);
+            break;
+          }
         }
+        states = true;
       }
       if (cand.has(d.id)) reach.set(d.id, new Set([d.id]));
     } else if (cand.has(d.id)) reach.set(d.id, union([new Set([d.id]), must(d.body, i)]));
