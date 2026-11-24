@@ -120,7 +120,7 @@ Options:
 <pass> <Bend def> [<Lisp name>]: declined: <condition>
 ```
 
-支持的 Pass：`pairs`（对与 `is Data` 记录拆为多值）、`reuse`（`is Type` 记录就地复用）、`build`（尾循环字符串缓冲）、`fwd`（前向字符串写入循环）、`rebuild`（消除原样重建）、`frames`（非尾递归堆帧，或向前链接的列表单元）、`pick`（`Bool.pick` 下沉为 `if`）、`peel`（字符串就地索引与跨调用游标）、`loop`（多个 def 组成的循环由其中一个独自运行）、`sink`（小 def 的函数体在调用处展开，实参放到函数体读它的地方）、`sums`（循环的和类型状态拆成构造器标签和字段，不必每轮新建记录）。
+支持的 Pass：`pairs`（对与 `is Data` 记录拆为多值）、`reuse`（`is Type` 记录就地复用）、`build`（尾循环字符串缓冲）、`fwd`（前向字符串写入循环）、`rebuild`（消除原样重建）、`frames`（非尾递归堆帧，或向前链接的列表单元；调用点把深度写成不超过 256 的字面量时，另出一个在机器栈上递归的孪生 `<def>$st`，`BEND_EMIT_BOUNDED=0` 关闭）、`pick`（`Bool.pick` 下沉为 `if`）、`peel`（字符串就地索引与跨调用游标）、`loop`（多个 def 组成的循环由其中一个独自运行）、`sink`（小 def 的函数体在调用处展开，实参放到函数体读它的地方）、`sums`（循环的和类型状态拆成构造器标签和字段，不必每轮新建记录）。
 
 ### 调试构建（`--debug`）与回溯翻译
 
