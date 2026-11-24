@@ -59,3 +59,104 @@ def gathered(+x: U32) -> U32:
   a[2] <- x
   a[3] <- U32.inc(x)
   Pair.snd(Array<U32>,U32,absorb(a,0))
+
+# Each state step has 28 operations, over the global inline limit but under the round limit.
+type RoundState is Data:
+  RoundA{x: U32}
+  RoundB{x: U32}
+  RoundC{x: U32}
+
+def sum.a(+x: U32) -> RoundState:
+  +a = ((((x * 3) .^. 85) - 2) + 3 : U32)
+  +b = ((((a * 5) .^. 85) - 3) + 5 : U32)
+  +c = ((((b * 7) .^. 85) - 4) + 7 : U32)
+  +d = ((((c * 9) .^. 85) - 5) + 13 : U32)
+  +e = ((((d * 11) .^. 85) - 6) + 17 : U32)
+  +f = ((((e * 13) .^. 85) - 7) + 19 : U32)
+  RoundB{((((f * 15) .^. 85) - 8) + 23 : U32)}
+
+def sum.b(+x: U32) -> RoundState:
+  +a = ((((x * 3) .^. 85) - 2) + 3 : U32)
+  +b = ((((a * 5) .^. 85) - 3) + 5 : U32)
+  +c = ((((b * 7) .^. 85) - 4) + 7 : U32)
+  +d = ((((c * 9) .^. 85) - 5) + 13 : U32)
+  +e = ((((d * 11) .^. 85) - 6) + 17 : U32)
+  +f = ((((e * 13) .^. 85) - 7) + 19 : U32)
+  RoundC{((((f * 15) .^. 85) - 8) + 24 : U32)}
+
+def sum.c(+x: U32) -> RoundState:
+  +a = ((((x * 3) .^. 85) - 2) + 3 : U32)
+  +b = ((((a * 5) .^. 85) - 3) + 5 : U32)
+  +c = ((((b * 7) .^. 85) - 4) + 7 : U32)
+  +d = ((((c * 9) .^. 85) - 5) + 13 : U32)
+  +e = ((((d * 11) .^. 85) - 6) + 17 : U32)
+  +f = ((((e * 13) .^. 85) - 7) + 19 : U32)
+  RoundA{((((f * 15) .^. 85) - 8) + 25 : U32)}
+
+def word.a(+x: U32) -> U32:
+  +a = ((((x * 3) .^. 85) - 2) + 3 : U32)
+  +b = ((((a * 5) .^. 85) - 3) + 5 : U32)
+  +c = ((((b * 7) .^. 85) - 4) + 7 : U32)
+  +d = ((((c * 9) .^. 85) - 5) + 13 : U32)
+  +e = ((((d * 11) .^. 85) - 6) + 17 : U32)
+  +f = ((((e * 13) .^. 85) - 7) + 19 : U32)
+  ((((f * 15) .^. 85) - 8) + 26 : U32)
+
+def word.b(+x: U32) -> U32:
+  +a = ((((x * 3) .^. 85) - 2) + 3 : U32)
+  +b = ((((a * 5) .^. 85) - 3) + 5 : U32)
+  +c = ((((b * 7) .^. 85) - 4) + 7 : U32)
+  +d = ((((c * 9) .^. 85) - 5) + 13 : U32)
+  +e = ((((d * 11) .^. 85) - 6) + 17 : U32)
+  +f = ((((e * 13) .^. 85) - 7) + 19 : U32)
+  ((((f * 15) .^. 85) - 8) + 27 : U32)
+
+def word.c(+x: U32) -> U32:
+  +a = ((((x * 3) .^. 85) - 2) + 3 : U32)
+  +b = ((((a * 5) .^. 85) - 3) + 5 : U32)
+  +c = ((((b * 7) .^. 85) - 4) + 7 : U32)
+  +d = ((((c * 9) .^. 85) - 5) + 13 : U32)
+  +e = ((((d * 11) .^. 85) - 6) + 17 : U32)
+  +f = ((((e * 13) .^. 85) - 7) + 19 : U32)
+  ((((f * 15) .^. 85) - 8) + 28 : U32)
+
+def word.d(+x: U32) -> U32:
+  +a = ((((x * 3) .^. 85) - 2) + 3 : U32)
+  +b = ((((a * 5) .^. 85) - 3) + 5 : U32)
+  +c = ((((b * 7) .^. 85) - 4) + 7 : U32)
+  +d = ((((c * 9) .^. 85) - 5) + 13 : U32)
+  +e = ((((d * 11) .^. 85) - 6) + 17 : U32)
+  +f = ((((e * 13) .^. 85) - 7) + 19 : U32)
+  ((((f * 15) .^. 85) - 8) + 29 : U32)
+
+def sum.go(n: Nat, s: RoundState) -> U32:
+  match n:
+    case 0n:
+      match s:
+        case RoundA{+x}: x
+        case RoundB{+x}: x
+        case RoundC{+x}: x
+    case 1n+p:
+      match s:
+        case RoundA{+x}: sum.go(p, sum.a(x))
+        case RoundB{+x}: sum.go(p, sum.b(x))
+        case RoundC{+x}: sum.go(p, sum.c(x))
+
+def sum.run(n: Nat, +x: U32) -> U32:
+  sum.go(n, RoundA{x})
+
+def word.go(n: Nat, state: U32, +x: U32) -> U32:
+  match n:
+    case 0n: x
+    case 1n+p:
+      match state:
+        case 0: word.go(p, 1, word.a(x))
+        case 1: word.go(p, 2, word.b(x))
+        case 2: word.go(p, 3, word.c(x))
+        case _: word.go(p, 0, word.d(x))
+
+def main() -> Nat:
+  Nat.add(U32.to_nat(every.go(3n, 8)),
+    Nat.add(U32.to_nat(sometimes.go(3n, 0, 8)),
+      Nat.add(U32.to_nat(gathered(8)),
+        Nat.add(U32.to_nat(sum.run(3n, 8)), U32.to_nat(word.go(4n, 0, 8))))))

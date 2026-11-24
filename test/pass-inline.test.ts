@@ -14,7 +14,7 @@ const [p, q] = [v("p"), v("q")];
 // a body of weight n: n operations in a row
 const ops = (n: number): Node => (n === 0 ? ref(p) : prim("add", ops(n - 1), lit(1)));
 const def = (id: string, body: Node, rest: Partial<InlineIn> = {}): InlineIn => ({ id, body, loop: [], refs: 2, forward: false, ...rest });
-const limits: Limits = { size: 4, exp: 8, caller: 20, huge: 30, round: 10 };
+const limits: Limits = { size: 4, exp: 8, caller: 20, huge: 30, round: 10, states: 3 };
 
 test("size: operations, calls and arms weigh; variables, constants, bindings and names do not", () => {
   expect(size(ref(p))).toBe(0);
@@ -113,6 +113,51 @@ test("round inline: calling on only one jumping Match arm does not count", () =>
 
 test("round inline: calling only on a returning Match arm does not count", () => {
   expectRounds(decide([heavy, loop(match(call("heavy"), jump(ref(p))))], false, limits), [], []);
+});
+
+const stateMatch = (...bodies: Node[]): Extract<Node, { $: "Match" }> => ({
+  $: "Match", on: ref(p), num: "U32", ty: U32,
+  arms: bodies.map((body, i) => ({ pat: i === bodies.length - 1 ? { k: "default" } : { k: "lit", value: i }, body })),
+});
+const states = [def("a", ops(5)), def("b", ops(5)), def("c", ops(5))];
+const stateJumps = states.map(({ id }) => jump(call(id)));
+// Each arm costs 1 + jump 2 + call 2 before adding the helper's weight of 5.
+const stateLimits: Limits = { ...limits, caller: 30 };
+
+test("round inline: a three-arm U32 state match names each jumping arm's helper", () => {
+  const r = decide([...states, loop(stateMatch(...stateJumps))], false, stateLimits);
+  expectRounds(r, [["loop", ["a", "b", "c"]]], ["a", "b", "c"]);
+  expect(r.full.get("loop")).toBe(30);
+});
+
+test("round inline: a two-arm U32 state match still intersects the arms", () => {
+  expectRounds(decide([...states, loop(stateMatch(...stateJumps.slice(0, 2)))], false, stateLimits), [], []);
+});
+
+test("round inline: a three-arm constructor state match still intersects the arms", () => {
+  const state = fresh(u, "state", { k: "adt", id: "State", args: [] });
+  const body: Node = {
+    $: "Match", on: ref(state), ty: U32,
+    arms: ["A", "B", "C"].map((ctor, i) => ({ pat: { k: "ctor", ctor, fields: [] }, body: stateJumps[i]! })),
+  };
+  expectRounds(decide([...states, loop(body)], false, stateLimits), [], []);
+});
+
+test("round inline: a returning U32 state arm does not contribute its helper", () => {
+  const body = stateMatch(...stateJumps.slice(0, 2), call("c"));
+  expectRounds(decide([...states, loop(body)], false, stateLimits), [["loop", ["a", "b"]]], ["a", "b"]);
+});
+
+test("round inline: a U32 state arm's helper over the round limit is not named", () => {
+  const r = decide([...states.slice(0, 2), def("c", ops(limits.round + 1)), loop(stateMatch(...stateJumps))], false, stateLimits);
+  expectRounds(r, [["loop", ["a", "b"]]], ["a", "b"]);
+});
+
+test("round inline: a U32 state match over the caller limit names no helpers", () => {
+  const r = decide([...states, loop(stateMatch(...stateJumps))], false, { ...stateLimits, caller: stateLimits.caller - 1 });
+  expect(r.exp.get("loop")).toBe(15);
+  expectRounds(r, [], []);
+  expect(r.full.has("loop")).toBe(false);
 });
 
 test("round inline: follow an inline def to the heavy def it always calls", () => {

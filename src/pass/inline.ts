@@ -32,11 +32,12 @@ export interface Limits {
   caller: number; // a def whose expansion weighs more inlines nothing (declare notinline)
   huge: number; // a body that weighs more, of a def that is no loop, is compiled for compile time, not speed
   round: number; // the most weight, with the inline defs it calls put in, of a def a loop expands in its rounds
+  states: number; // the fewest arms of a match on a word that make its arms rounds of their own
 }
 // Chosen on host-app's image against the limits in characters of the printed body that these replace
 // (400, 1200, 30000, 8000): the lowest size at which no workload of the scoreboard is slower.
 // round: at 60 bend-kit's SipHash round stays a call (its hash of 16 MB: 14.9 ms); at 120 it is expanded (9.8 ms).
-export const LIMITS: Limits = { size: 24, exp: 96, caller: 1800, huge: 480, round: 120 };
+export const LIMITS: Limits = { size: 24, exp: 96, caller: 1800, huge: 480, round: 120, states: 3 };
 
 /** The weight of a body: about what SBCL has to compile where it expands the def. A variable or a constant weighs
  *  nothing, nor does a binding; an operation, a constructor, a function value 1; a call 2; a match 1 for each arm
@@ -137,6 +138,9 @@ export function decide(defs: readonly InlineIn[], manyDefs: boolean | ((d: DefId
 // declaration into the expansions of the inline defs the loop calls, so the loop names every kept def its rounds
 // reach through them, and through the kept defs that are no loops. A kept loop is named and no more: a call of
 // it may run no round, and its expansion brings the names of its own rounds with it.
+// A loop that matches a word of three or more values is a machine of that many states (the tag of a sum passed
+// as its parts, pass/sums.ts): a state's arm is a round of its own, and no def is called in every state. There
+// the loop names what each arm that jumps back calls every time.
 // What counts as called: the body of a function value runs when the value is applied, and the second
 // operand of and/or only if the first does not decide; neither is a guaranteed call of the round.
 // A call is followed only to a def given before the def that makes it: the expansion of a later def is not there
@@ -223,8 +227,14 @@ function taken(defs: readonly InlineIn[], sizes: Map<DefId, number>, calls: Map<
         return null;
       case "Jump":
         return union(args(n.args, from));
-      case "Match":
+      case "Match": {
+        // a loop that goes by a word's value: each arm is a round of its own
+        if (n.num === "U32" && n.on.$ === "Var" && n.arms.length >= limits.states) {
+          const rs = n.arms.map((a) => round(a.body, from)).filter((x): x is ReadonlySet<DefId> => x !== null);
+          return rs.length === 0 ? null : union(rs);
+        }
         return alts(n.on, n.arms.map((a) => a.body));
+      }
       default: {
         const kids = children(n);
         if (ops.pick(n) || ops.first?.(n)) return alts(kids[0]!, kids.slice(1));

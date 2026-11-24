@@ -71,6 +71,19 @@ describe("rounds fixture", () => {
     expect(lisp.slice(literal.end, later.start)).toContain("(declaim (inline $later))");
   });
 
+  function inlineNames(name: string): string[] {
+    const names = defun(name).text.match(/\(declare \(inline ([^)]+)\)\)/)?.[1];
+    return names?.split(/\s+/).sort() ?? [];
+  }
+
+  test("the split sum loop names all three state step twins", () => {
+    expect(inlineNames("$sum_go$tp1")).toEqual(["$sum_a$tr0", "$sum_b$tr0", "$sum_c$tr0"]);
+  });
+
+  test("the U32 loop names all four state steps, including the default", () => {
+    expect(inlineNames("$word_go")).toEqual(["$word_a", "$word_b", "$word_c", "$word_d"]);
+  });
+
   test("SBCL compiles without warnings and agrees with Bend on the rounds and array gather", () => {
     const sbcl = Bun.spawnSync(["sh", path.join(ROOT, "tools/check-sbcl.sh")]);
     expect(sbcl.exitCode, sbcl.stderr.toString()).toBe(0);
@@ -86,13 +99,20 @@ describe("rounds fixture", () => {
 
     // Compile-file installs macros; load in a fresh image to avoid redefining them.
     const r = Bun.spawnSync([
-      ...args, "--load", fasl, "--eval", '(format t "~&RESULT ~D ~D ~D ~D ~D~%"' +
+      ...args, "--load", fasl, "--eval", '(progn (format t "~&RESULT ~D ~D ~D ~D ~D~%"' +
         ' (bend.rounds:every-step 8) (bend.rounds:sometimes-step 8)' +
-        ' (bend.rounds:every-go 3 8) (bend.rounds:sometimes-go 3 0 8) (bend.rounds:gathered 8))',
+        ' (bend.rounds:every-go 3 8) (bend.rounds:sometimes-go 3 0 8) (bend.rounds:gathered 8))' +
+        ' (format t "~&STATES ~D ~D ~D ~D ~D ~D ~D ~D~%"' +
+        ' (bend.rounds:sum-run 1 8) (bend.rounds:sum-run 2 8) (bend.rounds:sum-run 3 8)' +
+        ' (bend.rounds:word-go 1 0 8) (bend.rounds:word-go 1 1 8) (bend.rounds:word-go 1 2 8)' +
+        ' (bend.rounds:word-go 1 3 8) (bend.rounds:word-go 4 0 8)))',
     ], { timeout: 30_000 });
     expect(r.exitCode, r.stderr.toString()).toBe(0);
     expect(r.stderr.toString()).not.toMatch(/\b(?:STYLE-)?WARNING\b/);
-    // Bend calling every.step(8), sometimes.step(8), every.go(3n, 8), sometimes.go(3n, 0, 8), gathered(8).
-    expect(r.stdout.toString().trim().split("\n").at(-1)).toBe("RESULT 61820205 61865468 31098253 2648217091 17");
+    // Bend outputs for the same calls, in order.
+    expect(r.stdout.toString().trim().split("\n").slice(-2)).toEqual([
+      "RESULT 61820205 61865468 31098253 2648217091 17",
+      "STATES 61820205 1193464937 33244494 61820208 61820209 61820210 61820211 1817733610",
+    ]);
   }, 30_000);
 });
