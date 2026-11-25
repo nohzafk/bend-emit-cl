@@ -1273,6 +1273,25 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(twin).not.toContain("($fltf_go$s1 ");
   });
 
+  test("frames: checked Nat arithmetic around a self-call becomes a heap frame", async () => {
+    const r = await runCmd(["bun", path.join(ROOT, "src/emit-cl.ts"), path.join(FIXTURES, "frames.bend"), path.join(tmpDir, "report-frames"), "--report", "frames"]);
+    expect(r.code, r.err).toBe(0);
+    const src = fs.readFileSync(emitted.frames.lispPath, "utf8");
+    for (const name of ["half", "half_call", "dbl"]) {
+      const f = `$${name}`;
+      const d = defText(src, f);
+      expect(d, f).toContain("(cl:prog ");
+      expect(d, f).toContain("(cl:push nil $k)");
+      expect(d, f).not.toContain(`(${f} `);
+      expect(r.out.split("\n")).toContain(`frames ${name} [${f}]: applied, calls of itself: 1 on the heap, 0 on the stack`);
+    }
+  });
+
+  test("frames: half of 2,000,000 runs on SBCL's default control stack", async () => {
+    const r = await runCmd([SBCL, "--noinform", "--non-interactive", "--load", emitted.frames.faslPath, "--eval", "(assert (= (bend.frames:half 2000000) 1000000))", "--quit"]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+  });
+
   test("frames: results are right, frames are applied newest first, 1,000,000 of them run in SBCL's default control stack", async () => {
     const script = [
       "(defun u32 (x) (logand x #xffffffff))",

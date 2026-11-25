@@ -67,9 +67,11 @@ export interface Looped {
   was: boolean; // the def's body was a loop before
 }
 
-/** A call, a make or an operation whose every part is evaluated, once, whenever it is: its form is such a head over its parts' forms. */
+/** A call, a make or an operation whose every part is evaluated, once, whenever it is: its form is such a head over its parts' forms.
+ *  The range check of a Nat result, around such a form, takes that one value and evaluates nothing else. */
 export function evaluatesAll(n: Node): boolean {
-  const f = formOf(n);
+  const whole = formOf(n);
+  const f = typeof whole !== "string" && whole.length === 2 && whole[0] === "nat-chk" ? whole[1]! : whole;
   const kids = children(n);
   return typeof f !== "string" && sx_call_head(f[0]!) && f.length - 1 === kids.length && kids.every((k, i) => f[i + 1] === formOf(k));
 }

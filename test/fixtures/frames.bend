@@ -232,3 +232,31 @@ def fltf.sum(xs: List<&2, U32>, +acc: U32) -> U32:
 
 def fltf(n: Nat) -> U32:
   fltf.sum(fltf.go(n, (1, 2)), 0)
+
+# Checked Nat arithmetic around the self-call is part of the frame's hole.
+def half(n: Nat) -> Nat:
+  match n:
+    case 0n:
+      0n
+    case 1n:
+      0n
+    case 2n+q:
+      1n+half(q)
+
+def half_call(n: Nat) -> Nat:
+  match n:
+    case 0n:
+      0n
+    case 1n:
+      0n
+    case 2n+q:
+      Nat.add(1n, half_call(q))
+
+# The result is 2^n - 1; cap comparison inputs to keep the reference run small.
+# conformance: nat-max 12 dbl
+def dbl(n: Nat) -> Nat:
+  match n:
+    case 0n:
+      0n
+    case 1n+p:
+      Nat.add(Nat.mul(2n, dbl(p)), 1n)
