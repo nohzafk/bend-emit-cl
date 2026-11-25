@@ -33,8 +33,11 @@ imports a module the manifest lists after it: the files are loaded into Lisp in 
 | an instance (`~N`) of a template, Base's or a module's | the module whose defs reach it first, modules taken in the manifest's order, Base first |
 | a twin a pass makes | its def's module |
 
-`emitCl` roots every public function of every module, and for Base every def that runs and
-that the runtime does not have. One traversal orders the defs, callees first; it is seeded with
+`emitCl` roots every public function of every module, and by default for Base every def that runs and
+that the runtime does not have. With `--prune-base` (or `base.prune: true` in the manifest), Base defs
+are not seeded as roots: only Base defs reached from the manifest's modules are emitted, and Base's
+reachable non-template defs are still visited ahead of module defs so any template instance Base calls
+stays in Base. One traversal orders the defs, callees first; it is seeded with
 Base's defs and then each module's, in the manifest's order, and it notes for each def the root
 whose traversal met it first (`metFrom`). The defs are then put together by module, each
 module's in the traversal's order. An import is of an earlier module, so a def's callees are in
@@ -75,7 +78,9 @@ the tables of literal matches, the defs, the public entries, and the origin map.
 one unit. An image has one for Base and one for each module, with `at` set to it:
 
 - **structures**: every data type of the module, used or not; Base's file has those of Base
-  that are structures of their own.
+  that are structures of their own (or, with `--prune-base` / `base.prune`, only the Base data
+  types reached from compiled defs, public module signatures, module ADT fields, and transitively
+  their own fields and type arguments).
 - **defs**: the module's, in the traversal's order.
 - **tables**: those its defs read. A table's name is made of its contents, so two modules that
   read equal tables each define it in their own package.

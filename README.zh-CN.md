@@ -92,12 +92,14 @@ sbcl --noinform --non-interactive \
 
 ```text
 usage: bend-emit-cl <core.bend> <outdir> [options]
-       bend-emit-cl --image <manifest> <outdir> [--report [<passes>]] [--arena] [--debug]
+       bend-emit-cl --image <manifest> <outdir> [--prune-base] [--report [<passes>]] [--arena] [--debug]
 
 Options:
   --package <pkg>         指定 Lisp 包名（默认 bend.<stem>，core.bend 取父目录名）
   --image <manifest>      一次发射清单里的全部模块：每个模块写到 <outdir>/<id>.lisp 并有自己的包，
                           同时写出 Base、运行时（runtime.lisp）和各模块的名字（NAMES.json）
+  --prune-base            配合 --image 使用，仅向 Base 写出清单模块实际可达的数据类型与函数
+                          （也可在清单的 base.prune 中设为 true）
   --report [<passes>]     写出后逐候选打印优化决策（逗号分隔，默认全部：
                           pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop, sink, sums）
   --arena                 对类型允许的公开入口启用 SBCL Arena 执行

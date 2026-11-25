@@ -70,7 +70,7 @@ The manifest is a JSON file:
 - **`id`** names the module's file, `<outdir>/<id>.lisp`, and its defs in the report. No two files of the image are one, `runtime.lisp` and Base's among them.
 - **`runtime`** is the package of the runtime, written to `runtime.lisp`.
 
-Every public function of every module is emitted with its public entry, and every def of Base, called or not: nothing is left out because nothing in the image calls it. A def is written in its module's file; an instance of a template (`List.contains` for one type and one function) is written in the file of the first module, in load order, whose defs reach it; a twin a pass makes is written after its def.
+Every public function of every module is emitted with its public entry, and by default every def and data type of Base, called or not: nothing is left out because nothing in the image calls it. Pass `--prune-base` (or set `"prune": true` under `base` in the manifest) to emit into Base only the defs and data types reached by the manifest's modules — useful when shipping a self-contained library in a private Base package. A def is written in its module's file; an instance of a template (`List.contains` for one type and one function) is written in the file of the first module, in load order, whose defs reach it; a twin a pass makes is written after its def.
 
 The modules of one image must all be emitted again when one of them changes.
 
@@ -97,12 +97,14 @@ sbcl --noinform --non-interactive \
 
 ```text
 usage: bend-emit-cl <core.bend> <outdir> [options]
-       bend-emit-cl --image <manifest> <outdir> [--report [<passes>]] [--arena] [--debug]
+       bend-emit-cl --image <manifest> <outdir> [--prune-base] [--report [<passes>]] [--arena] [--debug]
 
 Options:
   --package <pkg>         Lisp package name (default: bend.<stem> or parent dir for core.bend)
   --image <manifest>      Emit every module the manifest names in one run, each into <outdir>/<id>.lisp in its own
                           package, with Base, the runtime (runtime.lisp) and the names of it all (NAMES.json)
+  --prune-base            With --image, emit into Base only the data types and functions reached by the
+                          manifest's modules (or set base.prune in the manifest)
   --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;
                           default: all of pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop, sink, sums):
                           whether the pass applied, or what stopped it

@@ -328,3 +328,206 @@ test("an @unsafe def of a module that uses another module's record twice is refu
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("--prune-base emits only reachable Base defs and ADTs, matches base.prune, runs in SBCL, and passes conformance", async () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bend-image-prune-")));
+  try {
+    const outCli = path.join(tmp, "cli");
+    const rCli = run("--image", path.join(FIX, "image.json"), outCli, "--prune-base");
+    expect(rCli.code, rCli.err).toBe(0);
+
+    // manifest base.prune: true produces the exact same base.lisp as --prune-base
+    const m = JSON.parse(fs.readFileSync(path.join(FIX, "image.json"), "utf8"));
+    m.base.prune = true;
+    m.modules = m.modules.map((x: { source: string }) => ({ ...x, source: path.join(FIX, x.source) }));
+    const manifest = path.join(tmp, "image-prune.json");
+    fs.writeFileSync(manifest, JSON.stringify(m));
+    const outMan = path.join(tmp, "man");
+    const rMan = run("--image", manifest, outMan);
+    expect(rMan.code, rMan.err).toBe(0);
+
+    const baseCli = fs.readFileSync(path.join(outCli, "base.lisp"), "utf8");
+    const baseMan = fs.readFileSync(path.join(outMan, "base.lisp"), "utf8");
+    expect(baseMan).toBe(baseCli);
+
+    // Unused Base defs and ADTs are dropped; reached ones stay with their image symbol names
+    expect(baseCli).not.toContain("(defun $array_fork ");
+    expect(baseCli).not.toContain("(defun $array_join ");
+    expect(baseCli).not.toContain("(defstruct (mtip ");
+    expect(baseCli).not.toContain("(defstruct (pix ");
+    expect(baseCli).not.toContain("(defstruct (fail ");
+    expect(baseCli).toContain("(defstruct (bend-some ");
+    expect(baseCli).toContain("(defstruct (none ");
+    expect(baseCli).toContain("(deftype maybe () '(or none bend-some))");
+    expect(baseCli).toContain("(defun $list_any_if ");
+    expect(baseCli.length).toBeLessThan(file("base").length / 10);
+
+    const names = JSON.parse(fs.readFileSync(path.join(outCli, "NAMES.json"), "utf8"));
+    const baseNames = names.modules[0];
+    expect(baseNames.id).toBe("base");
+    expect(baseNames.types.Maybe).toBe("maybe");
+    expect(baseNames.ctors.Some).toBe("bend-some");
+    expect(baseNames.ctors.None).toBe("none");
+    expect(baseNames.types.Map).toBeUndefined();
+    expect(baseNames.types.Image).toBeUndefined();
+
+    const forms = [
+      "(bend.c:total 9)",
+      "(bend.c:unwrap 7)",
+      "(bend.lib.b:lazy t 5)",
+      "(bend.lib.b:lazy nil 5)",
+      "(bend.lib.b:has 4 3)",
+      "(bend.c:has 4 3)",
+      "(bend.a:out-n (bend.lib.b:out-a (bend.lib.b:both 6)))",
+      "(bend.lib.b:out-k (bend.lib.b:both 6))",
+      "(bend.a:out-p (bend.lib.b:both 6))",
+      "(bend.a:box-v (bend.a:bump (bend.a:make-box 1 2)))",
+    ];
+    const { out, err, code } = await evalImage(outCli, ["a", "lib/b", "c"], `(format t "~%RESULT ~s~%" (list ${forms.join(" ")}))`);
+    expect(out.split("\n").find((l) => l.startsWith("RESULT")), err + out.slice(-2000)).toBe("RESULT (24 7 5 25 T NIL 6 7 NIL 2)");
+    expect(code).toBe(0);
+
+    // Conformance against Bend passes on pruned image
+    for (const src of ["b.bend", "c.bend"]) {
+      const conf = Bun.spawnSync([process.execPath, path.join(ROOT, "test/conformance.ts"), path.join(FIX, src), "--modules", outCli, "--cases", "5", "--no-record"]);
+      expect(conf.exitCode, conf.stdout.toString() + conf.stderr.toString()).toBe(0);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test("--prune-base keeps Base ADTs reached only through public signatures, module ADT fields, transitive Base fields, and F32.read", async () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bend-image-prune-adts-")));
+  try {
+    fs.writeFileSync(
+      path.join(tmp, "sig.bend"),
+      [
+        "import Base",
+        "",
+        "# Unused module ADT whose field mentions Event, which itself holds Tool",
+        "type Carrier is Data:",
+        "  Carrier{ev: Event}",
+        "",
+        "# Public signature mentions Result inside List without constructing or matching it",
+        "def count_results(xs: List<&2, Result<&2, &2, U32, Nat>>) -> Nat:",
+        "  List.length(&2, Result<&2, &2, U32, Nat>, xs)",
+        "",
+        "# Intrinsic F32.read returns Maybe<F32> without explicit Some/None in source",
+        "def parse_f32(s: String) -> Maybe<&2, F32>:",
+        "  F32.read(s)",
+        "",
+      ].join("\n"),
+    );
+    const manifest = path.join(tmp, "image.json");
+    fs.writeFileSync(
+      manifest,
+      JSON.stringify({
+        runtime: "bend.runtime",
+        base: { package: "bend.base", file: "base.lisp", prune: true },
+        modules: [{ id: "sig", package: "bend.sig", source: "sig.bend" }],
+      }),
+    );
+    const outDir = path.join(tmp, "out");
+    const r = run("--image", manifest, outDir);
+    expect(r.code, r.err).toBe(0);
+
+    const base = fs.readFileSync(path.join(outDir, "base.lisp"), "utf8");
+    expect(base).toContain("(deftype result () '(or fail done))");
+    expect(base).toContain("(deftype event () ");
+    expect(base).toContain("(deftype tool () ");
+    expect(base).toContain("(deftype maybe () '(or none bend-some))");
+    expect(base).not.toContain("(defstruct (mtip ");
+    expect(base).not.toContain("(defstruct (pix ");
+    expect(base).not.toContain("(deftype either ");
+    expect(base).not.toContain("(deftype poll ");
+
+    const res = await evalImage(
+      outDir,
+      ["sig"],
+      [
+        '(let* ((n (bend.sig:count-results (list (bend.base:make-done 7) (bend.base:make-fail 1))))',
+        '       (c (bend.sig:make-carrier bend.base:+bend-close+))',
+        '       (f (bend.sig:parse-f32 "1.5")))',
+        '  (format t "~%OUT ~a ~a ~a ~a~%" n (bend.base:bend-close-p (bend.sig:carrier-ev c)) (bend.base:tool-mouse-p bend.base:+tool-mouse+) (bend.base:bend-some-value f)))',
+      ].join("\n"),
+    );
+    expect(res.code, res.err + "\n" + res.out).toBe(0);
+    expect(res.out).toContain("OUT 2 T T 1.5");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test("--prune-base with zero Base defs and zero Base ADTs emits a warning-free empty base.lisp", async () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bend-image-prune-empty-")));
+  try {
+    fs.writeFileSync(
+      path.join(tmp, "bare.bend"),
+      ["import Base", "", "def inc(+n: U32) -> U32:", "  (n + 1 : U32)", ""].join("\n"),
+    );
+    const manifest = path.join(tmp, "image.json");
+    fs.writeFileSync(
+      manifest,
+      JSON.stringify({
+        runtime: "bend.runtime",
+        base: { package: "bend.base", file: "base.lisp", prune: true },
+        modules: [{ id: "bare", package: "bend.bare", source: "bare.bend" }],
+      }),
+    );
+    const outDir = path.join(tmp, "out");
+    const r = run("--image", manifest, outDir);
+    expect(r.code, r.err).toBe(0);
+
+    const base = fs.readFileSync(path.join(outDir, "base.lisp"), "utf8");
+    expect(base).toContain("(defpackage #:bend.base\n  (:use #:cl #:bend.runtime))");
+    expect(base).not.toContain("(:export");
+    expect(base).not.toContain("(defstruct ");
+    expect(base).not.toContain("(defun ");
+    expect(JSON.parse(fs.readFileSync(path.join(outDir, "base.map.json"), "utf8")).functions).toEqual({});
+    const names = JSON.parse(fs.readFileSync(path.join(outDir, "NAMES.json"), "utf8"));
+    expect(names.modules[0].ctors).toEqual({});
+    expect(names.modules[0].types).toEqual({});
+
+    // Verify zero SBCL compile warnings across runtime, empty base, and module
+    const script = path.join(outDir, "check.lisp");
+    fs.writeFileSync(
+      script,
+      [
+        ...["runtime", "base", "bare"].map(
+          (m) =>
+            `(multiple-value-bind (fasl warn fail) (compile-file ${JSON.stringify(path.join(outDir, m + ".lisp"))}) (when (or warn fail) (error "compile-file ~a warn=~a fail=~a" ${JSON.stringify(m)} warn fail)) (load fasl))`,
+        ),
+        '(format t "~%INC=~a~%" (bend.bare:inc 41))',
+      ].join("\n"),
+    );
+    const proc = Bun.spawn([SBCL, "--script", script], { stdout: "pipe", stderr: "pipe", timeout: 120_000 });
+    const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    expect(code, err + "\n" + out).toBe(0);
+    expect(out).toContain("INC=42");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test("--prune-base still keeps a reached @unsafe Base def (Array.fork) and declines reuse", () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bend-image-prune-forks-")));
+  try {
+    const r = run("--image", path.join(FIX, "image-forks.json"), tmp, "--prune-base", "--report", "reuse");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("reuse bump [$forks_bump]: declined: parameter b: a module of the image reaches an @unsafe def, Array.fork, which may use a record twice");
+    const base = fs.readFileSync(path.join(tmp, "base.lisp"), "utf8");
+    expect(base).toContain("(defun $array_fork ");
+    expect(base).not.toContain("(defun $array_join ");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("--prune-base without --image and non-boolean base.prune are refused", () => {
+  const r = run(path.join(FIX, "a.bend"), path.join(dir, "nope"), "--prune-base");
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("--prune-base is only for --image");
+
+  expect(refused((m) => { (m.base as Record<string, unknown>).prune = "yes"; })).toBe("manifest: base.prune is a boolean");
+});

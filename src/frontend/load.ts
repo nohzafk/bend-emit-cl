@@ -17,7 +17,7 @@ export interface ManifestModule {
 /** The modules of an image, each after the modules it imports, and the packages of the runtime and of Base. */
 export interface Manifest {
   runtime: string;
-  base: { package: string; file: string };
+  base: { package: string; file: string; prune?: boolean };
   modules: ManifestModule[];
 }
 
@@ -41,6 +41,7 @@ export function manifestRead(file: string): Manifest {
   if (!m || typeof m !== "object") fail(`${file}: not an object`);
   if (!str(m.runtime) || !PACKAGE.test(m.runtime)) fail(`runtime is the runtime's package, a string`);
   if (!m.base || !str(m.base.package) || !PACKAGE.test(m.base.package) || !str(m.base.file)) fail(`base is { package, file }`);
+  if (m.base.prune !== undefined && typeof m.base.prune !== "boolean") fail(`base.prune is a boolean`);
   if (!Array.isArray(m.modules) || m.modules.length === 0) fail(`modules is a list of { id, package, source }, not empty`);
   if (!BASE_FILE.test(m.base.file)) fail(`base.file ${m.base.file}: a file name under the output directory that ends in .lisp`);
   const dir = path.dirname(path.resolve(file));
@@ -71,7 +72,11 @@ export function manifestRead(file: string): Manifest {
       if (over) fail(`the file of ${whose} is under ${f.slice(0, cut)}, which is a file of ${over}`);
     }
   }
-  return { runtime: m.runtime, base: { package: m.base.package, file: m.base.file }, modules };
+  return {
+    runtime: m.runtime,
+    base: { package: m.base.package, file: m.base.file, ...(m.base.prune !== undefined ? { prune: m.base.prune } : {}) },
+    modules,
+  };
 }
 
 const BEND_LIB = path.resolve(process.env["BEND_LIB"] ?? path.join(os.homedir(), ".bend", "lib"));
