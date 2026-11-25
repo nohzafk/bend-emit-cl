@@ -15,9 +15,11 @@ import * as Bend from "../../vendor/bend/bend2/bend.ts";
 // each constructor and the Lisp symbols the emitter gives it. It reads the
 // book the same way emitCl does and emits nothing.
 
+type Quantity = "&0" | "&1" | "&2";
+
 export type Ty =
   | { k: "nat" | "u32" | "char" | "bool" | "string" | "cmp" }
-  | { k: "list"; e: Ty }
+  | { k: "list"; e: Ty; qty?: Quantity }
   | { k: "pair"; a: Ty; b: Ty; lin?: true } // lin: A & B (Sigma<&1, ..>), which is Type; else +Sigma<A, _ => B>, which is Data
   | { k: "adt"; id: string }
   | { k: "no"; why: string };
@@ -32,7 +34,8 @@ export interface AdtD {
   id: string;
   key: Name; // the type's book key
   base: boolean; // declared in Base (named without a module in Bend source)
-  args: Ty[]; // type arguments, quantities dropped
+  args: Ty[]; // type arguments
+  quantities?: { index: number; value: Quantity }[]; // positions in the full application
   ctors: CtorD[];
 }
 export interface FnD {
@@ -64,7 +67,14 @@ export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Re
     if (depth > 20) return { k: "no", why: "deep" };
     const adt = ty_adt(A);
     if (!adt) return { k: "no", why: A ? Bend.term_wnf(C.FL.book, A).$ : "null" };
-    const xs = adt.x.filter((x) => Bend.term_wnf(C.FL.book, x).$ !== "Qua");
+    const xs: HTerm[] = [];
+    const quantities: NonNullable<AdtD["quantities"]> = [];
+    const spelling = { None: "&0", Lone: "&1", Many: "&2" } as const;
+    adt.x.forEach((x, index) => {
+      const v = Bend.term_wnf(C.FL.book, x);
+      if (v.$ === "Qua") quantities.push({ index, value: spelling[v.q.$] });
+      else xs.push(x);
+    });
     switch (adt.k) {
       case "Nat": return { k: "nat" };
       case "U32": return { k: "u32" };
@@ -72,12 +82,14 @@ export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Re
       case "Bool": return { k: "bool" };
       case "String": return { k: "string" };
       case "Cmp": return { k: "cmp" };
-      case "List": return { k: "list", e: tyOf(xs.at(-1) ?? null, depth + 1) };
+      case "List": {
+        const qty = quantities[0]?.value;
+        return { k: "list", e: tyOf(xs.at(-1) ?? null, depth + 1), ...(qty !== undefined ? { qty } : {}) };
+      }
       case "Sigma": {
         const [a, b] = xs;
-        const q = adt.x.map((x) => Bend.term_wnf(C.FL.book, x)).find((x) => x.$ === "Qua") as { q: { $: string } } | undefined;
         const p: Ty = { k: "pair", a: tyOf(a, depth + 1), b: tyOf(Bend.term_wnf(C.FL.book, Bend.App(b, DUMMY)), depth + 1) };
-        if (q?.q.$ === "Lone") p.lin = true;
+        if (quantities[0]?.value === "&1") p.lin = true;
         return p;
       }
     }
@@ -85,9 +97,10 @@ export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Re
     const tld = tld_of(adt.k);
     if (tld?.$ !== "ADT" || tld.c.length === 0) return { k: "no", why: adt.k };
     const args = xs.map((x) => tyOf(x, depth + 1));
-    const id = adt.k + (args.length ? "<" + args.map((a) => JSON.stringify(a)).join(",") + ">" : "");
+    const suffix = quantities.length ? JSON.stringify(quantities) : "";
+    const id = adt.k + (args.length ? "<" + args.map((a) => JSON.stringify(a)).join(",") + ">" : "") + suffix;
     if (!adts[id]) {
-      const d: AdtD = { id, key: adt.k, base: !!tld.b, args, ctors: [] };
+      const d: AdtD = { id, key: adt.k, base: !!tld.b, args, ...(quantities.length ? { quantities } : {}), ctors: [] };
       adts[id] = d;
       for (const c of tld.c) {
         if (adt.r.includes(c.k)) continue;

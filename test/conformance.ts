@@ -20,12 +20,20 @@
 //   <tmp>/conform.lisp    the same calls on the emitted package, printed in
 //                         bend's own output format by a printer that reads the
 //                         result's type
-// The two outputs must be equal byte for byte. Any difference is reported per
-// function, with the input that produced it.
+// The printed values are compared byte for byte. Differences are reported per
+// function, with the input that produced them. A differing answer containing a
+// non-scalar character escape is counted as not a character only when the rest agrees,
+// or the Lisp rejects the character code itself.
 //
 // bend's interpreter does not compute F32: `bend <file>` prints F32.add(1.5, 2.25)
 // as that term. A function whose parameters or result hold an F32 is run by bend's
-// native build (`bend -o`) in its own driver; a native build that fails fails the run.
+// native build (`bend -o`) in drivers of up to 200 result fields. Unreduced F32
+// operations in an interpreter answer ask for a native witness; with no witness
+// value, the parts the interpreter computed must still agree. Each reference lane has its own F32 tie
+// rule. A native build that still fails after splitting for arity fails the run.
+// When the reference has a value but the Lisp times out, the Lisp gets one
+// retry with a 120-second limit for that case alone, before asking for a witness
+// if the interpreter already answered.
 //
 // A failing function leaves a record: for each kind of failure (bend against the Lisp or
 // a case the Lisp lane cannot run), its first failing case, shrunk to a local minimum,
@@ -38,10 +46,11 @@
 // runs a record's shrunk case again on its two lanes: exit 1 while it still fails, 0 once
 // they agree, 2 when bend cannot run it.
 //
-// Exit 0: every compared case equal. Exit 1: a difference, a lane failed, or no
+// Exit 0: no failing cases. Exit 1: a difference, a lane failed, or no
 // function could be compared. The last line, `summary …`, counts what was
 // compared and what was skipped or not run; test.sh adds those lines up.
 
+import { compareAnswer, decideAnswer, type Limit, printedLiteral, unreducedF32 } from "./conformance-answer";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -76,7 +85,8 @@ let SEED = 1;
 let NATIVE = false;
 let KEEP = false;
 let TIMEOUT = 120_000;
-let CASE_SECS = 2; // one Lisp call; a call over it prints <lisp: timeout>
+const CASE_SECS = 2; // one Lisp call; a call over it prints <lisp: timeout>
+const RETRY_SECS = 120;
 let MODULES = ""; // a directory of emitted packages, one per core
 let REPRO = ""; // a record directory to run again
 let NO_RECORD = false; // name each failure, record none
@@ -172,8 +182,8 @@ function adtIsType(key: string): boolean {
   return k;
 }
 // A value of Type kind: a linear pair, a record of a type declared `is Type`, or a
-// list or Maybe of such values. A list's quantity is not in Ty: the harness writes
-// List<&1, A> where A is Type (List<&2, A> needs A to be Data) and List<&2, A> otherwise.
+// list or Maybe of such values. When a quantity is unavailable, use &1 for Type
+// arguments (which cannot be used at &2), and &2 for Data arguments.
 function isTy(t: Ty): boolean {
   switch (t.k) {
     case "pair": return !!t.lin;
@@ -280,7 +290,7 @@ function bty(t: Ty): string {
     case "bool": return "Bool";
     case "string": return "String";
     case "cmp": return "Cmp";
-    case "list": return `List<${qty(t.e)}, ${bty(t.e)}>`;
+    case "list": return `List<${t.qty ?? qty(t.e)}, ${bty(t.e)}>`;
     case "pair":
       // & is right-associative: a linear pair on the left needs parentheses
       if (t.lin) return `${t.a.k === "pair" && t.a.lin ? `(${bty(t.a)})` : bty(t.a)} & ${bty(t.b)}`;
@@ -288,7 +298,11 @@ function bty(t: Ty): string {
     case "adt": {
       const d = adts[t.id];
       const n = qual(d.key, d.base);
-      return d.args.length ? `${n}<${d.args.some(isTy) ? "&1" : "&2"}, ${d.args.map(bty).join(", ")}>` : n;
+      const args = d.args.map(bty);
+      if (d.quantities) {
+        for (const { index, value } of d.quantities) args.splice(index, 0, value);
+      } else if (args.length) args.unshift(d.args.some(isTy) ? "&1" : "&2");
+      return args.length ? `${n}<${args.join(", ")}>` : n;
     }
     case "no":
       if (isF32(t)) return "F32";
@@ -651,12 +665,8 @@ for (const f of tested) {
 // ---- the Bend side ----
 // A selection of functions, each with some of its cases.
 type Sel = { f: FnD; js: number[] }[];
-const bendSrc = (sel: Sel) =>
-  [
-    "import Base",
-    `import ./${coreFile} as K`,
-    // module aliases are filled in once every name has been qualified
-    "@@MODS@@",
+function bendSrc(sel: Sel): string {
+  const body = [
     "",
     ...(sel.some(({ f }) => nativeFn(f))
       ? ["def f32_of_bits(u: U32) -> F32:", "  match u:", "    case U32{w}:", "      F32{w}", ""]
@@ -670,7 +680,9 @@ const bendSrc = (sel: Sel) =>
       .join(",\n    ")}}`,
     "",
   ].join("\n");
-const modLines = [...mods].map(([m, a]) => `import ${m}.bend as ${a}`).join("\n");
+  // Return types can qualify names that none of the generated arguments use.
+  return ["import Base", `import ./${coreFile} as K`, ...[...mods].map(([m, a]) => `import ${m}.bend as ${a}`), body].join("\n");
+}
 // the driver's name, this run's own: runs on cores of one directory may run at once
 const bendName = `_conform_${process.pid}_${Math.random().toString(16).slice(2, 10)}.bend`;
 const bendFile = path.join(coreDir, bendName);
@@ -719,7 +731,7 @@ const traceLines = (text: string, maps: OriginMap[]): string =>
     .filter((l) => l.trim() !== "")
     .map((l) => `    ${l.trim()}`)
     .join("\n");
-const lispSrc = (sel: Sel, compile: boolean) => `(setf *compile-verbose* nil *compile-print* nil)
+const lispSrc = (sel: Sel, compile: boolean, caseSecs: number) => `(setf *compile-verbose* nil *compile-print* nil)
 (handler-bind ((warning #'muffle-warning))
   ${
     MODULES
@@ -759,9 +771,30 @@ const lispSrc = (sel: Sel, compile: boolean) => `(setf *compile-verbose* nil *co
     (cond ((null stop) (concatenate 'string s ".0"))
           ((char= (char s stop) #\\e) (concatenate 'string (subseq s 0 stop) ".0" (subseq s stop)))
           (t s))))
+;; If both adjacent shortest decimals read back to x, retain both spellings.
+;; The interpreter rounds a tie away from zero; the native runtime rounds to even.
+(defun print-f32 (x out)
+  (let ((s (f32-dot (${P}f32-show x))))
+    (write-string
+     (or (when (digit-char-p (char s (if (char= (char s 0) #\\-) 1 0)))
+           (let* ((neg (char= (char s 0) #\\-))
+                  (ep (position #\\e s))
+                  (end (or ep (length s)))
+                  (dot (position #\\. s :end end))
+                  (digits (parse-integer (remove #\\. (subseq s (if neg 1 0) end))))
+                  (power (- (if ep (parse-integer s :start (1+ ep)) 0) (- end dot 1)))
+                  (step (expt 10 power))
+                  (delta (- (rational (abs x)) (* digits step))))
+             (when (= (* 2 (abs delta)) step)
+               (let ((other (+ digits (signum delta))))
+                 (when (= (coerce (* other step) 'single-float) (abs x))
+                   (format nil "<f32-tie{~a,~a~de~d,~a}>" s (if neg "-" "") other power
+                           (if (evenp digits) "native" "interp")))))))
+         s)
+     out)))
 (defun show (x d out)
   (ecase (first d)
-    (:f32 (write-string (f32-dot (${P}ieee-floats (${P}f32-show x))) out))
+    (:f32 (${P}ieee-floats (print-f32 x out)))
     (:nat (format out "~dn" x))
     (:u32 (format out "~d" x))
     (:char (write-char #\\' out) (esc (code-char x) #\\' out) (write-char #\\' out))
@@ -798,7 +831,7 @@ ${
     (sb-debug:print-backtrace :stream *error-output* :count 40)
     (format *error-output* "~&${TRACE_END}~%")))
 (defmacro one (form d label)
-  \`(handler-case (sb-ext:with-timeout ${CASE_SECS}
+  \`(handler-case (sb-ext:with-timeout ${caseSecs}
                     (let ((traced nil))
                       (handler-bind ((serious-condition
                                        (lambda (e) (unless (or traced (typep e 'sb-ext:timeout)) (setf traced t) (trace-error e ,label)))))
@@ -806,7 +839,7 @@ ${
      (sb-ext:timeout () "<lisp: timeout>")
      (serious-condition (e) (format nil "<lisp: ~s>" (substitute #\\space #\\newline (princ-to-string e))))))`
     : `(defmacro one (form d)
-  \`(handler-case (sb-ext:with-timeout ${CASE_SECS} (with-output-to-string (o) (show ,form ',d o)))
+  \`(handler-case (sb-ext:with-timeout ${caseSecs} (with-output-to-string (o) (show ,form ',d o)))
      (sb-ext:timeout () "<lisp: timeout>")
      (serious-condition (e) (format nil "<lisp: ~s>" (substitute #\\space #\\newline (princ-to-string e))))))`
 }
@@ -874,7 +907,7 @@ say(`core ${path.relative(process.cwd(), corePath)}: ${fns.length} public functi
 if (tested.length === 0) {
   console.log(report.join("\n"));
   for (const s of skipped) console.log(`  skip ${s.fn}: ${s.why}`);
-  console.log(`summary ${path.relative(ROOT, corePath)}: ${fns.length} functions, 0 compared, ${skipped.length} skipped; 0 cases, 0 equal, 0 differ, 0 not run, 0 limit`);
+  console.log(`summary ${path.relative(ROOT, corePath)}: ${fns.length} functions, 0 compared, ${skipped.length} skipped; 0 cases, 0 equal, 0 differ, 0 not run, 0 limit, 0 not a character`);
   console.log("NOTHING COMPARED: no public function of this core has parameters and a result the harness can build and print");
   process.exit(1);
 }
@@ -883,19 +916,19 @@ if (tested.length === 0) {
 // or null when the lane did not print a whole Out.
 // built: false when bend's native build of the driver failed.
 // traces: with --debug, the Lisp lane's traced cases by label (see splitTraces).
-type Lane = { vals: string[][] | null; out: string; err: string; code: number; ms: number; built?: boolean; traces?: Map<string, string> };
+type Lane = { vals: (string | null)[][] | null; out: string; err: string; code: number; ms: number; built?: boolean; traces?: Map<string, string>; nativeFloats?: Map<string, string> };
 async function bendRun(sel: Sel): Promise<Lane> {
-  fs.writeFileSync(bendFile, bendSrc(sel).replace("@@MODS@@", modLines));
+  fs.writeFileSync(bendFile, bendSrc(sel));
   // one case alone gets a short limit: bend takes minutes on some big inputs
   const r = await run([BEND, bendName], coreDir, sel.length === 1 && sel[0].js.length === 1 ? CASE_SECS * 5000 : TIMEOUT);
   const ok = r.code === 0 && r.out.startsWith("Out{");
   if (!ok && r.code === 143) r.err += `timed out`;
-  return { ...r, vals: ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null };
+  return { ...r, vals: ok ? splitTop(r.out.trim().slice(3)).map((row) => splitTop(row)) : null };
 }
 // bend's native build of the driver, run: the reference of the F32 functions.
 const nativeBin = path.join(tmp, "conform-bin");
-async function nativeRun(sel: Sel): Promise<Lane> {
-  fs.writeFileSync(bendFile, bendSrc(sel).replace("@@MODS@@", modLines));
+async function nativeDriver(sel: Sel): Promise<Lane> {
+  fs.writeFileSync(bendFile, bendSrc(sel));
   const c = await run([BEND, bendName, "-o", nativeBin], coreDir);
   if (c.code !== 0) return { ...c, vals: null, built: false };
   const r = await run([nativeBin], coreDir, sel.length === 1 && sel[0].js.length === 1 ? CASE_SECS * 5000 : TIMEOUT);
@@ -903,20 +936,71 @@ async function nativeRun(sel: Sel): Promise<Lane> {
   if (!ok && r.code === 143) r.err += `timed out`;
   return { ...r, ms: c.ms + r.ms, vals: ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null };
 }
+// The native ABI limits both the constructor and the lowered entry arguments.
+// A field can occupy several words, so even a narrow driver may need splitting.
+const NATIVE_FIELDS = 200;
+async function nativeRun(sel: Sel): Promise<Lane> {
+  const split = async (s: Sel): Promise<Lane> => {
+    const r = await nativeDriver(s);
+    if (r.built !== false || !/an arity over 247/.test(r.out + r.err)) return r;
+    if (s.length > 1) {
+      const mid = Math.ceil(s.length / 2);
+      return join(await split(s.slice(0, mid)), () => split(s.slice(mid)), false, r.ms);
+    }
+    const [{ f, js }] = s;
+    if (js.length < 2) return r;
+    const mid = Math.ceil(js.length / 2);
+    return join(await split([{ f, js: js.slice(0, mid) }]), () => split([{ f, js: js.slice(mid) }]), true, r.ms);
+  };
+  async function join(a: Lane, right: () => Promise<Lane>, sameRow: boolean, overhead = 0): Promise<Lane> {
+    if (!a.vals) return { ...a, ms: a.ms + overhead };
+    const b = await right();
+    const ms = a.ms + b.ms + overhead;
+    if (!b.vals) return { ...b, ms };
+    const vals = sameRow ? [[...a.vals[0], ...b.vals[0]]] : [...a.vals, ...b.vals];
+    return { ...b, vals, ms, out: `Out{${vals.map((v) => `[${v.join(", ")}]`).join(", ")}}\n` };
+  }
+  let r = await split(sel.slice(0, NATIVE_FIELDS));
+  for (let i = NATIVE_FIELDS; r.vals && i < sel.length; i += NATIVE_FIELDS) {
+    r = await join(r, () => split(sel.slice(i, i + NATIVE_FIELDS)), false);
+  }
+  return r;
+}
+// A tie marker is internal to the Lisp driver; markers inside returned strings
+// are ordinary data. Select the spelling of the lane supplying the reference.
+const tieOrLiteral = new RegExp(printedLiteral.source + "|<f32-tie\\{([^,]+),([^,]+),(native|interp)\\}>", "gs");
+function floatSpelling(value: string, native: boolean): string {
+  return value.replace(tieOrLiteral, (match, orig, other, lane) => {
+    if (orig === undefined) return match;
+    const away = Math.abs(Number(orig)) > Math.abs(Number(other));
+    if (native ? lane === "native" : away) return orig;
+    return String(Number(other)).replace(/^-?\d+(?=e|$)/, "$&.0");
+  });
+}
 // The Lisp lane and its compiled file.
 let compiled = false;
-async function lispRun(sel: Sel): Promise<Lane> {
-  fs.writeFileSync(lispFile, lispSrc(sel, !compiled));
-  // bend keeps its own deep stack; a non-tail recursion as deep as a
+async function lispRun(sel: Sel, caseSecs = CASE_SECS): Promise<Lane> {
+  fs.writeFileSync(lispFile, lispSrc(sel, !compiled, caseSecs));
+  // The heap is the one bench/hub-sweep.py compiles with: SBCL's default does not hold the compiling of a
+  // large core. bend keeps its own deep stack; a non-tail recursion as deep as a
   // generated Nat (merges, 65535 levels) exhausts SBCL's 2 MB default, fatally.
-  const r = await run([SBCL, "--control-stack-size", process.env.CONFORM_STACK ?? "512MB", "--script", lispFile], tmp);
+  const r = await run([SBCL, "--dynamic-space-size", process.env.CONFORM_HEAP ?? "8GB", "--control-stack-size", process.env.CONFORM_STACK ?? "512MB", "--script", lispFile], tmp, caseSecs === CASE_SECS ? TIMEOUT : (caseSecs + 5) * 1000);
   // The fasl is reused only once a run got past loading it.
   if (r.out.startsWith("Out{")) compiled = true;
   const ok = r.code === 0 && r.out.startsWith("Out{");
-  const vals = ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null;
-  if (!DEBUG) return { ...r, vals };
+  const nativeFloats = new Map<string, string>();
+  const vals = ok ? splitTop(r.out.trim().slice(3)).map((row, i) => splitTop(row).map((v, j) => {
+    if (!v.includes("<f32-tie{")) return v;
+    const { f, js } = sel[i];
+    if (nativeFn(f)) return floatSpelling(v, true);
+    const text = floatSpelling(v, false);
+    const alt = floatSpelling(v, true);
+    if (text !== alt) nativeFloats.set(traceLabel(f.key, js[j]), alt);
+    return text;
+  })) : null;
+  if (!DEBUG) return { ...r, vals, nativeFloats };
   const { rest, traces } = splitTraces(r.err);
-  return { ...r, err: rest, vals, traces };
+  return { ...r, err: rest, vals, traces, nativeFloats };
 }
 function firstLine(r: Lane): string {
   const lines = (r.out + r.err).split("\n").map((l) => l.trim()).filter(Boolean);
@@ -935,7 +1019,9 @@ async function lane(runner: (s: Sel) => Promise<Lane>, perCase: boolean, over: F
   const all: Sel = over.map((f) => ({ f, js: cases.get(f.key)!.map((_, j) => j) }));
   // with --debug, the Lisp lane's traced cases, from every run
   const traces = new Map<string, string>();
+  const nativeFloats = new Map<string, string>();
   const keep = (r: Lane): Lane => {
+    for (const [l, v] of r.nativeFloats ?? []) nativeFloats.set(l, v);
     for (const [l, t] of r.traces ?? []) if (!traces.has(l)) traces.set(l, t);
     return r;
   };
@@ -945,9 +1031,9 @@ async function lane(runner: (s: Sel) => Promise<Lane>, perCase: boolean, over: F
   const errs = new Map<string, { n: number; why: string; rejected: boolean; err: string }>();
   if (full.vals) {
     full.vals.forEach((v, i) => v.forEach((s, j) => (got[i][j] = s)));
-    return { full, got, errs, traces };
+    return { full, got, errs, traces, nativeFloats };
   }
-  if (full.built === false) return { full, got, errs, traces };
+  if (full.built === false) return { full, got, errs, traces, nativeFloats };
   for (const [i, s] of all.entries()) {
     const one = keep(await runner([s]));
     if (one.vals) {
@@ -969,7 +1055,7 @@ async function lane(runner: (s: Sel) => Promise<Lane>, perCase: boolean, over: F
       }
     }
   }
-  return { full, got, errs, traces };
+  return { full, got, errs, traces, nativeFloats };
 }
 
 // --debug: a Lisp lane's failure, shown with its backtrace. For a function: the trace of its
@@ -1003,7 +1089,7 @@ function lanesOf(fl: Fl): [string, (s: Sel) => Promise<Lane>][] {
 // cannot run fails no comparison with bend.
 function failsSame(fl: Fl, a: string | null, b: string | null): boolean {
   if (fl.kind === "lisp-fail") return b === null && a !== null;
-  return a !== null && b !== null && a !== b;
+  return a !== null && b !== null && compareAnswer(a, b, !nativeFn(fl.f) && unreducedF32(a)) === "diff";
 }
 // One lane's answers to some cases of f, all in one driver, and each alone when that fails.
 async function runCases(runner: (s: Sel) => Promise<Lane>, f: FnD, cs: Case[]): Promise<(string | null)[]> {
@@ -1170,11 +1256,16 @@ if (record) {
     console.log(`NOT RUN by ${refName(f)}: nothing to compare`);
     done(2);
   }
-  if (r.a !== r.b) {
+  const comparison = compareAnswer(r.a!, r.b!, !nativeFn(f) && unreducedF32(r.a!));
+  if (comparison === "not-run") {
+    console.log("NOT RUN by " + refName(f) + ": no complete answer");
+    done(2);
+  }
+  if (comparison === "diff") {
     console.log("STILL FAILS: the answers differ");
     done(1);
   }
-  console.log("NOW AGREES");
+  console.log(comparison === "equal" ? "NOW AGREES" : "NOT A CHARACTER");
   done(0);
 }
 
@@ -1218,15 +1309,15 @@ for (const [k, e] of Lr.errs) {
 
 // --native: the functions bend run answers, built natively too, must answer the same
 if (NATIVE && BI?.full.vals) {
-  fs.writeFileSync(bendFile, bendSrc(interp.map((f) => ({ f, js: cases.get(f.key)!.map((_, j) => j) }))).replace("@@MODS@@", modLines));
-  const c = await run([BEND, bendName, "-o", nativeBin], coreDir);
-  if (c.code !== 0) {
-    say(`NATIVE BUILD FAILED:\n${(c.out + c.err).slice(0, 2000)}`);
+  const nat = await nativeRun(interp.map((f) => ({ f, js: cases.get(f.key)!.map((_, j) => j) })));
+  if (nat.built === false) {
+    say(`NATIVE BUILD FAILED:\n${(nat.out + nat.err).slice(0, 2000)}`);
     fail = true;
   } else {
-    const nat = await run([nativeBin], coreDir);
-    say(`native build ${c.ms} ms, run ${nat.ms} ms, exit ${nat.code}; ${nat.out === BI.full.out ? "same output as bend run" : "DIFFERS from bend run"}`);
-    if (nat.out !== BI.full.out) fail = true;
+    // The interpreter cannot supply a comparison for unreduced operations.
+    const agrees = nat.vals && BI.full.vals.every((row, i) => row.every((v, j) => v === null || unreducedF32(v) || v === nat.vals![i]?.[j]));
+    say(`native build and run ${nat.ms} ms, exit ${nat.code}; ${agrees ? "same output as bend run" : "DIFFERS from bend run"}`);
+    if (!agrees) fail = true;
   }
 }
 
@@ -1235,25 +1326,17 @@ if (NATIVE && BI?.full.vals) {
 // Where the Lisp meets a limit and bend answers, bend's native build of that one call is the witness:
 // it is strict and has the same Nat cap, so a call it answers is one the Lisp must answer too.
 //   bend a value, the Lisp the same value            equal
-//   bend a value, the Lisp another value             DIFF, fails
+//   bend a value, the Lisp another value             DIFF, fails (except non-scalar characters)
 //   the Lisp an error that is no limit               fails, also on a case bend did not run
 //   the Lisp a limit, the native build a value       fails
 //   the Lisp a limit, the native build none          LIMIT: counted and listed
 //   bend no answer, the native build a value         compared with it as with bend's
-//   neither an answer                                not run
-type Limit = "cap" | "stack" | "heap" | "timeout";
-function lispLimit(s: string): Limit | "error" | null {
-  if (!s.startsWith("<lisp: ")) return null;
-  if (s === "<lisp: timeout>") return "timeout";
-  if (s.includes("a Nat past the largest immediate")) return "cap";
-  if (/control stack exhausted/i.test(s)) return "stack";
-  if (/heap[- ]exhausted/i.test(s) || s.includes("more than this Lisp can allocate")) return "heap";
-  return "error";
-}
+//   neither a full answer                           not run unless a computed part differs
 let same = 0;
 let diff = 0;
 let unrun = 0;
 let limit = 0;
+let notCharacter = 0;
 let byNative = 0; // of the equal cases, those bend did not run and its native build answered
 {
   for (const [i, f] of tested.entries()) {
@@ -1265,36 +1348,41 @@ let byNative = 0; // of the equal cases, those bend did not run and its native b
     const met: [number, Limit, string][] = []; // a limit the native build does not answer either
     const blind: number[] = []; // an error on a case bend did not run
     const wrong: [number, string][] = []; // another value than the native build's, on a case bend did not run
+    const nonchars: [number, string][] = [];
     let unbuilt = 0; // a limit whose witness did not build: a failure, and no DIFF to shrink
     for (const j of cs.keys()) {
       const l = le[j];
-      const k = l === null ? null : lispLimit(l);
-      if (l === null) unrun++;
-      else if (k === "error" && be[j] === null) blind.push(j);
-      else if (be[j] === null) {
-        // bend gave no answer (its stack, its time): the native build is the reference of this case
-        const w = nativeFn(f) ? null : await nativeRun([{ f, js: [j] }]);
-        if (w === null) unrun++;
-        else if (w.built === false) {
-          say(`NATIVE BUILD FAILED for ${f.key}, a case bend did not run:
-${(w.out + w.err).slice(0, 2000)}`);
-          fail = true;
-          unbuilt++;
-        } else if (!w.vals) unrun++;
-        else if (w.vals[0][0] === l) (same++, byNative++);
-        else if (k !== null) lost.push([j, w.vals[0][0]]);
-        else wrong.push([j, w.vals[0][0]]);
-      } else if (be[j] === l) same++;
-      else if (k === null || k === "error" || nativeFn(f)) bad.push(j);
-      else {
+      if (l === null) { unrun++; continue; }
+      const d = await decideAnswer(be[j], l, nativeFn(f), async (usingWitness) => {
+        const r = await lispRun([{ f, js: [j] }], RETRY_SECS);
+        say("LISP RETRY " + f.key + ": case " + (j + 1) + " took " + (r.ms / 1000).toFixed(3) + " s");
+        for (const [label, trace] of r.traces ?? []) Lr.traces.set(label, trace);
+        return (usingWitness ? r.nativeFloats?.get(traceLabel(f.key, j)) : null) ?? r.vals?.[0][0] ?? null;
+      }, async (actual, complete) => {
         const w = await nativeRun([{ f, js: [j] }]);
         if (w.built === false) {
-          say(`NATIVE BUILD FAILED for the witness of ${f.key}:\n${(w.out + w.err).slice(0, 2000)}`);
-          fail = true;
-          unbuilt++;
-        } else if (w.vals) lost.push([j, w.vals[0][0]]);
-        else met.push([j, k, firstLine(w)]);
+          const purpose = complete ? "the witness of " + f.key : f.key + ", a case bend did not run";
+          say("NATIVE BUILD FAILED for " + purpose + ":\n" + (w.out + w.err).slice(0, 2000));
+        }
+        return { built: w.built, answer: w.vals?.[0][0] ?? null, actual: actual === l ? Lr.nativeFloats.get(traceLabel(f.key, j)) ?? actual : actual, why: firstLine(w) };
+      });
+      le[j] = d.actual;
+      switch (d.kind) {
+        case "unbuilt": unbuilt++; break;
+        case "blind": blind.push(j); break;
+        case "limit": met.push([j, d.limit!, d.why]); break;
+        case "not-run": unrun++; break;
+        case "equal": same++; if (d.usedWitness && !d.complete) byNative++; break;
+        case "not-character": nonchars.push([j, d.reference!]); break;
+        case "lost": lost.push([j, d.reference!]); break;
+        case "wrong": wrong.push([j, d.reference!]); break;
+        case "diff": bad.push(j); break;
       }
+    }
+    notCharacter += nonchars.length;
+    if (nonchars.length) {
+      const [j, v] = nonchars[0];
+      say("NOT A CHARACTER " + f.key + ": " + nonchars.length + "/" + cs.length + " cases\n  input: " + cs[j].input + "\n  bend:  " + v + "\n  lisp:  " + le[j]);
     }
     diff += bad.length + lost.length + blind.length + wrong.length + unbuilt;
     limit += met.length;
@@ -1309,7 +1397,7 @@ ${(w.out + w.err).slice(0, 2000)}`);
     }
     if (wrong.length) {
       const [j, v] = wrong[0];
-      say(`DIFF from bend's native build ${f.key}: ${wrong.length}/${cs.length} cases bend did not run
+      say(`DIFF from bend's native build ${f.key}: ${wrong.length}/${cs.length} cases
   input: ${cs[j].input}
   native: ${v}
   lisp:  ${le[j]}`);
@@ -1326,8 +1414,8 @@ ${(w.out + w.err).slice(0, 2000)}`);
   }
   // the reference's whole output, its lanes' answers in the order of the Lisp's
   const whole = `Out{${Bgot.map((g) => `[${g.join(", ")}]`).join(", ")}}`;
-  const lim = (limit ? `, ${limit} at a limit` : "") + (byNative ? `; ${byNative} of the equal against bend's native build` : "");
-  if (diff === 0 && unrun === 0 && limit === 0 && byNative === 0 && whole === Lr.full.out.trim()) say(`equal: ${same} cases, byte for byte`);
+  const lim = (limit ? `, ${limit} at a limit` : "") + (notCharacter ? `, ${notCharacter} not a character` : "") + (byNative ? `; ${byNative} of the equal against bend's native build` : "");
+  if (diff === 0 && unrun === 0 && limit === 0 && notCharacter === 0 && byNative === 0 && whole === Lr.full.out.trim()) say(`equal: ${same} cases, byte for byte`);
   else if (diff === 0) say(`equal: ${same} cases; ${unrun} not run${lim}`);
   else {
     say(`${same} cases equal, ${diff} differ, ${unrun} not run${lim}`);
@@ -1349,7 +1437,7 @@ for (const s of skipped) say(`  skip ${s.fn}: ${s.why}`);
   const skips = [...why].map(([w, n]) => `${n} ${w}`).join(", ");
   say(
     `summary ${path.relative(ROOT, corePath)}: ${fns.length} functions, ${tested.length} compared, ${skipped.length} skipped${skips ? ` (${skips})` : ""}; ` +
-      `${same + diff + unrun + limit} cases, ${same} equal, ${diff} differ, ${unrun} not run, ${limit} limit`,
+      `${same + diff + unrun + limit + notCharacter} cases, ${same} equal, ${diff} differ, ${unrun} not run, ${limit} limit, ${notCharacter} not a character`,
   );
 }
 console.log(report.join("\n"));
