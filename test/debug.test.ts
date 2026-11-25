@@ -36,7 +36,7 @@ async function sbcl(forms: string[]): Promise<{ out: string; err: string; code: 
 const load = (lisp: string) => `(handler-bind ((warning #'muffle-warning)) (load (compile-file ${JSON.stringify(lisp)} :verbose nil :print nil)))`;
 // the call's error and the backtrace where it was signalled, on the output
 const traced = (form: string) =>
-  `(block nil (handler-bind ((error (lambda (e) (format t "~a~%" e) (sb-debug:print-backtrace :count 30) (return)))) ${form}))`;
+  `(block nil (handler-bind ((error (lambda (e) (format t "~a~%" e) (sb-debug:print-backtrace :count 30 :stream *standard-output*) (return)))) ${form}))`;
 
 test("--debug changes the policy lines and nothing else, for every fixture", async () => {
   for (const name of NAMES) {
