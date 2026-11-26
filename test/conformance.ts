@@ -870,11 +870,28 @@ ${sel
 const lispFile = path.join(tmp, "conform.lisp");
 
 // ---- run ----
+// The runs that have not ended. A tool that is stopped stops them and takes its files with it:
+// several run at once, and none of them ends by itself on a case no lane finishes.
+const running = new Set<{ kill: () => void }>();
+for (const sig of ["SIGTERM", "SIGINT"] as const) {
+  process.on(sig, () => {
+    for (const p of running) p.kill();
+    if (!KEEP) {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      // the drivers lie next to the core, each named after this run
+      const stem = bendName.replace(/\.bend$/, "");
+      for (const e of fs.readdirSync(coreDir)) if (e.startsWith(stem)) fs.rmSync(path.join(coreDir, e), { force: true });
+    }
+    process.exit(sig === "SIGTERM" ? 143 : 130);
+  });
+}
 async function run(cmd: string[], cwd: string, timeout = TIMEOUT): Promise<{ out: string; err: string; code: number; ms: number }> {
   const t0 = performance.now();
   const p = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, BEND_NO_TELEMETRY: "1" }, timeout });
+  running.add(p);
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   const code = await p.exited;
+  running.delete(p);
   return { out, err, code, ms: Math.round(performance.now() - t0) };
 }
 
@@ -919,6 +936,7 @@ if (tested.length === 0) {
   for (const s of skipped) console.log(`  skip ${s.fn}: ${s.why}`);
   console.log(`summary ${path.relative(ROOT, corePath)}: ${fns.length} functions, 0 compared, ${skipped.length} skipped; 0 cases, 0 equal, 0 differ, 0 not run, 0 limit, 0 not a character`);
   console.log("NOTHING COMPARED: no public function of this core has parameters and a result the harness can build and print");
+  if (!KEEP) fs.rmSync(tmp, { recursive: true, force: true });
   process.exit(1);
 }
 
