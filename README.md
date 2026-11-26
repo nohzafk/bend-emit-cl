@@ -232,6 +232,13 @@ bun test ./test
 
 `conformance.ts --debug` emits with `--debug` and translates SBCL error backtraces back to Bend via `src/backtrace.ts`. Fixtures can bound generated `Nat` values with `# conformance: nat-max <N> [<def> ...]` and exclude functions with `# conformance: skip <def> ... -- <why>`. Functions involving `F32` compare against Bend's native build (`bend -o`).
 
+The reference lanes allow 120 seconds for a multi-case whole-file run and for each native build
+(`--timeout S`). If the whole run fails, a retry of one function with multiple cases
+gets 20 seconds (`--fn-timeout S`). One-case runs get 10 seconds in the interpreter
+and 10 seconds in the native binary. Up to four one-case jobs, including native
+witnesses, run at once (`--case-jobs N`; set it to 1 for serial runs). Lisp runs
+stay sequential and keep their own time limits.
+
 ### What the comparison counts
 
 The value is taken from `bend` (the checker's normalizer, which answers on the most inputs); Bend's native build is asked about a limit, and about a case `bend` gives no answer for (its stack, its time, or an unreduced `F32` operation). For each generated case:
@@ -248,7 +255,7 @@ The value is taken from `bend` (the checker's normalizer, which answers on the m
 | no answer | a limit | a value | fails, as above |
 | no answer | a value or a limit | no value | not run |
 
-A limit is the `Nat` cap, the control stack, the heap (an `Array` too large to allocate with it) or the case's time. When the interpreter has a value and the Lisp times out, that Lisp call gets one retry alone with a 120-second limit before asking for a witness. If only the witness has a value, the Lisp still gets the retry. A limit case costs one native build and up to ten seconds to run the witness. If the interpreter prints an unreduced `F32` application and the witness gives no value, only that application is ignored: a difference elsewhere fails the case. A non-scalar character escape can match one character in the Lisp answer, but a difference elsewhere still fails. This mismatch, or the Lisp type error rejecting the character code itself, is `NOT A CHARACTER`: counted and listed once per function without failing. Identical complete answers still count as equal. The summary line ends `<n> differ, <n> not run, <n> limit, <n> not a character`.
+A limit is the `Nat` cap, the control stack, the heap (an `Array` too large to allocate with it) or the case's time. When the interpreter has a value and the Lisp times out, that Lisp call gets one retry alone with a 120-second limit before asking for a witness. If only the witness has a value, the Lisp still gets the retry. A limit case costs one native build and up to five seconds to run the witness. If the interpreter prints an unreduced `F32` application and the witness gives no value, only that application is ignored: a difference elsewhere fails the case. A non-scalar character escape can match one character in the Lisp answer, but a difference elsewhere still fails. This mismatch, or the Lisp type error rejecting the character code itself, is `NOT A CHARACTER`: counted and listed once per function without failing. Identical complete answers still count as equal. The summary line ends `<n> differ, <n> not run, <n> limit, <n> not a character`.
 
 ### Failure records
 

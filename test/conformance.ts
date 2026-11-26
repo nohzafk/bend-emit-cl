@@ -2,7 +2,7 @@
 // conform: the emitted Lisp of a core against bend's own run of the same core,
 // on the same generated inputs.
 //
-//   bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--modules <dir>] [--no-record] [--variant <json>] [--debug]
+//   bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--fn-timeout S] [--case-jobs N] [--modules <dir>] [--no-record] [--variant <json>] [--debug]
 //
 // With --modules, the core is tested as emitted in the image at <dir>. NAMES.json
 // gives its package and the files to load, in order through the core itself.
@@ -85,6 +85,10 @@ let SEED = 1;
 let NATIVE = false;
 let KEEP = false;
 let TIMEOUT = 120_000;
+let FN_TIMEOUT = 20_000;
+let CASE_JOBS = 4;
+const BEND_CASE_TIMEOUT = 10_000;
+const NATIVE_CASE_TIMEOUT = 10_000;
 const CASE_SECS = 2; // one Lisp call; a call over it prints <lisp: timeout>
 const RETRY_SECS = 120;
 let MODULES = ""; // a directory of emitted packages, one per core
@@ -99,12 +103,18 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === "--native") NATIVE = true;
   else if (a === "--keep") KEEP = true;
   else if (a === "--timeout") TIMEOUT = Number(argv[++i]) * 1000;
+  else if (a === "--fn-timeout") FN_TIMEOUT = Number(argv[++i]) * 1000;
+  else if (a === "--case-jobs") CASE_JOBS = Number(argv[++i]);
   else if (a === "--modules") MODULES = path.resolve(argv[++i]);
   else if (a === "--repro") REPRO = path.resolve(argv[++i]);
   else if (a === "--no-record") NO_RECORD = true;
   else if (a === "--variant") VARIANT = JSON.parse(argv[++i]);
   else if (a === "--debug") DEBUG = true;
   else corePath = a;
+}
+if (!Number.isFinite(FN_TIMEOUT) || FN_TIMEOUT < 1 || !Number.isSafeInteger(CASE_JOBS) || CASE_JOBS < 1) {
+  console.error("--fn-timeout requires a positive number of seconds (at least 0.001); --case-jobs requires a positive integer");
+  process.exit(2);
 }
 // --repro: the record says the core, the function, its lanes and its case
 type Kind = "diff" | "lisp-fail";
@@ -130,7 +140,7 @@ if (REPRO) {
   N = record.cases;
 }
 if (!corePath) {
-  console.error("usage: bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--modules <dir>] [--no-record] [--variant <json>] [--debug] | --repro <record dir>");
+  console.error("usage: bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--fn-timeout S] [--case-jobs N] [--modules <dir>] [--no-record] [--variant <json>] [--debug] | --repro <record dir>");
   process.exit(2);
 }
 corePath = path.resolve(corePath);
@@ -917,21 +927,27 @@ if (tested.length === 0) {
 // built: false when bend's native build of the driver failed.
 // traces: with --debug, the Lisp lane's traced cases by label (see splitTraces).
 type Lane = { vals: (string | null)[][] | null; out: string; err: string; code: number; ms: number; built?: boolean; traces?: Map<string, string>; nativeFloats?: Map<string, string> };
-async function bendRun(sel: Sel): Promise<Lane> {
-  fs.writeFileSync(bendFile, bendSrc(sel));
-  // one case alone gets a short limit: bend takes minutes on some big inputs
-  const r = await run([BEND, bendName], coreDir, sel.length === 1 && sel[0].js.length === 1 ? CASE_SECS * 5000 : TIMEOUT);
+const driver = { name: bendName, file: bendFile, bin: path.join(tmp, "conform-bin") };
+type Driver = typeof driver;
+
+function referenceTimeout(sel: Sel, functionRetry: boolean, caseTimeout: number): number {
+  if (sel.length === 1 && sel[0].js.length === 1) return caseTimeout;
+  return functionRetry ? FN_TIMEOUT : TIMEOUT;
+}
+
+async function bendRun(sel: Sel, functionRetry = false, d = driver): Promise<Lane> {
+  fs.writeFileSync(d.file, bendSrc(sel));
+  const r = await run([BEND, d.name], coreDir, referenceTimeout(sel, functionRetry, BEND_CASE_TIMEOUT));
   const ok = r.code === 0 && r.out.startsWith("Out{");
   if (!ok && r.code === 143) r.err += `timed out`;
   return { ...r, vals: ok ? splitTop(r.out.trim().slice(3)).map((row) => splitTop(row)) : null };
 }
 // bend's native build of the driver, run: the reference of the F32 functions.
-const nativeBin = path.join(tmp, "conform-bin");
-async function nativeDriver(sel: Sel): Promise<Lane> {
-  fs.writeFileSync(bendFile, bendSrc(sel));
-  const c = await run([BEND, bendName, "-o", nativeBin], coreDir);
+async function nativeDriver(sel: Sel, functionRetry: boolean, d: Driver): Promise<Lane> {
+  fs.writeFileSync(d.file, bendSrc(sel));
+  const c = await run([BEND, d.name, "-o", d.bin], coreDir);
   if (c.code !== 0) return { ...c, vals: null, built: false };
-  const r = await run([nativeBin], coreDir, sel.length === 1 && sel[0].js.length === 1 ? CASE_SECS * 5000 : TIMEOUT);
+  const r = await run([d.bin], coreDir, referenceTimeout(sel, functionRetry, NATIVE_CASE_TIMEOUT));
   const ok = r.code === 0 && r.out.startsWith("Out{");
   if (!ok && r.code === 143) r.err += `timed out`;
   return { ...r, ms: c.ms + r.ms, vals: ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null };
@@ -939,9 +955,9 @@ async function nativeDriver(sel: Sel): Promise<Lane> {
 // The native ABI limits both the constructor and the lowered entry arguments.
 // A field can occupy several words, so even a narrow driver may need splitting.
 const NATIVE_FIELDS = 200;
-async function nativeRun(sel: Sel): Promise<Lane> {
+async function nativeRun(sel: Sel, functionRetry = false, d = driver): Promise<Lane> {
   const split = async (s: Sel): Promise<Lane> => {
-    const r = await nativeDriver(s);
+    const r = await nativeDriver(s, functionRetry, d);
     if (r.built !== false || !/an arity over 247/.test(r.out + r.err)) return r;
     if (s.length > 1) {
       const mid = Math.ceil(s.length / 2);
@@ -1011,11 +1027,48 @@ function firstLine(r: Lane): string {
 // bend checked the generated driver and refused it: a harness fault, not a case bend cannot run
 const rejected = (r: Lane): boolean => /SOME PROOFS FAIL/.test(r.out + r.err);
 
+// A batch owns its drivers until all its children exit. Yield in case order
+// so the report (and the files left by --keep) do not depend on completion order.
+let caseDriverId = 0;
+async function* caseRuns<T>(js: number[], runCase: (j: number, d: Driver, earlier: Promise<void>) => Promise<T>) {
+  for (let i = 0; i < js.length; i += CASE_JOBS) {
+    const batch = js.slice(i, i + CASE_JOBS);
+    const scratch = batch.map(() => {
+      const id = caseDriverId++;
+      const name = bendName.replace(/\.bend$/, `_${id}.bend`);
+      return { name, file: path.join(coreDir, name), bin: path.join(tmp, `conform-bin-${id}`) };
+    });
+    try {
+      let earlier = Promise.resolve();
+      const runs = batch.map((j, k) => {
+        const job = runCase(j, scratch[k], earlier);
+        earlier = Promise.all([earlier, job.then(() => {}, () => {})]).then(() => {});
+        return job;
+      });
+      const results = await Promise.allSettled(runs);
+      for (const [k, r] of results.entries()) {
+        if (r.status === "rejected") throw r.reason;
+        const d = scratch[k];
+        if (KEEP) {
+          if (fs.existsSync(d.file)) fs.renameSync(d.file, driver.file);
+          if (fs.existsSync(d.bin)) fs.renameSync(d.bin, driver.bin);
+        }
+        yield [batch[k], r.value] as const;
+      }
+    } finally {
+      for (const d of scratch) {
+        fs.rmSync(d.file, { force: true });
+        fs.rmSync(d.bin, { force: true });
+      }
+    }
+  }
+}
+
 // Run every case; when the whole run fails, run each function alone, and when
 // that fails (and perCase), each of its cases alone. A case the lane cannot
 // run stays null; the first error line is kept for the report.
 // A native build that fails is not retried: the run has failed.
-async function lane(runner: (s: Sel) => Promise<Lane>, perCase: boolean, over: FnD[] = tested) {
+async function lane(runner: (s: Sel, functionRetry?: boolean, d?: Driver) => Promise<Lane>, perCase: boolean, over: FnD[] = tested) {
   const all: Sel = over.map((f) => ({ f, js: cases.get(f.key)!.map((_, j) => j) }));
   // with --debug, the Lisp lane's traced cases, from every run
   const traces = new Map<string, string>();
@@ -1035,7 +1088,7 @@ async function lane(runner: (s: Sel) => Promise<Lane>, perCase: boolean, over: F
   }
   if (full.built === false) return { full, got, errs, traces, nativeFloats };
   for (const [i, s] of all.entries()) {
-    const one = keep(await runner([s]));
+    const one = keep(await runner([s], perCase));
     if (one.vals) {
       one.vals[0].forEach((v, j) => (got[i][j] = v));
       continue;
@@ -1044,8 +1097,8 @@ async function lane(runner: (s: Sel) => Promise<Lane>, perCase: boolean, over: F
       errs.set(s.f.key, { n: s.js.length, why: firstLine(one), rejected: rejected(one), err: one.err });
       continue;
     }
-    for (const j of s.js) {
-      const r = keep(await runner([{ f: s.f, js: [j] }]));
+    for await (const [j, result] of caseRuns(s.js, (j, d) => runner([{ f: s.f, js: [j] }], false, d))) {
+      const r = keep(result);
       if (r.vals) got[i][j] = r.vals[0][0];
       else {
         const e = errs.get(s.f.key) ?? { n: 0, why: firstLine(r), rejected: false, err: r.err };
@@ -1279,7 +1332,7 @@ const BI = interp.length ? await lane(bendRun, true, interp) : null;
 const BN = native.length ? await lane(nativeRun, true, native) : null;
 // the reference's answers, one row per tested function
 const Bgot = tested.map((f) => (nativeFn(f) ? BN!.got[native.indexOf(f)] : BI!.got[interp.indexOf(f)]));
-const Lr = await lane(lispRun, false);
+const Lr = await lane((s) => lispRun(s), false);
 say(
   [BI && `bend run ${BI.full.ms} ms, exit ${BI.full.code}`, BN && `bend native build and run ${BN.full.ms} ms, exit ${BN.full.code}`, `sbcl ${Lr.full.ms} ms, exit ${Lr.full.code}`]
     .filter(Boolean)
@@ -1350,22 +1403,31 @@ let byNative = 0; // of the equal cases, those bend did not run and its native b
     const wrong: [number, string][] = []; // another value than the native build's, on a case bend did not run
     const nonchars: [number, string][] = [];
     let unbuilt = 0; // a limit whose witness did not build: a failure, and no DIFF to shrink
-    for (const j of cs.keys()) {
+    const decisions = caseRuns([...cs.keys()], async (j, driver, earlier) => {
       const l = le[j];
-      if (l === null) { unrun++; continue; }
+      if (l === null) return null;
+      const lines: string[] = [];
       const d = await decideAnswer(be[j], l, nativeFn(f), async (usingWitness) => {
+        // Lisp retries share one driver and fasl, and must run in case order.
+        await earlier;
         const r = await lispRun([{ f, js: [j] }], RETRY_SECS);
-        say("LISP RETRY " + f.key + ": case " + (j + 1) + " took " + (r.ms / 1000).toFixed(3) + " s");
+        lines.push("LISP RETRY " + f.key + ": case " + (j + 1) + " took " + (r.ms / 1000).toFixed(3) + " s");
         for (const [label, trace] of r.traces ?? []) Lr.traces.set(label, trace);
         return (usingWitness ? r.nativeFloats?.get(traceLabel(f.key, j)) : null) ?? r.vals?.[0][0] ?? null;
       }, async (actual, complete) => {
-        const w = await nativeRun([{ f, js: [j] }]);
+        const w = await nativeRun([{ f, js: [j] }], false, driver);
         if (w.built === false) {
           const purpose = complete ? "the witness of " + f.key : f.key + ", a case bend did not run";
-          say("NATIVE BUILD FAILED for " + purpose + ":\n" + (w.out + w.err).slice(0, 2000));
+          lines.push("NATIVE BUILD FAILED for " + purpose + ":\n" + (w.out + w.err).slice(0, 2000));
         }
         return { built: w.built, answer: w.vals?.[0][0] ?? null, actual: actual === l ? Lr.nativeFloats.get(traceLabel(f.key, j)) ?? actual : actual, why: firstLine(w) };
       });
+      return { d, lines };
+    });
+    for await (const [j, result] of decisions) {
+      if (result === null) { unrun++; continue; }
+      const { d, lines } = result;
+      lines.forEach(say);
       le[j] = d.actual;
       switch (d.kind) {
         case "unbuilt": unbuilt++; break;

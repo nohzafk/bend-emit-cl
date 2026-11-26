@@ -244,6 +244,8 @@ def run_values(
             os.path.join(emitter, "test", "conformance.ts"),
             os.path.join(copy, row["file"]),
             "--no-record",
+            "--fn-timeout",
+            "120",
             "--cases",
             str(cases),
         ]
