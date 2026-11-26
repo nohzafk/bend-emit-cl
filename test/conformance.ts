@@ -35,7 +35,8 @@
 // A run is limited to 10 s for the whole file, --fn-timeout (10 s) for one function and
 // 5 s for one case; --timeout (120 s) limits each build and the Lisp lane's run. When the
 // reference has a value and the Lisp times out, the Lisp gets one retry of 10 s for that
-// case alone.
+// case alone. CONFORM_NATIVE_CASE_SECS (default 5) and CONFORM_LISP_CASE_SECS
+// (default 2) set the per-case limits in seconds, including fractional seconds.
 //
 // A failing function leaves a record: for each kind of failure (bend against the Lisp or
 // a case the Lisp lane cannot run), its first failing case, shrunk to a local minimum,
@@ -52,7 +53,7 @@
 // function could be compared. The last line, `summary …`, counts what was
 // compared and what was skipped or not run; test.sh adds those lines up.
 
-import { compareAnswer, decideAnswer, type Limit, printedLiteral } from "./conformance-answer";
+import { compareAnswer, decideAnswer, type Limit, NOT_ASKED, printedLiteral } from "./conformance-answer";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -100,9 +101,24 @@ let pastBudget = 0; // functions the native build was not given alone
 let unasked = 0; // witnesses the native build was not asked for
 // the limits of a run of the native build (not of its build, which --timeout limits)
 const FILE_TIMEOUT = 10_000;
-const CASE_TIMEOUT = 5_000;
-const CASE_SECS = 2; // one Lisp call; a call over it prints <lisp: timeout>
-const RETRY_SECS = 10;
+function caseSeconds(name: string, fallback: number): number {
+  const seconds = Number(process.env[name] ?? fallback);
+  if (!Number.isFinite(seconds) || seconds <= 0) throw new Error(`${name} must be a positive number of seconds`);
+  return seconds;
+}
+const CASE_TIMEOUT = Math.ceil(caseSeconds("CONFORM_NATIVE_CASE_SECS", 5) * 1000);
+const CASE_SECS = caseSeconds("CONFORM_LISP_CASE_SECS", 2); // over it: <lisp: timeout>
+// A Lisp call that timed out where the reference has a value is tried again alone only when bend's
+// native build itself takes long for that case alone: for RETRY_TIMES the seconds it takes, RETRY_MOST
+// at most. An input on which the native build runs for seconds (a loop of 2^32 rounds) is slow on the
+// Lisp too, and slower is not a missing value; where the native build answers at once, a Lisp call over
+// CASE_SECS is a missing value and waiting again would not change that.
+const RETRY_TIMES = 8;
+const RETRY_MOST = 60;
+const RETRY_FROM = 2;
+// Two waits suggest the function will not finish for its other inputs either;
+// asking it about more cases would only add waits.
+const FN_WAITS = 2;
 let MODULES = ""; // a directory of emitted packages, one per core
 let REPRO = ""; // a record directory to run again
 let NO_RECORD = false; // name each failure, record none
@@ -600,6 +616,68 @@ function escChar(ch: string, q: string): string {
 }
 const escStr = (s: string, q: string) => [...s].map((ch) => escChar(ch, q)).join("");
 
+// An alternate value for an empty list or nullary constructor needs no random
+// draws. Stop at a recursive type already on this particular construction path.
+function inhabitant(t: Ty, seen = new Set<string>(), except?: CtorD): V | undefined {
+  switch (t.k) {
+    case "nat": case "u32": case "char": case "no": return { t: "num", v: 0 };
+    case "bool": return { t: "bool", v: false };
+    case "cmp": return { t: "cmp", v: "EQ" };
+    case "string": return { t: "str", v: "" };
+    case "list": return { t: "list", xs: [] };
+    case "pair": {
+      const a = inhabitant(t.a, seen), b = inhabitant(t.b, seen);
+      return a && b && { t: "pair", a, b };
+    }
+    case "adt": {
+      const nested = seen.has(t.id);
+      const next = new Set(seen).add(t.id);
+      for (const c of adts[t.id].ctors) {
+        if (c === except || (nested && c.fields.length)) continue;
+        const xs = c.fields.map((f) => inhabitant(f.ty, next));
+        if (xs.every((x) => x !== undefined)) return { t: "ctr", c, xs };
+      }
+    }
+  }
+}
+
+// The native driver decodes these leaves with an argv-derived zero, never with
+// a value the C compiler saw in the call. The record/display uses the literals.
+function nativeVal(t: Ty, v: V): string {
+  const word = (n: number) => `U32.xor(${n}, z)`;
+  const char = (n: number) => `Char.from_u32(${word(n)})`;
+  const choose = (other: V | undefined) => other
+    ? `Bool.pick(${bty(t)}, U32.is_zero(z), ${bval(t, v)}, ${bval(t, other)})`
+    : bval(t, v);
+  switch (t.k) {
+    case "nat": return `Nat.add(${bval(t, v)}, U32.to_nat(z))`;
+    case "u32": return `U32.xor(${bval(t, v)}, z)`;
+    case "char": return char((v as Extract<V, { t: "num" }>).v);
+    case "bool": return `Bool.xor(${bval(t, v)}, U32.is_ne(z, 0))`;
+    case "cmp": return `U32.cmp(${word(["LT", "EQ", "GT"].indexOf((v as Extract<V, { t: "cmp" }>).v))}, 1)`;
+    case "string": return [...(v as Extract<V, { t: "str" }>).v].reduceRight(
+      (tail, ch) => `SCon{${char(ch.codePointAt(0)!)}, ${tail}}`, "seed");
+    case "list": {
+      const { xs } = v as Extract<V, { t: "list" }>;
+      if (xs.length) return `[${xs.map((x) => nativeVal(t.e, x)).join(", ")}]`;
+      const e = inhabitant(t.e);
+      return choose(e && { t: "list", xs: [e] });
+    }
+    case "pair": {
+      const { a, b } = v as Extract<V, { t: "pair" }>;
+      return `(${nativeVal(t.a, a)}, ${nativeVal(t.b, b)})`;
+    }
+    case "adt": {
+      const { c, xs } = v as Extract<V, { t: "ctr" }>;
+      if (!xs.length) return choose(inhabitant(t, new Set(), c));
+      return `${qual(c.key, adts[t.id].base)}{${xs.map((x, i) => nativeVal(c.fields[i].ty, x)).join(", ")}}`;
+    }
+    case "no":
+      if (isF32(t)) return `f32_of_bits(${word((v as Extract<V, { t: "num" }>).v)})`;
+      throw new Error("unsupported type");
+  }
+}
+
 function bval(t: Ty, v: V): string {
   switch (t.k) {
     case "nat": return `${(v as any).v}n`;
@@ -664,12 +742,15 @@ const MAPS: OriginMap[] = !DEBUG ? [] : MODULES ? readMaps(MODULES) : [readMap(l
 
 // ---- the cases ----
 type Case = { bend: string; lisp: string; input: string; vs: V[] };
+function bendCall(f: FnD, args: string[]): string {
+  const head = args.slice(0, f.declared).join(", ");
+  const rest = args.slice(f.declared).map((a) => `(${a})`).join("");
+  return `${qual(f.key, false)}(${head})${rest}`;
+}
 function mkCase(f: FnD, vs: V[]): Case {
   const bargs = f.params.map((p, j) => bval(p.ty, vs[j]));
-  const head = bargs.slice(0, f.declared).join(", ");
-  const rest = bargs.slice(f.declared).map((a) => `(${a})`).join("");
   return {
-    bend: `${qual(f.key, false)}(${head})${rest}`,
+    bend: bendCall(f, bargs),
     lisp: `(${P}${pub[f.key] ?? f.pub} ${f.params.map((p, j) => lval(p.ty, vs[j])).join(" ")})`,
     input: bargs.join(", "),
     vs,
@@ -698,22 +779,112 @@ for (const f of tested) {
 // ---- the Bend side ----
 // A selection of functions, each with some of its cases.
 type Sel = { f: FnD; js: number[] }[];
+// Bend supplies its result printer only for a pure main. The argv-reading
+// main is IO, so write the same constructor/literal format explicitly.
+function nativePrinter() {
+  const names = new Map<string, string>();
+  const defs: string[] = [];
+  const write = (s: string) => `IO.write(${JSON.stringify(s)})`;
+  const sequence = (parts: string[]) => parts.length === 1 ? parts[0] : ["do IO<Unit>:",
+    ...parts.map((p, i) => `  ${i + 1 === parts.length ? "" : "Unit <- "}${p}`)].join("\n");
+  const indent = (s: string, n: number) => s.split("\n").map((l) => " ".repeat(n) + l);
+  const separate = (ps: string[]) => ps.flatMap((p, i) => i ? [write(", "), p] : [p]);
+  const enclose = (a: string, ps: string[], b: string) => sequence([write(a), ...separate(ps), write(b)]);
+  function show(t: Ty, v: string, tail = false): string {
+    switch (t.k) {
+      case "nat": return `IO.write(Nat.show(${v}) ++ "n")`;
+      case "u32": return `IO.write(U32.show(${v}))`;
+      case "char": return `IO.write("'" ++ Char.quote(39, ${v}) ++ "'")`;
+      case "string": return `IO.write(String.quote(${v}))`;
+      case "no":
+        if (isF32(t)) return `IO.write(F32.show.dot(F32.show(${v})))`;
+        throw new Error("unsupported type");
+    }
+    const type = bty(t);
+    const key = type + (tail ? " (tail)" : "");
+    const old = names.get(key);
+    if (old) return `${old}(${v})`;
+    const name = `show${names.size}`;
+    const def = [`def ${name}(x: ${type}) -> IO(Unit):`];
+    names.set(key, name);
+    const match = (arms: [string, string][]) => def.push("  match x:", ...arms.flatMap(([pattern, body]) => [
+      `    case ${pattern}:`, ...indent(body, 6),
+    ]));
+    switch (t.k) {
+      case "bool": match([["False{}", write("False{}")], ["True{}", write("True{}")]]); break;
+      case "cmp": match((["LT", "EQ", "GT"] as const).map((c) => [`${c}{}`, write(`${c}{}`)])); break;
+      case "list":
+        match([
+          ["Nil{}", write(tail ? "]" : "[]")],
+          ["Con{h, rest}", sequence([write(tail ? ", " : "["), show(t.e, "h"), show(t, "rest", true)])],
+        ]);
+        break;
+      case "pair": {
+        const parts = [show(t.a, "a"), show(t.b, "b", t.b.k === "pair")];
+        match([["Tuple{a, b}", tail ? sequence(separate(parts)) : enclose("(", parts, ")")]]);
+        break;
+      }
+      case "adt": {
+        const d = adts[t.id];
+        match(d.ctors.map((c) => {
+          const xs = c.fields.map((_, i) => `x${i}`);
+          return [`${qual(c.key, d.base)}{${xs.join(", ")}}`,
+            enclose(`${printed(c, d)}{`, c.fields.map((f, i) => show(f.ty, xs[i])), "}")];
+        }));
+        break;
+      }
+    }
+    defs.push(...def, "");
+    return `${name}(${v})`;
+  }
+  return { show, enclose, indent, defs };
+}
+
+const NATIVE_SEED = "";
 function bendSrc(sel: Sel): string {
+  const { show, enclose, indent, defs } = nativePrinter();
+  const rowType = (f: FnD): Ty => ({ k: "list", e: f.ret, qty: "&1" });
+  const rows = sel.map(({ f }, i) => show(rowType(f), `f${i}`));
+  const fields = rows.map((_, i) => `f${i}`);
   const body = [
     "",
     ...(sel.some(({ f }) => nativeFn(f))
       ? ["def f32_of_bits(u: U32) -> F32:", "  match u:", "    case U32{w}:", "      F32{w}", ""]
       : []),
     "type Out is Type:",
-    `  Out{${sel.map(({ f }, i) => `f${i}: List<&1, ${bty(f.ret)}>`).join(", ")}}`,
+    `  Out{${sel.map(({ f }, i) => `f${i}: ${bty(rowType(f))}`).join(", ")}}`,
     "",
-    // a case is a def of its own, and so is a function's row of them: bend's native build limits what
-    // one def builds (an arity over 247), and two rows of 20 calls in main are past it
-    ...sel.flatMap(({ f, js }, i) => js.flatMap((j) => [`def c${i}_${j}() -> ${bty(f.ret)}:`, `  ${cases.get(f.key)![j].bend}`, ""])),
-    ...sel.flatMap(({ f, js }, i) => [`def r${i}() -> List<&1, ${bty(f.ret)}>:`, `  [${js.map((j) => `c${i}_${j}()`).join(", ")}]`, ""]),
-    "def main() -> Out:",
-    `  Out{${sel.map((_, i) => `r${i}()`).join(", ")}}`,
+    ...defs,
+    "def show_out(x: Out) -> IO(Unit):", "  match x:", `    case Out{${fields.join(", ")}}:`,
+    ...indent(enclose("Out{", rows, "}"), 6), "",
+    // A case is a def of its own, as is each row of cases, to stay within the native ABI.
+    ...sel.flatMap(({ f, js }, i) => js.flatMap((j) => {
+      const { vs } = cases.get(f.key)![j];
+      return [`def c${i}_${j}(+z: U32, +seed: String) -> ${bty(f.ret)}:`,
+        `  ${bendCall(f, f.params.map((p, k) => nativeVal(p.ty, vs[k])))}`, ""];
+    })),
+    ...sel.flatMap(({ f, js }, i) => [`def r${i}(+z: U32, +seed: String) -> ${bty(rowType(f))}:`,
+      `  [${js.map((j) => `c${i}_${j}(z, seed)`).join(", ")}]`, ""]),
+    "def results(+z: U32, +seed: String) -> Out:",
+    `  Out{${sel.map((_, i) => `r${i}(z, seed)`).join(", ")}}`,
     "",
+    "def seed_mask(seed: String) -> U32:",
+    "  match seed:", "    case SNil{}:", "      0", "    case SCon{ch, _}:", "      Char.to_u32(ch)", "",
+    "def bad_seed() -> IO(Unit):",
+    '  IO.die(Unit, 2, "conformance driver requires one empty seed argument")', "",
+    "def run_args(xs: List<String>) -> IO(Unit):",
+    "  match xs:",
+    "    case Con{_, Con{+seed, Nil{}}}:", "      show_out(results(seed_mask(seed), seed))",
+    "    case _:", "      bad_seed()", "",
+    // Read argv again after validating it: the validated branch must not also
+    // tell the C optimizer the value of the seed flowing into every case.
+    "def check_args(xs: List<String>) -> IO(Unit):",
+    "  match xs:",
+    "    case Con{_, Con{SNil{}, Nil{}}}:",
+    "      do IO<Unit>:", "        ys : List<String> <- IO.args()", "        run_args(ys)",
+    "    case _:", "      bad_seed()", "",
+    "def main() -> IO(Unit):",
+    "  do IO<Unit>:", "    xs : List<String> <- IO.args()", "    check_args(xs)", "",
   ].join("\n");
   // Return types can qualify names that none of the generated arguments use.
   return ["import Base", `import ./${coreFile} as K`, ...[...mods].map(([m, a]) => `import ${m}.bend as ${a}`), body].join("\n");
@@ -745,6 +916,7 @@ const adtTable = Object.values(adts)
   )
   .join("\n");
 const FASL = path.join(tmp, "core.fasl");
+const LISP_WAIT = ";; bend-emit-cl case timeout ";
 // --debug: the driver writes each case's error and backtrace between these lines, under the
 // case's label, on the error output
 const TRACE_START = ";; bend-emit-cl backtrace ";
@@ -766,7 +938,7 @@ const traceLines = (text: string, maps: OriginMap[]): string =>
     .filter((l) => l.trim() !== "")
     .map((l) => `    ${l.trim()}`)
     .join("\n");
-const lispSrc = (sel: Sel, compile: boolean, caseSecs: number) => `(setf *compile-verbose* nil *compile-print* nil)
+const lispSrc = (sel: Sel, compile: boolean, caseSecs: number, retry = false) => `(setf *compile-verbose* nil *compile-print* nil)
 (handler-bind ((warning #'muffle-warning))
   ${
     MODULES
@@ -853,6 +1025,11 @@ const lispSrc = (sel: Sel, compile: boolean, caseSecs: number) => `(setf *compil
             (loop for (f . rest) on (third c)
                   do (show (funcall (first f) x) (second f) out) (when rest (write-string ", " out)))
             (write-char #\\} out)))))
+;; Send waits before the answer row: the process can fail before it writes the row.
+(defun case-wait (row j)
+  (format *error-output* "~&${LISP_WAIT}~d ~d~%" row j)
+  (force-output *error-output*)
+  "<lisp: timeout>")
 ;; an error's text is printed as a string literal, so splitTop keeps its
 ;; brackets and commas inside the one case it belongs to
 ${
@@ -864,17 +1041,17 @@ ${
     (format *error-output* "~&${TRACE_START}~a~%~a~%" label (substitute #\\space #\\newline (princ-to-string e)))
     (sb-debug:print-backtrace :stream *error-output* :count 40)
     (format *error-output* "~&${TRACE_END}~%")))
-(defmacro one (form d label)
+(defmacro one (form d row j label)
   \`(handler-case (sb-ext:with-timeout ${caseSecs}
                     (let ((traced nil))
                       (handler-bind ((serious-condition
                                        (lambda (e) (unless (or traced (typep e 'sb-ext:timeout)) (setf traced t) (trace-error e ,label)))))
                         (with-output-to-string (o) (show ,form ',d o)))))
-     (sb-ext:timeout () "<lisp: timeout>")
+     (sb-ext:timeout () (incf waits) (case-wait ,row ,j))
      (serious-condition (e) (format nil "<lisp: ~s>" (substitute #\\space #\\newline (princ-to-string e))))))`
-    : `(defmacro one (form d)
+    : `(defmacro one (form d row j)
   \`(handler-case (sb-ext:with-timeout ${caseSecs} (with-output-to-string (o) (show ,form ',d o)))
-     (sb-ext:timeout () "<lisp: timeout>")
+     (sb-ext:timeout () (incf waits) (case-wait ,row ,j))
      (serious-condition (e) (format nil "<lisp: ~s>" (substitute #\\space #\\newline (princ-to-string e))))))`
 }
 ${adtTable}
@@ -882,9 +1059,10 @@ ${adtTable}
 ${sel
   .map(
     ({ f, js }, i) =>
-      `${i ? '(write-string ", ")\n' : ""}(format t "[~{~a~^, ~}]" (list\n${js
-        .map((j) => `  (one ${cases.get(f.key)![j].lisp} ${ldesc(f.ret)}${DEBUG ? ` "${traceLabel(f.key, j)}"` : ""})`)
-        .join("\n")}))`,
+      `${i ? '(write-string ", ")\n' : ""}(let ((waits ${retry ? 0 : waitCount(LISP, f.key)}))
+  (format t "[~{~a~^, ~}]" (list\n${js
+        .map((j) => `    (if (>= waits ${FN_WAITS}) "${NOT_ASKED}" (one ${cases.get(f.key)![j].lisp} ${ldesc(f.ret)} ${i} ${j}${DEBUG ? ` "${traceLabel(f.key, j)}"` : ""}))`)
+        .join("\n")})))`,
   )
   .join("\n")}
 (write-string "}")
@@ -902,7 +1080,7 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
   process.on(sig, () => {
     for (const p of running) p.kill();
     // a stopped run still says where its time went: the waits so far, and what it was in
-    for (const x of waits) console.log(`WAITED ${x.secs.toFixed(1)} s: ${x.what}`);
+    reportWaits(console.log);
     for (const x of since.values()) console.log(`STOPPED after ${((Date.now() - x.t0) / 1000).toFixed(1)} s in: ${x.what}`);
     if (!KEEP) {
       fs.rmSync(tmp, { recursive: true, force: true });
@@ -917,23 +1095,63 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
 // nothing. Each is reported by name, and their sum in a line of its own (test.sh adds those up):
 // a wait is a defect of the cases drawn or of a limit, to be looked at, not a cost of the check.
 const waits: { secs: number; what: string }[] = [];
-function named(lane: string, sel: Sel): string {
-  if (sel.length !== 1) return `${lane}, ${sel.length} functions`;
+const NATIVE = "bend's native build";
+const LISP = "the Lisp";
+type RunLane = typeof NATIVE | typeof LISP;
+const functionWaits: Record<RunLane, Map<string, number>> = { [NATIVE]: new Map(), [LISP]: new Map() };
+const waitCount = (lane: RunLane, key: string) => functionWaits[lane].get(key) ?? 0;
+type WaitName = { lane: RunLane; key?: string; what: string };
+function named(lane: RunLane, sel: Sel, label: string = lane): WaitName {
+  if (sel.length !== 1) return { lane, what: `${label}, ${sel.length} functions` };
   const { f, js } = sel[0];
-  return js.length === 1 ? `${lane}, ${f.key}(${cases.get(f.key)![js[0]].input})` : `${lane}, ${f.key}, ${js.length} cases`;
+  const suffix = js.length === 1 ? `(${cases.get(f.key)![js[0]].input})` : `, ${js.length} cases`;
+  return { lane, key: f.key, what: `${label}, ${f.key}${suffix}` };
 }
-async function run(cmd: string[], cwd: string, timeout = TIMEOUT, what = ""): Promise<{ out: string; err: string; code: number; ms: number }> {
+function recordWait(secs: number, { lane, key, what }: WaitName) {
+  waits.push({ secs, what });
+  if (key !== undefined) functionWaits[lane].set(key, waitCount(lane, key) + 1);
+}
+// once a run: an exit that no path reported (an exception on the way) reports as it leaves
+let waitsReported = false;
+process.on("exit", () => reportWaits(console.log));
+function reportWaits(print: (line: string) => void) {
+  if (waitsReported) return;
+  waitsReported = true;
+  for (const x of waits) print(`WAITED ${x.secs.toFixed(1)} s: ${x.what}`);
+  if (waits.length) print(`waited ${path.relative(ROOT, corePath)}: ${Math.round(waits.reduce((a, x) => a + x.secs, 0))} s in ${waits.length} runs that ended at their limit`);
+}
+// Consume control lines while the child is still running. Leave its diagnostics intact.
+async function readDiagnostics(stream: ReadableStream<Uint8Array>, control: (line: string) => boolean): Promise<string> {
+  const decoder = new TextDecoder();
+  let text = "", pending = "";
+  for await (const chunk of stream) {
+    const lines = (pending + decoder.decode(chunk, { stream: true })).split("\n");
+    pending = lines.pop()!;
+    for (const line of lines) if (!control(line)) text += line + "\n";
+  }
+  return text + pending + decoder.decode();
+}
+async function run(cmd: string[], cwd: string, timeout: number, name: WaitName, control?: (line: string) => boolean) {
   const t0 = performance.now();
-  const p = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, BEND_NO_TELEMETRY: "1" }, timeout });
+  const p = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, BEND_NO_TELEMETRY: "1" } });
   running.add(p);
-  since.set(p, { what: what || cmd.map((c) => path.basename(c)).join(" "), t0: Date.now() });
-  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-  const code = await p.exited;
+  since.set(p, { what: name.what, t0: Date.now() });
+  let hitLimit = false;
+  const timer = setTimeout(() => {
+    if (p.exitCode !== null || p.signalCode !== null) return;
+    hitLimit = true;
+    p.kill("SIGTERM");
+  }, timeout);
+  const [out, err, code] = await Promise.all([
+    new Response(p.stdout).text(), control ? readDiagnostics(p.stderr, control) : new Response(p.stderr).text(),
+    p.exited.finally(() => clearTimeout(timer)),
+  ]);
   running.delete(p);
   since.delete(p);
   const ms = Math.round(performance.now() - t0);
-  if (what && code === 143 && ms >= timeout) waits.push({ secs: ms / 1000, what });
-  return { out, err, code, ms };
+  const timedOut = hitLimit && p.signalCode === "SIGTERM";
+  if (timedOut) recordWait(ms / 1000, name);
+  return { out, err, code, ms, timedOut };
 }
 
 // Split bend's printed value at its top level: "[a, b]" -> ["a", "b"].
@@ -990,7 +1208,8 @@ if (tested.length === 0) {
 // built: false when bend's native build of the driver failed.
 // traces: with --debug, the Lisp lane's traced cases by label (see splitTraces).
 // rows: when the selection was built in parts and one failed, the rows of the parts that answered.
-type Lane = { rows?: ((string | null)[] | null)[]; vals: (string | null)[][] | null; out: string; err: string; code: number; ms: number; built?: boolean; traces?: Map<string, string> };
+// caseMs: time of a native single-case answer, without its build, or the limit it reached.
+type Lane = { caseMs?: number; rows?: ((string | null)[] | null)[]; vals: (string | null)[][] | null; out: string; err: string; code: number; ms: number; built?: boolean; traces?: Map<string, string> };
 const driver = { name: bendName, file: bendFile, bin: path.join(tmp, "conform-bin") };
 type Driver = typeof driver;
 
@@ -1002,14 +1221,22 @@ function referenceTimeout(sel: Sel, functionRetry: boolean): number {
 
 // bend's native build of the driver, run: the reference.
 async function nativeDriver(sel: Sel, functionRetry: boolean, d: Driver): Promise<Lane> {
+  if (sel.length === 1 && waitCount(NATIVE, sel[0].f.key) >= FN_WAITS) {
+    return { vals: [sel[0].js.map(() => NOT_ASKED)], out: "", err: "", code: 0, ms: 0 };
+  }
   fs.writeFileSync(d.file, bendSrc(sel));
-  const c = await run([BEND, d.name, "-o", d.bin], coreDir, TIMEOUT, named("bend's native build, building", sel));
+  const c = await run([BEND, d.name, "-o", d.bin], coreDir, TIMEOUT, named(NATIVE, sel, "bend's native build, building"));
   if (c.code !== 0) return { ...c, vals: null, built: false };
-  const r = await run([d.bin], coreDir, referenceTimeout(sel, functionRetry), named("bend's native build", sel));
+  const r = await run([d.bin, NATIVE_SEED], coreDir, referenceTimeout(sel, functionRetry), named(NATIVE, sel));
   const ok = r.code === 0 && r.out.startsWith("Out{");
-  if (!ok && r.code === 143) r.err += `timed out`;
-  return { ...r, ms: c.ms + r.ms, vals: ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null };
+  if (r.timedOut) r.err += "timed out";
+  const vals = ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null;
+  const caseMs = sel.length === 1 && sel[0].js.length === 1
+    ? (r.timedOut ? CASE_TIMEOUT : vals?.[0]?.[0] ? r.ms : undefined) : undefined;
+  return { ...r, ms: c.ms + r.ms, caseMs, vals };
 }
+const rowsOf = (r: Lane, s: Sel) => r.vals ?? r.rows ?? s.map(() => null);
+
 // The native ABI limits both the constructor and the lowered entry arguments.
 // A field can occupy several words, so even a narrow driver may need splitting.
 const NATIVE_FIELDS = 200;
@@ -1019,18 +1246,24 @@ async function nativeRun(sel: Sel, functionRetry = false, d = driver): Promise<L
     if (r.built !== false || !/an arity over 247/.test(r.out + r.err)) return r;
     if (s.length > 1) {
       const mid = Math.ceil(s.length / 2);
-      return join(await split(s.slice(0, mid)), () => split(s.slice(mid)), false, r.ms);
+      return join(s.slice(0, mid), s.slice(mid), false, r.ms);
     }
     const [{ f, js }] = s;
     if (js.length < 2) return r;
     const mid = Math.ceil(js.length / 2);
-    return join(await split([{ f, js: js.slice(0, mid) }]), () => split([{ f, js: js.slice(mid) }]), true, r.ms);
+    return join([{ f, js: js.slice(0, mid) }], [{ f, js: js.slice(mid) }], true, r.ms);
   };
-  async function join(a: Lane, right: () => Promise<Lane>, sameRow: boolean, overhead = 0): Promise<Lane> {
-    if (!a.vals) return { ...a, ms: a.ms + overhead };
-    const b = await right();
-    const ms = a.ms + b.ms + overhead;
-    if (!b.vals) return { ...b, ms };
+  async function join(left: Sel, right: Sel, sameRow: boolean, overhead = 0, first?: Lane): Promise<Lane> {
+    const a = first ?? await split(left);
+    const b = a.vals ? await split(right) : null;
+    const rowsA = rowsOf(a, left);
+    const rowsB = b ? rowsOf(b, right) : right.map(() => null);
+    const ms = a.ms + (b?.ms ?? 0) + overhead;
+    if (!a.vals || !b?.vals) {
+      const rows = sameRow ? [[...(rowsA[0] ?? left[0].js.map(() => null)),
+        ...(rowsB[0] ?? right[0].js.map(() => null))]] : [...rowsA, ...rowsB];
+      return { ...(b ?? a), rows, ms };
+    }
     const vals = sameRow ? [[...a.vals[0], ...b.vals[0]]] : [...a.vals, ...b.vals];
     return { ...b, vals, ms, out: `Out{${vals.map((v) => `[${v.join(", ")}]`).join(", ")}}\n` };
   }
@@ -1038,7 +1271,7 @@ async function nativeRun(sel: Sel, functionRetry = false, d = driver): Promise<L
   if (d === driver && sel.length > 1 && cases(sel) > NATIVE_CASES) return nativeParts(sel, functionRetry);
   let r = await split(sel.slice(0, NATIVE_FIELDS));
   for (let i = NATIVE_FIELDS; r.vals && i < sel.length; i += NATIVE_FIELDS) {
-    r = await join(r, () => split(sel.slice(i, i + NATIVE_FIELDS)), false);
+    r = await join(sel.slice(0, i), sel.slice(i, i + NATIVE_FIELDS), false, 0, r);
   }
   return r;
 }
@@ -1081,7 +1314,7 @@ async function nativeParts(sel: Sel, functionRetry: boolean): Promise<Lane> {
   const ms = Date.now() - t0;
   const bad = out.find((r) => !r.vals);
   // a part that failed takes no other part's answers with it
-  if (bad) return { ...bad, ms, rows: out.flatMap((r, k) => r.vals ?? parts[k].map(() => null)) };
+  if (bad) return { ...bad, ms, rows: out.flatMap((r, k) => rowsOf(r, parts[k])) };
   const vals = out.flatMap((r) => r.vals!);
   return { ...out[out.length - 1], vals, ms, out: `Out{${vals.map((v) => `[${v.join(", ")}]`).join(", ")}}\n` };
 }
@@ -1093,19 +1326,28 @@ function floatSpelling(value: string): string {
 }
 // The Lisp lane and its compiled file.
 let compiled = false;
-async function lispRun(sel: Sel, caseSecs = CASE_SECS): Promise<Lane> {
-  fs.writeFileSync(lispFile, lispSrc(sel, !compiled, caseSecs));
+async function lispRun(sel: Sel, caseSecs = CASE_SECS, retry = false): Promise<Lane> {
+  if (!retry && sel.length === 1 && waitCount(LISP, sel[0].f.key) >= FN_WAITS) {
+    return { vals: [sel[0].js.map(() => NOT_ASKED)], out: "", err: "", code: 0, ms: 0 };
+  }
+  fs.writeFileSync(lispFile, lispSrc(sel, !compiled, caseSecs, retry));
   // The heap is the one bench/hub-sweep.py compiles with: SBCL's default does not hold the compiling of a
   // large core. bend keeps its own deep stack; a non-tail recursion as deep as a
   // generated Nat (merges, 65535 levels) exhausts SBCL's 2 MB default, fatally.
-  const r = await run([SBCL, "--dynamic-space-size", process.env.CONFORM_HEAP ?? "8GB", "--control-stack-size", process.env.CONFORM_STACK ?? "512MB", "--script", lispFile], tmp, caseSecs === CASE_SECS ? TIMEOUT : (caseSecs + 5) * 1000, named("sbcl", sel));
+  const waitLine = (line: string) => {
+    if (!line.startsWith(LISP_WAIT)) return false;
+    const m = /^(\d+) (\d+)$/.exec(line.slice(LISP_WAIT.length));
+    if (!m) return false;
+    const s = sel[Number(m[1])], j = Number(m[2]);
+    if (!s?.js.includes(j)) return false;
+    recordWait(caseSecs, named(LISP, [{ f: s.f, js: [j] }]));
+    return true;
+  };
+  const r = await run([SBCL, "--dynamic-space-size", process.env.CONFORM_HEAP ?? "8GB", "--control-stack-size", process.env.CONFORM_STACK ?? "512MB", "--script", lispFile], tmp, caseSecs === CASE_SECS ? TIMEOUT : (caseSecs + 5) * 1000, named(LISP, sel, "sbcl"), waitLine);
   // The fasl is reused only once a run got past loading it.
   if (r.out.startsWith("Out{")) compiled = true;
   const ok = r.code === 0 && r.out.startsWith("Out{");
   const vals = ok ? splitTop(r.out.trim().slice(3)).map((row) => splitTop(row).map((v) => (v.includes("<f32-tie{") ? floatSpelling(v) : v))) : null;
-  if (vals) for (const [i, row] of vals.entries()) for (const [j, v] of row.entries()) {
-    if (v === "<lisp: timeout>") waits.push({ secs: caseSecs, what: named("the Lisp", [{ f: sel[i].f, js: [sel[i].js[j]] }]) });
-  }
   if (!DEBUG) return { ...r, vals };
   const { rest, traces } = splitTraces(r.err);
   return { ...r, err: rest, vals, traces };
@@ -1180,22 +1422,18 @@ async function lane(runner: (s: Sel, functionRetry?: boolean) => Promise<Lane>, 
     return { full, got, errs, traces };
   }
   for (const [i, s] of all.entries()) {
-    const row = full.rows?.[i];
-    if (row) {
-      row.forEach((v, j) => (got[i][j] = v));
-      continue;
-    }
+    full.rows?.[i]?.forEach((v, j) => (got[i][j] = v));
+    const js = s.js.filter((j) => got[i][j] === null);
+    if (js.length === 0) continue;
     if (budgeted && all.length > 1 && spent()) {
       pastBudget++;
-      errs.set(s.f.key, { n: s.js.length, why: "the run's budget ended before it", rejected: false, err: "", pastBudget: true });
+      errs.set(s.f.key, { n: js.length, why: "the run's budget ended before it", rejected: false, err: "", pastBudget: true });
       continue;
     }
-    const one = all.length === 1 ? full : keep(await runner([s], true));
-    if (one.vals) {
-      one.vals[0].forEach((v, j) => (got[i][j] = v));
-      continue;
-    }
-    errs.set(s.f.key, { n: s.js.length, why: firstLine(one), rejected: rejected(one), err: one.err, built: one.built });
+    const one = all.length === 1 ? full : keep(await runner([{ f: s.f, js }], true));
+    if (all.length > 1) (one.vals ?? one.rows)?.[0]?.forEach((v, k) => (got[i][js[k]] = v));
+    const n = s.js.filter((j) => got[i][j] === null).length;
+    if (n > 0) errs.set(s.f.key, { n, why: firstLine(one), rejected: rejected(one), err: one.err, built: one.built });
   }
   return { full, got, errs, traces };
 }
@@ -1230,6 +1468,7 @@ function lanesOf(_fl: Fl): [string, (s: Sel) => Promise<Lane>][] {
 // Fails as the record's failure did: the same kind, on the same two lanes. A case the
 // reference cannot run fails no comparison with it.
 function failsSame(fl: Fl, a: string | null, b: string | null): boolean {
+  if (a === NOT_ASKED || b === NOT_ASKED) return false;
   if (fl.kind === "lisp-fail") return b === null && a !== null;
   return a !== null && b !== null && compareAnswer(a, b) === "diff";
 }
@@ -1240,12 +1479,13 @@ async function runCases(runner: (s: Sel) => Promise<Lane>, f: FnD, cs: Case[]): 
   try {
     const js = cs.map((_, j) => j);
     const all = await runner([{ f, js }]);
-    if (all.vals) return js.map((j) => all.vals![0][j] ?? null);
-    if (all.built === false || cs.length === 1) return js.map(() => null);
-    const out: (string | null)[] = [];
+    const row = (all.vals ?? all.rows)?.[0];
+    const out = js.map((j) => row?.[j] ?? null);
+    if (all.vals || all.built === false || cs.length === 1) return out;
     for (const j of js) {
+      if (out[j] !== null) continue;
       const r = await runner([{ f, js: [j] }]);
-      out.push(r.vals ? r.vals[0][0] : null);
+      out[j] = r.vals?.[0][0] ?? null;
     }
     return out;
   } finally {
@@ -1379,6 +1619,7 @@ if (record) {
   const f = tested[0];
   const fl: Fl = { f, kind: record.kind, j: 0 };
   const done = (code: number) => {
+    reportWaits(console.log);
     if (!KEEP) {
       fs.rmSync(bendFile, { force: true });
       fs.rmSync(tmp, { recursive: true, force: true });
@@ -1425,7 +1666,7 @@ for (const [k, e] of B.errs) {
     fail = true;
   } else if (e.built === false) say(`NOT BUILT by bend's native build: ${k}: ${e.n}/${n} cases not run (${e.why})`);
   else if (e.pastBudget) say(`NOT RUN by bend's native build: ${k}: ${e.n}/${n} cases (${e.why})`);
-  else say(`bend's native build could not run ${k} whole (${e.why}): each of its ${n} cases is asked alone`);
+  else say(`bend's native build could not run ${k} whole (${e.why}): its cases are asked alone as needed`);
 }
 for (const [k, e] of Lr.errs) {
   say(`LISP LANE FAILED: ${k}: ${e.n}/${cases.get(k)!.length} cases (${e.why})${laneTrace(Lr, k, MAPS)}`);
@@ -1462,26 +1703,52 @@ let byCase = 0; // of the equal cases, those whose reference was a run of the ca
     const met: [number, Limit, string][] = []; // a limit the reference does not answer either
     const blind: number[] = []; // an error on a case the reference did not run
     const nonchars: [number, string][] = [];
+    // A pending native single-case run can use up one wait, whether it is
+    // asked for an answer or a timing. A run that finishes releases its slot.
+    const pending = new Set<Promise<Lane>>();
+    const askNative = async (j: number, d: Driver, missingAnswer: boolean) => {
+      while (pending.size && waitCount(NATIVE, f.key) + pending.size >= FN_WAITS) {
+        await Promise.race(pending);
+      }
+      if (waitCount(NATIVE, f.key) >= FN_WAITS) return { answer: NOT_ASKED, why: "", built: undefined };
+      if (spent()) {
+        if (missingAnswer) unasked++;
+        return { answer: null, why: "the run's budget ended before the witness", built: undefined };
+      }
+      const run = nativeRun([{ f, js: [j] }], false, d);
+      pending.add(run);
+      try {
+        const w = await run;
+        return { built: w.built, answer: w.vals?.[0][0] ?? null, why: firstLine(w), caseMs: w.caseMs };
+      } finally {
+        pending.delete(run);
+      }
+    };
     const decisions = caseRuns([...cs.keys()], async (j, driver, earlier) => {
       const l = le[j];
       if (l === null) return null;
       const lines: string[] = [];
+      let solo: ReturnType<typeof askNative> | undefined;
       const d = await decideAnswer(be[j], l, async () => {
+        const n = await (solo ??= askNative(j, driver, false));
+        const took = n.caseMs;
+        if (took === undefined) return null;
+        const estimate = (RETRY_TIMES * took) / 1000;
+        // the floor is in seconds of work, not the Lisp limit a test may have shortened: a native
+        // run of some tens of milliseconds is a process starting, and says nothing about the case
+        if (estimate <= Math.max(CASE_SECS, RETRY_FROM)) return null;
+        const secs = Math.min(RETRY_MOST, estimate);
         // Lisp retries share one driver and fasl, and must run in case order.
         await earlier;
-        const r = await lispRun([{ f, js: [j] }], RETRY_SECS);
-        lines.push("LISP RETRY " + f.key + ": case " + (j + 1) + " took " + (r.ms / 1000).toFixed(3) + " s");
+        const r = await lispRun([{ f, js: [j] }], secs, true);
+        lines.push("LISP RETRY " + f.key + ": case " + (j + 1) + " took " + (r.ms / 1000).toFixed(3) + " s" + ` of ${secs} s (bend's native build: ${(took / 1000).toFixed(1)} s)`);
         for (const [label, trace] of r.traces ?? []) Lr.traces.set(label, trace);
         return r.vals?.[0][0] ?? null;
       }, async () => {
         if (!ask) return { built: err?.built, answer: null, why: err?.why ?? "" };
-        if (spent()) {
-          unasked++;
-          return { answer: null, why: "the run's budget ended before the witness" };
-        }
-        const w = await nativeRun([{ f, js: [j] }], false, driver);
-        if (w.built === false) lines.push(`NOT BUILT by bend's native build: ${f.key}, case ${j + 1}, not run (${firstLine(w)})`);
-        return { built: w.built, answer: w.vals?.[0][0] ?? null, why: firstLine(w) };
+        const w = await (solo ??= askNative(j, driver, true));
+        if (w.built === false) lines.push(`NOT BUILT by bend's native build: ${f.key}, case ${j + 1}, not run (${w.why})`);
+        return w;
       });
       return { d, lines };
     });
@@ -1501,6 +1768,10 @@ let byCase = 0; // of the equal cases, those whose reference was a run of the ca
         case "lost": lost.push([j, d.reference!]); break;
         case "diff": bad.push(j); break;
       }
+    }
+    for (const [lane, row] of [[NATIVE, be], [LISP, le]] as const) {
+      const n = row.filter((answer) => answer === NOT_ASKED).length;
+      if (n) say(`NOT ASKED after ${FN_WAITS} waits: ${lane}, ${f.key}: ${n} cases`);
     }
     notCharacter += nonchars.length;
     if (nonchars.length) {
@@ -1544,8 +1815,7 @@ for (const fl of failures) {
   else await recordFailure(fl);
 }
 
-for (const x of waits) say(`WAITED ${x.secs.toFixed(1)} s: ${x.what}`);
-if (waits.length) say(`waited ${path.relative(ROOT, corePath)}: ${Math.round(waits.reduce((a, x) => a + x.secs, 0))} s in ${waits.length} runs that ended at their limit`);
+reportWaits(say);
 if (pastBudget || unasked) say(`BUDGET of ${BUDGET / 1000} s ended: bend's native build was not given ${pastBudget} functions alone nor asked for ${unasked} witnesses; their cases are not run`);
 for (const s of skipped) say(`  skip ${s.fn}: ${s.why}`);
 // One line test.sh adds up: what was compared and what was not.

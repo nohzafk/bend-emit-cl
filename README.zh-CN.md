@@ -210,7 +210,9 @@ const info = await describe("src/core.bend");
 # 指定并发度：
 JOBS=6 ./test.sh
 # 仅跑单元与 SBCL 编译/运行测试：
-bun test ./test
+bun test/unit.ts
+# 串行运行（默认 4 个进程，预算 45 秒）：
+UNIT_JOBS=1 bun test/unit.ts
 ```
 
 - **失败记录与自动缩减（Shrinking）**：差分测试发现任何不一致时，会自动贪心缩减失败输入并写入 `test/repros/<core>.<function>.<kind>/`（含独立 `core/` 副本与 `record.json`），通过 `bun test/conformance.ts --repro <dir>` 可随时精确复现；`conformance.ts --debug` 可直接附加翻译后的 Bend 回溯栈。

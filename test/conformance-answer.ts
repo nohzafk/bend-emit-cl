@@ -69,6 +69,8 @@ export function compareAnswer(reference: string, actual: string): "equal" | "not
   return "not-character";
 }
 
+export const NOT_ASKED = "<not asked>";
+
 export type Limit = "cap" | "stack" | "heap" | "timeout";
 export function lispLimit(s: string): Limit | "error" | null {
   if (!s.startsWith("<lisp: ")) return null;
@@ -93,11 +95,16 @@ export async function decideAnswer(
   let actual = lisp;
   let usedWitness = false;
   const result = <K extends string>(kind: K, why = "", limit?: Limit) => ({ kind, reference, actual, why, limit, usedWitness });
+  if (actual === NOT_ASKED || reference === NOT_ASKED) return result("not-run");
   let k = lispLimit(actual);
   if (reference === null) {
     if (k === "error") return result("blind");
     const w = await witness();
     usedWitness = true;
+    if (w.answer === NOT_ASKED) {
+      reference = w.answer;
+      return result("not-run");
+    }
     if (w.built === false) return result("unbuilt", w.why);
     if (w.answer === null) return k === null ? result("not-run", w.why) : result("limit", w.why, k);
     reference = w.answer;

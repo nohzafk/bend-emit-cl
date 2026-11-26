@@ -13,7 +13,7 @@ Wall time on the development machine (Apple M3 Max), idle.
 | Check | Command | Budget |
 |---|---|---:|
 | One edit to a pass | `tools/check-pass.sh <pass> [<fixture> ...]` | 15 s |
-| Unit tests | `bun test ./test` | 2 min |
+| Unit tests | `bun test/unit.ts` | 45 s |
 | Unit tests and fixtures against Bend | `./test.sh` | 10 min |
 | The host's cores against Bend | `bun harness/gen/run-all.ts` in host-app | 2 min |
 | BendHub packages compile | `bench/hub-sweep.py <dir>` | 5 min |

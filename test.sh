@@ -28,7 +28,7 @@ bun tools/typecheck.ts
 if [ "$SKIP_CONFORMANCE" = 1 ] || ! { [ -n "$BEND" ] || [ -x "$BEND_TOOLCHAINS/bend-$(cat BEND_VERSION)/bin/bend" ] || command -v bend >/dev/null 2>&1; }; then
   echo "==> unit & SBCL compilation/runtime tests"
   # ./test only: vendor/bend holds Bend's own tests
-  bun test ./test
+  bun test/unit.ts
   echo "==> conformance tests (Bend vs SBCL)"
   if [ "$SKIP_CONFORMANCE" = 1 ]; then
     echo "SKIP_CONFORMANCE=1: conformance not run"
@@ -56,7 +56,7 @@ trap 'exit 143' TERM
 # the unit tests are those of ./test only: vendor/bend holds Bend's own tests
 part='d=$1; p=$2
 if [ "$p" = unit ]; then
-  bun test ./test
+  bun test/unit.ts
 else
   bun test/conformance.ts "test/fixtures/$p.bend" --cases 15 --seed 1
 fi > "$d/$p.out" 2> "$d/$p.err"
@@ -89,7 +89,7 @@ mv "$d/$p.rc.tmp" "$d/$p.rc"'
   echo "$failed" > "$out/failed"
 } &
 printer=$!
-# nested_pairs and pairs, then the unit tests (about two minutes), start first; the rest
+# nested_pairs and pairs, then the unit tests (under 45 seconds), start first; the rest
 # fill the cores beside them
 # shellcheck disable=SC2086
 printf '%s\n' nested_pairs pairs unit $FIXTURES | awk '!seen[$0]++' | xargs -P "$JOBS" -n 1 sh -c "$part" sh "$out" || true

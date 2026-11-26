@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { compareAnswer, decideAnswer } from "./conformance-answer";
+import { compareAnswer, decideAnswer, NOT_ASKED } from "./conformance-answer";
 
 const noRetry = async () => { throw new Error("unexpected retry"); };
 const noWitness = async () => { throw new Error("unexpected witness"); };
@@ -9,6 +9,15 @@ const nonScalar = "('\\u{110000}', 7)";
 const replacement = "('\\u{fffd}', 7)";
 const timeout = "<lisp: timeout>";
 const cap = '<lisp: "a Nat past the largest immediate 2^48-1">';
+
+test("a case skipped after the wait cap is not run", async () => {
+  for (const reference of [null, "7"]) {
+    expect((await decideAnswer(reference, NOT_ASKED, noRetry, noWitness)).kind).toBe("not-run");
+  }
+  expect((await decideAnswer(NOT_ASKED, timeout, noRetry, noWitness)).kind).toBe("not-run");
+  const skippedWitness = async () => ({ answer: NOT_ASKED, why: "" });
+  expect((await decideAnswer(null, timeout, noRetry, skippedWitness)).kind).toBe("not-run");
+});
 
 test("D1 character holes cannot hide changes elsewhere or unrelated errors", async () => {
   for (const actual of ["('\\u{fffd}', 8)", '<lisp: "unrelated type error">']) {

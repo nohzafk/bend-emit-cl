@@ -226,8 +226,10 @@ Run the full verification gate (TypeScript check, SBCL zero-warning compilation,
 ./test.sh
 # Control parallelism (default: half the cores, max 6):
 JOBS=6 ./test.sh
-# Unit & SBCL runtime tests only:
-bun test ./test
+# Unit & SBCL runtime tests only (45 s budget; four workers by default):
+bun test/unit.ts
+# One worker, equivalent to running bun test ./test:
+UNIT_JOBS=1 bun test/unit.ts
 ```
 
 `conformance.ts --debug` emits with `--debug` and translates SBCL error backtraces back to Bend via `src/backtrace.ts`. Fixtures can bound generated `Nat` values with `# conformance: nat-max <N> [<def> ...]` and exclude functions with `# conformance: skip <def> ... -- <why>`.
@@ -236,7 +238,11 @@ The reference is Bend's native build (`bend <file> -o <bin>`, then the binary): 
 the same `Nat` cap as the Lisp, the semantics the emitter promises. `bend <file>`, the
 checker's normalizer, is not asked: it holds a `Nat` in unary, so a function whose values
 pass some ten thousands overflows or hangs there, and it computes by need with no cap, so it
-answers where neither the native build nor the Lisp does.
+answers where neither the native build nor the Lisp does. The generated native driver reads
+an empty command-line seed at run time and uses it to recover the case’s scalar values,
+including the leaves inside collections and records. The seed changes none of the values
+but keeps clang from specializing the compared calls to literal arguments. The driver
+rejects a missing or nonempty seed.
 
 The whole file is built and run once; if that fails, each function alone. The cases of a
 function that fails alone are each asked alone when they are compared (the witness). A build
@@ -244,7 +250,12 @@ has 120 seconds (`--timeout S`); a run has 10 seconds for the whole file, 10 for
 (`--fn-timeout S`) and 5 for one case: a run that succeeds takes under 3 seconds. A build
 that fails does not fail the run: for the whole file, the functions are built one by one; for
 one function, its cases are not run and a `NOT BUILT` line names it with the first line of
-the error. Up to four witnesses run at once (`--case-jobs N`; set it to 1 for serial runs). One refusal does fail the run: bend's check rejecting the driver of one function (`SOME PROOFS FAIL`) means the tool wrote a driver that is not valid Bend, a fault of the tool (`HARNESS FAULT`), not a function bend cannot build.
+the error. If a driver is split to fit the native arity limit, answers from successful parts
+still count even when another part fails. Witnesses and single-case timing runs can run in
+parallel (`--case-jobs N`; set it to 1 for serial runs), but each pending run reserves one
+of the function's available waits. One refusal does fail the run: bend's check rejecting
+the driver of one function (`SOME PROOFS FAIL`) means the tool wrote a driver that is not
+valid Bend, a fault of the tool (`HARNESS FAULT`), not a function bend cannot build.
 Lisp runs stay sequential and keep their own time limits.
 
 Those limits bound each child, not their sum: a file whose functions the native build cannot
@@ -268,7 +279,22 @@ function, or of the case alone:
 | no value | a limit | `LIMIT`: listed and counted, no failure |
 | no value | a value | not run |
 
-A limit is the `Nat` cap, the control stack, the heap (an `Array` too large to allocate with it) or the case's time. When the reference has a value and the Lisp times out, that Lisp call gets one retry alone with a 10-second limit. A witness costs one native build and up to five seconds to run. A non-scalar character escape can match one character in the Lisp answer, but a difference elsewhere still fails. This mismatch, or the Lisp type error rejecting the character code itself, is `NOT A CHARACTER`: counted and listed once per function without failing. Identical complete answers still count as equal. The summary line ends `<n> differ, <n> not run, <n> limit, <n> not a character`.
+A limit is the `Nat` cap, the control stack, the heap (an `Array` too large to allocate with
+it) or the case's time. A Lisp timeout where the reference has a value is a failure unless
+one evidence-backed retry agrees with the reference. Reuse the witness's runtime, or ask
+for the native case alone through the same reservation. If the run gave a value, count its
+runtime without the build; if it actually timed out, use the single-case limit. A failed, unmeasured or
+unasked run does not justify a retry. Retry only if eight times that runtime exceeds both
+the ordinary Lisp case limit and two seconds; use eight times the runtime, capped at 60
+seconds and not rounded to whole seconds.
+
+After two native waits for a function, including whole-function runs, witnesses and timing
+runs, the tool stops asking for missing native answers; cases it skips are `NOT ASKED` and
+counted as not run. The cap never discards an answer or excuses a mismatch. The Lisp also stops asking new cases of a
+function after two waits; an evidence-backed retry is for a case it already tried. A
+witness costs one native build and up to five seconds to run.
+
+A non-scalar character escape can match one character in the Lisp answer, but a difference elsewhere still fails. This mismatch, or the Lisp type error rejecting the character code itself, is `NOT A CHARACTER`: counted and listed once per function without failing. Identical complete answers still count as equal. The summary line ends `<n> differ, <n> not run, <n> limit, <n> not a character`.
 
 ### Failure records
 

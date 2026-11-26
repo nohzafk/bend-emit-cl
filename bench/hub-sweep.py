@@ -31,6 +31,7 @@ per comparable public function (default 5):
 
     RUN_EQUAL             all compared values agree
     RUN_NOTHING           no public function could be compared
+    RUN_SPEC              a specification file (under a spec/ directory), not run
     RUN_DIFF              a difference or a failed lane
     RUN_TIMEOUT           the run passed --run-timeout (default 900 s)
 
@@ -80,7 +81,7 @@ ORDER = [
     "SBCL_CLEAN",
 ]
 
-RUN_ORDER = ["RUN_EQUAL", "RUN_NOTHING", "RUN_DIFF", "RUN_TIMEOUT"]
+RUN_ORDER = ["RUN_EQUAL", "RUN_NOTHING", "RUN_SPEC", "RUN_DIFF", "RUN_TIMEOUT"]
 RUN_FAILURES = {"RUN_DIFF", "RUN_TIMEOUT"}
 RUN_COUNTS = (
     "functions",
@@ -238,6 +239,12 @@ def run_values(
 
     def one(unit: dict) -> dict:
         row = {k: unit[k] for k in ("name", "file", "version", "hash")}
+        # A file under spec/ is written for the proof checker: it computes with unary Nat
+        # (n div 2 by taking 2 away, on 64-bit values), and no lane ends on it.
+        if "spec" in row["file"].split("/")[:-1]:
+            row.update(dict.fromkeys(RUN_COUNTS, 0))
+            row.update(cls="RUN_SPEC", why="specification file, not run", run_s=0.0)
+            return row
         try:
             return compare(row)
         except Exception as exc:

@@ -29,6 +29,9 @@ files stay out of the fetched library. The sweep keeps each tool log under
 `<work-dir>/run/<package>/<hash>/` using the percent-encoded unit path as its
 log name. It records the outcome and counts in `run/results.jsonl`; an exception
 comparing one unit is reported as `RUN_DIFF` without stopping the sweep.
+A unit under a `spec/` directory is a specification (arithmetic by unary
+recursion on `Nat`, written to be proved, not run): it is reported as `RUN_SPEC`
+and not compared.
 Delete `run/` to compare again without re-emitting. `--jobs` and `--only` apply
 to both passes; `--run-timeout SECONDS` limits each comparison (default 900 s).
 Differences and timeouts are reported but do not change the sweep's exit status.
