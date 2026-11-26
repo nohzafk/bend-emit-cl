@@ -2,7 +2,7 @@
 // conform: the emitted Lisp of a core against bend's own run of the same core,
 // on the same generated inputs.
 //
-//   bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--fn-timeout S] [--case-jobs N] [--modules <dir>] [--no-record] [--variant <json>] [--debug]
+//   bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--fn-timeout S] [--budget S] [--case-jobs N] [--modules <dir>] [--no-record] [--variant <json>] [--debug]
 //
 // With --modules, the core is tested as emitted in the image at <dir>. NAMES.json
 // gives its package and the files to load, in order through the core itself.
@@ -87,6 +87,17 @@ let KEEP = false;
 let TIMEOUT = 120_000;
 let FN_TIMEOUT = 20_000;
 let CASE_JOBS = 4;
+// --budget S: what the run may spend looking for reference answers. Each child has a limit of its
+// own, but a file whose functions bend cannot finish pays a function's limit and its cases' limits
+// for every one of them, and the sum has no bound. Once S seconds have passed since the start, no
+// further function is given to bend alone and no further witness is asked of the native build:
+// those cases are not run, and are counted as such. What already has an answer is compared.
+let BUDGET = Infinity;
+const STARTED = Date.now();
+const spent = (): boolean => Date.now() - STARTED > BUDGET;
+let handed = 0; // functions bend run could not finish and its native build answered whole
+let pastBudget = 0; // functions bend was not given alone
+let unasked = 0; // witnesses the native build was not asked for
 const BEND_CASE_TIMEOUT = 10_000;
 const NATIVE_CASE_TIMEOUT = 10_000;
 const CASE_SECS = 2; // one Lisp call; a call over it prints <lisp: timeout>
@@ -105,6 +116,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === "--timeout") TIMEOUT = Number(argv[++i]) * 1000;
   else if (a === "--fn-timeout") FN_TIMEOUT = Number(argv[++i]) * 1000;
   else if (a === "--case-jobs") CASE_JOBS = Number(argv[++i]);
+  else if (a === "--budget") BUDGET = Number(argv[++i]) * 1000;
   else if (a === "--modules") MODULES = path.resolve(argv[++i]);
   else if (a === "--repro") REPRO = path.resolve(argv[++i]);
   else if (a === "--no-record") NO_RECORD = true;
@@ -140,7 +152,7 @@ if (REPRO) {
   N = record.cases;
 }
 if (!corePath) {
-  console.error("usage: bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--fn-timeout S] [--case-jobs N] [--modules <dir>] [--no-record] [--variant <json>] [--debug] | --repro <record dir>");
+  console.error("usage: bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--native] [--keep] [--timeout S] [--fn-timeout S] [--budget S] [--case-jobs N] [--modules <dir>] [--no-record] [--variant <json>] [--debug] | --repro <record dir>");
   process.exit(2);
 }
 corePath = path.resolve(corePath);
@@ -1086,7 +1098,7 @@ async function* caseRuns<T>(js: number[], runCase: (j: number, d: Driver, earlie
 // that fails (and perCase), each of its cases alone. A case the lane cannot
 // run stays null; the first error line is kept for the report.
 // A native build that fails is not retried: the run has failed.
-async function lane(runner: (s: Sel, functionRetry?: boolean, d?: Driver) => Promise<Lane>, perCase: boolean, over: FnD[] = tested) {
+async function lane(runner: (s: Sel, functionRetry?: boolean, d?: Driver) => Promise<Lane>, perCase: boolean, over: FnD[] = tested, budgeted = false, other?: (s: Sel, functionRetry?: boolean) => Promise<Lane>) {
   const all: Sel = over.map((f) => ({ f, js: cases.get(f.key)!.map((_, j) => j) }));
   // with --debug, the Lisp lane's traced cases, from every run
   const traces = new Map<string, string>();
@@ -1105,7 +1117,33 @@ async function lane(runner: (s: Sel, functionRetry?: boolean, d?: Driver) => Pro
     return { full, got, errs, traces, nativeFloats };
   }
   if (full.built === false) return { full, got, errs, traces, nativeFloats };
+  // bend run could not finish the file: one function beyond it is enough. The other reference is
+  // asked for the whole file first, one build and one run; only when that fails too are the
+  // functions taken one by one.
+  if (other && !rejected(full)) {
+    const o = keep(await other(all, false));
+    if (o.vals) {
+      o.vals.forEach((v, i) => v.forEach((x, j) => (got[i][j] = x)));
+      handed += over.length;
+      return { full, got, errs, traces, nativeFloats };
+    }
+  }
   for (const [i, s] of all.entries()) {
+    if (budgeted && spent()) {
+      pastBudget++;
+      errs.set(s.f.key, { n: s.js.length, why: "the run's budget ended before it", rejected: false, err: "" });
+      continue;
+    }
+    // The other reference first: it builds and runs one function in well under a second, and
+    // bend run waits out its limit on a function beyond it.
+    if (other) {
+      const o = keep(await other([s], true));
+      if (o.vals) {
+        o.vals[0].forEach((v, j) => (got[i][j] = v));
+        handed++;
+        continue;
+      }
+    }
     const one = keep(await runner([s], perCase));
     if (one.vals) {
       one.vals[0].forEach((v, j) => (got[i][j] = v));
@@ -1113,6 +1151,14 @@ async function lane(runner: (s: Sel, functionRetry?: boolean, d?: Driver) => Pro
     }
     if (!perCase) {
       errs.set(s.f.key, { n: s.js.length, why: firstLine(one), rejected: rejected(one), err: one.err });
+      continue;
+    }
+    // Neither reference finished the function. bend run is not asked about it case by case: its
+    // Nats are unary, so a function whose values pass some ten thousands fails or hangs there on
+    // every input, and each case would wait out its limit to say so again. The cases stay null,
+    // for the witnesses to take one by one.
+    if (other && !rejected(one)) {
+      errs.set(s.f.key, { n: s.js.length, why: firstLine(one), rejected: false, err: one.err });
       continue;
     }
     for await (const [j, result] of caseRuns(s.js, (j, d) => runner([{ f: s.f, js: [j] }], false, d))) {
@@ -1346,8 +1392,8 @@ if (record) {
 // The functions with an F32 are bend's native build's; the rest bend run's.
 const interp = tested.filter((f) => !nativeFn(f));
 const native = tested.filter((f) => nativeFn(f));
-const BI = interp.length ? await lane(bendRun, true, interp) : null;
-const BN = native.length ? await lane(nativeRun, true, native) : null;
+const BI = interp.length ? await lane(bendRun, true, interp, true, (s, retry) => nativeRun(s, retry)) : null;
+const BN = native.length ? await lane(nativeRun, true, native, true) : null;
 // the reference's answers, one row per tested function
 const Bgot = tested.map((f) => (nativeFn(f) ? BN!.got[native.indexOf(f)] : BI!.got[interp.indexOf(f)]));
 const Lr = await lane((s) => lispRun(s), false);
@@ -1433,6 +1479,10 @@ let byNative = 0; // of the equal cases, those bend did not run and its native b
         for (const [label, trace] of r.traces ?? []) Lr.traces.set(label, trace);
         return (usingWitness ? r.nativeFloats?.get(traceLabel(f.key, j)) : null) ?? r.vals?.[0][0] ?? null;
       }, async (actual, complete) => {
+        if (spent()) {
+          unasked++;
+          return { built: undefined, answer: null, actual, why: "the run's budget ended before the witness" };
+        }
         const w = await nativeRun([{ f, js: [j] }], false, driver);
         if (w.built === false) {
           const purpose = complete ? "the witness of " + f.key : f.key + ", a case bend did not run";
@@ -1509,6 +1559,8 @@ for (const fl of failures) {
   else await recordFailure(fl);
 }
 
+if (handed) say(`bend run could not finish the file: its native build answered ${handed} functions whole`);
+if (pastBudget || unasked) say(`BUDGET of ${BUDGET / 1000} s ended: bend was not given ${pastBudget} functions alone, the native build was not asked for ${unasked} witnesses; their cases are not run`);
 for (const s of skipped) say(`  skip ${s.fn}: ${s.why}`);
 // One line test.sh adds up: what was compared and what was not.
 {

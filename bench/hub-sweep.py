@@ -257,6 +257,8 @@ def run_values(
             "--no-record",
             "--fn-timeout",
             "120",
+            "--budget",
+            "300",
             "--cases",
             str(cases),
         ]

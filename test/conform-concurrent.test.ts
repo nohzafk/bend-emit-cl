@@ -35,7 +35,9 @@ test("case retries and witnesses report by case index rather than completion", a
   const bend = path.join(retryDir, "scripted-bend");
   fs.writeFileSync(file, "import Base\n\ndef f(n: Nat) -> U32:\n  7\n");
   // Script the reference lane, using a real core and Lisp lane. The full and
-  // per-function drivers have the same shape; the latter never answers.
+  // per-function drivers have the same shape. bend run fails on the whole file and
+  // never answers the function; the native build of either builds and fails when run.
+  // So each case is left to its witness, and bend run is not asked case by case.
   fs.writeFileSync(bend, String.raw`#!${process.execPath}
 import * as fs from "node:fs";
 const [, , file, , bin] = process.argv;
@@ -47,6 +49,10 @@ if (calls.length === 2) {
     fs.writeFileSync(args, JSON.stringify(calls));
     console.error("whole file failed");
     process.exit(1);
+  }
+  if (bin) {
+    fs.writeFileSync(bin, "#!/bin/sh\necho native-whole >> \"$CASE_LOG\"\nexit 1\n", { mode: 0o755 });
+    process.exit(0);
   }
   log("function started");
   await Bun.sleep(1600);
@@ -79,7 +85,9 @@ process.exit(1);
     if (code !== 0) throw new Error(out);
     const lines = fs.readFileSync(log, "utf8").trim().split("\n");
     expect(lines.filter((l) => l.startsWith("function"))).toEqual(["function started"]);
-    expect(lines.filter((l) => l.startsWith("interpreter"))).toEqual(jobs === 1 ? ["interpreter 0", "interpreter 1"] : ["interpreter 1", "interpreter 0"]);
+    expect(lines.filter((l) => l.startsWith("interpreter"))).toEqual([]);
+    // the native build of the whole file, then of the function
+    expect(lines.filter((l) => l === "native-whole").length).toBe(2);
     expect(lines.filter((l) => l.startsWith("witness-"))).toEqual(jobs === 1 ? ["witness-0", "witness-1"] : ["witness-1", "witness-0"]);
     const bins = lines.filter((l) => l.startsWith("build ")).map((l) => l.slice("build 0 ".length));
     expect(new Set(bins).size).toBe(2);
@@ -88,7 +96,7 @@ process.exit(1);
     return out.replace(/\d+ ms/g, "N ms");
   };
   const serial = await run(1);
-  expect(serial).toContain("NOT RUN by bend: f: 2/2 cases (case 0 failed)");
+  expect(serial).toContain("NOT RUN by bend: f: 2/2 cases (");
   expect(serial).toContain("equal: 2 cases; 0 not run; 2 of the equal against bend's native build");
   expect(await run(2)).toBe(serial);
 }, 30_000);

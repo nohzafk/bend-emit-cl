@@ -239,6 +239,21 @@ and 10 seconds in the native binary. Up to four one-case jobs, including native
 witnesses, run at once (`--case-jobs N`; set it to 1 for serial runs). Lisp runs
 stay sequential and keep their own time limits.
 
+Bend's interpreter holds a Nat in unary: a function whose values pass some ten thousands
+fails or hangs there on every input (`Nat.mul(20000n, 2n)` overflows its stack). So when it
+cannot finish the whole file, its native build is asked first: for the whole file, one
+build and one run, then for each function alone. Only a function the native build cannot
+finish either goes to the interpreter alone, and its cases are never retried there one by
+one; a case with no answer is left to its native witness. A `native build answered N
+functions whole` line reports it.
+
+Those limits bound each child, not their sum: a file whose functions Bend cannot finish
+pays a function's limit and its cases' limits for every one of them. `--budget S` bounds
+the sum. Once S seconds have passed since the start, no further function is given to Bend
+alone and no further witness is asked of the native build; their cases are counted as not
+run, a `BUDGET` line says how many, and what already has an answer is compared.
+`bench/hub-sweep.py --run` gives each unit 300 seconds.
+
 ### What the comparison counts
 
 The value is taken from `bend` (the checker's normalizer, which answers on the most inputs); Bend's native build is asked about a limit, and about a case `bend` gives no answer for (its stack, its time, or an unreduced `F32` operation). For each generated case:
