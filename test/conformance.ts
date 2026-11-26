@@ -707,10 +707,12 @@ function bendSrc(sel: Sel): string {
     "type Out is Type:",
     `  Out{${sel.map(({ f }, i) => `f${i}: List<&1, ${bty(f.ret)}>`).join(", ")}}`,
     "",
+    // a case is a def of its own, and so is a function's row of them: bend's native build limits what
+    // one def builds (an arity over 247), and two rows of 20 calls in main are past it
+    ...sel.flatMap(({ f, js }, i) => js.flatMap((j) => [`def c${i}_${j}() -> ${bty(f.ret)}:`, `  ${cases.get(f.key)![j].bend}`, ""])),
+    ...sel.flatMap(({ f, js }, i) => [`def r${i}() -> List<&1, ${bty(f.ret)}>:`, `  [${js.map((j) => `c${i}_${j}()`).join(", ")}]`, ""]),
     "def main() -> Out:",
-    `  Out{${sel
-      .map(({ f, js }) => `[${js.map((j) => cases.get(f.key)![j].bend).join(", ")}]`)
-      .join(",\n    ")}}`,
+    `  Out{${sel.map((_, i) => `r${i}()`).join(", ")}}`,
     "",
   ].join("\n");
   // Return types can qualify names that none of the generated arguments use.
