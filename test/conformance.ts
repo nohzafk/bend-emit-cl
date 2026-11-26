@@ -1016,11 +1016,55 @@ async function nativeRun(sel: Sel, functionRetry = false, d = driver): Promise<L
     const vals = sameRow ? [[...a.vals[0], ...b.vals[0]]] : [...a.vals, ...b.vals];
     return { ...b, vals, ms, out: `Out{${vals.map((v) => `[${v.join(", ")}]`).join(", ")}}\n` };
   }
+  const cases = (s: Sel): number => s.reduce((n, x) => n + x.js.length, 0);
+  if (d === driver && sel.length > 1 && cases(sel) > NATIVE_CASES) return nativeParts(sel, functionRetry);
   let r = await split(sel.slice(0, NATIVE_FIELDS));
   for (let i = NATIVE_FIELDS; r.vals && i < sel.length; i += NATIVE_FIELDS) {
     r = await join(r, () => split(sel.slice(i, i + NATIVE_FIELDS)), false);
   }
   return r;
+}
+// bend's native build of a driver takes more than in proportion to the driver's cases
+// (645 cases: 10 s; 2400: 110 s). A larger selection is built as several drivers, some at a time,
+// each of whole functions; the answer is theirs in the selection's order, and the time is the wall time.
+const NATIVE_CASES = 300;
+const NATIVE_JOBS = 6;
+async function nativeParts(sel: Sel, functionRetry: boolean): Promise<Lane> {
+  const parts: Sel[] = [[]];
+  let n = 0;
+  for (const x of sel) {
+    if (n > 0 && n + x.js.length > NATIVE_CASES) {
+      parts.push([]);
+      n = 0;
+    }
+    parts[parts.length - 1].push(x);
+    n += x.js.length;
+  }
+  const t0 = Date.now();
+  const ds = parts.map(() => {
+    const id = caseDriverId++;
+    const name = bendName.replace(/\.bend$/, `_${id}.bend`);
+    return { name, file: path.join(coreDir, name), bin: path.join(tmp, `conform-bin-${id}`) };
+  });
+  const out: Lane[] = new Array(parts.length);
+  let next = 0;
+  try {
+    await Promise.all(
+      Array.from({ length: Math.min(NATIVE_JOBS, parts.length) }, async () => {
+        while (next < parts.length) {
+          const k = next++;
+          out[k] = await nativeRun(parts[k], functionRetry, ds[k]);
+        }
+      }),
+    );
+  } finally {
+    if (!KEEP) for (const x of ds) for (const f of [x.file, x.bin]) fs.rmSync(f, { force: true });
+  }
+  const ms = Date.now() - t0;
+  const bad = out.find((r) => !r.vals);
+  if (bad) return { ...bad, ms };
+  const vals = out.flatMap((r) => r.vals!);
+  return { ...out[out.length - 1], vals, ms, out: `Out{${vals.map((v) => `[${v.join(", ")}]`).join(", ")}}\n` };
 }
 // A tie marker is internal to the Lisp driver; markers inside returned strings
 // are ordinary data. A marker holds the even decimal, spelled here as bend's native build does.
