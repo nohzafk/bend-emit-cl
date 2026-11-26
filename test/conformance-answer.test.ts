@@ -3,15 +3,17 @@ import { compareAnswer, decideAnswer } from "./conformance-answer";
 
 const noRetry = async () => { throw new Error("unexpected retry"); };
 const noWitness = async () => { throw new Error("unexpected witness"); };
-const missingWitness = async (actual: string) => ({ answer: null, actual, why: "no output" });
+const missingWitness = async () => ({ answer: null, why: "no output" });
 
 const nonScalar = "('\\u{110000}', 7)";
 const replacement = "('\\u{fffd}', 7)";
+const timeout = "<lisp: timeout>";
+const cap = '<lisp: "a Nat past the largest immediate 2^48-1">';
 
 test("D1 character holes cannot hide changes elsewhere or unrelated errors", async () => {
   for (const actual of ["('\\u{fffd}', 8)", '<lisp: "unrelated type error">']) {
     expect(compareAnswer(nonScalar, actual)).toBe("diff");
-    expect((await decideAnswer(nonScalar, actual, false, noRetry, noWitness)).kind).toBe("diff");
+    expect((await decideAnswer(nonScalar, actual, noRetry, noWitness)).kind).toBe("diff");
   }
   expect(compareAnswer(nonScalar, nonScalar)).toBe("equal");
   expect(compareAnswer(nonScalar, replacement)).toBe("not-character");
@@ -29,39 +31,30 @@ test("D1 each string hole consumes exactly one character or escape", () => {
   expect(compareAnswer('"\\\u{d800}"', '"x"')).toBe("diff");
 });
 
-const partial = 'Probe{F32.is_eq(F32.neg(1.0), F32.convert(")")), 7n}';
-
-test("D2 a missing witness cannot hide a computed-field difference", async () => {
-  const actual = "Probe{False{}, 8n}";
-  expect(compareAnswer(partial, actual, true)).toBe("diff");
-  expect((await decideAnswer(partial, actual, false, noRetry, missingWitness)).kind).toBe("diff");
-  const answers = async () => ({ answer: actual, actual, why: "" });
-  expect((await decideAnswer(partial, actual, false, noRetry, answers)).kind).toBe("equal");
-});
-
-test("D2 an unreduced application matches one whole term", async () => {
-  const actual = "Probe{False{}, 7n}";
-  expect(compareAnswer(partial, actual, true)).toBe("not-run");
-  expect((await decideAnswer(partial, actual, false, noRetry, missingWitness)).kind).toBe("not-run");
-  // The witness’s alternative F32 spelling belongs to its answer, not Bend’s partial one.
-  const missingWithAlt = async () => ({ answer: null, actual: "Probe{False{}, 8n}", why: "no output" });
-  expect((await decideAnswer(partial, actual, false, noRetry, missingWithAlt)).kind).toBe("not-run");
-  expect(compareAnswer(partial, "Probe{False{}, False{}, 7n}", true)).toBe("diff");
-  expect(compareAnswer(partial, "Probe{, 7n}", true)).toBe("diff");
-});
-
-test("D3 retry before calling the witness if Bend already answered", async () => {
-  const timeout = "<lisp: timeout>";
+test("D2 the reference has a value: a Lisp limit fails, after one retry of a timeout", async () => {
   const calls: string[] = [];
-  const retry = async (usesWitness: boolean) => {
-    expect(usesWitness).toBe(false);
-    calls.push("retry");
-    return "7n";
-  };
-  expect((await decideAnswer("7n", timeout, false, retry, noWitness)).kind).toBe("equal");
+  const retry = (answer: string) => async () => { calls.push("retry"); return answer; };
+  expect((await decideAnswer("7n", timeout, retry("7n"), noWitness)).kind).toBe("equal");
   expect(calls).toEqual(["retry"]);
-  const stillTimesOut = async () => { calls.push("retry"); return timeout; };
-  const witness = async (actual: string) => { calls.push("witness"); return missingWitness(actual); };
-  expect((await decideAnswer("7n", timeout, false, stillTimesOut, witness)).kind).toBe("limit");
-  expect(calls).toEqual(["retry", "retry", "witness"]);
+  const lost = await decideAnswer("7n", timeout, retry(timeout), noWitness);
+  expect([lost.kind, lost.limit]).toEqual(["lost", "timeout"]);
+  expect(calls).toEqual(["retry", "retry"]);
+  expect((await decideAnswer("7n", cap, noRetry, noWitness)).kind).toBe("lost");
+  expect((await decideAnswer("7n", "8n", noRetry, noWitness)).kind).toBe("diff");
+});
+
+test("D3 the reference has no value: the case is asked alone", async () => {
+  // an error that is no limit fails without asking
+  expect((await decideAnswer(null, '<lisp: "unrelated type error">', noRetry, noWitness)).kind).toBe("blind");
+  const answers = (answer: string) => async () => ({ answer, why: "" });
+  const equal = await decideAnswer(null, "7n", noRetry, answers("7n"));
+  expect([equal.kind, equal.reference, equal.usedWitness]).toEqual(["equal", "7n", true]);
+  expect((await decideAnswer(null, "8n", noRetry, answers("7n"))).kind).toBe("diff");
+  expect((await decideAnswer(null, timeout, async () => "7n", answers("7n"))).kind).toBe("equal");
+  expect((await decideAnswer(null, cap, noRetry, answers("7n"))).kind).toBe("lost");
+  expect((await decideAnswer(null, "7n", noRetry, missingWitness)).kind).toBe("not-run");
+  const limit = await decideAnswer(null, cap, noRetry, missingWitness);
+  expect([limit.kind, limit.limit]).toEqual(["limit", "cap"]);
+  const unbuilt = async () => ({ answer: null, built: false, why: "an arity over 247" });
+  expect((await decideAnswer(null, cap, noRetry, unbuilt)).kind).toBe("unbuilt");
 });

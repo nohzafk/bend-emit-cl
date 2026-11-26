@@ -1,5 +1,7 @@
 # Counsel verdict: what the conformance tool compares against, and what fails
 
+> **Superseded.** This verdict keeps the normalizer (`bend <file>`) as the value reference; the conformance tool no longer does. Bend's native build is its only reference, because the emitter promises the native build's semantics (strict, Nat cap 2^48-1), not the normalizer's, and the normalizer is where the tool waited: a function whose Nat values pass some ten thousands overflows or hangs there, and three fixtures took 84-110 s there and under 1 s natively. The rest of this document is the verdict as it was given.
+
 E = evidence I read or ran. H = my inference. Probes are in `vendor/bend-emit-cl/.variants/counsel2/` (git-ignored, left there). No tracked file was changed.
 
 ## Answer in one paragraph

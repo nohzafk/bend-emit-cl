@@ -21,7 +21,7 @@ async function conform(core: string, imports: Record<string, string> = {}) {
   }
 }
 
-test("conformance selects the native witness for an operation, not for text", async () => {
+test("an F32 operation in a result with no F32 is computed by the reference", async () => {
   const { out, err, code } = await conform(
     [
       "import Base",
@@ -34,7 +34,7 @@ test("conformance selects the native witness for an operation, not for text", as
     { "data.bend": "import Base\ntype WitnessData is Data:\n  WitnessFlag{flag: Bool}\n" },
   );
   expect(err).toBe("");
-  expect(out).toContain("1 of the equal against bend's native build");
+  expect(out).toContain("equal: 2 cases, byte for byte");
   expect(out).toContain("2 cases, 2 equal, 0 differ, 0 not run, 0 limit, 0 not a character");
   expect(code).toBe(0);
 }, 60_000);

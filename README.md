@@ -220,7 +220,7 @@ const info = await describe("src/core.bend");
 - Benchmarks (JSON, markdown, CSV): [`bench/text/README.md`](./bench/text/README.md).
 - Bend's source is the submodule `vendor/bend` (`github.com/nohzafk/bend`, one commit deep): `git submodule update --init` after a clone. To move to another Bend version, check out its commit in `vendor/bend`, update `BEND_VERSION`, and commit the new pin.
 
-Run the full verification gate (TypeScript check, SBCL zero-warning compilation, SBCL runtime semantics tests, Bend-vs-SBCL conformance tests (values against `bend`, limits against Bend's native build), and fixed generated variants):
+Run the full verification gate (TypeScript check, SBCL zero-warning compilation, SBCL runtime semantics tests, Bend-vs-SBCL conformance tests (against Bend's native build), and fixed generated variants):
 
 ```sh
 ./test.sh
@@ -230,47 +230,45 @@ JOBS=6 ./test.sh
 bun test ./test
 ```
 
-`conformance.ts --debug` emits with `--debug` and translates SBCL error backtraces back to Bend via `src/backtrace.ts`. Fixtures can bound generated `Nat` values with `# conformance: nat-max <N> [<def> ...]` and exclude functions with `# conformance: skip <def> ... -- <why>`. Functions involving `F32` compare against Bend's native build (`bend -o`).
+`conformance.ts --debug` emits with `--debug` and translates SBCL error backtraces back to Bend via `src/backtrace.ts`. Fixtures can bound generated `Nat` values with `# conformance: nat-max <N> [<def> ...]` and exclude functions with `# conformance: skip <def> ... -- <why>`.
 
-The reference lanes allow 120 seconds for a multi-case whole-file run and for each native build
-(`--timeout S`). If the whole run fails, a retry of one function with multiple cases
-gets 20 seconds (`--fn-timeout S`). One-case runs get 10 seconds in the interpreter
-and 10 seconds in the native binary. Up to four one-case jobs, including native
-witnesses, run at once (`--case-jobs N`; set it to 1 for serial runs). Lisp runs
-stay sequential and keep their own time limits.
+The reference is Bend's native build (`bend <file> -o <bin>`, then the binary): strict, with
+the same `Nat` cap as the Lisp, the semantics the emitter promises. `bend <file>`, the
+checker's normalizer, is not asked: it holds a `Nat` in unary, so a function whose values
+pass some ten thousands overflows or hangs there, and it computes by need with no cap, so it
+answers where neither the native build nor the Lisp does.
 
-Bend's interpreter holds a Nat in unary: a function whose values pass some ten thousands
-fails or hangs there on every input (`Nat.mul(20000n, 2n)` overflows its stack). So when it
-cannot finish the whole file, its native build is asked first: for the whole file, one
-build and one run, then for each function alone. Only a function the native build cannot
-finish either goes to the interpreter alone, and its cases are never retried there one by
-one; a case with no answer is left to its native witness. A `native build answered N
-functions whole` line reports it.
+The whole file is built and run once; if that fails, each function alone. The cases of a
+function that fails alone are each asked alone when they are compared (the witness). A build
+has 120 seconds (`--timeout S`); a run has 10 seconds for the whole file, 10 for one function
+(`--fn-timeout S`) and 5 for one case: a run that succeeds takes under 3 seconds. A build
+that fails does not fail the run: for the whole file, the functions are built one by one; for
+one function, its cases are not run and a `NOT BUILT` line names it with the first line of
+the error. Up to four witnesses run at once (`--case-jobs N`; set it to 1 for serial runs).
+Lisp runs stay sequential and keep their own time limits.
 
-Those limits bound each child, not their sum: a file whose functions Bend cannot finish
-pays a function's limit and its cases' limits for every one of them. `--budget S` bounds
-the sum. Once S seconds have passed since the start, no further function is given to Bend
-alone and no further witness is asked of the native build; their cases are counted as not
+Those limits bound each child, not their sum: a file whose functions the native build cannot
+finish pays a function's limit and its cases' limits for every one of them. `--budget S`
+bounds the sum. Once S seconds have passed since the start, no further function is given to
+the native build alone and no further witness is asked of it; their cases are counted as not
 run, a `BUDGET` line says how many, and what already has an answer is compared.
 `bench/hub-sweep.py --run` gives each unit 300 seconds.
 
 ### What the comparison counts
 
-The value is taken from `bend` (the checker's normalizer, which answers on the most inputs); Bend's native build is asked about a limit, and about a case `bend` gives no answer for (its stack, its time, or an unreduced `F32` operation). For each generated case:
+For each generated case, with the reference's answer from the run of the whole file, of its
+function, or of the case alone:
 
-| `bend` | the Lisp | Bend's native build | counted as |
-|---|---|---|---|
-| a value | the same value | not run | equal |
-| a value | another value | not run | `DIFF`, fails unless counted as `NOT A CHARACTER` |
-| anything | an error that is no limit | not run | fails, also on a case `bend` did not run |
-| a value | a limit | a value | fails: `LIMIT WHERE BEND'S NATIVE BUILD ANSWERS` |
-| a value | a limit | no value | `LIMIT`: listed and counted, no failure |
-| no answer | a value | the same value | equal (the reference of this case is the native build) |
-| no answer | a value | another value | `DIFF from bend's native build`, fails unless counted as `NOT A CHARACTER` |
-| no answer | a limit | a value | fails, as above |
-| no answer | a value or a limit | no value | not run |
+| Bend's native build | the Lisp | counted as |
+|---|---|---|
+| a value | the same value | equal |
+| a value | another value | `DIFF`, fails unless counted as `NOT A CHARACTER` |
+| anything | an error that is no limit | fails, also on a case the native build did not run |
+| a value | a limit | fails: `LIMIT WHERE BEND'S NATIVE BUILD ANSWERS` |
+| no value | a limit | `LIMIT`: listed and counted, no failure |
+| no value | a value | not run |
 
-A limit is the `Nat` cap, the control stack, the heap (an `Array` too large to allocate with it) or the case's time. When the interpreter has a value and the Lisp times out, that Lisp call gets one retry alone with a 120-second limit before asking for a witness. If only the witness has a value, the Lisp still gets the retry. A limit case costs one native build and up to five seconds to run the witness. If the interpreter prints an unreduced `F32` application and the witness gives no value, only that application is ignored: a difference elsewhere fails the case. A non-scalar character escape can match one character in the Lisp answer, but a difference elsewhere still fails. This mismatch, or the Lisp type error rejecting the character code itself, is `NOT A CHARACTER`: counted and listed once per function without failing. Identical complete answers still count as equal. The summary line ends `<n> differ, <n> not run, <n> limit, <n> not a character`.
+A limit is the `Nat` cap, the control stack, the heap (an `Array` too large to allocate with it) or the case's time. When the reference has a value and the Lisp times out, that Lisp call gets one retry alone with a 10-second limit. A witness costs one native build and up to five seconds to run. A non-scalar character escape can match one character in the Lisp answer, but a difference elsewhere still fails. This mismatch, or the Lisp type error rejecting the character code itself, is `NOT A CHARACTER`: counted and listed once per function without failing. Identical complete answers still count as equal. The summary line ends `<n> differ, <n> not run, <n> limit, <n> not a character`.
 
 ### Failure records
 

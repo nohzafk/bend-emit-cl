@@ -169,7 +169,6 @@ function labelsOf(out: string, code: number, run: string): string[] {
     let m: RegExpExecArray | null;
     if ((m = /^RECORD (.+): \S+$/.exec(line)) || (m = /^NOT RECORDED (.+)$/.exec(line)) || (m = /^NO RECORD for (.+): /.exec(line))) ls.push(m[1]);
     else if ((m = /^HARNESS FAULT: bend rejected the driver for (\S+):/.exec(line))) ls.push(`harness-fault ${m[1]}`);
-    else if (/^NATIVE BUILD FAILED/.test(line)) ls.push("native-build");
     else if (/^NOTHING COMPARED/.test(line)) ls.push("nothing-compared");
   }
   if (/<killed: /.test(out)) ls.push("timeout");

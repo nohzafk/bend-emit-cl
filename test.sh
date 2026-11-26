@@ -23,7 +23,7 @@ esac
 echo "==> typecheck"
 bun tools/typecheck.ts
 
-# bend is the reference: without it the comparison has not run, which fails, unless
+# bend's native build is the reference: without bend the comparison has not run, which fails, unless
 # SKIP_CONFORMANCE=1 asks to skip it; the last line then says so.
 if [ "$SKIP_CONFORMANCE" = 1 ] || ! { [ -n "$BEND" ] || [ -x "$BEND_TOOLCHAINS/bend-$(cat BEND_VERSION)/bin/bend" ] || command -v bend >/dev/null 2>&1; }; then
   echo "==> unit & SBCL compilation/runtime tests"
@@ -89,8 +89,8 @@ mv "$d/$p.rc.tmp" "$d/$p.rc"'
   echo "$failed" > "$out/failed"
 } &
 printer=$!
-# started longest first, so the rest fill the cores beside them: bend's own run of
-# nested_pairs and of pairs takes a minute or more, the unit tests about one
+# nested_pairs and pairs, then the unit tests (about two minutes), start first; the rest
+# fill the cores beside them
 # shellcheck disable=SC2086
 printf '%s\n' nested_pairs pairs unit $FIXTURES | awk '!seen[$0]++' | xargs -P "$JOBS" -n 1 sh -c "$part" sh "$out" || true
 touch "$out/pool-done"

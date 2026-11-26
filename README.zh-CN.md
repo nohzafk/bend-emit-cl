@@ -203,7 +203,7 @@ const info = await describe("src/core.bend");
 
 ### 验证门禁与差分测试
 
-运行完整验证门禁（TypeScript 类型检查、SBCL 零警告编译、运行时语义单测、以及 Bend vs SBCL 逐字节差分测试 + 模板变体测试）：
+运行完整验证门禁（TypeScript 类型检查、SBCL 零警告编译、运行时语义单测、以及 Bend vs SBCL 逐字节差分测试 + 模板变体测试）。差分测试唯一的参考是 Bend 的原生构建（`bend <file> -o <bin>` 后运行该程序）：严格求值，`Nat` 上限与 Lisp 相同（2^48-1），正是 emitter 承诺的语义；检查器的归约 `bend <file>` 不参与比对。
 
 ```sh
 ./test.sh

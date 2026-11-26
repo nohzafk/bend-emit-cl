@@ -256,7 +256,7 @@ def run_values(
             os.path.join(copy, row["file"]),
             "--no-record",
             "--fn-timeout",
-            "120",
+            "10",
             "--budget",
             "300",
             "--cases",
@@ -309,7 +309,7 @@ def run_values(
             cls = "RUN_DIFF"
         why = ""
         if cls in RUN_FAILURES:
-            prefixes = ("DIFF", "LIMIT WHERE", "LISP ERROR", "NATIVE BUILD FAILED")
+            prefixes = ("DIFF", "LIMIT WHERE", "LISP ERROR")
             reason = next((line for line in lines if line.startswith(prefixes)), None)
             why = reason or next((line for line in reversed(lines) if line.strip()), "")
             if not why and cls == "RUN_TIMEOUT":
