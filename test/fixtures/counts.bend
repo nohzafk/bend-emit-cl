@@ -149,3 +149,11 @@ def down(n: U32) -> U32:
 # counts: n is handed as it is to direct, whose n counts.
 def start(n: Nat, k: Nat) -> U32:
   direct(n)
+
+# counts: the predecessor goes to start, whose n counts because it is handed on.
+def outer(n: Nat) -> U32:
+  match n:
+    case 0n:
+      0
+    case 1n+p:
+      start(p, 0n)

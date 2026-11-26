@@ -18,6 +18,10 @@ test("D1 character holes cannot hide changes elsewhere or unrelated errors", asy
   expect(compareAnswer(nonScalar, nonScalar)).toBe("equal");
   expect(compareAnswer(nonScalar, replacement)).toBe("not-character");
   expect(compareAnswer(nonScalar, '<lisp: "The value 1114112 is not of type (MOD 1114112)">')).toBe("not-character");
+  // another code that is no character is another value; so is the refusal of another code
+  expect(compareAnswer("('\\u{d800}', 7)", "('\\u{d801}', 7)")).toBe("diff");
+  expect(compareAnswer("('\\u{d800}', 7)", '<lisp: "The value 4294967295 is not of type (MOD 1114112)">')).toBe("diff");
+  expect(compareAnswer("('\\u{d800}', 7)", '<lisp: "The value 55296 is not of type (MOD 1114112)">')).toBe("not-character");
 });
 
 test("D1 each string hole consumes exactly one character or escape", () => {

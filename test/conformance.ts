@@ -989,7 +989,8 @@ if (tested.length === 0) {
 // or null when the lane did not print a whole Out.
 // built: false when bend's native build of the driver failed.
 // traces: with --debug, the Lisp lane's traced cases by label (see splitTraces).
-type Lane = { vals: (string | null)[][] | null; out: string; err: string; code: number; ms: number; built?: boolean; traces?: Map<string, string> };
+// rows: when the selection was built in parts and one failed, the rows of the parts that answered.
+type Lane = { rows?: ((string | null)[] | null)[]; vals: (string | null)[][] | null; out: string; err: string; code: number; ms: number; built?: boolean; traces?: Map<string, string> };
 const driver = { name: bendName, file: bendFile, bin: path.join(tmp, "conform-bin") };
 type Driver = typeof driver;
 
@@ -1002,7 +1003,7 @@ function referenceTimeout(sel: Sel, functionRetry: boolean): number {
 // bend's native build of the driver, run: the reference.
 async function nativeDriver(sel: Sel, functionRetry: boolean, d: Driver): Promise<Lane> {
   fs.writeFileSync(d.file, bendSrc(sel));
-  const c = await run([BEND, d.name, "-o", d.bin], coreDir);
+  const c = await run([BEND, d.name, "-o", d.bin], coreDir, TIMEOUT, named("bend's native build, building", sel));
   if (c.code !== 0) return { ...c, vals: null, built: false };
   const r = await run([d.bin], coreDir, referenceTimeout(sel, functionRetry), named("bend's native build", sel));
   const ok = r.code === 0 && r.out.startsWith("Out{");
@@ -1079,7 +1080,8 @@ async function nativeParts(sel: Sel, functionRetry: boolean): Promise<Lane> {
   }
   const ms = Date.now() - t0;
   const bad = out.find((r) => !r.vals);
-  if (bad) return { ...bad, ms };
+  // a part that failed takes no other part's answers with it
+  if (bad) return { ...bad, ms, rows: out.flatMap((r, k) => r.vals ?? parts[k].map(() => null)) };
   const vals = out.flatMap((r) => r.vals!);
   return { ...out[out.length - 1], vals, ms, out: `Out{${vals.map((v) => `[${v.join(", ")}]`).join(", ")}}\n` };
 }
@@ -1178,6 +1180,11 @@ async function lane(runner: (s: Sel, functionRetry?: boolean) => Promise<Lane>, 
     return { full, got, errs, traces };
   }
   for (const [i, s] of all.entries()) {
+    const row = full.rows?.[i];
+    if (row) {
+      row.forEach((v, j) => (got[i][j] = v));
+      continue;
+    }
     if (budgeted && all.length > 1 && spent()) {
       pastBudget++;
       errs.set(s.f.key, { n: s.js.length, why: "the run's budget ended before it", rejected: false, err: "", pastBudget: true });

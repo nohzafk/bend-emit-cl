@@ -3,7 +3,7 @@
 export const printedLiteral = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/sy;
 const escape = /\\u\{([\da-f]+)\}|\\./isy;
 
-type Hole = { start: number; end: number; quote: string };
+type Hole = { start: number; end: number; quote: string; cp: number };
 
 function at(re: RegExp, s: string, i: number): RegExpExecArray | null {
   re.lastIndex = i;
@@ -21,7 +21,7 @@ function holes(s: string): Hole[] {
       const e = at(escape, s, i);
       if (!e) { i++; continue; }
       const cp = e[1] ? parseInt(e[1], 16) : 0;
-      if (cp > 0x10ffff || (0xd800 <= cp && cp <= 0xdfff)) out.push({ start: i, end: i + e[0].length, quote: text[0][0] });
+      if (cp > 0x10ffff || (0xd800 <= cp && cp <= 0xdfff)) out.push({ start: i, end: i + e[0].length, quote: text[0][0], cp });
       i += e[0].length;
     }
     i = end;
@@ -46,8 +46,13 @@ function fits(reference: string, actual: string, pattern: Hole[]): boolean {
     if (!actual.startsWith(fixed, b)) return false;
     b += fixed.length;
     // The literal's opening quote is in the fixed text, not necessarily next to the hole.
+    const from = b;
     b = characterEnd(actual, b, h.quote);
     if (b < 0) return false;
+    // what stands for the escape is a character: another code that is none is another value
+    const e = actual[from] === "\\" ? at(escape, actual, from) : null;
+    const cp = e?.[1] ? parseInt(e[1], 16) : e ? 0 : actual.codePointAt(from)!;
+    if ((cp > 0x10ffff || (0xd800 <= cp && cp <= 0xdfff)) && cp !== h.cp) return false;
     a = h.end;
   }
   return actual.slice(b) === reference.slice(a);
@@ -57,7 +62,9 @@ export function compareAnswer(reference: string, actual: string): "equal" | "not
   if (reference === actual) return "equal";
   const pattern = holes(reference);
   const error = actual.startsWith("<lisp: ");
-  if (error && pattern.length && actual.includes("is not of type") && actual.includes("(MOD 1114112)")) return "not-character";
+  // the Lisp refused a code the reference printed as a character
+  const refused = error && actual.includes("(MOD 1114112)") ? /The value\s+(\d+)\s+is not of type/.exec(actual) : null;
+  if (refused && pattern.some((h) => h.cp === Number(refused[1]))) return "not-character";
   if (error || !pattern.length || !fits(reference, actual, pattern)) return "diff";
   return "not-character";
 }

@@ -244,7 +244,7 @@ has 120 seconds (`--timeout S`); a run has 10 seconds for the whole file, 10 for
 (`--fn-timeout S`) and 5 for one case: a run that succeeds takes under 3 seconds. A build
 that fails does not fail the run: for the whole file, the functions are built one by one; for
 one function, its cases are not run and a `NOT BUILT` line names it with the first line of
-the error. Up to four witnesses run at once (`--case-jobs N`; set it to 1 for serial runs).
+the error. Up to four witnesses run at once (`--case-jobs N`; set it to 1 for serial runs). One refusal does fail the run: bend's check rejecting the driver (`SOME PROOFS FAIL`) means the tool wrote a driver that is not valid Bend, a fault of the tool (`HARNESS FAULT`), not a function bend cannot build.
 Lisp runs stay sequential and keep their own time limits.
 
 Those limits bound each child, not their sum: a file whose functions the native build cannot

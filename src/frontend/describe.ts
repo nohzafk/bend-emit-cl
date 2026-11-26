@@ -165,30 +165,40 @@ function count_rounds(book: Bend.Book): Map<Name, Set<number>> {
   }
   const keys = (k: Name, i: number) => k + "\0" + i;
   const counts = new Set<string>();
-  for (const [k, f] of facts) for (const i of f.matched) if (f.edges.some((e) => e.i === i)) counts.add(keys(k, i));
-  // the largest set in which each has an edge into the set: a cycle of defs that pass the predecessor on counts
-  for (let moved = true; moved; ) {
-    moved = false;
-    for (const key of [...counts]) {
-      const [k, i] = key.split("\0");
-      if (!facts.get(k)!.edges.some((e) => e.i === Number(i) && counts.has(keys(e.g, e.j)))) {
-        counts.delete(key);
-        moved = true;
-      }
-    }
-  }
-  // a param handed on as it is to one that counts is the same number of rounds
-  for (let moved = true; moved; ) {
-    moved = false;
-    for (const [k, f] of facts) {
-      for (const e of f.hands) {
-        if (counts.has(keys(e.g, e.j)) && !counts.has(keys(k, e.i))) {
-          counts.add(keys(k, e.i));
+  // handed: the params that count because they are handed on as they are to one that counts. It only
+  // grows, from nothing (a def that hands its param to itself counts nothing), and each time it has
+  // grown the matched params are decided again: one more position counts for their predecessors.
+  const handed = new Set<string>();
+  for (let grown = true; grown; ) {
+    grown = false;
+    counts.clear();
+    for (const [k, f] of facts) for (const i of f.matched) if (f.edges.some((e) => e.i === i)) counts.add(keys(k, i));
+    // the largest set in which each has an edge into the set or into handed: a cycle of defs that
+    // pass the predecessor on counts
+    for (let moved = true; moved; ) {
+      moved = false;
+      for (const key of [...counts]) {
+        const [k, i] = key.split("\0");
+        if (!facts.get(k)!.edges.some((e) => e.i === Number(i) && (counts.has(keys(e.g, e.j)) || handed.has(keys(e.g, e.j))))) {
+          counts.delete(key);
           moved = true;
         }
       }
     }
+    for (let moved = true; moved; ) {
+      moved = false;
+      for (const [k, f] of facts) {
+        for (const e of f.hands) {
+          const to = keys(e.g, e.j);
+          if ((counts.has(to) || handed.has(to)) && !counts.has(keys(k, e.i)) && !handed.has(keys(k, e.i))) {
+            handed.add(keys(k, e.i));
+            moved = grown = true;
+          }
+        }
+      }
+    }
   }
+  for (const key of handed) counts.add(key);
   const out = new Map<Name, Set<number>>();
   for (const key of counts) {
     const [k, i] = key.split("\0");

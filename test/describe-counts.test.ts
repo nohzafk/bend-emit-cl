@@ -20,6 +20,9 @@ describe("a Nat parameter that counts rounds", () => {
   test("a parameter handed on as it is to one that counts, counts; the other does not", () => {
     expect(counting.start).toEqual(["n"]);
   });
+  test("the predecessor passed to a parameter that counts by being handed on, counts", () => {
+    expect(counting.outer).toEqual(["n"]);
+  });
   test("recursion through a second def counts in both", () => {
     expect(counting.ev).toEqual(["n"]);
     expect(counting.od).toEqual(["n"]);
