@@ -885,9 +885,13 @@ const lispFile = path.join(tmp, "conform.lisp");
 // The runs that have not ended. A tool that is stopped stops them and takes its files with it:
 // several run at once, and none of them ends by itself on a case no lane finishes.
 const running = new Set<{ kill: () => void }>();
+const since = new Map<object, { what: string; t0: number }>();
 for (const sig of ["SIGTERM", "SIGINT"] as const) {
   process.on(sig, () => {
     for (const p of running) p.kill();
+    // a stopped run still says where its time went: the waits so far, and what it was in
+    for (const x of waits) console.log(`WAITED ${x.secs.toFixed(1)} s: ${x.what}`);
+    for (const x of since.values()) console.log(`STOPPED after ${((Date.now() - x.t0) / 1000).toFixed(1)} s in: ${x.what}`);
     if (!KEEP) {
       fs.rmSync(tmp, { recursive: true, force: true });
       // the drivers lie next to the core, each named after this run
@@ -897,14 +901,27 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
     process.exit(sig === "SIGTERM" ? 143 : 130);
   });
 }
-async function run(cmd: string[], cwd: string, timeout = TIMEOUT): Promise<{ out: string; err: string; code: number; ms: number }> {
+// Every run that ended at its limit, and every Lisp call that did: time spent that compared
+// nothing. Each is reported by name, and their sum in a line of its own (test.sh adds those up):
+// a wait is a defect of the cases drawn or of a limit, to be looked at, not a cost of the check.
+const waits: { secs: number; what: string }[] = [];
+function named(lane: string, sel: Sel): string {
+  if (sel.length !== 1) return `${lane}, ${sel.length} functions`;
+  const { f, js } = sel[0];
+  return js.length === 1 ? `${lane}, ${f.key}(${cases.get(f.key)![js[0]].input})` : `${lane}, ${f.key}, ${js.length} cases`;
+}
+async function run(cmd: string[], cwd: string, timeout = TIMEOUT, what = ""): Promise<{ out: string; err: string; code: number; ms: number }> {
   const t0 = performance.now();
   const p = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, BEND_NO_TELEMETRY: "1" }, timeout });
   running.add(p);
+  since.set(p, { what: what || cmd.map((c) => path.basename(c)).join(" "), t0: Date.now() });
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   const code = await p.exited;
   running.delete(p);
-  return { out, err, code, ms: Math.round(performance.now() - t0) };
+  since.delete(p);
+  const ms = Math.round(performance.now() - t0);
+  if (what && code === 143 && ms >= timeout) waits.push({ secs: ms / 1000, what });
+  return { out, err, code, ms };
 }
 
 // Split bend's printed value at its top level: "[a, b]" -> ["a", "b"].
@@ -967,7 +984,7 @@ function referenceTimeout(sel: Sel, functionRetry: boolean, caseTimeout: number)
 
 async function bendRun(sel: Sel, functionRetry = false, d = driver): Promise<Lane> {
   fs.writeFileSync(d.file, bendSrc(sel));
-  const r = await run([BEND, d.name], coreDir, referenceTimeout(sel, functionRetry, BEND_CASE_TIMEOUT));
+  const r = await run([BEND, d.name], coreDir, referenceTimeout(sel, functionRetry, BEND_CASE_TIMEOUT), named("bend run", sel));
   const ok = r.code === 0 && r.out.startsWith("Out{");
   if (!ok && r.code === 143) r.err += `timed out`;
   return { ...r, vals: ok ? splitTop(r.out.trim().slice(3)).map((row) => splitTop(row)) : null };
@@ -977,7 +994,7 @@ async function nativeDriver(sel: Sel, functionRetry: boolean, d: Driver): Promis
   fs.writeFileSync(d.file, bendSrc(sel));
   const c = await run([BEND, d.name, "-o", d.bin], coreDir);
   if (c.code !== 0) return { ...c, vals: null, built: false };
-  const r = await run([d.bin], coreDir, referenceTimeout(sel, functionRetry, NATIVE_CASE_TIMEOUT));
+  const r = await run([d.bin], coreDir, referenceTimeout(sel, functionRetry, NATIVE_CASE_TIMEOUT), named("bend's native build", sel));
   const ok = r.code === 0 && r.out.startsWith("Out{");
   if (!ok && r.code === 143) r.err += `timed out`;
   return { ...r, ms: c.ms + r.ms, vals: ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null };
@@ -1030,7 +1047,7 @@ async function lispRun(sel: Sel, caseSecs = CASE_SECS): Promise<Lane> {
   // The heap is the one bench/hub-sweep.py compiles with: SBCL's default does not hold the compiling of a
   // large core. bend keeps its own deep stack; a non-tail recursion as deep as a
   // generated Nat (merges, 65535 levels) exhausts SBCL's 2 MB default, fatally.
-  const r = await run([SBCL, "--dynamic-space-size", process.env.CONFORM_HEAP ?? "8GB", "--control-stack-size", process.env.CONFORM_STACK ?? "512MB", "--script", lispFile], tmp, caseSecs === CASE_SECS ? TIMEOUT : (caseSecs + 5) * 1000);
+  const r = await run([SBCL, "--dynamic-space-size", process.env.CONFORM_HEAP ?? "8GB", "--control-stack-size", process.env.CONFORM_STACK ?? "512MB", "--script", lispFile], tmp, caseSecs === CASE_SECS ? TIMEOUT : (caseSecs + 5) * 1000, named("sbcl", sel));
   // The fasl is reused only once a run got past loading it.
   if (r.out.startsWith("Out{")) compiled = true;
   const ok = r.code === 0 && r.out.startsWith("Out{");
@@ -1044,6 +1061,9 @@ async function lispRun(sel: Sel, caseSecs = CASE_SECS): Promise<Lane> {
     if (text !== alt) nativeFloats.set(traceLabel(f.key, js[j]), alt);
     return text;
   })) : null;
+  if (vals) for (const [i, row] of vals.entries()) for (const [j, v] of row.entries()) {
+    if (v === "<lisp: timeout>") waits.push({ secs: caseSecs, what: named("the Lisp", [{ f: sel[i].f, js: [sel[i].js[j]] }]) });
+  }
   if (!DEBUG) return { ...r, vals, nativeFloats };
   const { rest, traces } = splitTraces(r.err);
   return { ...r, err: rest, vals, traces, nativeFloats };
@@ -1559,6 +1579,8 @@ for (const fl of failures) {
   else await recordFailure(fl);
 }
 
+for (const x of waits) say(`WAITED ${x.secs.toFixed(1)} s: ${x.what}`);
+if (waits.length) say(`waited ${path.relative(ROOT, corePath)}: ${Math.round(waits.reduce((a, x) => a + x.secs, 0))} s in ${waits.length} runs that ended at their limit`);
 if (handed) say(`bend run could not finish the file: its native build answered ${handed} functions whole`);
 if (pastBudget || unasked) say(`BUDGET of ${BUDGET / 1000} s ended: bend was not given ${pastBudget} functions alone, the native build was not asked for ${unasked} witnesses; their cases are not run`);
 for (const s of skipped) say(`  skip ${s.fn}: ${s.why}`);

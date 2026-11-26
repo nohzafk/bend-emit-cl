@@ -112,5 +112,8 @@ grep '^summary ' "$all"
 # each "<n> <word>" of the summary lines, added up by word
 awk '/^summary /{for(i=2;i<NF;i++) if($i ~ /^[0-9]+$/){k=$(i+1); gsub(/[^a-z]/,"",k); c[k]+=$i}}
   END{printf "total: %d functions, %d compared, %d skipped; %d cases, %d equal, %d differ, %d not run, %d at a limit\n", c["functions"], c["compared"], c["skipped"], c["cases"], c["equal"], c["differ"], c["not"], c["limit"]}' "$all"
+# time that compared nothing: every run and every Lisp call that ended at its limit, longest first
+awk '/^WAITED /{s+=$2; n++} END{printf "waited: %d s in %d runs that ended at their limit\n", s, n}' "$all"
+grep '^WAITED ' "$all" | sort -k2,2 -rn | head -20 || true
 
 echo "==> all checks passed"
