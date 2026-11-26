@@ -33,6 +33,20 @@ Delete `run/` to compare again without re-emitting. `--jobs` and `--only` apply
 to both passes; `--run-timeout SECONDS` limits each comparison (default 900 s).
 Differences and timeouts are reported but do not change the sweep's exit status.
 
+To replay a failure, copy the exact package name and relative file path from its
+result. Repeat `--unit` to select several units. Use the same work directory
+without `--refresh` to keep the same package versions, and the original `--cases`
+count to generate the same inputs.
+
+```sh
+bench/hub-sweep.py "$work" --run --unit bend-collections spec/crypto/poly1305.bend
+```
+
+The runner prints the count, paths and hashes before it fetches package bodies
+or compiles. A missing unit stops the whole replay. Results go under a new
+`replay-*` directory in the work directory: every selected unit is compiled
+afresh without changing the original sweep. Ordinary sweeps still resume.
+
 The last run with `--run` (549 units, 5 cases a function): 351 units equal, 161 with no
 function the tool can call, 4 that fail and 33 past the time limit. Of 27,767 public
 functions 22,110 were compared, on 109,326 cases: 108,786 equal, 162 that neither

@@ -5,7 +5,7 @@
 # ///
 """Emit the pure packages of BendHub and compile what comes out in SBCL.
 
-    bench/hub-sweep.py <work-dir> [--emitter DIR] [--jobs N] [--only TEXT] [--refresh]
+    bench/hub-sweep.py <work-dir> [--emitter DIR] [--jobs N] [--only TEXT | --unit PACKAGE FILE] [--refresh]
         [--run] [--cases N] [--run-timeout SECONDS]
 
 A package is pure when neither it nor a package it imports carries native code; of each
@@ -41,7 +41,8 @@ index again; the packages themselves are fetched once, as a hash names their con
 --run keeps its own run/results.jsonl (one line a unit) and run/<package>/<hash>/<file>.log
 (the file's path percent-encoded, so a/b.bend is a%2Fb.bend.log). It runs from fresh copies beside the logs,
 then removes the copies. Delete run/ to compare units again without re-emitting them.
-The exit status reflects the compile sweep in either mode.
+Repeat --unit PACKAGE FILE for an exact replay against this index. Fresh results go under
+<work-dir>/replay-*/. The exit status reflects the compile sweep in either mode.
 
 BEND   the bend binary (default: the one BEND_VERSION names under $BEND_TOOLCHAINS,
        else bend on PATH)
@@ -58,6 +59,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -147,8 +149,8 @@ def fetch_all(pairs: list[tuple[str, str]], what: str) -> None:
         list(ex.map(one, todo))
 
 
-def corpus(work: str, refresh: bool) -> tuple[dict, list[str]]:
-    """The hub's packages by hash, and the hashes of the pure ones; their files are in <work>/lib."""
+def catalog(work: str, refresh: bool) -> tuple[dict, list[str]]:
+    """The hub's packages by hash, and the hashes of the pure ones."""
     index = os.path.join(work, "index.json")
     if refresh or not os.path.exists(index):
         os.makedirs(work, exist_ok=True)
@@ -175,8 +177,21 @@ def corpus(work: str, refresh: bool) -> tuple[dict, list[str]]:
         d["hash"] for d in latest.values() if not d["native"] and not d["native_via"]
     ]
 
+    print(f"{len(latest)} names, {len(pure)} pure at their latest version", flush=True)
+    return meta, pure
+
+
+def unit_files(package: dict) -> list[str]:
+    if package["entry"]:
+        return [package["entry"]]
+    return sorted(
+        f for f in package["files"] if f.endswith(".bend") and not SKIP.search(f)
+    )
+
+
+def fetch_packages(work: str, meta: dict, roots: list[str]) -> None:
     need: set[str] = set()
-    todo = list(pure)
+    todo = list(roots)
     while todo:
         h = todo.pop()
         if h not in need and h in meta:
@@ -199,11 +214,7 @@ def corpus(work: str, refresh: bool) -> tuple[dict, list[str]]:
                 os.path.join(lib, "names", f"{d['name']}@{d['version']}"), "w"
             ) as f:
                 f.write(d["hash"] + "\n")
-    print(
-        f"{len(latest)} names, {len(pure)} pure at their latest version, {len(need)} packages with what they import",
-        flush=True,
-    )
-    return meta, pure
+    print(f"{len(need)} packages with what they import", flush=True)
 
 
 def run_values(
@@ -253,7 +264,7 @@ def run_values(
         os.mkdir(copy)
         try:
             shutil.copytree(
-                os.path.join(work, "lib", row["hash"]), copy, dirs_exist_ok=True
+                os.path.join(env["BEND_LIB"], row["hash"]), copy, dirs_exist_ok=True
             )
             with open(output, "wb") as f:
                 t = time.monotonic()
@@ -337,8 +348,16 @@ def main() -> int:
     ap.add_argument("work")
     ap.add_argument("--emitter", default=os.path.dirname(HERE))
     ap.add_argument("--jobs", type=int, default=8)
-    ap.add_argument(
+    selection = ap.add_mutually_exclusive_group()
+    selection.add_argument(
         "--only", default="", help="only the packages whose name has this text"
+    )
+    selection.add_argument(
+        "--unit",
+        nargs=2,
+        action="append",
+        metavar=("PACKAGE", "FILE"),
+        help="replay an exact package name and unit path; repeat for multiple units",
     )
     ap.add_argument("--refresh", action="store_true")
     ap.add_argument(
@@ -368,9 +387,32 @@ def main() -> int:
     bend = os.environ.get("BEND") or (pinned if os.path.exists(pinned) else "bend")
     sbcl = os.environ.get("SBCL", "sbcl")
 
-    meta, pure = corpus(work, a.refresh)
+    meta, pure = catalog(work, a.refresh)
+    units = [
+        (h, f) for h in pure if a.only in meta[h]["name"] for f in unit_files(meta[h])
+    ]
+    report = work
+    roots = pure
+    if a.unit:
+        by_name_file = {(meta[h]["name"], f): (h, f) for h, f in units}
+        requested = dict.fromkeys((name, file) for name, file in a.unit)
+        missing = [
+            f"{name} {file}"
+            for name, file in requested
+            if (name, file) not in by_name_file
+        ]
+        if missing:
+            ap.error("not a sweep unit in this index: " + ", ".join(missing))
+        units = [by_name_file[key] for key in requested]
+        roots = list(dict.fromkeys(h for h, _ in units))
+        print(f"exact replay: {len(units)} unit(s)", flush=True)
+        for h, file in units:
+            print(f"  {meta[h]['name']} {file} ({h})", flush=True)
+        report = tempfile.mkdtemp(prefix="replay-", dir=work)
+        print(f"replay results: {report}", flush=True)
+    fetch_packages(work, meta, roots)
     lib = os.path.join(work, "lib")
-    out = os.path.join(work, "out")
+    out = os.path.join(report, "out")
     os.makedirs(out, exist_ok=True)
     script = os.path.join(out, "sweep.lisp")
     with open(script, "w") as f:
@@ -400,16 +442,6 @@ def main() -> int:
         lines = [x.strip() for x in text.strip().splitlines() if x.strip()]
         told = [x for x in lines if "expected" in x]
         return (told[0] if told else lines[-1] if lines else "")[:240]
-
-    def units(h: str) -> list[tuple[str, str]]:
-        d = meta[h]
-        if d["entry"]:
-            return [(h, d["entry"])]
-        return [
-            (h, f)
-            for f in sorted(d["files"])
-            if f.endswith(".bend") and not SKIP.search(f)
-        ]
 
     def one(u: tuple[str, str]) -> dict:
         h, file = u
@@ -485,9 +517,7 @@ def main() -> int:
         [json.loads(x) for x in read(log).splitlines()] if os.path.exists(log) else []
     )
     seen = {(r["hash"], r["file"]) for r in rows}
-    todo = [
-        u for h in pure if a.only in meta[h]["name"] for u in units(h) if u not in seen
-    ]
+    todo = [u for u in units if u not in seen]
     print(f"{len(todo)} units to run, {len(rows)} done before", flush=True)
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex, open(log, "a") as f:
         for row in ex.map(one, todo):
@@ -520,7 +550,7 @@ def main() -> int:
         f"{sum(r.get('lisp_bytes', 0) for r in rows) / 1e6:.1f} MB of Lisp, {sum(r.get('defuns', 0) for r in rows)} defuns"
     )
     if a.run:
-        selected = {u for h in pure if a.only in meta[h]["name"] for u in units(h)}
+        selected = set(units)
         eligible = [
             r
             for r in rows
@@ -528,7 +558,7 @@ def main() -> int:
             and r["cls"] in {"SBCL_CLEAN", "SBCL_STYLE_WARN"}
         ]
         run_values(
-            work,
+            report,
             os.path.abspath(a.emitter),
             env,
             a.cases,
