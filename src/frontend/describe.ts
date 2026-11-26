@@ -2,9 +2,9 @@ import * as path from "node:path";
 import { clExactSym, clSlotSym, ctorName, js_tag } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import { DUMMY } from "../emit-cl.ts";
-import type { HTerm, Name } from "../emit-cl.ts";
+import type { HTerm, Name, Of } from "../emit-cl.ts";
 import { DEFPARAMS } from "./file.ts";
-import { ctr_live, dom_live, done_live, fun_of, isIOType, tele_unbind, tld_of, ty_adt } from "./terms.ts";
+import { ctr_live, ctr_flds, def_foreign, dom_live, done_live, fun_of, isIOType, let_live, tele_unbind, term_open, term_spine, term_strip, tld_of, ty_adt } from "./terms.ts";
 import { CL_LOCKED_SYMBOLS } from "../lower/dup-check.ts";
 import { CL_OPTIMIZED, WORDS } from "../lower/intrinsics.ts";
 import { file_new } from "../report.ts";
@@ -43,8 +43,159 @@ export interface FnD {
   pub: string; // the public defun's symbol in the package
   declared: number; // live params in the def's header; the rest are lambdas of its body
   erased: number; // erased params in the def's header (a call in Bend must pass them)
-  params: { name: string; ty: Ty }[];
+  // counts: the parameter counts rounds (see counting below)
+  params: { name: string; ty: Ty; counts?: true }[];
   ret: Ty;
+}
+
+// ---- counting: which Nat parameters count rounds ----
+// Parameter i of a def counts rounds when the def matches on it with a zero case and a
+// successor case, and the predecessor (the variable itself, or a let that only names it)
+// is passed, somewhere under the successor case, as the argument of a call at a position
+// that counts rounds: the same parameter of the def, or a parameter of another def of the
+// book that counts by this rule. A parameter handed on as it is to a position that counts
+// rounds counts them too (a def that only starts a loop). A Nat given to a builtin, an expression over the
+// predecessor, a U32 or a Nat inside a value do not count. Where the walk cannot follow
+// which parameter a lambda or a match field is, that parameter is not counted.
+
+// What a variable is: parameter i (pred: false), or a predecessor of it, or unknown.
+type Val = { i: number; pred: boolean } | null;
+// A value still to be taken by the body of a def: a live parameter or a field, or an erased one.
+type Arg = { live: boolean; v: Val };
+interface Facts {
+  matched: Set<number>; // the live params matched with a zero and a successor case
+  edges: { i: number; g: Name; j: number }[]; // the predecessor of param i is argument j of a call of g
+  hands: { i: number; g: Name; j: number }[]; // param i itself is argument j of a call of g
+}
+
+function count_facts(k: Name): Facts {
+  const { n, h } = fun_of(k);
+  const facts: Facts = { matched: new Set(), edges: [], hands: [] };
+  const env = new Map<number, Val>();
+  const seen = new Set<HTerm>();
+  const val = (t: HTerm): Val => {
+    const s = term_strip(t);
+    return s.$ === "Var" ? (env.get(s.i) ?? null) : null;
+  };
+  const bind = (t: Of<"Let">) => {
+    const o = term_open(t);
+    const on = let_live(t);
+    o.ps.forEach((p, j) => env.set(p.i, on[j] ? val(t.v[j]) : null));
+    t.v.forEach((v, j) => on[j] && scan(v));
+    return o.b;
+  };
+  // every call under t: a predecessor passed as an argument is an edge
+  const scan = (t: HTerm): void => {
+    const s = term_strip(t);
+    if (seen.has(s)) return;
+    seen.add(s);
+    if (s.$ === "Ref" || s.$ === "App") {
+      const m = term_spine(s);
+      if (m.t.$ === "Ref") {
+        m.args.forEach((a, j) => {
+          const v = val(a);
+          if (v) (v.pred ? facts.edges : facts.hands).push({ i: v.i, g: (m.t as Of<"Ref">).k, j });
+        });
+      }
+      scan(m.h);
+      m.args.forEach(scan);
+    } else if (s.$ === "Lam") scan(term_open(s).b);
+    else if (s.$ === "Let") scan(bind(s));
+    else if (s.$ === "Ctr") ctr_flds(s).forEach(scan);
+    else if (s.$ === "Mat") {
+      scan(s.h);
+      scan(s.m);
+    }
+  };
+  // the body t applied to the values st; null where it is not known which they are
+  const func = (t: HTerm, st: Arg[] | null): void => {
+    const s = term_strip(t);
+    if (s.$ === "Let") return func(bind(s), st);
+    if (s.$ === "Lam" && (st === null || st.length > 0)) {
+      const o = term_open(s);
+      env.set(o.ps[0]!.i, st?.[0]?.v ?? null);
+      return func(o.b, st && st.slice(1));
+    }
+    if (s.$ !== "Mat" || st === null || st.length === 0) return scan(s);
+    const [on, ...rest] = st;
+    const arms: [Name, HTerm][] = [];
+    let end: HTerm = s;
+    for (let m = term_strip(end); m.$ === "Mat"; m = term_strip(end)) {
+      arms.push([m.k, m.h]);
+      end = m.m;
+    }
+    const adt = C.FL.book.ctrs[arms[0]![0]]?.f;
+    const dflt = term_strip(end).$ === "Efq" ? null : end;
+    if (adt === "Nat") {
+      if (arms.some(([c]) => c === "Zero") && arms.some(([c]) => c === "Succ") && on.v && !on.v.pred) facts.matched.add(on.v.i);
+      for (const [c, a] of arms) {
+        if (c === "Zero") func(a, rest);
+        else if (c === "Succ") func(a, [{ live: true, v: on.v && { i: on.v.i, pred: true } }, ...rest]);
+        else func(a, null);
+      }
+      if (dflt) func(dflt, [on, ...rest]);
+      return;
+    }
+    const native = adt === undefined ? undefined : CL_OPTIMIZED[adt];
+    for (const [c, a] of arms) {
+      let fields: number | null = null;
+      try {
+        fields = adt === "U32" || adt === "F32" ? null : native ? (native[c]?.elim ?? []).length : ctr_live(C.FL.book.ctrs[c]!).length;
+      } catch {}
+      func(a, fields === null ? null : [...Array.from({ length: fields }, (): Arg => ({ live: true, v: null })), ...rest]);
+    }
+    if (dflt) func(dflt, [{ live: true, v: null }, ...rest]);
+  };
+  if (h === null) return facts;
+  const doms = tele_unbind(tld_of(k).T).doms.slice(0, n);
+  let live = 0;
+  func(h, doms.map((d): Arg => (dom_live(d) ? { live: true, v: { i: live++, pred: false } } : { live: false, v: null })));
+  return facts;
+}
+
+// For each def of the book that is no builtin: which of its live params count rounds.
+function count_rounds(book: Bend.Book): Map<Name, Set<number>> {
+  const facts = new Map<Name, Facts>();
+  for (const k of new Set(book.order)) {
+    const t = tld_of(k);
+    if (!done_live(t) || t.b || def_foreign(t)) continue;
+    try {
+      facts.set(k, count_facts(k));
+    } catch {}
+  }
+  const keys = (k: Name, i: number) => k + "\0" + i;
+  const counts = new Set<string>();
+  for (const [k, f] of facts) for (const i of f.matched) if (f.edges.some((e) => e.i === i)) counts.add(keys(k, i));
+  // the largest set in which each has an edge into the set: a cycle of defs that pass the predecessor on counts
+  for (let moved = true; moved; ) {
+    moved = false;
+    for (const key of [...counts]) {
+      const [k, i] = key.split("\0");
+      if (!facts.get(k)!.edges.some((e) => e.i === Number(i) && counts.has(keys(e.g, e.j)))) {
+        counts.delete(key);
+        moved = true;
+      }
+    }
+  }
+  // a param handed on as it is to one that counts is the same number of rounds
+  for (let moved = true; moved; ) {
+    moved = false;
+    for (const [k, f] of facts) {
+      for (const e of f.hands) {
+        if (counts.has(keys(e.g, e.j)) && !counts.has(keys(k, e.i))) {
+          counts.add(keys(k, e.i));
+          moved = true;
+        }
+      }
+    }
+  }
+  const out = new Map<Name, Set<number>>();
+  for (const key of counts) {
+    const [k, i] = key.split("\0");
+    if (!out.has(k)) out.set(k, new Set());
+    out.get(k)!.add(Number(i));
+  }
+  return out;
 }
 
 export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Record<string, AdtD> }> {
@@ -120,6 +271,7 @@ export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Re
     return { k: "adt", id };
   };
   const fns: FnD[] = [];
+  const rounds = count_rounds(C.FL.book);
   for (const k of new Set(C.FL.book.order)) {
     if (k.includes(":")) continue;
     const t = tld_of(k);
@@ -134,7 +286,7 @@ export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Re
       pub: CL_LOCKED_SYMBOLS.has(ex) ? `bend-${ex}` : ex,
       declared,
       erased: head.length - declared,
-      params: live.map(([, n, A]) => ({ name: n, ty: tyOf(A) })),
+      params: live.map(([, n, A], i) => ({ name: n, ty: tyOf(A), ...(rounds.get(k)?.has(i) ? { counts: true as const } : {}) })),
       ret: tyOf(ret),
     });
   }

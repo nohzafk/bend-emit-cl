@@ -412,6 +412,13 @@ for (const k of NAT_MAX.keys()) {
 }
 let natCap = Infinity;
 
+// A Nat parameter that counts rounds (FnD.params[i].counts: the function recurses on its
+// predecessor) is at most COUNT_MAX: it is a number of rounds, or a depth with 2^n work, so
+// 65535 is a run no lane finishes, and 2^12 rounds is instant on every lane. A nat-max line
+// that names the function replaces this cap; the line for every function does not.
+const COUNT_MAX = 12;
+const countCap = (f: FnD): number => (NAT_MAX.has(f.key) ? Infinity : COUNT_MAX);
+
 function gen(t: Ty, depth: number): V {
   switch (t.k) {
     case "nat": return { t: "num", v: Math.min(NATS(), natCap) };
@@ -679,7 +686,11 @@ for (const f of tested) {
   // a function with no parameters answers the same each call: it is called once
   for (let i = 0; i < (f.params.length ? N : 1); i++) {
     const depth = 1 + (i % 4);
-    cs.push(mkCase(f, f.params.map((p) => gen(p.ty, depth))));
+    cs.push(mkCase(f, f.params.map((p) => {
+      const v = gen(p.ty, depth);
+      // the cap is put on the value drawn, so no other input changes
+      return p.counts && p.ty.k === "nat" && v.t === "num" ? { t: "num", v: Math.min(v.v, countCap(f)) } : v;
+    })));
   }
   cases.set(f.key, cs);
 }
@@ -957,6 +968,10 @@ let fail = false;
 const report: string[] = [];
 const say = (s: string) => report.push(s);
 say(`core ${path.relative(process.cwd(), corePath)}: ${fns.length} public functions, ${tested.length} compared, ${skipped.length} skipped; ${N} cases each, seed ${SEED}`);
+{
+  const narrowed = tested.filter((f) => countCap(f) !== Infinity && f.params.some((p) => p.counts && p.ty.k === "nat"));
+  if (narrowed.length) say(`counts rounds, Nat at most ${COUNT_MAX}: ${narrowed.map((f) => `${f.key}(${f.params.filter((p) => p.counts && p.ty.k === "nat").map((p) => p.name).join(", ")})`).join(", ")}`);
+}
 
 // A core with no function compared has checked nothing: a failure, not a pass.
 if (tested.length === 0) {
