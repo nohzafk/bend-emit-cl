@@ -2,11 +2,20 @@
 
 [English](./README.md) | 简体中文
 
-> **Proved in Bend 2. Run natively in the SBCL image.**
+> **Proved core. Native speed. Live code.**\
+> Bend 2 + Common Lisp, one runtime.
 >
-> **在 Bend 2 中证明，在 SBCL 镜像中原生运行。**
+> **经证明的核心。原生速度。活代码。**\
+> Bend 2 + Common Lisp，同一运行时。
 
-`bend-emit-cl` 是面向 SBCL 的 [Bend 2](https://github.com/HigherOrderCO/Bend) 优化编译器：Bend 2 负责依赖类型、证明与终止性检查，`bend-emit-cl` 作为中端优化器负责证明擦除、分析优化与静态类型降级，SBCL 作为原生代码生成器与运行时直接产出本地机器码。
+`bend-emit-cl` 是面向 SBCL 的 [Bend 2](https://github.com/HigherOrderCO/Bend) 优化编译器：Bend 2 负责依赖类型、证明与终止性检查，`bend-emit-cl` 作为中端优化器负责证明擦除、分析优化与静态类型降级，SBCL 将其编译为本地机器码并在活镜像中原生运行。
+
+## 交互演示（Demos）
+
+仓库内自带两个实时可视化演示，同时展示“经证明的核心、零分配原生热循环、通过 SLY 实时编写 Lisp 宏 DSL、出错时带栈驻留（park）修完原地续跑”：
+
+- **[Falling sand](./demos/falling-sand/README.md)** — 512 × 512 落沙物理世界，底层核心是 Bend 2 证明过质量守恒的 2×2 Margolus 块更新函数 `step_block`，由 SBCL 在原生 SDL3 窗口中以 120 FPS、每帧 0 字节分配运行；通过 Lisp 宏实时编写画笔与着色器，代码出错时落沙冻结在半空（活栈驻留），修复后原地继续下落。
+- **[Particle galaxy](./demos/galaxy/README.md)** — 5 万至 20 万颗发光 3D 粒子，核心 `step` 函数在 Bend 2 中证明了对任意外力（含 `NaN` 与无穷大）的边界约束与速度上限，SBCL 以非装箱单精度浮点每帧 0 字节分配步进并由同一进程经 WebSocket 推送至浏览器渲染；实时编写的力场出错时星系带栈冻结，修复后无损恢复。
 
 ---
 

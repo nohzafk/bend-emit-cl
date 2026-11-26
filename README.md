@@ -2,9 +2,17 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-> **Proved in Bend 2. Run natively in the SBCL image.**
+> **Proved core. Native speed. Live code.**\
+> Bend 2 + Common Lisp, one runtime.
 
-`bend-emit-cl` is an optimizing compiler from pure [Bend 2](https://github.com/HigherOrderCO/Bend) cores to Common Lisp: Bend 2 checks the dependent types, proofs, and termination; `bend-emit-cl` erases proofs and optimizes the core into zero-dependency, statically typed Common Lisp; and SBCL serves as the native code generator and runtime.
+`bend-emit-cl` is an optimizing compiler from pure [Bend 2](https://github.com/HigherOrderCO/Bend) cores to Common Lisp: Bend 2 checks the dependent types, proofs, and termination; `bend-emit-cl` erases proofs and optimizes the core into zero-dependency, statically typed Common Lisp; and SBCL compiles and runs it natively inside the live image.
+
+## Demos
+
+Two interactive demos show all three at once — a Bend-proved core, a zero-allocation SBCL hot loop, live Lisp macro DSLs over SLY, and parking on the live stack when Lisp code fails:
+
+- **[Falling sand](./demos/falling-sand/README.md)** — a 512 × 512 world stepping a Bend-proved 2×2 Margolus kernel (`step_block`, mass conservation proved for every 2×2 cell combination) in a native SDL3 window at 120 FPS with 0 bytes allocated per frame; live-coded brushes and shaders freeze mid-fall on error and resume intact after a fix.
+- **[Particle galaxy](./demos/galaxy/README.md)** — 50,000–200,000 glowing 3D particles stepped with unboxed single floats at 0 bytes/frame by a Bend-proved `step` core (proved box containment and speed bound for any force, NaN and infinities included), served over WebSocket from the same SBCL process; live-coded force fields park on the live stack on error and resume without losing the galaxy.
 
 ## Positioning & Architecture
 
