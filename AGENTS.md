@@ -12,6 +12,7 @@ Wall time on the development machine (Apple M3 Max), idle.
 
 | Check | Command | Budget |
 |---|---|---:|
+| One edit to a pass | `tools/check-pass.sh <pass> [<fixture> ...]` | 15 s |
 | Unit tests | `bun test ./test` | 2 min |
 | Unit tests and fixtures against Bend | `./test.sh` | 10 min |
 | The host's cores against Bend | `bun harness/gen/run-all.ts` in host-app | 2 min |
@@ -47,6 +48,12 @@ Wall time on the development machine (Apple M3 Max), idle.
    | `src/` | unit tests, `./test.sh`, the host's cores, the hub compile sweep |
    | `src/`, where speed or allocation may change | the above and the image benchmark |
 
+   These are the checks of a change as it is to be committed: run them once, on that.
+   While a pass is being changed, the check of each edit is `tools/check-pass.sh <pass>`:
+   the pass's unit tests and its fixtures against Bend under one limit of 30 s, the
+   retries included. A pass with no fixture of its name is given the fixtures that reach
+   it (`tools/check-pass.sh inline higher_order`). It passing is not the table's checks
+   passing.
 8. **A stopped run leaves nothing.** After a run is stopped or times out, look for its
    processes (`pgrep -fl "_conform_|conform-bin|hub-sweep"`) and stop them; other runs'
    processes are left alone.
