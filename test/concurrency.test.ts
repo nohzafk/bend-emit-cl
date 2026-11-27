@@ -1,4 +1,4 @@
-import { defBody } from "./def-text.ts";
+import { defBody, defText } from "./def-text.ts";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -49,7 +49,8 @@ test("closures that share one computed value, each called once on its own thread
   expect(lisp).toContain("($share _c_0 ($e_w ($slow _n_0 ($e_bump _o_0))))");
   expect(lisp).toContain("($share _c_0 ($a_w ($slowa _n_0 ($a_bump _a_0))))");
   const share = defBody(lisp, "$share");
-  expect(share).toContain("(type bend-u32 $1)");
+  expect(defText(lisp, "$share").split("\n")[0]).toContain("($1 bend-u32)");
+  expect(share).not.toContain("(type bend-u32 $1)");
   // the closure is the value of a list cell, made in the round and linked forward: no frame saves x
   expect(share).toContain("(collect-loop ($0 $1)");
   expect(share).toContain("(collect (lambda ");

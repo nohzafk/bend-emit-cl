@@ -7,7 +7,7 @@ export function expandDefbend(text: string): string {
   for (const entry of readLisp(text)) {
     const def = defForm(entry.form);
     if (def?.kind !== "defbend") continue;
-    const { name, lambdaList, ftype, inline, kept, bodyIndex } = def;
+    const { name, lambdaList, ftype, inline, kept, bodyIndex, typed } = def;
     const originStart = text.lastIndexOf("\n", entry.start - 2) + 1;
     const origin = text.startsWith(";; bend: ", originStart) && text[entry.start - 1] === "\n"
       ? text.slice(originStart, entry.start) : "";
@@ -17,7 +17,7 @@ export function expandDefbend(text: string): string {
     expanded += text.slice(from, entry.start - origin.length);
     expanded += `(declaim (ftype ${signature} ${name}))\n`;
     if (inline) expanded += `(declaim (inline ${name}))\n`;
-    expanded += `${origin}(defun ${name} ${printForm(lambdaList)}\n  ${text.slice(bodyStart, entry.end)}`;
+    expanded += `${origin}(defun ${name} ${printForm(lambdaList)}\n  ${typed ? printForm(typed) + "\n  " : ""}${text.slice(bodyStart, entry.end)}`;
     if (kept) expanded += `\n(declaim (notinline ${name}))`;
     from = entry.end;
   }

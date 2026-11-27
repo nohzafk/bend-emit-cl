@@ -854,9 +854,10 @@ def walk(n: Nat, a: Nat) -> Nat:
 
   test("loops: a loop's parameters keep their types in every round, and a Bool.pick its value's type", async () => {
     const lispSrc = fs.readFileSync(emitted.loops.lispPath, "utf8");
-    // psetq loses a proclaimed ftype's types after the first round; a declaration keeps them
+    // defbend declares the head's types so they still apply after psetq updates the slots.
     expect(requireDef(lispSrc, "$mix_go").params).toEqual(["_n_0", "_i_0", "_acc_0"]);
-    expect(defBody(lispSrc, "$mix_go")).toStartWith("(declare (type bend-nat _n_0) (type bend-u32 _i_0) (type bend-u32 _acc_0))");
+    expect(defText(lispSrc, "$mix_go")).toStartWith("(defbend $mix_go ((_n_0 bend-nat) (_i_0 bend-u32) (_acc_0 bend-u32)) bend-u32");
+    expect(defBody(lispSrc, "$mix_go")).not.toContain("(declare (type");
     // Bool.pick returns its type parameter, which the ftype has as t
     expect(lispSrc).toContain("(_step_0 (the bend-u32 (if _odd_0 3 5)))");
 

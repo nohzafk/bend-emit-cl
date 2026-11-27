@@ -137,6 +137,8 @@ export type DefForm = {
   ftype?: Form;
   inline: boolean;
   kept: boolean;
+  /** the declaration of the parameters' types that a defbend form makes, or none */
+  typed?: Form;
 };
 
 /** The header and body of one parsed form; siblings supply the declaims of a defun. */
@@ -170,7 +172,10 @@ export function defForm(form: Form, before: Form[] = [], after?: Form): DefForm 
     before.some((decl) => declaration(decl, "inline", name));
   const kept = bend ? Array.isArray(form[1]) && form[1].includes(":kept") :
     declaration(after, "notinline", name) !== undefined;
-  return { kind: bend ? "defbend" : "defun", name, nameForm, params, lambdaList, bodyIndex, body: form.slice(bodyIndex), ftype, inline, kept };
+  const shared = bend && Array.isArray(form[1]) && form[1].includes(":shared-slots");
+  const types: Form[] = bend && !shared ? pairs.flatMap((p): Form[] => Array.isArray(p) && p[1] !== undefined && p[1] !== "t" ? [["type", p[1], p[0]!]] : []) : [];
+  const typed: Form | undefined = types.length > 0 ? ["declare", ...types] : undefined;
+  return { kind: bend ? "defbend" : "defun", name, nameForm, params, lambdaList, bodyIndex, body: form.slice(bodyIndex), ftype, inline, kept, typed };
 }
 
 function declaration(form: Form | undefined, kind: string, name: string, from = 1): Form[] | undefined {

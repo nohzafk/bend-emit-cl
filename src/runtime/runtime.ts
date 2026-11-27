@@ -19,7 +19,12 @@ export const CL_RUNTIME = `
     (append (list 'progn
                   (list 'declaim (list 'ftype (list 'function (mapcar #'second parameters) returns) name)))
             (when (member :inline options) (list (list 'declaim (list 'inline name))))
-            (list (list* 'defun name (mapcar #'first parameters) body))
+            (list (list* 'defun name (mapcar #'first parameters)
+                         (let ((typed (unless (member :shared-slots options)
+                                        (remove 't parameters :key #'second))))
+                           (if typed
+                               (cons (cons 'declare (mapcar (lambda (p) (list 'type (second p) (first p))) typed)) body)
+                               body))))
             (when (member :kept options) (list (list 'declaim (list 'notinline name)))))))
 
 ;; The local macros of the loop forms below are on the symbols the form itself spells: a loop

@@ -43,14 +43,12 @@ export function showDef(u: Unit, d: Def): string {
   const kept = u.inline.kept.has(d.id) && stub === undefined;
 
   const params = d.params.map((p, i) => (slots ? slots.names[i]! : show(ref(p.v))));
-  const types = loop?.arms.length === 1 && hasJump(loop.arms[0]!.body)
-    ? paramTypes.flatMap((ty, i) => (ty === "t" ? [] : [`(type ${ty} ${params[i]})`]))
-    : [];
-  const typeDecl = types.length > 0 ? `(declare ${types.join(" ")})\n  ` : "";
 
   // The value-phase loop group identifies defs lowered directly to loops.
   const plain = !loop || d.loop.length === 0;
-  const name = u.inline.inline.has(d.id) || kept ? `(${fname} :inline${kept ? " :kept" : ""})` : fname;
+  // defbend declares every parameter's type; the arms of a loop of several share its slots, each at its own type
+  const opts = [...(u.inline.inline.has(d.id) || kept ? [":inline"] : []), ...(kept ? [":kept"] : []), ...(loop && loop.arms.length > 1 ? [":shared-slots"] : [])];
+  const name = opts.length > 0 ? `(${fname} ${opts.join(" ")})` : fname;
   const optDecl = plain && (over || (u.inline.size.get(d.id) ?? 0) > LIMITS.huge) ? hugeDecl() : "";
   let unused: string[] = [];
   if (loop && (plain || slots?.named)) {
@@ -64,5 +62,5 @@ export function showDef(u: Unit, d: Def): string {
     unused = params.filter((p) => !used.has(p));
   }
   const ig = unused.length > 0 ? `(declare (ignorable ${unused.join(" ")}))\n  ` : "";
-  return `${defbendHead(name, params, paramTypes, result)}\n  ${typeDecl}${optDecl}${noInlineDecl}${takesDecl}${ig}${body})\n`;
+  return `${defbendHead(name, params, paramTypes, result)}\n  ${optDecl}${noInlineDecl}${takesDecl}${ig}${body})\n`;
 }
