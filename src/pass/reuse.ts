@@ -1,7 +1,7 @@
 import { ctorName, js_tag, name_id } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import type { Name } from "../emit-cl.ts";
-import { children, clone, fresh, reads, ref, uses, withChildren } from "../ir/node.ts";
+import { children, clone, find, fresh, reads, ref, uses, withChildren } from "../ir/node.ts";
 import type { Node, Of, Var } from "../ir/node.ts";
 import type { Ty } from "../ir/types.ts";
 import { tld_of } from "../frontend/terms.ts";
@@ -48,10 +48,6 @@ function mapEnds(n: Node, end: (n: Node) => Node): Node {
       if (n.op === P.the) return { ...n, args: [n.args[0]!, mapEnds(n.args[1]!, end)] };
   }
   return end(n);
-}
-
-function some(n: Node, test: (n: Node) => boolean): boolean {
-  return test(n) || children(n).some((c) => some(c, test));
 }
 
 function useAt(n: Node | null): string {
@@ -206,12 +202,12 @@ export function reuseCells(keys: Name[], reachable: Name[] = keys): Map<Name, Na
   };
   for (const { d, fn, body, ret } of defs) {
     if (!body || body.$ === "Loop") continue;
-    const builds = C.REPORTING && ret && some(body, (n) => isMake(n, ret.ctor) || (n.$ === "Call" && byId.get(n.def)?.ret === ret));
+    const builds = C.REPORTING && ret && find(body, (n) => isMake(n, ret.ctor) || (n.$ === "Call" && byId.get(n.def)?.ret === ret));
     let filled: number | null = null;
     d.params.forEach(({ v }, i) => {
       const t = typeOf(v.ty);
       if (!t) return;
-      const candidate = builds && ret === t && some(body, (n) => n.$ === "Field" && n.ctor === t.ctor && reads(n.of) === v);
+      const candidate = builds && ret === t && find(body, (n) => n.$ === "Field" && n.ctor === t.ctor && reads(n.of) === v);
       const pname = (j: number): string => reportParam(syms, fn, j, d.params[j]!.v.hint);
       const no = (why: string): void => { if (candidate) report("reuse", fn, "declined: parameter " + pname(i) + ": " + why); };
       if (off) return no(off);

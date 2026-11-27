@@ -1,6 +1,6 @@
 import { C } from "../context.ts";
-import { children, readsVar, ref } from "../ir/node.ts";
-import type { Def, Node } from "../ir/node.ts";
+import { hasJump, readsVar, ref } from "../ir/node.ts";
+import type { Def } from "../ir/node.ts";
 import { inlineCallsIn, lateInlineCallsIn } from "../lower/arena.ts";
 import { clQuoteString, identSet } from "../lower/emit.ts";
 import { defClTypes } from "../lower/heads.ts";
@@ -8,8 +8,6 @@ import { LIMITS } from "../pass/inline.ts";
 import { fnSym, hugeDecl } from "./naming.ts";
 import { showBufferLoop, showCellLoop, showFrameLoop } from "./print-frames.ts";
 import { show, showLoop } from "./print.ts";
-
-const hasJump = (n: Node): boolean => n.$ === "Jump" || children(n).some(hasJump);
 
 /** The Lisp text of a machine-phase def, including its declarations. */
 export function showDef(d: Def): string {

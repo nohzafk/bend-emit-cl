@@ -225,6 +225,22 @@ export function children(n: Node): Node[] {
   }
 }
 
+/** Whether this node or a descendant satisfies the test. */
+export function find(n: Node, test: (n: Node) => boolean): boolean {
+  return test(n) || children(n).some((c) => find(c, test));
+}
+
+export function hasJump(n: Node): boolean {
+  return find(n, (c) => c.$ === "Jump");
+}
+
+/** How many times the tree calls the def, including at its root. */
+export function callsOf(n: Node, id: DefId): number {
+  let k = n.$ === "Call" && n.def === id ? 1 : 0;
+  for (const c of children(n)) k += callsOf(c, id);
+  return k;
+}
+
 /** The same node over other children: `kids` are what children() gave, each replaced. */
 export function withChildren(n: Node, kids: Node[]): Node {
   switch (n.$) {

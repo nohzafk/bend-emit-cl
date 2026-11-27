@@ -22,7 +22,7 @@
 // So nothing is computed that the call would not compute, and each argument is computed once at most. A
 // call of the def itself that ends up as the last thing a path does is a Jump from then on: the search
 // above is a loop that keeps no frame.
-import { children, clone, fresh, withChildren } from "../ir/node.ts";
+import { callsOf, children, clone, fresh, hasJump, withChildren } from "../ir/node.ts";
 import type { DefId, Node, Unit, Var } from "../ir/node.ts";
 import { tyFits } from "../ir/types.ts";
 import { mostReads, put } from "./merge.ts";
@@ -43,12 +43,9 @@ export interface SinkOps extends MergeOps {
 /** size: the heaviest body that takes a call's place. most: the most bodies one def takes in. */
 export const SINK = { size: 24, most: 16 };
 
-const callsDef = (n: Node, d: DefId): boolean => (n.$ === "Call" && n.def === d) || children(n).some((c) => callsDef(c, d));
-const hasJump = (n: Node): boolean => n.$ === "Jump" || children(n).some(hasJump);
-
 /** Whether the def's body can take the place of a call of it. */
 export function sinkable(d: SinkIn, ops: SinkOps): boolean {
-  return d.loop.length === 0 && !hasJump(d.body) && !callsDef(d.body, d.id) && ops.size(d.body) <= SINK.size;
+  return d.loop.length === 0 && !hasJump(d.body) && callsOf(d.body, d.id) === 0 && ops.size(d.body) <= SINK.size;
 }
 
 /** The tree with each call of a function value written out there replaced by the function's body, its arguments bound first. */

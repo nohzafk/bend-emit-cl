@@ -7,7 +7,7 @@
 // result: nothing is checked after the call, and the call is a jump. What a caller knew from the declaration, each
 // call of such a def that is not itself where a function ends says with a checked `the`.
 import { C } from "../context.ts";
-import { children, withChildren } from "../ir/node.ts";
+import { children, find, withChildren } from "../ir/node.ts";
 import type { Def, DefId, Node } from "../ir/node.ts";
 import { defClTypes, headOf } from "../lower/heads.ts";
 import { P } from "../lower/to-values.ts";
@@ -94,7 +94,7 @@ export function tailsCl(defs: Def[]): void {
       again = true;
     }
   }
-  if (open.size === 0 && !bodies.some((d) => hasFn(d.body!))) return;
+  if (open.size === 0 && !bodies.some((d) => find(d.body!, (n) => n.$ === "Lam"))) return;
 
   const the = (t: string, n: Node): Node => ({ $: "Prim", op: P.the, args: [{ $: "Lit", value: t, ty: { k: "any" } }, n], ty: n.ty });
   // a node that is not where a function ends: a call of a marked def says the def's result type
@@ -124,5 +124,3 @@ export function tailsCl(defs: Def[]): void {
     d.body = end(d.body!, open.has(d.id));
   }
 }
-
-const hasFn = (n: Node): boolean => n.$ === "Lam" || children(n).some(hasFn);

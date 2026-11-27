@@ -35,7 +35,7 @@
 import { formOf } from "../codegen/form.ts";
 import { name_id } from "../codegen/naming.ts";
 import { C } from "../context.ts";
-import { children, clone, freeVars, fresh, ref, subst, uses, withChildren } from "../ir/node.ts";
+import { callsOf, children, clone, find, freeVars, fresh, hasJump, ref, subst, uses, withChildren } from "../ir/node.ts";
 import { binds } from "../ir/node.ts";
 import type { Def, Frames, LoopArm, Node, Piece, Unit, Var } from "../ir/node.ts";
 import { BSTR, IDX } from "../ir/types.ts";
@@ -48,7 +48,6 @@ type Loop = Extract<Node, { $: "Loop" }>;
 type Call = Extract<Node, { $: "Call" }>;
 
 /** How many calls of the def the tree holds. */
-export const selfCalls = (n: Node, id: string): number => (n.$ === "Call" && n.def === id ? 1 : 0) + children(n).reduce((k, c) => k + selfCalls(c, id), 0);
 
 /** What the pass asks of a node beside its shape; FORMS answers from the form the printer writes. */
 export interface Ops {
@@ -105,10 +104,9 @@ class Bail {
 
 // The arm's body as a round of a loop over a buffer; a string: why it is none; null: it puts nothing in front of anything.
 function buffered(u: Unit, d: Def, body: Node, ops: Ops): { body: Node; steps: number } | string | null {
-  const any = (n: Node, f: (n: Node) => boolean): boolean => f(n) || children(n).some((c) => any(c, f));
-  if (!any(body, (n) => ops.piece(n) !== null)) return null;
+  if (!find(body, (n) => ops.piece(n) !== null)) return null;
   const holeVars = new Set<Var>();
-  const mentions = (n: Node): boolean => selfCalls(n, d.id) > 0 || [...holeVars].some((v) => uses(n, v) > 0);
+  const mentions = (n: Node): boolean => callsOf(n, d.id) > 0 || [...holeVars].some((v) => uses(n, v) > 0);
   type Hole = { pieces: Piece[]; args: Node[] };
   type Env = { pending: Var | null; hole: Hole | null };
   const bail = (why: string): never => {
@@ -237,7 +235,7 @@ function buffered(u: Unit, d: Def, body: Node, ops: Ops): { body: Node; steps: n
 function bufferCandidate(d: Def, body: Node, ops: Ops): boolean {
   const callVars = new Set<Var>();
   const lets = (n: Node): void => {
-    if (n.$ === "Let" && selfCalls(n.val, d.id) > 0) callVars.add(n.v);
+    if (n.$ === "Let" && callsOf(n.val, d.id) > 0) callVars.add(n.v);
     children(n).forEach(lets);
   };
   lets(body);
@@ -248,8 +246,7 @@ function bufferCandidate(d: Def, body: Node, ops: Ops): boolean {
     if (e.$ === "Call" && e.def === d.id) return true;
     return ops.piece(e) !== null && rest(children(e)[1]!);
   };
-  const find = (n: Node): boolean => (ops.piece(n) !== null && rest(children(n)[1]!)) || children(n).some(find);
-  return find(body);
+  return find(body, (n) => ops.piece(n) !== null && rest(children(n)[1]!));
 }
 
 /**
@@ -258,7 +255,7 @@ function bufferCandidate(d: Def, body: Node, ops: Ops): boolean {
  */
 export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: string) => void, ops: Ops = FORMS): Looped | null {
   const body = d.body;
-  if (!body || selfCalls(body, d.id) === 0) return null;
+  if (!body || callsOf(body, d.id) === 0) return null;
   if (body.$ === "Loop" && body.arms.length !== 1) {
     if (bufferCandidate(d, body.arms[body.entry]!.body, ops)) say("fwd", "declined: it is part of a loop that runs several defs");
     return say("frames", "declined: it is part of a loop that runs several defs"), null;
@@ -281,7 +278,7 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
   if (buf !== null && typeof buf !== "string") {
     say("fwd", "applied, the pieces in front of its call of itself are written forward into a buffer, in a loop");
     say("frames", "declined: Forward String writes it as a loop over a buffer");
-    return { kind: "buffer", loop: { $: "Loop", arms: [{ params: arm.params, body: buf.body }], entry: 0, inits, ty: d.ret, buffer: true }, jumps: buf.steps, calls: selfCalls(buf.body, d.id), was };
+    return { kind: "buffer", loop: { $: "Loop", arms: [{ params: arm.params, body: buf.body }], entry: 0, inits, ty: d.ret, buffer: true }, jumps: buf.steps, calls: callsOf(buf.body, d.id), was };
   }
   if (typeof buf === "string" && bufferCandidate(d, arm.body, ops)) say("fwd", `declined: ${buf}`);
   const all = ops.all;
@@ -315,7 +312,7 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
   const site = (e: Node): Node => {
     const h = hole(e);
     if (!h) {
-      if (selfCalls(e, d.id) > 0) stays.add("a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a test, or a call other than of a def, a constructor, cons or arithmetic");
+      if (callsOf(e, d.id) > 0) stays.add("a call of itself in a value it returns is under a form the pass does not know to evaluate it: a lambda, a test, or a call other than of a def, a constructor, cons or arithmetic");
       return e;
     }
     // a value that goes round at an end is no value for a hole: it is the rest of the round
@@ -335,13 +332,13 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
     if (!the && ((n.$ !== "Call" && n.$ !== "Make" && n.$ !== "Prim") || !all(n))) return n;
     const kids = children(n);
     for (let i = kids.length - 1; i >= (the ? 1 : 0); i--) {
-      if (selfCalls(kids[i]!, d.id) === 0) continue;
+      if (callsOf(kids[i]!, d.id) === 0) continue;
       const k = float(kids[i]!);
       if (k.$ !== "Let" && k.$ !== "BindValues") return k === kids[i] ? n : withChildren(n, kids.map((x, j) => (j === i ? k : x)));
       const wraps: Extract<Node, { $: "Let" | "BindValues" }>[] = [];
       let inner: Node = k;
       while (inner.$ === "Let" || inner.$ === "BindValues") {
-        if (selfCalls(inner.val, d.id) > 0) return n;
+        if (callsOf(inner.val, d.id) > 0) return n;
         wraps.push(inner);
         inner = inner.body;
       }
@@ -406,7 +403,7 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
         return { ...n, arms: n.arms.map((a) => ({ pat: a.pat, body: ends(a.body, wrap) })) };
       case "BindValues": {
         // the values of a call of the def, bound: what is under the binding is the hole, over $ra, $rb, ...
-        if (!rs || n.val.$ !== "Call" || n.val.def !== d.id || n.vars.length !== rs.length || selfCalls(n.body, d.id) > 0 || n.val.args.some((a) => selfCalls(a, d.id) > 0)) return { ...n, body: ends(n.body, wrap) };
+        if (!rs || n.val.$ !== "Call" || n.val.def !== d.id || n.vars.length !== rs.length || callsOf(n.body, d.id) > 0 || n.val.args.some((a) => callsOf(a, d.id) > 0)) return { ...n, body: ends(n.body, wrap) };
         jumps++;
         const jump: Node = { $: "Jump", to: 0, args: n.val.args, ty: d.ret };
         const h = subst(n.body, new Map(n.vars.map((v, i) => [v, ref(rs[i]!)])));
@@ -421,7 +418,7 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
         const [a, b, c] = n.args;
         if (n.op === P.if) {
           // a Bool.pick with a call of the def in an end: a Match on the Bool, so that a round can end there
-          const inEnds = selfCalls(b!, d.id) + selfCalls(c!, d.id) > 0;
+          const inEnds = callsOf(b!, d.id) + callsOf(c!, d.id) > 0;
           // and on a test that holds a call of the def as well: the choice is the rest of the round
           const h = rs || !inEnds ? null : hole(a!);
           if (h) return leave(h, (test) => pick({ ...n, args: [test, b!, c!] }, ends(b!, wrap), ends(c!, wrap)));
@@ -429,11 +426,11 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
         }
         if (rs) return n;
         // a declared type over a value that branches is that type over each end
-        if (n.op === P.the && branches(b!) && selfCalls(b!, d.id) > 0) return ends(b!, (e) => wrap({ ...n, args: [a!, e] }));
+        if (n.op === P.the && branches(b!) && callsOf(b!, d.id) > 0) return ends(b!, (e) => wrap({ ...n, args: [a!, e] }));
       }
     }
     // a call of the def an end of several values is: the next round, with no frame
-    if (rs && n.$ === "Call" && n.def === d.id && !n.args.some((a) => selfCalls(a, d.id) > 0)) {
+    if (rs && n.$ === "Call" && n.def === d.id && !n.args.some((a) => callsOf(a, d.id) > 0)) {
       jumps++;
       return { $: "Jump", to: 0, args: n.args, ty: d.ret };
     }
@@ -448,17 +445,17 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
     const m = unthe(h);
     if (m.$ !== "Make" || !ops.cell(m)) return null;
     const [e, rest] = m.args as [Node, Node];
-    return bare(rest) && selfCalls(e, d.id) === 0 ? e : null;
+    return bare(rest) && callsOf(e, d.id) === 0 ? e : null;
   };
   const cells = sites.length === 0 || d.ret.k !== "list" ? null : sites.map((s) => (s.ends ? null : cellOf(s.hole)));
   if (cells && cells.every((e) => e !== null)) {
     const linked = ownJumps(out, (j) => (j.frame === undefined ? j : { $: "Jump", to: j.to, args: j.args, ty: j.ty, cell: cells[j.frame]! }));
     const loop: Loop = { $: "Loop", arms: [{ params: arm.params, body: linked }], entry: 0, inits, ty: d.ret, cells: true };
-    return { kind: "cells", loop, jumps, calls: selfCalls(linked, d.id), was };
+    return { kind: "cells", loop, jumps, calls: callsOf(linked, d.id), was };
   }
   if (jumps === 0) return say("frames", `declined: ${stays.size > 0 ? [...stays].join("; ") : "no value it returns and no name bound on the way to one holds a call of itself: each call left is in an argument of the next round, or gives several values"}`), null;
   const loop: Loop = { $: "Loop", arms: [{ params: arm.params, body: out }], entry: 0, inits, ty: d.ret, ...(sites.length > 0 ? { frames: { r, ...(rs ? { rs } : {}), sites } } : {}) };
-  return { kind: "frames", loop, jumps, calls: selfCalls(out, d.id), was };
+  return { kind: "frames", loop, jumps, calls: callsOf(out, d.id), was };
 }
 
 // ---- A String Built from the Back ----
@@ -469,7 +466,6 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
 // an end that reads it reads the buffer joined to that string, made once there (bsb-con, bsb-done in the runtime).
 // A parameter that some Jump gives a character in front of something is a candidate, and is reported once.
 type Jump = Extract<Node, { $: "Jump" }>;
-const hasJump = (n: Node): boolean => n.$ === "Jump" || children(n).some(hasJump);
 // n with each Jump of its own loop replaced; a Loop inside it keeps its own
 const ownJumps = (n: Node, f: (j: Jump) => Node): Node => {
   if (n.$ === "Jump") return f(n);
@@ -479,8 +475,7 @@ const ownJumps = (n: Node, f: (j: Jump) => Node): Node => {
   return next.every((c, i) => c === kids[i]) ? n : withChildren(n, next);
 };
 const jumpsOf = (n: Node, out: Jump[] = []): Jump[] => (n.$ === "Jump" ? (out.push(n), out) : (children(n).forEach((c) => jumpsOf(c, out)), out));
-const reads = (n: Node, v: Var): number => (n.$ === "Var" && n.v === v ? 1 : 0) + children(n).reduce((k, c) => k + reads(c, v), 0);
-const deferred = (n: Node, v: Var): boolean => (n.$ === "Lam" ? reads(n, v) > 0 : children(n).some((c) => deferred(c, v)));
+const deferred = (n: Node, v: Var): boolean => (n.$ === "Lam" ? uses(n, v) > 0 : children(n).some((c) => deferred(c, v)));
 // The nodes an arm ends in, as the printer takes them (showTail): a Jump goes round, any other gives the loop's value.
 function mapEnds(n: Node, jump: (j: Jump) => Node, end: (x: Node) => Node): Node {
   switch (n.$) {
@@ -530,7 +525,7 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
       kept.push([t, c!]);
       return withChildren(p, [ref(t), tail]);
     };
-    const piece = n.$ === "Let" && front(n.val) && reads(n.body, n.v) === 1 ? still(n.val) : null;
+    const piece = n.$ === "Let" && front(n.val) && uses(n.body, n.v) === 1 ? still(n.val) : null;
     if (n.$ === "Let" && piece) {
       let put = false;
       const at = (x: Node): Node => {
@@ -581,7 +576,7 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
         const inner = unstore(acc);
         if (!(inner.$ === "Var" && inner.v === v))
           why = "a call of itself in tail position puts a character in front of something other than it";
-        else if (reads(c, v) > 0) why = "a call of itself in tail position reads it to compute the character it puts in front";
+        else if (uses(c, v) > 0) why = "a call of itself in tail position reads it to compute the character it puts in front";
       }
       if (why) break;
     }
@@ -593,7 +588,7 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
     let atEnds = 0;
     let late = false;
     mapEnds(body, (j) => j, (x) => {
-      const r = reads(x, v);
+      const r = uses(x, v);
       atEnds += r;
       if (r > 0 && deferred(x, v)) late = true;
       return x;
@@ -602,7 +597,7 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
       no("a value the loop returns reads it inside a lambda");
       continue;
     }
-    if (reads(body, v) !== js.length + atEnds) {
+    if (uses(body, v) !== js.length + atEnds) {
       no("a round reads it other than to put a character in front of it");
       continue;
     }
@@ -628,7 +623,7 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
         return out;
       },
       (x) => {
-        if (reads(x, v) === 0) return x;
+        if (uses(x, v) === 0) return x;
         // the whole string, made once: the name stands for it in this end
         const whole = fresh(u, v.hint, v.ty);
         return { $: "Let", v: whole, val: { $: "Prim", op: P.sbDone, args: [ref(sb), ref(sp), ref(v)], ty: v.ty }, body: subst(x, new Map([[v, ref(whole)]])), ty: x.ty };

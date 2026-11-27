@@ -1,6 +1,6 @@
 import { C } from "../context.ts";
 import { tpl } from "../emit-cl.ts";
-import { children } from "../ir/node.ts";
+import { hasJump } from "../ir/node.ts";
 import type { LoopArm, Node } from "../ir/node.ts";
 import { clF32, clQuoteString, identSet, ignorableBinds } from "../lower/emit.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
@@ -35,14 +35,13 @@ export function showTail(n: Node, arms: number): string {
     }
     case "Prim":
       // a choice that goes round at one end: each end is written as an end
-      if (n.op === P.if && jumps(n)) return `(if ${show(n.args[0]!)} ${showTail(n.args[1]!, arms)} ${showTail(n.args[2]!, arms)})`;
-      if (n.op === P.the && jumps(n.args[1]!)) return showTail(n.args[1]!, arms);
+      if (n.op === P.if && hasJump(n)) return `(if ${show(n.args[0]!)} ${showTail(n.args[1]!, arms)} ${showTail(n.args[2]!, arms)})`;
+      if (n.op === P.the && hasJump(n.args[1]!)) return showTail(n.args[1]!, arms);
       return `(cl:return ${show(n)})`;
     default:
       return `(cl:return ${show(n)})`;
   }
 }
-const jumps = (n: Node): boolean => n.$ === "Jump" || children(n).some(jumps);
 
 /** The node's text with `sub` writing the nodes it ends in: the body of a Let, the arms of a Match. */
 export function showSub(n: Node, sub: (n: Node) => string): string {
