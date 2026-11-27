@@ -88,7 +88,7 @@ describe("bounded recursion", () => {
     for (const mode of MODES) frameLoop(mode, name);
     noTwin("off", name);
     const code = body("on", name + "$st");
-    expect(code).not.toContain("cl:prog");
+    expect(code).not.toMatch(/cl:prog|tail-loop/);
     expect(code).not.toContain("$k");
     expect(calls(code, name + "$st")).toBe(selfCalls);
     expect(calls(code, name)).toBe(0);
@@ -141,8 +141,8 @@ describe("bounded recursion", () => {
     for (const mode of MODES) {
       noTwin(mode, "$tail_go");
       const loop = body(mode, "$tail_go");
-      expect(loop).toContain("(cl:prog ()");
-      expect(loop).toContain("(cl:go :loop)");
+      expect(loop).toContain("(tail-loop ($0 $1)");
+      expect(loop).toContain("(again ");
       expect(loop).not.toContain("$k");
       expect(caller(mode, "e")).toContain("($tail_go 5 ");
     }

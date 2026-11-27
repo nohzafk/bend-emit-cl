@@ -167,7 +167,8 @@ export function cellLink(e: Sx): Sx {
 /** A form sx_parse read, less each (declare ...) and with a loop's exits taken off: what formOf gives for the node it was printed from. */
 export function formRead(f: Sx): Sx {
   if (typeof f === "string") return f;
-  if (f[0] === "cl:return" && f.length === 2) return formRead(f[1]!);
+  if ((f[0] === "cl:return" || f[0] === "done") && f.length === 2) return formRead(f[1]!);
+  if (f[0] === "again") return ["cl:progn", ["cl:psetq", ...f.slice(1).map(formRead)], ["cl:go", ":loop"]];
   if (f[0] === "cl:psetq") return ["cl:psetq", ...f.slice(1).filter((_, i) => i % 2 === 1 && f[i] !== "$pc").map(formRead)];
   return f.filter((x) => !(Array.isArray(x) && x[0] === "declare")).map(formRead);
 }

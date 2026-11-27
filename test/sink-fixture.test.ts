@@ -34,13 +34,13 @@ describe("sink fixture", () => {
 
   test("the search ends in a jump without a thunk", () => {
     const body = defun(lisp, "$find");
-    expect(body).toContain("(cl:go :loop)");
+    expect(body).toContain("(again ");
     expect(body).not.toContain("make-bthunk");
   });
 
   test("a function the helper calls is called where it is written: its body is there, and the search is a loop", () => {
     const body = defun(lisp, "$held");
-    expect(body).toContain("(cl:go :loop)");
+    expect(body).toContain("(again ");
     expect(body).not.toContain("(lambda ");
     expect(body).not.toContain("funcall");
     expect(body).not.toContain("$held_else");

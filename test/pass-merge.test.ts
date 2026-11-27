@@ -152,10 +152,11 @@ describe("merge fixture", () => {
     expect(report).toContain("loop prefix.go [$prefix_go]: applied, it runs alone the loop it was in with prefix.go.if");
     const cursor = defun("$prefix_go").match(/\((\$prefix_go\$cur\w+) /)?.[1];
     if (!cursor) throw new Error("missing prefix cursor call");
-    expect(defun(cursor).match(/^ +:loop$/gm)).toHaveLength(1);
+    expect(defun(cursor).match(/[(]tail-loop /g)).toHaveLength(1);
+    expect(defun(cursor)).toContain("(tail-loop ($0 $1 $2 $3 $4 $5)");
     expect(defun(cursor)).not.toContain("$pc");
     expect(defun("$prefix_go_if")).toContain("($prefix_go ");
-    expect(defun("$prefix_go_if")).not.toContain(":loop");
+    expect(defun("$prefix_go_if")).not.toMatch(/:loop|[(]tail-loop /);
   });
 
   test("an overflowing argument is evaluated only on the arm that reads it", () => {

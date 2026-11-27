@@ -49,6 +49,12 @@ test("the counts of a defun", () => {
   expect(countDefun(twin!)).toEqual({ loop: 0, self: 1, lazyself: 1, span: 0, tail: 1, slice: 0, strnode: 2, cons: 0, make: 0, thunk: 1, lambda: 0, bforce: 0 });
 });
 
+test("plain loops count the same as their expansion", () => {
+  const old = "(defun $go ($0) (cl:prog () :loop (if $0 (cl:progn (cl:psetq $0 ($next $0)) (cl:go :loop)) (cl:return (list $0)))))";
+  const plain = "(defun $go ($0) (tail-loop ($0) (if $0 (again ($next $0)) (done (list $0)))))";
+  expect(defunsOf("m", plain)).toEqual(defunsOf("m", old));
+});
+
 test("only the defuns named $..., a def's variants with it", () => {
   const ds = defunsOf("kit/a", LOOP);
   expect(ds.map((d) => d.defun)).toEqual(["$walk", "$walk$s1", "$walker"]);

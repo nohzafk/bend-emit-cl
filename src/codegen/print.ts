@@ -29,6 +29,7 @@ export function showTail(n: Node, arms: number): string {
     case "Fail":
       return show(n);
     case "Jump": {
+      if (arms === 1) return `(again${n.args.map((a) => ` ${show(a)}`).join("")})`;
       const nexts = n.args.map((a, i) => `$${i} ${show(a)}`);
       if (arms > 1) nexts.push(`$pc ${n.to}`);
       return `(cl:progn (cl:psetq ${nexts.join(" ")}) (cl:go :loop))`;
@@ -37,9 +38,9 @@ export function showTail(n: Node, arms: number): string {
       // a choice that goes round at one end: each end is written as an end
       if (n.op === P.if && hasJump(n)) return `(if ${show(n.args[0]!)} ${showTail(n.args[1]!, arms)} ${showTail(n.args[2]!, arms)})`;
       if (n.op === P.the && hasJump(n.args[1]!)) return showTail(n.args[1]!, arms);
-      return `(cl:return ${show(n)})`;
+      return `(${arms === 1 ? "done" : "cl:return"} ${show(n)})`;
     default:
-      return `(cl:return ${show(n)})`;
+      return `(${arms === 1 ? "done" : "cl:return"} ${show(n)})`;
   }
 }
 
@@ -77,14 +78,14 @@ export function showLoop(loop: Extract<Node, { $: "Loop" }>): string {
   };
   const forms = loop.arms.map((a) => showArm(a.params.map((q) => q.v.hint), a.body, n, undefined, n > 1 ? typed(a) : undefined));
   if (n === 1) {
-    const prog = `(cl:prog ()\n   :loop\n    ${forms[0]})`;
-    const own = loop.own ?? 0;
-    if (own === 0) return prog;
-    // the loop's own slots come after the defun's parameters
     const ps = loop.arms[0]!.params;
+    const body = `(tail-loop (${ps.map((_, i) => `$${i}`).join(" ")})\n    ${forms[0]})`;
+    const own = loop.own ?? 0;
+    if (own === 0) return body;
+    // the loop's own slots come after the defun's parameters
     const at = ps.length - own;
     const mine = ps.slice(at).map((q, i) => ({ slot: `$${at + i}`, init: show(loop.inits[at + i]!), type: clTy(q.v.ty) }));
-    return `(let (${mine.map((m) => `(${m.slot} ${m.init})`).join(" ")})\n    (declare ${mine.map((m) => `(type ${m.type} ${m.slot})`).join(" ")})\n    ${prog})`;
+    return `(let (${mine.map((m) => `(${m.slot} ${m.init})`).join(" ")})\n    (declare ${mine.map((m) => `(type ${m.type} ${m.slot})`).join(" ")})\n    ${body})`;
   }
   const mine = loop.arms[loop.entry]!.params.length;
   const most = Math.max(...loop.arms.map((a) => a.params.length));

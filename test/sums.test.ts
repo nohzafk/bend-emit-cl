@@ -173,7 +173,7 @@ describe("sums fixture", () => {
   test("a: the twin takes the tag and the fields and makes no state record; the def calls it", () => {
     const { lisp } = variants.on;
     const twin = defun(lisp, "$a_go$tp1");
-    expect(twin).toContain("(cl:go :loop)");
+    expect(twin).toContain("(again ");
     expect(twin).not.toMatch(/\(make-(sarun|saend)\b/);
     expect(defun(lisp, "$a_go")).toContain("($a_go$tp1 ");
   });
@@ -185,7 +185,7 @@ describe("sums fixture", () => {
     for (const tag of [0, 1, 2]) expect(helper).toContain(`(values ${tag} `);
     expect(helper).not.toMatch(/\(make-sb\w+/);
     const loop = defun(lisp, "$b_go$tp2");
-    expect(loop).toContain("(cl:go :loop)");
+    expect(loop).toContain("(again ");
     expect(loop).not.toMatch(/\(make-sb\w+/);
     expect(loop).toContain("($b_next$tr0 ");
     expect(defun(lisp, "$b_go")).toContain("($b_go$tp2 ");
@@ -215,7 +215,7 @@ describe("sums fixture", () => {
 
   test("e: the twin makes no state record", () => {
     const twin = defun(variants.on.lisp, "$e_go$tp1");
-    expect(twin).toContain("(cl:go :loop)");
+    expect(twin).toContain("(again ");
     expect(twin).not.toMatch(/\(make-se(go|back|end)\b/);
   });
 

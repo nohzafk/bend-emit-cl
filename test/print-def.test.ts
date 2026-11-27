@@ -70,10 +70,9 @@ test("prints a single-arm loop with slot parameters and its ftype", () => {
   const d = def(u, "print_loop", [{ v: x }], U32,
     { $: "Loop", arms: [{ params: [{ v: a }], body: ref(a) }], entry: 0, inits: [ref(x)], ty: U32 }, ["print_loop"]);
   expect(showDef(u, d)).toBe(`(defbend $print_loop (($0 bend-u32)) bend-u32
-  (cl:prog ()
-   :loop
+  (tail-loop ($0)
     (let* ((_x_0 $0))
-        (cl:return _x_0))))
+        (done _x_0))))
 `);
 });
 

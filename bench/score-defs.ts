@@ -2,7 +2,7 @@
 // What each def of a generated directory (ORDER and <id>.lisp) ended as, counted in its Lisp.
 // A def is a defun whose name starts with $; its variants are the defuns named <def>$<suffix>
 // (the twins the passes make), and they count as that def.
-//   loop      1 when the defun is a loop (a cl:prog with :loop), else 0
+//   loop      1 when the defun is a loop (tail-loop or a cl:prog with :loop), else 0
 //   self      calls of the def or a variant of it that run where they stand: one frame each
 //   lazyself  such calls under a lambda: they run when the closure or the thunk does
 //   span      bstr-span: a string taken as its characters, an index and an end
@@ -71,7 +71,7 @@ export function countDefun(form: Sx[]): Counts {
     if (!Array.isArray(x)) return;
     const head = x[0];
     if (typeof head === "string") {
-      if (head === "cl:prog" && x.includes(":loop")) c.loop = 1;
+      if (head === "tail-loop" || (head === "cl:prog" && x.includes(":loop"))) c.loop = 1;
       if (head === def || head.startsWith(def + "$")) c[underLambda ? "lazyself" : "self"]++;
       const k = HEADS[head];
       if (k) c[k]++;

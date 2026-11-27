@@ -140,6 +140,37 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     }
   }, 60_000);
 
+  test("a plain loop calls Bend defs named again and done through their internal names", async () => {
+    const source = path.join(tmpDir, "loop-names.bend");
+    fs.writeFileSync(source, `import Base
+
+def again(n: Nat) -> Nat:
+  match n:
+    case 0n: 0n
+    case 1n+p: (1n + again(p) : Nat)
+
+def done(n: Nat) -> Nat:
+  match n:
+    case 0n: 1n
+    case 1n+p: (2n + done(p) : Nat)
+
+def walk(n: Nat, a: Nat) -> Nat:
+  match n:
+    case 0n: done(a)
+    case 1n+p: walk(p, again((a + 1n : Nat)))
+`);
+    const { lispPath } = await emitCl(source, distDir);
+    const lisp = fs.readFileSync(lispPath, "utf8");
+    expect(lisp).toContain("(defbend again ");
+    expect(lisp).toContain("(defbend done ");
+    const walk = defBody(lisp, "$walk");
+    expect(walk).toContain("(tail-loop ($0 $1)");
+    expect(walk).toContain("($again ");
+    expect(walk).toContain("(done ($done ");
+    const r = await sbclEval("(assert (= (bend.loop-names:walk 3 0) 7))", [lispPath]);
+    expect(r.code, r.err + r.out).toBe(0);
+  });
+
   test("basic types: U32 div-by-zero, short-circuit Bool, List, Cmp, Pair, F32.read", async () => {
     const fasl = emitted.basic.faslPath;
     const script = [
@@ -286,10 +317,12 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("LAZY_OK");
     const lazy = fs.readFileSync(emitted.lazy.lispPath, "utf8");
-    const jump = (name: string): string => defText(lazy, name).split("\n").find((l) => l.includes("cl:psetq"))!;
+    const loop = (name: string): string => defText(lazy, name);
     expect(defText(lazy, "$lazy_choice")).toMatch(/\(cond\s+\(_flag_0\s+\(nat-chk \(\+ _n_0 1\)\)\)\s+\(t\s+\(\$pow2 _n_0\)\)\)/);
-    expect(jump("$late_k_go")).toContain("$2 (nat-chk (+ _acc_0 _k_0))");
-    expect(jump("$round_v_go")).toContain("$3 (logand #xffffffff (+ _a_0 2))");
+    expect(loop("$late_k_go")).toContain("(tail-loop ($0 $1 $2)");
+    expect(loop("$late_k_go")).toContain("(again _p_0 0 (nat-chk (+ _acc_0 _k_0)))");
+    expect(loop("$round_v_go")).toContain("(tail-loop ($0 $1 $2 $3)");
+    expect(loop("$round_v_go")).toContain("(again _p_0 _f_0 (logand #xffffffff (+ _a_0 1)) (logand #xffffffff (+ _a_0 2)))");
     // The public wrapper passes the pair's fields separately to the twin.
     expect(defText(lazy, "$round_of_fields")).toContain("($round_of_fields_go$s1 _n_0 1 1 0)");
     for (const f of ["$self_read_go", "$late_k_go", "$round_v_go", "$round_j_go", "$round_y_go", "$round_w_go", "$round_z_go", "$round_of_fields_go", "$round_of_fields_go$s1", "$drop_x_keep"]) {
@@ -341,11 +374,12 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(defun("$words_go")).toMatch(/\(bstr-span \S+\) \(\$words_go\$cur1 /);
     expect(words).toMatch(/\((\S+) \(\$skip_n\$cur1\$suf1 \S+ (\S+) \S+ ([^\s()]+)\)\)\s+\((\S+) \(\$skip_eq\$cur0\$suf0 \2 \1 \3 /);
     const suffix = words.match(/\((\S+) \(\$skip_eq\$cur0\$suf0 /)![1];
-    expect(words).toMatch(new RegExp("\\(cl:psetq \\$0 \\S+ \\$1 \\S+ \\$2 " + suffix + " "));
+    expect(words).toContain("(tail-loop ($0 $1 $2 $3 $4 $5 $6)");
+    expect(words).toMatch(new RegExp("\\(again \\S+ \\S+ " + suffix + " "));
     expect(words).not.toMatch(cursorSlices);
     expect(defFtype(lispSrc, "$skip_n$cur1$suf1")).toBe("(function (bend-nat bend-str fixnum fixnum) (values fixnum &optional))");
     // An empty suffix returns the end index, and these cursor-only callees never slice.
-    expect(defun("$skip_n$cur1$suf1")).toMatch(/\(>= \(the fixnum \S+\) \(the fixnum (\S+)\)\) \(cl:return \1\)/);
+    expect(defun("$skip_n$cur1$suf1")).toMatch(/\(>= \(the fixnum \S+\) \(the fixnum (\S+)\)\) \(done \1\)/);
     for (const f of ["$head_is$cur0", "$lead$cur0", "$lead_go$cur0", "$skip_n$cur1$suf1", "$skip_eq$cur0$suf0", "$skip_eq_go$cur2$suf2"]) {
       expect(defun(f), f).not.toMatch(cursorSlices);
     }
@@ -431,7 +465,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(top).toContain("($middle$cur1 1 ");
     expect(top).not.toMatch(cursorSlices);
     const middle = defText(lispSrc, "$middle$cur1");
-    expect(middle).toMatch(/\((\S+) \(\$to0 \(let \(\(cur-i .*\(make-bstr-slice [^\n]+\n\s+\(multiple-value-bind \((\S+) (\S+) ([^\s()]+)\) \(bstr-span \1\) \(cl:progn \(cl:psetq \$0 \S+ \$1 \2 \$2 \3 \$3 \4\)/);
+    expect(middle).toContain("(tail-loop ($0 $1 $2 $3)");
+    expect(middle).toMatch(/\((\S+) \(\$to0 \(let \(\(cur-i .*\(make-bstr-slice [^\n]+\n\s+\(multiple-value-bind \((\S+) (\S+) ([^\s()]+)\) \(bstr-span \1\) \(again \S+ \2 \3 \4\)/);
     const P = "bend.cursor_refused";
     const sl = (pad: string, s: string): string => `(${P}::make-bstr-slice "${pad}${s}${pad}" ${pad.length} ${pad.length + s.length})`;
     const r = await sbclEval(
@@ -473,7 +508,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const lispSrc = fs.readFileSync(emitted.cursor_suffix.lispPath, "utf8");
     expect(defText(lispSrc, "$only_step")).toMatch(/\(bstr-span \S+\) \(\$only_step\$cur1 /);
     const only = defText(lispSrc, "$only_step$cur1");
-    expect(only).toMatch(/\((\S+) \(\$ddrop\$cur1\$suf1 1 (\S+) \S+ ([^\s()]+)\)\)\)\s+\(cl:progn \(cl:psetq \$0 \S+ \$1 \2 \$2 \1 \$3 \3\)/);
+    expect(only).toContain("(tail-loop ($0 $1 $2 $3)");
+    expect(only).toMatch(/\((\S+) \(\$ddrop\$cur1\$suf1 1 (\S+) \S+ ([^\s()]+)\)\)\)\s+\(again \S+ \2 \1 \3\)/);
     expect(only).not.toMatch(cursorSlices);
   });
 
@@ -483,7 +519,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(defText(lispSrc, "$walk")).toMatch(/\(bstr-span \S+\) \(\$walk\$cur1 /);
     const walk = defText(lispSrc, "$walk$cur1");
     expect(walk).toContain("($skip$cur1$suf1 0 ");
-    expect(walk).toContain("(cl:return ($read ");
+    expect(walk).toContain("(done ($read ");
     expect(defText(lispSrc, "$read")).toContain('"(bstr-head _s_0)"');
 
     const r = await sbclEval(
@@ -498,8 +534,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const { lispPath } = await emitCl(path.join(FIXTURES, "cursor_pass2_literal.bend"), distDir);
     const lispSrc = fs.readFileSync(lispPath, "utf8");
     const walk = defText(lispSrc, "$walk$cur0");
-    expect(walk).toContain('(cl:return "(bstr-head _s_0)")');
-    expect(walk).toContain("(cl:return ($read$cur0 ");
+    expect(walk).toContain('(done "(bstr-head _s_0)")');
+    expect(walk).toContain("(done ($read$cur0 ");
     expect(walk).not.toMatch(cursorSlices);
     expect(defText(lispSrc, "$read$cur0")).toContain("(char-code (schar ");
 
@@ -675,7 +711,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       expect(defText(lispSrc, f), f).not.toContain("make-tuple");
     }
     // A round enters the split twin with the pair's fields.
-    expect(lispSrc).toContain("(cl:return ($lazy_go$s2");
+    expect(lispSrc).toContain("(done ($lazy_go$s2");
     expect(defText(lispSrc, "$spread")).toContain("(multiple-value-bind (_t_0 _t_1) ($min_max$mv _a_0 _b_0) ($spread_of$s0 _t_0 _t_1))");
     for (const f of ["$spread", "$min_max$mv", "$spread_of$s0", "$lazy_go$s2"]) {
       expect(defText(lispSrc, f), f).not.toContain("make-tuple");
@@ -722,7 +758,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const scan = defText(lispSrc, "$scan_go$s1s$mvs");
     expect(requireDef(lispSrc, "$scan_go$s1s$mvs").params).toEqual(["$0", "$1", "$2", "$3", "$4", "$5"]);
     expect(scan).toContain("(multiple-value-bind (_t_2 _t_3 _t_4) ($cls$s0$mvs _t_0 _t_1)");
-    expect(scan).toContain("(cl:psetq $0 _h_0 $1 _t_2 $2 _t_3 $3 _t_4");
+    expect(scan).toContain("(tail-loop ($0 $1 $2 $3 $4 $5)");
+    expect(scan).toContain("(again _h_0 _t_2 _t_3 _t_4 ");
     expect(scan).not.toContain("make-tuple");
     // the leaves are declared with the types of the triple's components
     expect(defFtype(lispSrc, "$cls$s0$mvs")).toBe("(function (simple-vector bend-u32) (values simple-vector bend-u32 boolean &optional))");
@@ -732,17 +769,19 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const quad = defText(lispSrc, "$quad_go$s1ss");
     expect(requireDef(lispSrc, "$quad_go$s1ss").params).toEqual(["$0", "$1", "$2", "$3", "$4", "$5"]);
     expect(quad).toContain("(multiple-value-bind (_t_0 _t_1 _t_2 _t_3) ($quad_next$mvss _i_0 _q_f_0 _q_s_f_0 _q_s_s_f_0 _q_s_s_s_0)");
-    expect(quad).toContain("(cl:psetq $0 _p_0 $1 _t_0 $2 _t_1 $3 _t_2 $4 _t_3");
+    expect(quad).toContain("(tail-loop ($0 $1 $2 $3 $4 $5)");
+    expect(quad).toContain("(again _p_0 _t_0 _t_1 _t_2 _t_3 ");
     expect(quad).not.toContain("make-tuple");
     const left = defText(lispSrc, "$left_go$s1f");
     expect(requireDef(lispSrc, "$left_go$s1f").params).toEqual(["$0", "$1", "$2", "$3", "$4"]);
     expect(left).toContain("(multiple-value-bind (_t_0 _t_1 _t_2) ($left_next$mvf _r_f_f_0 _r_f_s_0 _r_s_0)");
-    expect(left).toContain("(cl:psetq $0 _p_0 $1 _t_0 $2 _t_1 $3 _t_2");
+    expect(left).toContain("(tail-loop ($0 $1 $2 $3 $4)");
+    expect(left).toContain("(again _p_0 _t_0 _t_1 _t_2 ");
     expect(left).not.toContain("make-tuple");
     // A round enters the twin with the nested pair split into fields.
-    expect(lispSrc).toContain("(cl:return ($lazy3_go$s2s");
+    expect(lispSrc).toContain("(done ($lazy3_go$s2s");
     // a component returned whole is made again where the loop returns it
-    expect(defText(lispSrc, "$tail_go$s1s")).toMatch(/\(let\* \(\(_t_0 \(make-tuple _r_s_f_0 _r_s_s_0\)\)\)\s*\(cl:return _t_0\)/);
+    expect(defText(lispSrc, "$tail_go$s1s")).toMatch(/\(let\* \(\(_t_0 \(make-tuple _r_s_f_0 _r_s_s_0\)\)\)\s*\(done _t_0\)/);
     // a loop of several defs keeps its parameters whole
     expect(defs(lispSrc).some((d) => /^\$(ping|pong|mixa|mixb)\$s/.test(d.name))).toBe(false);
     // a component passed on whole to a def that takes its parts goes on as those parts
@@ -750,7 +789,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(defText(lispSrc, "$keep_go$s1s")).not.toContain("make-tuple");
     // a twin's round that makes one more pair goes on in the twin that takes that one apart too
     expect(defText(lispSrc, "$hop_with")).toContain("($hop_go$s1 _n_0 _x_0 1 _b_0)");
-    expect(defText(lispSrc, "$hop_go$s1")).toContain("(cl:return ($hop_go$s1_2 _p_0 _a_s_0 ");
+    expect(defText(lispSrc, "$hop_go$s1")).toContain("(done ($hop_go$s1_2 _p_0 _a_s_0 ");
     expect(defText(lispSrc, "$hop_go$s1_2")).not.toContain("make-tuple");
 
     const fasl = emitted.nested_pairs.faslPath;
@@ -839,7 +878,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       expect(body(f), f).not.toContain("$bool_pick");
     }
     expect(body("$guard")).toContain("(the bend-u32 (if _c_0 7 ($deep _n_0)))");
-    expect(body("$walk")).toContain("(cl:go :loop)");
+    expect(body("$walk")).toContain("(again ");
 
     const script = [
       "(defun ref-walk (n)",
@@ -1083,7 +1122,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       expect(defText(src, f), f).not.toContain("bsb-con");
       expect(defText(src, f), f).toContain("(bstr-con ");
     }
-    expect(defText(src, "$hold_go$mv")).toContain("(cl:return (values (bstr-store _acc_0) (lambda ");
+    expect(defText(src, "$hold_go$mv")).toContain("(done (values (bstr-store _acc_0) (lambda ");
     // the pair parameter split and the pair result in values: that twin is what the caller runs, and it fills a buffer
     expect(defText(src, "$alt")).toContain("($alt_go$s1$mv ");
     const twin = defText(src, "$alt_go$s1$mv");
@@ -1788,12 +1827,13 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(defText(src, "$q_set$s0r0xr1xr2xr3_1$mvr0xr1xr2xr3")).toContain("(values _w_hi_0 _w_lo_0 _s_v1_hi_0 _s_v1_lo_0 _t_0 _t_1 _s_v3_hi_0 _s_v3_lo_0)");
     // carried by a loop, and in the pair a loop returns
     expect(defText(src, "$rounds")).toContain("($rounds_go$s1r0xr1xr2xr3$mvr0xr1xr2xr3 _n_0 _a_0 _b_0 _b_0 _a_0 1 _a_0 _b_0 2)");
-    expect(defText(src, "$acc_go$s2$mvs")).toContain("(cl:return (values _i_0 _h_hi_0 _h_lo_0))");
+    expect(defText(src, "$acc_go$s2$mvs")).toContain("(done (values _i_0 _h_hi_0 _h_lo_0))");
     // passed on to a def that keeps it whole: a struct
     expect(twins(src).filter((n) => /^\$kept/.test(n))).toEqual([]);
     // a loop that sets one record parameter to the other carries the leaves of both
     expect(defText(src, "$spins")).toContain("($spin$s1_2 _n_0 _a_0 5 7 _a_0)");
-    expect(defText(src, "$spin$s1_2")).toContain("(cl:psetq $0 _p_0 $1 _b_hi_0 $2 _b_lo_0 $3 _t_4 $4 _t_5)");
+    expect(defText(src, "$spin$s1_2")).toContain("(tail-loop ($0 $1 $2 $3 $4)");
+    expect(defText(src, "$spin$s1_2")).toContain("(again _p_0 _b_hi_0 _b_lo_0 _t_4 _t_5)");
     expect(defText(src, "$kept_mid")).toContain("($kept_last _a_0 nil)");
 
     const big = 4000000000;

@@ -99,7 +99,7 @@ test("an instance of a template is the module's whose defs reach it first", () =
   // the template's helper is Base's, and its body is at the instance's call of it: the instance is a loop
   expect(hasDef(base, "$list_any_if")).toBe(true);
   expect(b).not.toContain("$list_any_if");
-  expect(defBody(b, "$list_contains_0")).toContain("(cl:go :loop)");
+  expect(defBody(b, "$list_contains_0")).toContain("(again ");
 });
 
 test("a record is filled in place unless a module's defs reach an @unsafe def: Base's own, which no module calls, do not count", () => {
