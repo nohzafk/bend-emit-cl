@@ -62,6 +62,140 @@ test("lays out nested bindings and clauses without re-spelling reader tokens", (
   expect(text.split("\n").every((line) => line.length <= 112)).toBe(true);
 });
 
+test("layout puts closing parentheses on the last argument line", () => {
+  const arg = "x".repeat(106);
+  expect(layoutDef(`(defbend f () * (f ${arg}))`)).toBe(
+    `(defbend f () *
+  (f
+    ${arg}))
+`);
+});
+
+test("layout aligns all continuation arguments of a call", () => {
+  const arg = "x".repeat(48);
+  expect(layoutDef(`(defbend f () * (call first (inner ${arg}) ${arg} last))`)).toBe(
+    `(defbend f () *
+  (call first
+        (inner ${arg})
+        ${arg}
+        last))
+`);
+});
+
+test("layout indents a spilled binding value by four and its body by two", () => {
+  const arg = "x".repeat(46);
+  for (const binder of ["multiple-value-bind", "cl:multiple-value-bind", "destructuring-bind"]) {
+    expect(layoutDef(`(defbend f () * (${binder} (a b) (produce ${arg} ${arg}) (use a b)))`)).toBe(
+      `(defbend f () *
+  (${binder} (a b)
+      (produce ${arg} ${arg})
+    (use a b)))
+`);
+  }
+});
+
+test("layout uses structural call indentation beyond the 16-column alignment cutoff", () => {
+  const arg = "x".repeat(48);
+  const aligned = "f".repeat(14);
+  const structural = "f".repeat(15);
+  const pad = " ".repeat(18);
+  expect(layoutDef(`(defbend f () * (${aligned} first ${arg} ${arg}))`)).toBe(
+    `(defbend f () *
+  (${aligned} first
+${pad}${arg}
+${pad}${arg}))
+`);
+  expect(layoutDef(`(defbend f () * (${structural} first ${arg} ${arg}))`)).toBe(
+    `(defbend f () *
+  (${structural} first
+    ${arg}
+    ${arg}))
+`);
+  const first = "a".repeat(95);
+  expect(layoutDef(`(defbend f () * (${structural} ${first} last))`)).toBe(
+    `(defbend f () *
+  (${structural}
+    ${first}
+    last))
+`);
+});
+
+test("layout indents a spilled let binding value from the binding opening", () => {
+  const variable = "v".repeat(50);
+  const arg = "x".repeat(55);
+  for (const binder of ["let", "let*"]) {
+    const pad = " ".repeat(binder.length + 7);
+    expect(layoutDef(`(defbend f () * (${binder} ((${variable} (make ${arg}))) ${variable}))`)).toBe(
+      `(defbend f () *
+  (${binder} ((${variable}
+${pad}(make ${arg})))
+    ${variable}))
+`);
+  }
+});
+
+test("layout keeps structural indentation even with fewer than 40 columns left", () => {
+  const nest = 36;
+  const arg = "x".repeat(40);
+  const input = `(defbend f () * ${"(progn ".repeat(nest)}(call ${arg} tail)${")".repeat(nest + 1)}`;
+  const lines = layoutDef(input).trimEnd().split("\n");
+  expect(lines.slice(-3)).toEqual([
+    `${" ".repeat(74)}(call`,
+    `${" ".repeat(76)}${arg}`,
+    `${" ".repeat(76)}tail${")".repeat(nest + 2)}`,
+  ]);
+  expect(lines.at(-2)!.length).toBeGreaterThan(112);
+});
+
+test("layout keeps an indivisible atom at its structural column", () => {
+  const atom = `"${"x".repeat(108)}"`;
+  const text = layoutDef(`(defbend f () * (call ${atom}))`);
+  expect(text).toBe(`(defbend f () *
+  (call
+    ${atom}))
+`);
+  expect(text.split("\n")[2]!.length).toBe(116);
+});
+
+test("layout fixes the image multiple-value-bind pattern verbatim", () => {
+  const input = `(defbend ($lex_q2_go :inline) ((_same_0 boolean) (_st_0 st) (_cc_0 bend-u32) (_kind_0 qkind)) st
+  (cond
+    (_same_0 ($lex_multi _st_0 _kind_0))
+    (t
+     (multiple-value-bind (_t_0 _t_1 _t_2 _t_3 _t_4 _t_5 _t_6 _t_7 _t_8 _t_9 _t_10 _t_11 _t_12 _t_13 _t_14) ($val_take$mv
+                                                                                                           _st_0
+                                                                                                              (make-vstr
+                                                                                                                (bstr-store
+                                                                                                              ""
+                                                                                                                )
+                                                                                                              ))
+       ($bare_hold$s0 _t_0
+                      _t_1
+                      _t_2
+                      _t_3
+                      _t_4
+                      _t_5
+                      _t_6
+                      _t_7
+                      _t_8
+                      _t_9
+                      _t_10
+                      _t_11
+                      _t_12
+                      _t_13
+                      _t_14
+                      _cc_0
+                      t)))))`;
+  const text = layoutDef(input);
+  expect([...readLisp(text)].map(({ form }) => form)).toEqual([...readLisp(input)].map(({ form }) => form));
+  expect(text.split("\n").slice(4, 7)).toEqual([
+    "     (multiple-value-bind (_t_0 _t_1 _t_2 _t_3 _t_4 _t_5 _t_6 _t_7 _t_8 _t_9 _t_10 _t_11 _t_12 _t_13 _t_14)",
+    '         ($val_take$mv _st_0 (make-vstr (bstr-store "")))',
+    "       ($bare_hold$s0 _t_0",
+  ]);
+  expect(text.split("\n").every((line) => line.length <= 112)).toBe(true);
+});
+
 test("prints a plain def", () => {
   const u = unitNew();
   const x = fresh(u, "_x_0", U32);
