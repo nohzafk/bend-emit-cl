@@ -839,6 +839,10 @@ type Sel = { f: FnD; js: number[] }[];
 function nativePrinter() {
   const names = new Map<string, string>();
   const defs: string[] = [];
+  // Bend checks defs in file order, with no mutual recursion: a printer that reaches
+  // one still being written (a type holding a list of itself, through its list printer)
+  // is marked @unsafe, which may call a def below it. A call to itself stays checked.
+  const open: { name: string; unsafe: boolean }[] = [];
   const write = (s: string) => `IO.write(${JSON.stringify(s)})`;
   const sequence = (parts: string[]) => parts.length === 1 ? parts[0] : ["do IO<Unit>:",
     ...parts.map((p, i) => `  ${i + 1 === parts.length ? "" : "Unit <- "}${p}`)].join("\n");
@@ -858,9 +862,15 @@ function nativePrinter() {
     const type = bty(t);
     const key = type + (tail ? " (tail)" : "");
     const old = names.get(key);
-    if (old) return `${old}(${v})`;
+    if (old) {
+      const cur = open[open.length - 1];
+      if (cur && cur.name !== old && open.some((o) => o.name === old)) cur.unsafe = true;
+      return `${old}(${v})`;
+    }
     const name = `show${names.size}`;
     const def = [`def ${name}(x: ${type}) -> IO(Unit):`];
+    const me = { name, unsafe: false };
+    open.push(me);
     names.set(key, name);
     const match = (arms: [string, string][]) => def.push("  match x:", ...arms.flatMap(([pattern, body]) => [
       `    case ${pattern}:`, ...indent(body, 6),
@@ -889,6 +899,8 @@ function nativePrinter() {
         break;
       }
     }
+    open.pop();
+    if (me.unsafe) def[0] = "@unsafe " + def[0];
     defs.push(...def, "");
     return `${name}(${v})`;
   }
