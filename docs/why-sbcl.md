@@ -95,7 +95,7 @@ Combined with `THUNKFREE` and dense `U32` lookup tables, a pure, proved Bend reg
 ### 5. Many proved cores in one image — with compiler-grade verification
 Real systems are not single files. `--runtime-package` (package-locked), `--base-package`, and `--iface <dir>` (with SHA-256 fingerprinting of the emitter, Bend checker, options, source, and transitive imports) allow dozens of proved Bend modules to compile to separate Lisp packages and share types cleanly in one SBCL image.
 
-Every emitted `defun` records its Bend source location (`;; bend: <def> <file>:<line>` + `<stem>.map.json`), `--report` prints why each optimization pass applied or declined per candidate, `--debug` switches to `(safety 3) (debug 2)` with `src/backtrace.ts` translating SBCL frames back to Bend, and the verification suite combines Bend-vs-SBCL byte-for-byte differential fuzzing with greedy input/template shrinking. Across a sweep of 142 cached BendHub packages, **133 / 133** valid pure packages compiled cleanly to native SBCL FASLs with zero errors and zero warnings.
+Every emitted def (a `defbend` form) records its Bend source location (`;; bend: <def> <file>:<line>` + `<stem>.map.json`), `--report` prints why each optimization pass applied or declined per candidate, `--debug` switches to `(safety 3) (debug 2)` with `src/backtrace.ts` translating SBCL frames back to Bend, and the verification suite combines Bend-vs-SBCL byte-for-byte differential fuzzing with greedy input/template shrinking. Across a sweep of 142 cached BendHub packages, **133 / 133** valid pure packages compiled cleanly to native SBCL FASLs with zero errors and zero warnings.
 
 ---
 

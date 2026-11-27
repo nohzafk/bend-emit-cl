@@ -34,7 +34,7 @@ This gives the Lisp backend three properties by construction:
 8. **Print definitions**: call `showDef` once per definition in order, with any reuse twin directly after its maker. No pass takes or returns a definition's Lisp text.
 9. **Package assembly**:
    - Emits `(defpackage ...)` with `(:shadow ...)` if required, `(in-package ...)`, the runtime in the standalone file or in a shared `runtime.lisp` for an image, ADT structs and `deftype` unions, compiled internal functions, and public host-boundary wrappers.
-   - Puts `;; bend: <def> <file>:<line>[, <variant>]` on the line before each defun of the compiled functions and public wrappers, and writes the same, keyed by the symbol's name as SBCL prints it, to `<stem>.map.json` beside the `.lisp` (`originResolver`, `originLines`). The def comes from the symbol (`FL.ids`, its specialization suffixes, the public wrappers' names); the checker keeps no position for a def, so the line is that of the def's `def` header in the file its module was loaded from, and a def found there not exactly once stops the emit. The origin comments do not change the Lisp forms.
+   - Puts `;; bend: <def> <file>:<line>[, <variant>]` on the line before each `defbend` form of the compiled functions and public wrappers, and writes the same, keyed by the symbol's name as SBCL prints it, to `<stem>.map.json` beside the `.lisp` (`originResolver`, `originLines`). The def comes from the symbol (`FL.ids`, its specialization suffixes, the public wrappers' names); the checker keeps no position for a def, so the line is that of the def's `def` header in the file its module was loaded from, and a def found there not exactly once stops the emit. The origin comments do not change the Lisp forms.
 
 ---
 

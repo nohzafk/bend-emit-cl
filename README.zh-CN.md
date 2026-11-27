@@ -128,7 +128,7 @@ Options:
 
 `--debug` 仅将文件优化策略从 `(speed 3) (safety 1) (debug 0)` 切为 `(speed 1) (safety 3) (debug 2)`，保持全部优化 Pass 一致，使运行时栈帧完整保留、声明类型全部在运行时校验（`--image` 下模块与运行时一起按调试策略写出；调试模块遇到非调试的运行时会在加载时报错）。
 
-生成的每个 `defun` 上方均附带 `;; bend: <def> <file>:<line>` 注释，并在同目录生成 `<stem>.map.json`。使用 `src/backtrace.ts` 可直接把 SBCL 回溯翻译回 Bend 源码位置（不向镜像注入额外元数据）：
+生成的每个 def（一个 `defbend` 形式：名字、带类型的参数、结果类型、函数体）上方均附带 `;; bend: <def> <file>:<line>` 注释，并在同目录生成 `<stem>.map.json`。使用 `src/backtrace.ts` 可直接把 SBCL 回溯翻译回 Bend 源码位置（不向镜像注入额外元数据）：
 
 ```sh
 bun src/backtrace.ts out/core.map.json < backtrace.txt       # 翻译所有匹配的符号名

@@ -216,3 +216,21 @@ the byte-for-byte gate moved one level down.
 3. Public names of the macros and of a def's parameters are part of what a host
    developer reads in a backtrace. `$0` is ugly but stable; source names change when
    the Bend source renames a parameter.
+
+## Status
+
+Steps 1 to 3 (structure) and step 4 are done. A def is written as one form of the runtime's macro:
+
+```lisp
+;; bend: without core.bend:163
+(defbend $without (($0 bend-nat) ($1 list)) list
+  body)
+(defbend ($f :inline) ((x t)) (values a b) body)   ; :inline :kept for a def expanded only where named
+(defbend $g ((x t)) * body)                        ; result not declared
+```
+
+It expands to the ftype declaim, the defun and the inline declaims that were written out before, and adds no
+declaration of its own; `src/codegen/expand-defbend.ts` gives the old text back and a test holds it to
+`macroexpand-1`. `src/codegen/def-text.ts` is the one reader of a def's text (the origin map, the score
+scripts, the tests). On host-app's image the Lisp text went from 19.0 MB to 14.5 MB and the fasls from
+61.5 MB to 60.7 MB; compile time, compiler notes and the per-def and per-pass tables are the same.
