@@ -125,7 +125,8 @@ function count_facts(k: Name): Facts {
     }
     if (s.$ !== "Ref" && s.$ !== "App") return [];
     const m = term_spine(s);
-    return m.t.$ === "Ref" && U32_ARITH.has(m.t.k) ? m.args.flatMap(usz) : [];
+    // each param once: a chain of lets that each use the one before twice would double the list
+    return m.t.$ === "Ref" && U32_ARITH.has(m.t.k) ? [...new Set(m.args.flatMap(usz))] : [];
   };
   // the params whose U32.to_nat the Nat t is made of by arithmetic alone
   const natSrc = (t: HTerm): string[] => {
@@ -135,7 +136,7 @@ function count_facts(k: Name): Facts {
     const m = term_spine(s);
     if (m.t.$ !== "Ref") return [];
     if (m.t.k === "U32.to_nat") return m.args.length === 1 ? usz(m.args[0]!) : [];
-    return NAT_ARITH.has(m.t.k) ? m.args.flatMap(natSrc) : [];
+    return NAT_ARITH.has(m.t.k) ? [...new Set(m.args.flatMap(natSrc))] : [];
   };
   const bind = (t: Of<"Let">) => {
     const o = term_open(t);

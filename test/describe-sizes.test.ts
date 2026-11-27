@@ -30,6 +30,9 @@ describe("a U32 parameter that is a size", () => {
     expect(sizes.handed).toEqual(["k"]);
     expect(sizes.handed_sum).toEqual(["k"]);
   });
+  test("a chain of lets that each use the one before twice is described at once", () => {
+    expect(sizes.chained).toEqual(["k"]);
+  });
   test("handed on through a second def", () => {
     expect(sizes.through).toEqual(["k"]);
     expect(sizes.ping).toEqual(["k"]);
