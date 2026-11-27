@@ -428,6 +428,30 @@ for (const k of NAT_MAX.keys()) {
 }
 let natCap = Infinity;
 
+// The same for U32s, with
+//   # conformance: u32-max <N> [<def> ...]
+// (no def named: every function). A def that is named is also freed of the automatic cap on its sizes.
+const U32_MAX = new Map<string, number>();
+for (const line of fs.readFileSync(corePath, "utf8").split("\n")) {
+  const m = /^#\s*conformance:\s*u32-max\s+(\d+)\s*(.*)$/.exec(line.trim());
+  if (!m) continue;
+  const names = m[2].split(/\s+/).filter(Boolean);
+  for (const k of names.length ? names : ["*"]) U32_MAX.set(k, Number(m[1]));
+}
+for (const k of U32_MAX.keys()) {
+  if (k !== "*" && !fns.some((f) => f.key === k)) {
+    console.error(`${corePath}: "# conformance: u32-max" names ${k}, which is not a public function of the core`);
+    process.exit(1);
+  }
+}
+let u32Cap = Infinity;
+
+// A U32 parameter that is a size (FnD.params[i].size: the function makes a count of it with
+// U32.to_nat) is at most SIZE_MAX: 2^31 is a count no lane finishes. A nat-max or u32-max line
+// that names the function replaces this cap; the line for every function does not.
+const SIZE_MAX = 4096;
+const sizeCap = (f: FnD): number => (NAT_MAX.has(f.key) || U32_MAX.has(f.key) ? Infinity : SIZE_MAX);
+
 // A Nat parameter that counts rounds (FnD.params[i].counts: the function recurses on its
 // predecessor) is at most COUNT_MAX: it is a number of rounds, or a depth with 2^n work, so
 // 65535 is a run no lane finishes, and 2^12 rounds is instant on every lane. A nat-max line
@@ -435,10 +459,38 @@ let natCap = Infinity;
 const COUNT_MAX = 12;
 const countCap = (f: FnD): number => (NAT_MAX.has(f.key) ? Infinity : COUNT_MAX);
 
+// The marked fields under a parameter (FnD.params[i].marks): the field of the drawn value that a
+// mark's path names is at most the cap of its kind, where the value has the constructor the path
+// names; the rest of the value is as drawn. A path the parameter's type does not have marks nothing.
+const markCap = (f: FnD, kind: "counts" | "size") => (kind === "counts" ? countCap(f) : sizeCap(f));
+function capPath(v: V, path: { c: string; f: number }[], cap: number): void {
+  if (path.length === 0) {
+    if (v.t === "num") v.v = Math.min(v.v, cap);
+    return;
+  }
+  const [s, ...rest] = path;
+  if (v.t === "pair") capPath(s.f === 0 ? v.a : v.b, rest, cap);
+  else if (v.t === "ctr" && v.c.key === s.c && v.xs[s.f]) capPath(v.xs[s.f], rest, cap);
+}
+// The name of a marked field in the report: the field's name where the type has names, else its index.
+function pathName(t: Ty, path: { c: string; f: number }[]): string | null {
+  if (path.length === 0) return "";
+  const [s, ...rest] = path;
+  const next = t.k === "pair" ? (s.f === 0 ? t.a : s.f === 1 ? t.b : null) : null;
+  const fld = t.k === "adt" ? adts[t.id].ctors.find((c) => c.key === s.c)?.fields[s.f] : undefined;
+  const sub = t.k === "pair" ? next && pathName(next, rest) : fld ? pathName(fld.ty, rest) : null;
+  return sub === null ? null : "." + (fld ? fld.name : s.f) + sub;
+}
+const markedFields = (f: FnD, kind: "counts" | "size") =>
+  f.params.flatMap((p) => (p.marks ?? []).filter((m) => m.kind === kind).flatMap((m) => {
+    const n = pathName(p.ty, m.path);
+    return n === null ? [] : [p.name + n];
+  }));
+
 function gen(t: Ty, depth: number): V {
   switch (t.k) {
     case "nat": return { t: "num", v: Math.min(NATS(), natCap) };
-    case "u32": return { t: "num", v: U32S() };
+    case "u32": return { t: "num", v: Math.min(U32S(), u32Cap) };
     case "char": return { t: "num", v: pick(CHARS_C).codePointAt(0)! };
     case "bool": return { t: "bool", v: rnd() < 0.5 };
     case "cmp": return { t: "cmp", v: pick(["LT", "EQ", "GT"] as const) };
@@ -764,13 +816,16 @@ for (const f of tested) {
   }
   const cs: Case[] = [];
   natCap = NAT_MAX.get(f.key) ?? NAT_MAX.get("*") ?? Infinity;
+  u32Cap = U32_MAX.get(f.key) ?? U32_MAX.get("*") ?? Infinity;
   // a function with no parameters answers the same each call: it is called once
   for (let i = 0; i < (f.params.length ? N : 1); i++) {
     const depth = 1 + (i % 4);
     cs.push(mkCase(f, f.params.map((p) => {
       const v = gen(p.ty, depth);
       // the cap is put on the value drawn, so no other input changes
-      return p.counts && p.ty.k === "nat" && v.t === "num" ? { t: "num", v: Math.min(v.v, countCap(f)) } : v;
+      for (const m of p.marks ?? []) capPath(v, m.path, markCap(f, m.kind));
+      if (p.counts && p.ty.k === "nat" && v.t === "num") return { t: "num", v: Math.min(v.v, countCap(f)) };
+      return p.size && p.ty.k === "u32" && v.t === "num" ? { t: "num", v: Math.min(v.v, sizeCap(f)) } : v;
     })));
   }
   cases.set(f.key, cs);
@@ -1189,8 +1244,12 @@ const report: string[] = [];
 const say = (s: string) => report.push(s);
 say(`core ${path.relative(process.cwd(), corePath)}: ${fns.length} public functions, ${tested.length} compared, ${skipped.length} skipped; ${N} cases each, seed ${SEED}`);
 {
-  const narrowed = tested.filter((f) => countCap(f) !== Infinity && f.params.some((p) => p.counts && p.ty.k === "nat"));
-  if (narrowed.length) say(`counts rounds, Nat at most ${COUNT_MAX}: ${narrowed.map((f) => `${f.key}(${f.params.filter((p) => p.counts && p.ty.k === "nat").map((p) => p.name).join(", ")})`).join(", ")}`);
+  // the marked parameters and fields of a function, by name
+  const names = (f: FnD, kind: "counts" | "size", ty: string) => [...f.params.filter((p) => p[kind === "counts" ? "counts" : "size"] && p.ty.k === ty).map((p) => p.name), ...markedFields(f, kind)];
+  const narrowed = tested.filter((f) => countCap(f) !== Infinity && names(f, "counts", "nat").length);
+  const sized = tested.filter((f) => sizeCap(f) !== Infinity && names(f, "size", "u32").length);
+  if (sized.length) say(`sizes, U32 at most ${SIZE_MAX}: ${sized.map((f) => `${f.key}(${names(f, "size", "u32").join(", ")})`).join(", ")}`);
+  if (narrowed.length) say(`counts rounds, Nat at most ${COUNT_MAX}: ${narrowed.map((f) => `${f.key}(${names(f, "counts", "nat").join(", ")})`).join(", ")}`);
 }
 
 // A core with no function compared has checked nothing: a failure, not a pass.

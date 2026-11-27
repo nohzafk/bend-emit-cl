@@ -284,3 +284,18 @@ head of the loop. Jumping straight to that state's arm, by hand on regex's `bfin
 0.96 and 0.92 on the three rows that run them most, fasl +0.2%, allocation the same. A round there costs
 about 20 ns and the dispatch is a few tag tests; the defs are 7% to 31% of those rows and a few percent
 of the batches.
+
+## The comparison tool: waits its count and size rules do not reach
+
+Not done. The tool caps what it draws for a Nat that counts rounds (12) and a U32 that becomes one
+through `U32.to_nat` (4096), as a parameter or as a field of a record or tuple argument. On the two
+BendHub files measured (`cover.bend`, `f64.bend`) the rule for U32 made 58 more cases comparable and
+the one for fields 12. What still runs to a limit there, each at most twice per function:
+
+- a field whose value becomes a size through the result of a call (`Rd.exp`): marks would have to
+  follow a def's result;
+- a U32 that goes through F32 and a clamp before it is a size (`mask.rect` and its two callers);
+- a def with no fuel that does not end on an argument its caller never gives (`depth.for` with a side of 0);
+- a size that is already capped and still costly (5 to the power 4096 in `Rd.neg`).
+
+Each further rule reaches one or two functions.

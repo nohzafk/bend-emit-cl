@@ -38,15 +38,32 @@ export interface AdtD {
   quantities?: { index: number; value: Quantity }[]; // positions in the full application
   ctors: CtorD[];
 }
+// A field under a parameter: the constructor it is read in (the book key of the constructor of a
+// type with several, the pair's for a pair) and the index among the constructor's live fields, at
+// most 3 deep. kind: the field counts rounds (a Nat) or is a size (a U32).
+export interface Mark {
+  path: { c: Name; f: number }[];
+  kind: "counts" | "size";
+}
 export interface FnD {
   key: Name;
   pub: string; // the public defun's symbol in the package
   declared: number; // live params in the def's header; the rest are lambdas of its body
   erased: number; // erased params in the def's header (a call in Bend must pass them)
   // counts: the parameter counts rounds (see counting below)
-  params: { name: string; ty: Ty; counts?: true }[];
+  // size: a U32 parameter that becomes a count (see sizes below)
+  // marks: the same for a field under the parameter (see paths below)
+  params: { name: string; ty: Ty; counts?: true; size?: true; marks?: Mark[] }[];
   ret: Ty;
 }
+
+// ---- sizes: which U32 parameters become a count ----
+// A U32 parameter is a size when the def's body makes a Nat of it by U32.to_nat, with only
+// arithmetic on the U32 before and on the Nat after, and passes that to a parameter that counts
+// (U32.to_nat(k >> 4n), U32.to_nat(w) * 2n); or when it is passed, itself or under arithmetic, to
+// a U32 parameter that is a size. Where the body does not show this by that syntax, the param is
+// not a size; a value that is only compared, only stored or used as a number is not one.
+// (A def that counts down a local Nat made from the U32 is not recognised.)
 
 // ---- counting: which Nat parameters count rounds ----
 // Parameter i of a def counts rounds when the def matches on it with a zero case and a
@@ -58,29 +75,76 @@ export interface FnD {
 // predecessor, a U32 or a Nat inside a value do not count. Where the walk cannot follow
 // which parameter a lambda or a match field is, that parameter is not counted.
 
-// What a variable is: parameter i (pred: false), or a predecessor of it, or unknown.
-type Val = { i: number; pred: boolean } | null;
+// ---- paths: a count or a size that is a field of a parameter ----
+// A slot is a parameter (its index) or a field under one: the index, then for each step the
+// constructor and the field index, at most 3 steps (a field of a list element, an array or a
+// string has no slot). A def that takes a parameter apart, by a match or a destructuring binding,
+// binds its fields to the slots under it, and a slot is marked by the rules of a parameter. A def
+// that hands a slot on whole to a parameter of another def carries over the marks under that
+// parameter, as the slots under this one.
+const SEP = "\u0001";
+const MAX_STEPS = 3;
+const steps = (slot: string) => (slot.split(SEP).length - 1) / 2;
+const under = (slot: string, c: Name, f: number) => slot + SEP + c + SEP + f;
+
+// What a variable is: slot i (pred: false), or a predecessor of it, or unknown.
+type Val = { i: string; pred: boolean } | null;
 // A value still to be taken by the body of a def: a live parameter or a field, or an erased one.
 type Arg = { live: boolean; v: Val };
 interface Facts {
-  matched: Set<number>; // the live params matched with a zero and a successor case
-  edges: { i: number; g: Name; j: number }[]; // the predecessor of param i is argument j of a call of g
-  hands: { i: number; g: Name; j: number }[]; // param i itself is argument j of a call of g
+  matched: Set<string>; // the live params matched with a zero and a successor case
+  edges: { i: string; g: Name; j: number }[]; // the predecessor of param i is argument j of a call of g
+  hands: { i: string; g: Name; j: number }[]; // param i itself is argument j of a call of g
+  toNat: { i: string; g: Name; j: number }[]; // param i, under arithmetic and U32.to_nat and arithmetic, is argument j of a call of g
+  sums: { i: string; g: Name; j: number }[]; // param i, under arithmetic, is argument j of a call of g
 }
+
+// The operations a size may pass through: the value of the result grows with the operands.
+const U32_ARITH = new Set(["add", "sub", "mul", "and", "or", "xor", "not", "inc", "shl", "shr", "shln", "shrn", "div", "mod", "min", "max"].map((o) => "U32." + o));
+const NAT_ARITH = new Set(["add", "sub", "mul", "div", "mod", "min", "max"].map((o) => "Nat." + o));
 
 function count_facts(k: Name): Facts {
   const { n, h } = fun_of(k);
-  const facts: Facts = { matched: new Set(), edges: [], hands: [] };
+  const facts: Facts = { matched: new Set(), edges: [], hands: [], toNat: [], sums: [] };
   const env = new Map<number, Val>();
+  // let-bound names of an expression: the params its U32 value is made of, and the params whose
+  // U32.to_nat it is made of
+  const envU = new Map<number, string[]>();
+  const envN = new Map<number, string[]>();
   const seen = new Set<HTerm>();
   const val = (t: HTerm): Val => {
     const s = term_strip(t);
     return s.$ === "Var" ? (env.get(s.i) ?? null) : null;
   };
+  // the params whose U32 value t is made of by arithmetic alone
+  const usz = (t: HTerm): string[] => {
+    const s = term_strip(t);
+    if (s.$ === "Var") {
+      const v = env.get(s.i);
+      return v && !v.pred ? [v.i] : (envU.get(s.i) ?? []);
+    }
+    if (s.$ !== "Ref" && s.$ !== "App") return [];
+    const m = term_spine(s);
+    return m.t.$ === "Ref" && U32_ARITH.has(m.t.k) ? m.args.flatMap(usz) : [];
+  };
+  // the params whose U32.to_nat the Nat t is made of by arithmetic alone
+  const natSrc = (t: HTerm): string[] => {
+    const s = term_strip(t);
+    if (s.$ === "Var") return envN.get(s.i) ?? [];
+    if (s.$ !== "Ref" && s.$ !== "App") return [];
+    const m = term_spine(s);
+    if (m.t.$ !== "Ref") return [];
+    if (m.t.k === "U32.to_nat") return m.args.length === 1 ? usz(m.args[0]!) : [];
+    return NAT_ARITH.has(m.t.k) ? m.args.flatMap(natSrc) : [];
+  };
   const bind = (t: Of<"Let">) => {
     const o = term_open(t);
     const on = let_live(t);
-    o.ps.forEach((p, j) => env.set(p.i, on[j] ? val(t.v[j]) : null));
+    o.ps.forEach((p, j) => {
+      env.set(p.i, on[j] ? val(t.v[j]) : null);
+      envU.set(p.i, on[j] ? usz(t.v[j]!) : []);
+      envN.set(p.i, on[j] ? natSrc(t.v[j]!) : []);
+    });
     t.v.forEach((v, j) => on[j] && scan(v));
     return o.b;
   };
@@ -95,6 +159,9 @@ function count_facts(k: Name): Facts {
         m.args.forEach((a, j) => {
           const v = val(a);
           if (v) (v.pred ? facts.edges : facts.hands).push({ i: v.i, g: (m.t as Of<"Ref">).k, j });
+          const g = (m.t as Of<"Ref">).k;
+          for (const i of new Set(natSrc(a))) facts.toNat.push({ i, g, j });
+          for (const i of new Set(usz(a))) facts.sums.push({ i, g, j });
         });
       }
       scan(m.h);
@@ -137,24 +204,27 @@ function count_facts(k: Name): Facts {
       return;
     }
     const native = adt === undefined ? undefined : CL_OPTIMIZED[adt];
+    // the fields of a type that is no native one are the slots under the value taken apart
+    const slot = !native && on.v && !on.v.pred && steps(on.v.i) < MAX_STEPS ? on.v.i : null;
     for (const [c, a] of arms) {
       let fields: number | null = null;
       try {
         fields = adt === "U32" || adt === "F32" ? null : native ? (native[c]?.elim ?? []).length : ctr_live(C.FL.book.ctrs[c]!).length;
       } catch {}
-      func(a, fields === null ? null : [...Array.from({ length: fields }, (): Arg => ({ live: true, v: null })), ...rest]);
+      func(a, fields === null ? null : [...Array.from({ length: fields }, (_, f): Arg => ({ live: true, v: slot === null ? null : { i: under(slot, c, f), pred: false } })), ...rest]);
     }
     if (dflt) func(dflt, [{ live: true, v: null }, ...rest]);
   };
   if (h === null) return facts;
   const doms = tele_unbind(tld_of(k).T).doms.slice(0, n);
   let live = 0;
-  func(h, doms.map((d): Arg => (dom_live(d) ? { live: true, v: { i: live++, pred: false } } : { live: false, v: null })));
+  func(h, doms.map((d): Arg => (dom_live(d) ? { live: true, v: { i: String(live++), pred: false } } : { live: false, v: null })));
   return facts;
 }
 
-// For each def of the book that is no builtin: which of its live params count rounds.
-function count_rounds(book: Bend.Book): Map<Name, Set<number>> {
+// For each def of the book that is no builtin: which of its live params count rounds, and which
+// U32 params are sizes (see sizes below).
+function count_rounds(book: Bend.Book): { rounds: Map<Name, Set<string>>; sizes: Map<Name, Set<string>> } {
   const facts = new Map<Name, Facts>();
   for (const k of new Set(book.order)) {
     const t = tld_of(k);
@@ -163,7 +233,19 @@ function count_rounds(book: Bend.Book): Map<Name, Set<number>> {
       facts.set(k, count_facts(k));
     } catch {}
   }
-  const keys = (k: Name, i: number) => k + "\0" + i;
+  const keys = (k: Name, i: number | string) => k + "\0" + i;
+  // the marked slots of each def, and what a hand-on of slot e.i to argument e.j of g marks in the
+  // def of the call: the marks of g under that argument, moved under e.i
+  const byDef = (...sets: Set<string>[]) => {
+    const m = new Map<Name, string[]>();
+    for (const set of sets) for (const key of set) {
+      const [k, t] = key.split("\0");
+      m.set(k, [...(m.get(k) ?? []), t]);
+    }
+    return m;
+  };
+  const carried = (e: { i: string; g: Name; j: number }, marks: Map<Name, string[]>) =>
+    (marks.get(e.g) ?? []).filter((t) => t.startsWith(e.j + SEP)).map((t) => e.i + t.slice(String(e.j).length)).filter((s) => steps(s) <= MAX_STEPS);
   const counts = new Set<string>();
   // handed: the params that count because they are handed on as they are to one that counts. It only
   // grows, from nothing (a def that hands its param to itself counts nothing), and each time it has
@@ -179,7 +261,7 @@ function count_rounds(book: Bend.Book): Map<Name, Set<number>> {
       moved = false;
       for (const key of [...counts]) {
         const [k, i] = key.split("\0");
-        if (!facts.get(k)!.edges.some((e) => e.i === Number(i) && (counts.has(keys(e.g, e.j)) || handed.has(keys(e.g, e.j))))) {
+        if (!facts.get(k)!.edges.some((e) => e.i === i && (counts.has(keys(e.g, e.j)) || handed.has(keys(e.g, e.j))))) {
           counts.delete(key);
           moved = true;
         }
@@ -187,11 +269,14 @@ function count_rounds(book: Bend.Book): Map<Name, Set<number>> {
     }
     for (let moved = true; moved; ) {
       moved = false;
+      const marks = byDef(counts, handed);
       for (const [k, f] of facts) {
         for (const e of f.hands) {
           const to = keys(e.g, e.j);
-          if ((counts.has(to) || handed.has(to)) && !counts.has(keys(k, e.i)) && !handed.has(keys(k, e.i))) {
-            handed.add(keys(k, e.i));
+          const slots = [...((counts.has(to) || handed.has(to)) ? [e.i] : []), ...carried(e, marks)];
+          for (const s of slots) {
+            if (counts.has(keys(k, s)) || handed.has(keys(k, s))) continue;
+            handed.add(keys(k, s));
             moved = grown = true;
           }
         }
@@ -199,13 +284,47 @@ function count_rounds(book: Bend.Book): Map<Name, Set<number>> {
     }
   }
   for (const key of handed) counts.add(key);
-  const out = new Map<Name, Set<number>>();
-  for (const key of counts) {
-    const [k, i] = key.split("\0");
-    if (!out.has(k)) out.set(k, new Set());
-    out.get(k)!.add(Number(i));
+  const group = (keys: Iterable<string>) => {
+    const out = new Map<Name, Set<string>>();
+    for (const key of keys) {
+      const [k, i] = key.split("\0");
+      if (!out.has(k)) out.set(k, new Set());
+      out.get(k)!.add(i);
+    }
+    return out;
+  };
+  // sizes: a U32 param is a size when arithmetic over it, under U32.to_nat and more arithmetic, is
+  // passed to a param that counts, or when arithmetic over it is passed to a param that is a size
+  const sizes = new Set<string>();
+  for (const [k, f] of facts) for (const e of f.toNat) if (counts.has(keys(e.g, e.j))) sizes.add(keys(k, e.i));
+  for (let moved = true; moved; ) {
+    moved = false;
+    const marks = byDef(sizes);
+    for (const [k, f] of facts) {
+      for (const e of f.sums) {
+        if (sizes.has(keys(e.g, e.j)) && !sizes.has(keys(k, e.i))) {
+          sizes.add(keys(k, e.i));
+          moved = true;
+        }
+      }
+      for (const e of f.hands) {
+        for (const s of carried(e, marks)) {
+          if (sizes.has(keys(k, s))) continue;
+          sizes.add(keys(k, s));
+          moved = true;
+        }
+      }
+    }
   }
-  return out;
+  return { rounds: group(counts), sizes: group(sizes) };
+}
+
+// The marked fields under parameter i of def k.
+function marksOf(k: Name, i: number, marked: Map<Name, Set<string>>, kind: Mark["kind"]): Mark[] {
+  return [...(marked.get(k) ?? [])].filter((s) => s.startsWith(i + SEP)).map((s) => {
+    const p = s.split(SEP).slice(1);
+    return { kind, path: Array.from({ length: p.length / 2 }, (_, n) => ({ c: p[2 * n]!, f: Number(p[2 * n + 1]) })) };
+  });
 }
 
 export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Record<string, AdtD> }> {
@@ -281,7 +400,7 @@ export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Re
     return { k: "adt", id };
   };
   const fns: FnD[] = [];
-  const rounds = count_rounds(C.FL.book);
+  const { rounds, sizes } = count_rounds(C.FL.book);
   for (const k of new Set(C.FL.book.order)) {
     if (k.includes(":")) continue;
     const t = tld_of(k);
@@ -296,7 +415,10 @@ export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Re
       pub: CL_LOCKED_SYMBOLS.has(ex) ? `bend-${ex}` : ex,
       declared,
       erased: head.length - declared,
-      params: live.map(([, n, A], i) => ({ name: n, ty: tyOf(A), ...(rounds.get(k)?.has(i) ? { counts: true as const } : {}) })),
+      params: live.map(([, n, A], i) => {
+        const marks = [...marksOf(k, i, rounds, "counts"), ...marksOf(k, i, sizes, "size")];
+        return { name: n, ty: tyOf(A), ...(rounds.get(k)?.has(String(i)) ? { counts: true as const } : {}), ...(sizes.get(k)?.has(String(i)) ? { size: true as const } : {}), ...(marks.length ? { marks } : {}) };
+      }),
       ret: tyOf(ret),
     });
   }
