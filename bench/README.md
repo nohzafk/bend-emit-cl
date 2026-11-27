@@ -50,23 +50,19 @@ or compiles. A missing unit stops the whole replay. Results go under a new
 `replay-*` directory in the work directory: every selected unit is compiled
 afresh without changing the original sweep. Ordinary sweeps still resume.
 
-The last run with `--run` (549 units, 5 cases a function): 351 units equal, 161 with no
-function the tool can call, 4 that fail and 33 past the time limit. Of 27,767 public
-functions 22,110 were compared, on 109,326 cases: 108,786 equal, 162 that neither
-bend's interpreter nor its native build answered, 371 whose answer holds a `Char` that
-is no Unicode scalar, 6 at a limit. (`bend-kit-unicode`'s `tables.bend`, 13,265
-functions, was run alone with `--timeout 1200`: beside five other jobs its Lisp lane
-does not end within the tool's 120 s.) No case had the Lisp give another value than bend.
-The 4 failing units:
+The last run with `--run` (549 units, 5 cases a function, 6 jobs, 21 minutes): 309 units
+equal, 138 with no function the tool can call, 102 specification files not run, none that
+fails and none past the time limit. Of 28,008 public functions 23,041 were compared, on
+113,949 cases: 113,307 equal, 236 that bend's native build did not answer, 371 whose
+answer holds a `Char` that is no Unicode scalar, 35 at a limit. No case had the Lisp give
+another value than bend. Runs that ended at their time limit took 390 s in all, in 17
+units.
 
-- `bend-collections` and `bend-collections-laws-crypto`, `spec/crypto/poly1305.bend`
-  and `spec/crypto/curve25519/x25519.bend`: a generated input takes `half` of
-  `spec/lib/common.bend`, a recursion as deep as its argument, past the control stack
-  twice, which ends the SBCL process; bend's native build overflows its stack on the
-  x25519 input too. The tool then counts the whole function as failed.
-- `bend-kit-regex`, `rep`: bend refuses the printer it generates for the native
-  witness of one case (`main.show5` uses `main.show4` before its body).
+Most of the 236 cases not run are in the Argon2 files of `bend-collections`
+(`src/crypto/argon2/`, 212 cases). One unit needs more than the default budget:
+`bend-kit-markdown`'s native build overflows its stack on one input of `adv.go`, the tool
+then builds each of its 354 functions alone, and that takes 7 minutes
+(`--run-budget 600 --run-timeout 660`).
 
-The 33 units past the limit are the curves, Argon2 and the 64-bit arithmetic of
-`bend-collections`, `bend-kit-f64` and `gralha-coverage`; where their time goes is
-not looked at.
+`--run-budget SECONDS` is the time the tool may spend asking for one unit's answers
+(default 300 s); the functions it has not reached by then are reported as not run.

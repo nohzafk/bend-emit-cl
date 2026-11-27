@@ -224,6 +224,7 @@ def run_values(
     env: dict[str, str],
     cases: int,
     timeout: int,
+    budget: int,
     jobs: int,
     eligible: list[dict],
 ) -> None:
@@ -265,7 +266,7 @@ def run_values(
             "--fn-timeout",
             "10",
             "--budget",
-            "300",
+            str(budget),
             "--cases",
             str(cases),
         ]
@@ -383,6 +384,12 @@ def main() -> int:
         type=int,
         default=900,
         help="seconds per comparison unit (default: 900)",
+    )
+    ap.add_argument(
+        "--run-budget",
+        type=int,
+        default=300,
+        help="seconds the tool may spend asking for a unit's answers (default: 300)",
     )
     a = ap.parse_args()
     work = os.path.abspath(a.work)
@@ -572,6 +579,7 @@ def main() -> int:
             env,
             a.cases,
             a.run_timeout,
+            a.run_budget,
             a.jobs,
             eligible,
         )
