@@ -91,7 +91,7 @@ test("the passes see the bodies of other modules: a twin is its def's module's, 
 
 test("an instance of a template is the module's whose defs reach it first", () => {
   const [base, b, c] = [file("base"), file("lib/b"), file("c")];
-  expect(requireDef(b, "$list_contains_0").params).toEqual(["$0","$1"]);
+  expect(requireDef(b, "$list_contains_0").params).toEqual(["_xs_0", "_x_0"]);
   expect(b.slice(0, requireDef(b, "$list_contains_0").formStart)).toEndWith(", template instance\n");
   expect(c).toContain("(bend.lib.b::$list_contains_0 ");
   expect(defs(c).some((d) => d.name.startsWith("$list_contains"))).toBe(false);

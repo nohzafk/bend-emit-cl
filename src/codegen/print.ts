@@ -1,3 +1,4 @@
+import { loopSlots } from "./loop-slots.ts";
 import { C } from "../context.ts";
 import { tpl } from "../emit-support.ts";
 import { hasJump } from "../ir/node.ts";
@@ -63,9 +64,9 @@ export function showArm(params: string[], body: Node, n: number, tail: (x: Node)
   return binds.length === 0 ? inner : `(let* (${binds.map(([v, e]) => `(${v} ${e})`).join("\n          ")})\n${ignorableBinds(binds, inner, "        ")}        ${inner})`;
 }
 
-/** A loop: each arm's parameters take the loop's slots $0, $1, …; with more than one arm, $pc says which arm runs.
+/** A loop: the arms take the loop's slots; with more than one arm, $pc says which arm runs.
  *  The slots up to the entry arm's arity are the parameters of the defun the loop is the body of. */
-export function showLoop(loop: Extract<Node, { $: "Loop" }>): string {
+export function showLoop(loop: Extract<Node, { $: "Loop" }>, { named, names } = loopSlots(loop)): string {
   if (loop.frames) throw new Error("bend-emit-cl: a loop with frames is written by showFrameLoop");
   if (loop.cells) throw new Error("bend-emit-cl: a loop with cells is written by showCellLoop");
   const n = loop.arms.length;
@@ -76,15 +77,15 @@ export function showLoop(loop: Extract<Node, { $: "Loop" }>): string {
     const ty = readTy(q.v.ty);
     return ty === null ? `$${j}` : `(the ${ty} $${j})`;
   };
-  const forms = loop.arms.map((a) => showArm(a.params.map((q) => q.v.hint), a.body, n, undefined, n > 1 ? typed(a) : undefined));
+  const forms = loop.arms.map((a) => showArm(named ? [] : a.params.map((q) => q.v.hint), a.body, n, undefined, n > 1 ? typed(a) : undefined));
   if (n === 1) {
     const ps = loop.arms[0]!.params;
-    const body = `(tail-loop (${ps.map((_, i) => `$${i}`).join(" ")})\n    ${forms[0]})`;
+    const body = `(tail-loop (${names.join(" ")})\n    ${forms[0]})`;
     const own = loop.own ?? 0;
     if (own === 0) return body;
     // the loop's own slots come after the defun's parameters
     const at = ps.length - own;
-    const mine = ps.slice(at).map((q, i) => ({ slot: `$${at + i}`, init: show(loop.inits[at + i]!), type: clTy(q.v.ty) }));
+    const mine = ps.slice(at).map((q, i) => ({ slot: names[at + i]!, init: show(loop.inits[at + i]!), type: clTy(q.v.ty) }));
     return `(let (${mine.map((m) => `(${m.slot} ${m.init})`).join(" ")})\n    (declare ${mine.map((m) => `(type ${m.type} ${m.slot})`).join(" ")})\n    ${body})`;
   }
   const mine = loop.arms[loop.entry]!.params.length;

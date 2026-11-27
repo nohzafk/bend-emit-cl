@@ -1,3 +1,4 @@
+import { loopSlots } from "./loop-slots.ts";
 import { children, hasJump, readsVar } from "../ir/node.ts";
 import type { Node, Var } from "../ir/node.ts";
 import { readTy } from "../lower/heads.ts";
@@ -40,7 +41,7 @@ const one = (text: string): Sx => {
 };
 
 /** The loop's text. */
-export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
+export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>, { named, names } = loopSlots(loop)): string {
   const fr = loop.frames;
   const arm = loop.arms[0];
   if (!fr || !arm || loop.arms.length !== 1 || fr.r.hint !== "$r") throw new Error("bend-emit-cl: showFrameLoop takes a loop of one arm with frames, its result variable named $r");
@@ -74,7 +75,7 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
         return give(x);
     }
   };
-  const out = one(showArm(arm.params.map((p) => p.v.hint), arm.body, 1, tail));
+  const out = one(showArm(named ? [] : arm.params.map((p) => p.v.hint), arm.body, 1, tail));
   // A function value made in a hole that reads the result: it reads this frame's result, so it
   // gets a binding of its own; the loop's variable is set again by the next frame.
   const held = (h: Node): string[] => {
@@ -106,11 +107,11 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
     });
     return ["resume", saved, one(s.ends ? tail(s.hole) : give(s.hole, own(s.hole)))];
   });
-  return sx_show(["frame-loop", arm.params.map((_, i) => `$${i}`), rs ?? "$r", out, ...clauses], 2);
+  return sx_show(["frame-loop", names, rs ?? "$r", out, ...clauses], 2);
 }
 
 // ---- A Loop with Cells ----
-export function showCellLoop(loop: Extract<Node, { $: "Loop" }>): string {
+export function showCellLoop(loop: Extract<Node, { $: "Loop" }>, { named, names } = loopSlots(loop)): string {
   const arm = loop.arms[0];
   if (!loop.cells || !arm || loop.arms.length !== 1) throw new Error("bend-emit-cl: showCellLoop takes a loop of one arm with cells");
   const tail = (x: Node): string => {
@@ -132,13 +133,13 @@ export function showCellLoop(loop: Extract<Node, { $: "Loop" }>): string {
         return `(done ${show(x)})`;
     }
   };
-  const out = one(showArm(arm.params.map((p) => p.v.hint), arm.body, 1, tail));
-  return `(collect-loop (${arm.params.map((_, i) => `$${i}`).join(" ")})
+  const out = one(showArm(named ? [] : arm.params.map((p) => p.v.hint), arm.body, 1, tail));
+  return `(collect-loop (${names.join(" ")})
     ${sx_show(out, 4)})`;
 }
 
 // ---- A Loop with a Buffer ----
-export function showBufferLoop(loop: Extract<Node, { $: "Loop" }>): string {
+export function showBufferLoop(loop: Extract<Node, { $: "Loop" }>, { named, names } = loopSlots(loop)): string {
   const arm = loop.arms[0];
   if (!loop.buffer || !arm || loop.arms.length !== 1) throw new Error("bend-emit-cl: showBufferLoop takes a loop of one arm with a buffer");
   const tail = (x: Node): string => {
@@ -158,7 +159,7 @@ export function showBufferLoop(loop: Extract<Node, { $: "Loop" }>): string {
         return `(done ${show(x)})`;
     }
   };
-  const out = one(showArm(arm.params.map((p) => p.v.hint), arm.body, 1, tail));
-  return `(buffer-loop (${arm.params.map((_, i) => `$${i}`).join(" ")})
+  const out = one(showArm(named ? [] : arm.params.map((p) => p.v.hint), arm.body, 1, tail));
+  return `(buffer-loop (${names.join(" ")})
     ${sx_show(out, 4)})`;
 }

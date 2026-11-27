@@ -3,6 +3,8 @@ import "../src/emit-cl.ts"; // Initialize the emitter before importing its codeg
 import { printForm, readLisp, type Form } from "../src/codegen/def-text.ts";
 import { expandDefbend } from "../src/codegen/expand-defbend.ts";
 import { CL_RUNTIME } from "../src/runtime/runtime.ts";
+import { positionalSlotReasons } from "../src/codegen/loop-slots.ts";
+import { showLoop } from "../src/codegen/print.ts";
 import { showDef } from "../src/codegen/print-def.ts";
 import { showFrameLoop } from "../src/codegen/print-frames.ts";
 import { sx_parse } from "../src/codegen/lisp-forms.ts";
@@ -69,10 +71,9 @@ test("prints a single-arm loop with slot parameters and its ftype", () => {
   const a = fresh(u, "_x_0", U32);
   const d = def(u, "print_loop", [{ v: x }], U32,
     { $: "Loop", arms: [{ params: [{ v: a }], body: ref(a) }], entry: 0, inits: [ref(x)], ty: U32 }, ["print_loop"]);
-  expect(showDef(u, d)).toBe(`(defbend $print_loop (($0 bend-u32)) bend-u32
-  (tail-loop ($0)
-    (let* ((_x_0 $0))
-        (done _x_0))))
+  expect(showDef(u, d)).toBe(`(defbend $print_loop ((_x_0 bend-u32)) bend-u32
+  (tail-loop (_x_0)
+    (done _x_0)))
 `);
 });
 
@@ -86,8 +87,8 @@ test("declares non-t parameter types at the start of a single-arm loop's body", 
     arms: [{ params: [{ v: a }, { v: b }], body: { $: "Jump", to: 0, args: [ref(a), ref(b)], ty: U32 } }],
   }, ["print_typed_loop"]);
   expect(showDef(u, d).split("\n").slice(0, 2)).toEqual([
-    "(defbend $print_typed_loop (($0 bend-u32) ($1 bend-nat)) bend-u32",
-    "  (declare (type bend-u32 $0) (type bend-nat $1))",
+    "(defbend $print_typed_loop ((a bend-u32) (b bend-nat)) bend-u32",
+    "  (declare (type bend-u32 a) (type bend-nat b))",
   ]);
 });
 
@@ -101,6 +102,7 @@ test("keeps a plain def's ignorable parameters under slot names in a frame loop"
       $: "Jump", to: 0, frame: 0, args: [1, 2].map((value): Node => ({ $: "Lit", value, ty: U32 })), ty: U32,
     } }],
   });
+  expect(positionalSlotReasons(d.body as Extract<Node, { $: "Loop" }>)).toEqual({ captured: false, rebound: true, conflicting: false, positional: false });
   const text = showDef(u, d);
   expect(text.split("\n").slice(0, 3)).toEqual([
     "(defbend $print_frame_loop (($0 bend-u32) ($1 bend-u32)) bend-u32",
@@ -109,6 +111,57 @@ test("keeps a plain def's ignorable parameters under slot names in a frame loop"
   ]);
   expect(text).toContain("(cl:progn (save (a)) (again 1 2))");
   expect(text).toContain("(resume ((a bend-u32)) (yield a))");
+});
+
+type Loop = Extract<Node, { $: "Loop" }>;
+const singleLoop = (params: Param[], body: Node): Loop =>
+  ({ $: "Loop", entry: 0, ty: body.ty, inits: params.map(({ v }) => ref(v)), arms: [{ params, body }] });
+
+test("a lambda that reads an arm parameter keeps fresh per-round aliases", () => {
+  const u = unitNew();
+  const a = fresh(u, "a", U32);
+  const x = fresh(u, "x", U32);
+  const loop = singleLoop([{ v: a }], { $: "Lam", params: [x], body: ref(a), ty: ANY });
+  expect(positionalSlotReasons(loop)).toEqual({ captured: true, rebound: false, conflicting: false, positional: false });
+  expect(showLoop(loop)).toContain("(tail-loop ($0)\n    (let* ((a $0))");
+});
+
+test("a Let with a different variable but the same printed name keeps positional slots", () => {
+  const u = unitNew();
+  const a = fresh(u, "a", U32);
+  const shadow = fresh(u, "a", U32);
+  const loop = singleLoop([{ v: a }], { $: "Let", v: shadow, val: ref(a), body: ref(shadow), ty: U32 });
+  expect(positionalSlotReasons(loop)).toEqual({ captured: false, rebound: true, conflicting: false, positional: false });
+  expect(showLoop(loop)).toContain("(tail-loop ($0)\n    (let* ((a $0)\n          (a a))");
+});
+
+test("duplicate parameter names keep positional slots", () => {
+  const u = unitNew();
+  const a = fresh(u, "a", U32);
+  const b = fresh(u, "a", U32);
+  const loop = singleLoop([{ v: a }, { v: b }], ref(b));
+  expect(positionalSlotReasons(loop)).toEqual({ captured: false, rebound: false, conflicting: true, positional: false });
+  expect(showLoop(loop)).toContain("(tail-loop ($0 $1)\n    (let* ((a $0)\n          (a $1))");
+});
+
+test("an early alias that shadows a later old slot keeps positional slots", () => {
+  const u = unitNew();
+  const a = fresh(u, "$1", U32);
+  const b = fresh(u, "b", U32);
+  const loop = singleLoop([{ v: a }, { v: b }], ref(b));
+  expect(positionalSlotReasons(loop)).toEqual({ captured: false, rebound: false, conflicting: false, positional: true });
+  expect(showLoop(loop)).toContain("(tail-loop ($0 $1)\n    (let* (($1 $0)\n          (b $1))");
+});
+
+test("a loop's own slots and its leading Let have their own bindings", () => {
+  const u = unitNew();
+  const a = fresh(u, "a", U32);
+  const own = fresh(u, "own", U32);
+  const local = fresh(u, "local", U32);
+  const init: Node = { $: "Lit", value: 7, ty: U32 };
+  const loop: Loop = { ...singleLoop([{ v: a }, { v: own }], { $: "Let", v: local, val: ref(own), body: ref(local), ty: U32 }), own: 1, inits: [ref(a), init] };
+  expect(positionalSlotReasons(loop)).toEqual({ captured: false, rebound: false, conflicting: false, positional: false });
+  expect(showLoop(loop)).toBe(["(let ((own 7))", "    (declare (type bend-u32 own))", "    (tail-loop (a own)", "    (let* ((local own))", "        (done local))))"].join("\n"));
 });
 
 test("prints a loop shared by several defs: its ftype, and each arm's reads of the slots typed", () => {
@@ -190,7 +243,7 @@ test("SBCL expands defbend to the old top-level forms in order", () => {
     arms: [{ params: [{ v: a }], body: { $: "Jump", to: 0, args: [ref(a)], ty: U32 } }],
   }, ["expand_loop"]);
   const loopText = showDef(u, loop);
-  expect(loopText).toContain("(declare (type bend-u32 $0))");
+  expect(loopText).toContain("(declare (type bend-u32 a))");
   const stub = def(u, "expand_stub", [{ v: x }], ANY, ref(x));
   stub.anyResult = true;
   C.DUP_STUBS.set(stub.id, "duplicate stub");

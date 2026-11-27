@@ -140,7 +140,7 @@ describe("bounded recursion", () => {
     for (const mode of MODES) {
       noTwin(mode, "$tail_go");
       const loop = body(mode, "$tail_go");
-      expect(loop).toContain("(tail-loop ($0 $1)");
+      expect(loop).toContain("(tail-loop (_fuel_0 _x_0)");
       expect(loop).toContain("(again ");
       expect(loop).not.toContain("(frame-loop ");
       expect(caller(mode, "e")).toContain("($tail_go 5 ");

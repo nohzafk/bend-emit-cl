@@ -140,6 +140,18 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     }
   }, 60_000);
 
+  test("closures made in different rounds retain their own parameter values", async () => {
+    const { lispPath, faslPath } = emitted.higher_order;
+    const body = defBody(fs.readFileSync(lispPath, "utf8"), "$capture_rounds");
+    expect(body).toContain("(collect-loop ($0 $1)");
+    expect(body).toContain("(collect (lambda ");
+    const r = await sbclEval(
+      '(assert (equal (mapcar (lambda (f) (funcall f 10)) (bend.higher_order::$capture_rounds 4 20)) (list 30 31 32 33)))',
+      [faslPath],
+    );
+    expect(r.code, r.err).toBe(0);
+  });
+
   test("a plain loop calls Bend defs named again and done through their internal names", async () => {
     const source = path.join(tmpDir, "loop-names.bend");
     fs.writeFileSync(source, `import Base
@@ -164,7 +176,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(lisp).toContain("(defbend again ");
     expect(lisp).toContain("(defbend done ");
     const walk = defBody(lisp, "$walk");
-    expect(walk).toContain("(tail-loop ($0 $1)");
+    expect(walk).toContain("(tail-loop (_n_0 _a_0)");
     expect(walk).toContain("($again ");
     expect(walk).toContain("(done ($done ");
     const r = await sbclEval("(assert (= (bend.loop-names:walk 3 0) 7))", [lispPath]);
@@ -319,9 +331,9 @@ def walk(n: Nat, a: Nat) -> Nat:
     const lazy = fs.readFileSync(emitted.lazy.lispPath, "utf8");
     const loop = (name: string): string => defText(lazy, name);
     expect(defText(lazy, "$lazy_choice")).toMatch(/\(cond\s+\(_flag_0\s+\(nat-chk \(\+ _n_0 1\)\)\)\s+\(t\s+\(\$pow2 _n_0\)\)\)/);
-    expect(loop("$late_k_go")).toContain("(tail-loop ($0 $1 $2)");
+    expect(loop("$late_k_go")).toContain("(tail-loop (_n_0 _k_0 _acc_0)");
     expect(loop("$late_k_go")).toContain("(again _p_0 0 (nat-chk (+ _acc_0 _k_0)))");
-    expect(loop("$round_v_go")).toContain("(tail-loop ($0 $1 $2 $3)");
+    expect(loop("$round_v_go")).toContain("(tail-loop (_n_0 _f_0 _a_0 _d_0)");
     expect(loop("$round_v_go")).toContain("(again _p_0 _f_0 (logand #xffffffff (+ _a_0 1)) (logand #xffffffff (+ _a_0 2)))");
     // The public wrapper passes the pair's fields separately to the twin.
     expect(defText(lazy, "$round_of_fields")).toContain("($round_of_fields_go$s1 _n_0 1 1 0)");
@@ -374,7 +386,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(defun("$words_go")).toMatch(/\(bstr-span \S+\) \(\$words_go\$cur1 /);
     expect(words).toMatch(/\((\S+) \(\$skip_n\$cur1\$suf1 \S+ (\S+) \S+ ([^\s()]+)\)\)\s+\((\S+) \(\$skip_eq\$cur0\$suf0 \2 \1 \3 /);
     const suffix = words.match(/\((\S+) \(\$skip_eq\$cur0\$suf0 /)![1];
-    expect(words).toContain("(tail-loop ($0 $1 $2 $3 $4 $5 $6)");
+    expect(words).toContain("(tail-loop (_fuel_0 _s_b_0 _s_i_0 _s_e_0 _c_0 _k_0 _n_0)");
     expect(words).toMatch(new RegExp("\\(again \\S+ \\S+ " + suffix + " "));
     expect(words).not.toMatch(cursorSlices);
     expect(defFtype(lispSrc, "$skip_n$cur1$suf1")).toBe("(function (bend-nat bend-str fixnum fixnum) (values fixnum &optional))");
@@ -465,7 +477,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(top).toContain("($middle$cur1 1 ");
     expect(top).not.toMatch(cursorSlices);
     const middle = defText(lispSrc, "$middle$cur1");
-    expect(middle).toContain("(tail-loop ($0 $1 $2 $3)");
+    expect(middle).toContain("(tail-loop (_n_0 _s_b_0 _s_i_0 _s_e_0)");
     expect(middle).toMatch(/\((\S+) \(\$to0 \(let \(\(cur-i .*\(make-bstr-slice [^\n]+\n\s+\(multiple-value-bind \((\S+) (\S+) ([^\s()]+)\) \(bstr-span \1\) \(again \S+ \2 \3 \4\)/);
     const P = "bend.cursor_refused";
     const sl = (pad: string, s: string): string => `(${P}::make-bstr-slice "${pad}${s}${pad}" ${pad.length} ${pad.length + s.length})`;
@@ -508,7 +520,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     const lispSrc = fs.readFileSync(emitted.cursor_suffix.lispPath, "utf8");
     expect(defText(lispSrc, "$only_step")).toMatch(/\(bstr-span \S+\) \(\$only_step\$cur1 /);
     const only = defText(lispSrc, "$only_step$cur1");
-    expect(only).toContain("(tail-loop ($0 $1 $2 $3)");
+    expect(only).toContain("(tail-loop (_n_0 _s_b_0 _s_i_0 _s_e_0)");
     expect(only).toMatch(/\((\S+) \(\$ddrop\$cur1\$suf1 1 (\S+) \S+ ([^\s()]+)\)\)\)\s+\(again \S+ \2 \1 \3\)/);
     expect(only).not.toMatch(cursorSlices);
   });
@@ -756,9 +768,9 @@ def walk(n: Nat, a: Nat) -> Nat:
     const lispSrc = fs.readFileSync(emitted.nested_pairs.lispPath, "utf8");
     // a loop's triple, refilled each round by a function returning a triple, is three values
     const scan = defText(lispSrc, "$scan_go$s1s$mvs");
-    expect(requireDef(lispSrc, "$scan_go$s1s$mvs").params).toEqual(["$0", "$1", "$2", "$3", "$4", "$5"]);
+    expect(requireDef(lispSrc, "$scan_go$s1s$mvs").params).toEqual(["_g_0", "_r_f_0", "_r_s_f_0", "_r_s_s_0", "_i_0", "_acc_0"]);
     expect(scan).toContain("(multiple-value-bind (_t_2 _t_3 _t_4) ($cls$s0$mvs _t_0 _t_1)");
-    expect(scan).toContain("(tail-loop ($0 $1 $2 $3 $4 $5)");
+    expect(scan).toContain("(tail-loop (_g_0 _r_f_0 _r_s_f_0 _r_s_s_0 _i_0 _acc_0)");
     expect(scan).toContain("(again _h_0 _t_2 _t_3 _t_4 ");
     expect(scan).not.toContain("make-tuple");
     // the leaves are declared with the types of the triple's components
@@ -767,15 +779,15 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(lispSrc).toContain("(multiple-value-bind (_t_0 _t_1 _t_2) ($sort3$mvs _a_0 _b_0) ($spread3_of$s0s _t_0 _t_1 _t_2))");
     // A & B & C & D, and (A & B) & C
     const quad = defText(lispSrc, "$quad_go$s1ss");
-    expect(requireDef(lispSrc, "$quad_go$s1ss").params).toEqual(["$0", "$1", "$2", "$3", "$4", "$5"]);
+    expect(requireDef(lispSrc, "$quad_go$s1ss").params).toEqual(["_n_0", "_q_f_0", "_q_s_f_0", "_q_s_s_f_0", "_q_s_s_s_0", "_i_0"]);
     expect(quad).toContain("(multiple-value-bind (_t_0 _t_1 _t_2 _t_3) ($quad_next$mvss _i_0 _q_f_0 _q_s_f_0 _q_s_s_f_0 _q_s_s_s_0)");
-    expect(quad).toContain("(tail-loop ($0 $1 $2 $3 $4 $5)");
+    expect(quad).toContain("(tail-loop (_n_0 _q_f_0 _q_s_f_0 _q_s_s_f_0 _q_s_s_s_0 _i_0)");
     expect(quad).toContain("(again _p_0 _t_0 _t_1 _t_2 _t_3 ");
     expect(quad).not.toContain("make-tuple");
     const left = defText(lispSrc, "$left_go$s1f");
-    expect(requireDef(lispSrc, "$left_go$s1f").params).toEqual(["$0", "$1", "$2", "$3", "$4"]);
+    expect(requireDef(lispSrc, "$left_go$s1f").params).toEqual(["_n_0", "_r_f_f_0", "_r_f_s_0", "_r_s_0", "_acc_0"]);
     expect(left).toContain("(multiple-value-bind (_t_0 _t_1 _t_2) ($left_next$mvf _r_f_f_0 _r_f_s_0 _r_s_0)");
-    expect(left).toContain("(tail-loop ($0 $1 $2 $3 $4)");
+    expect(left).toContain("(tail-loop (_n_0 _r_f_f_0 _r_f_s_0 _r_s_0 _acc_0)");
     expect(left).toContain("(again _p_0 _t_0 _t_1 _t_2 ");
     expect(left).not.toContain("make-tuple");
     // A round enters the twin with the nested pair split into fields.
@@ -843,8 +855,8 @@ def walk(n: Nat, a: Nat) -> Nat:
   test("loops: a loop's parameters keep their types in every round, and a Bool.pick its value's type", async () => {
     const lispSrc = fs.readFileSync(emitted.loops.lispPath, "utf8");
     // psetq loses a proclaimed ftype's types after the first round; a declaration keeps them
-    expect(requireDef(lispSrc, "$mix_go").params).toEqual(["$0", "$1", "$2"]);
-    expect(defBody(lispSrc, "$mix_go")).toStartWith("(declare (type bend-nat $0) (type bend-u32 $1) (type bend-u32 $2))");
+    expect(requireDef(lispSrc, "$mix_go").params).toEqual(["_n_0", "_i_0", "_acc_0"]);
+    expect(defBody(lispSrc, "$mix_go")).toStartWith("(declare (type bend-nat _n_0) (type bend-u32 _i_0) (type bend-u32 _acc_0))");
     // Bool.pick returns its type parameter, which the ftype has as t
     expect(lispSrc).toContain("(_step_0 (the bend-u32 (if _odd_0 3 5)))");
 
@@ -1271,7 +1283,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     // a declaration of a parameter the body does not read names the slot the defun has now
     // spare's cons is a cell loop
     expect(defOf(lispSrc, "$spare")).toContain("(collect-loop (");
-    expect(defOf(lispSrc, "$spare")).toContain("(declare (ignorable $1))");
+    expect(defOf(lispSrc, "$spare")).toContain("(declare (ignorable _u_0))");
     // one site, one value: one cons a frame
     expect(defOf(lispSrc, "$inc").match(/\(save /g)?.length).toBe(1);
     expect(defOf(lispSrc, "$zeros")).toContain("(save ())");
@@ -1280,7 +1292,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(defOf(lispSrc, "$two")).toContain("(save 1 (_y_0 _k_0 _x_0))");
     // The unwinder returns two values; only the whole-result def constructs a pair.
     const total = defOf(lispSrc, "$total$mv");
-    expect(total).toContain("(frame-loop ($0 $1) ($ra $rb)");
+    expect(total).toContain("(frame-loop (_xs_0 _n_0) ($ra $rb)");
     expect(total).toContain("(yield nil _n_0)");
     expect(total).not.toMatch(/make-tuple|tuple-fst|tuple-snd/);
     expect(defOf(lispSrc, "$total").match(/make-tuple/g)?.length).toBe(1);
@@ -1290,7 +1302,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(defOf(lispSrc, "$chain")).toContain("(multiple-value-bind (_t_0 _t_1) ($chain$mv _p_0) ($step$s0 _t_0 _t_1))");
     // the hole reads the two results under their types: the loop's variables start as nil
     expect(defOf(lispSrc, "$chain$mv").replace(/\s+/g, " ")).toContain("(yield-values (cl:let (($ra (the function $ra)) ($rb (the bend-u32 $rb))) ($step$s0$mv $ra $rb)))");
-    expect(defOf(lispSrc, "$chain$mv")).toContain("(frame-loop ($0) ($ra $rb)");
+    expect(defOf(lispSrc, "$chain$mv")).toContain("(frame-loop (_n_0) ($ra $rb)");
   });
 
   test("frames: a one-field record still uses a values-mode result list", async () => {
@@ -1322,7 +1334,7 @@ def answer(xs: List<&2, U32>) -> U32:
 `);
     const res = await emitCl(file, dir);
     const chain = defBody(fs.readFileSync(res.lispPath, "utf8"), "$chain$mv");
-    expect(chain).toContain("(frame-loop ($0) ($ra)");
+    expect(chain).toContain("(frame-loop (_xs_0) ($ra)");
     expect(chain).toContain("(yield 0)");
     expect(chain).toContain("(yield-values ");
     const run = await sbclEvalForms([
@@ -1335,7 +1347,7 @@ def answer(xs: List<&2, U32>) -> U32:
   test("frames: a recursive argument under a multiple-value binding still becomes a loop, here one with cells", () => {
     const src = fs.readFileSync(emitted.frames.lispPath, "utf8");
     const twin = defText(src, "$fltf_go$s1");
-    expect(twin).toContain("(collect-loop ($0 $1 $2)");
+    expect(twin).toContain("(collect-loop (_n_0 _p_f_0 _p_s_0)");
     expect(twin).toContain("(collect _p_f_0)");
     expect(twin).not.toContain("(frame-loop ");
     expect(twin).not.toContain("($fltf_go$s1 ");
@@ -1873,7 +1885,7 @@ def answer(xs: List<&2, U32>) -> U32:
     expect(twins(src).filter((n) => /^\$kept/.test(n))).toEqual([]);
     // a loop that sets one record parameter to the other carries the leaves of both
     expect(defText(src, "$spins")).toContain("($spin$s1_2 _n_0 _a_0 5 7 _a_0)");
-    expect(defText(src, "$spin$s1_2")).toContain("(tail-loop ($0 $1 $2 $3 $4)");
+    expect(defText(src, "$spin$s1_2")).toContain("(tail-loop (_n_0 _a_hi_0 _a_lo_0 _b_hi_0 _b_lo_0)");
     expect(defText(src, "$spin$s1_2")).toContain("(again _p_0 _b_hi_0 _b_lo_0 _t_4 _t_5)");
     expect(defText(src, "$kept_mid")).toContain("($kept_last _a_0 nil)");
 

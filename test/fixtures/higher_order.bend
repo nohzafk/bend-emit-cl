@@ -31,3 +31,10 @@ def sum_non_tail(+n: Nat) -> Nat:
       0n
     case 1n+p:
       (sum_non_tail(p) + (1n + p : Nat) : Nat)
+
+def capture_rounds(n: Nat, +value: Nat) -> List<&1, (Nat -> Nat)>:
+  match n:
+    case 0n:
+      []
+    case 1n+p:
+      ((x: Nat) => (value + x : Nat)) <> capture_rounds(p, (value + 1n : Nat))

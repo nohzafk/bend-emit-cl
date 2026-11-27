@@ -1,3 +1,4 @@
+import { loopSlots } from "./loop-slots.ts";
 import { C } from "../context.ts";
 import { hasJump, readsVar, ref } from "../ir/node.ts";
 import type { Def, Unit } from "../ir/node.ts";
@@ -30,7 +31,8 @@ export function showDef(u: Unit, d: Def): string {
   const node = d.body;
   if (node === null) throw new Error(`bend-emit-cl: no body for ${d.id}`);
   const loop = node.$ === "Loop" ? node : null;
-  const body = loop ? (loop.buffer ? showBufferLoop(loop) : loop.cells ? showCellLoop(loop) : loop.frames ? showFrameLoop(loop) : showLoop(loop)) : show(node);
+  const slots = loop && loopSlots(loop);
+  const body = loop && slots ? (loop.buffer ? showBufferLoop(loop, slots) : loop.cells ? showCellLoop(loop, slots) : loop.frames ? showFrameLoop(loop, slots) : showLoop(loop, slots)) : show(node);
   const callees = inlineCallsIn(body);
   const over = (u.inline.exp.get(d.id) ?? 0) > LIMITS.caller;
   const barred = [...(over ? callees : []), ...lateInlineCallsIn(body)];
@@ -40,7 +42,7 @@ export function showDef(u: Unit, d: Def): string {
   const takesDecl = takes.length > 0 ? `(declare (inline ${takes.join(" ")}))\n  ` : "";
   const kept = u.inline.kept.has(d.id) && stub === undefined;
 
-  const params = d.params.map((p, i) => (loop ? "$" + i : show(ref(p.v))));
+  const params = d.params.map((p, i) => (slots ? slots.names[i]! : show(ref(p.v))));
   const types = loop?.arms.length === 1 && hasJump(loop.arms[0]!.body)
     ? paramTypes.flatMap((ty, i) => (ty === "t" ? [] : [`(type ${ty} ${params[i]})`]))
     : [];
@@ -51,11 +53,11 @@ export function showDef(u: Unit, d: Def): string {
   const name = u.inline.inline.has(d.id) || kept ? `(${fname} :inline${kept ? " :kept" : ""})` : fname;
   const optDecl = plain && (over || (u.inline.size.get(d.id) ?? 0) > LIMITS.huge) ? hugeDecl() : "";
   let unused: string[] = [];
-  if (plain && loop) {
+  if (loop && (plain || slots?.named)) {
     const arm = loop.arms[loop.entry]!;
     unused = params.filter((_, i) => {
       const v = arm.params[i]!.v;
-      return !readsVar(arm.body, v) && !loop.frames?.sites.some((site) => site.saved.includes(v));
+      return !readsVar(arm.body, v) && !loop.frames?.sites.some((site) => site.saved.includes(v) || (slots?.named && readsVar(site.hole, v)));
     });
   } else if (!loop) {
     const used = identSet(body);
