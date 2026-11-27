@@ -42,7 +42,6 @@ interface PipelineState {
   defPos: Map<Name, number>;
   f32Defs: Set<Name>;
   maxRounds: number;
-  lowered: Def[];
   ins: ValueDef[];
   twinIns: ValueDef[];
   rootOf: Map<Name, Name>;
@@ -150,7 +149,7 @@ export function preparePipeline(pruneBase: boolean): PipelineState {
   C.PASS_NOTES = new Map();
   return {
     unit: C.UNIT, reachableDefs, defPos, f32Defs, maxRounds: 0,
-    lowered: [], ins: [], twinIns: [], rootOf: new Map(), twinsOf: new Map(),
+    ins: [], twinIns: [], rootOf: new Map(), twinsOf: new Map(),
     rawDefKeys: [], reuseTwins: new Map(), rawDefTexts: [], textMods: [],
   };
 }
@@ -175,12 +174,10 @@ function hasValueBody(k: Name): boolean {
   return !intr_of(k) && bodyLowered((d) => C.DUP_STUBS.has(d), k, loop_of(k));
 }
 
+// Each def is lowered and then rebuilt (pass/rebuild.ts) before the next is lowered: a def the lowering
+// refuses stops the run with the IR dump of the defs before it written.
 function lowerValues(s: PipelineState): void {
-  for (const [k] of s.reachableDefs) if (hasValueBody(k)) s.lowered.push(lowerDefValues(k));
-}
-
-function rebuildValues(s: PipelineState): void {
-  for (const head of s.lowered) rebuildDefValues(head);
+  for (const [k] of s.reachableDefs) if (hasValueBody(k)) rebuildDefValues(lowerDefValues(k));
 }
 
 function mergeLoops(s: PipelineState): void {
@@ -520,7 +517,6 @@ function renderDefs(s: PipelineState): void {
 
 export const PIPELINE: readonly { name: string; run: (s: PipelineState) => void; off?: string }[] = [
   { name: "lower-values", run: lowerValues },
-  { name: "rebuild", run: rebuildValues },
   { name: "loop", run: mergeLoops },
   { name: "strictness-budget", run: measureStrictnessBudget },
   { name: "sink", run: sinkArguments, off: "BEND_EMIT_SINK" },

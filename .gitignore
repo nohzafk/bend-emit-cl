@@ -7,3 +7,6 @@ test/repros/
 
 # what qlot install in bench/ writes
 bench/.qlot/
+
+# python caches of the bench and test scripts
+__pycache__/
