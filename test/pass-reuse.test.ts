@@ -71,13 +71,15 @@ test("reuse: declines whole, passed, stored and delayed uses, and needs a read a
 test("reuse: only the first parameter is filled, through a twin calling another twin", () => {
   const prev = { ...C };
   C.FL = file_new({ tlds: {}, ctrs: {}, order: [], hols: 0, tmps: {} });
-  C.INLINE = { inline: new Set(["maker"]), exp: new Map([["via", LIMITS.caller + 1]]), size: new Map([["maker", LIMITS.huge + 1]]), single: new Set(), kept: new Set(), takes: new Map(), full: new Map() };
   C.INLINE_FNS = new Set(["$maker"]);
   C.ARENA = false;
   C.REPORTING = false;
   unitReset();
   try {
     const u = C.UNIT;
+    u.inline.inline.add("maker");
+    u.inline.exp.set("via", LIMITS.caller + 1);
+    u.inline.size.set("maker", LIMITS.huge + 1);
     u.phase = "machine";
     C.FL.book.ctrs.R = { k: "R", f: "R", n: 2, T: { $: "Ref", k: "R" } };
     u.types.set("R", { id: "R", module: "", kind: "type", params: 0, ctors: ["R"] });
@@ -102,16 +104,16 @@ test("reuse: only the first parameter is filled, through a twin calling another 
     const twins = reuseCells(ds.map(d => d.id));
     expect(twins).toEqual(new Map([["via", "via$r"], ["maker", "maker$r"]]));
     expect(consumer.body).toEqual(call("via$r", ref(p), field(p), field(q)));
-    expect(showDef(consumer)).toContain("($via$r p (r-a p) (r-a q))");
+    expect(showDef(u, consumer)).toContain("($via$r p (r-a p) (r-a q))");
     expect([...TWINS]).toEqual(["via$r", "maker$r"]);
     const vr = u.defs.get("via$r")!;
     const mr = u.defs.get("maker$r")!;
     expect(vr.body).toEqual(call("maker$r", ...vr.params.map(({ v }) => ref(v))));
     // a twin's declarations are its own body's: it calls $maker$r, which is not declared inline before it
-    expect(showDef(vr)).not.toContain("notinline");
-    expect(C.INLINE.inline.has(mr.id)).toBe(true);
-    expect(C.INLINE.size.get(mr.id)).toBe(LIMITS.huge + 1);
-    expect(C.INLINE.exp.get(vr.id)).toBe(LIMITS.caller + 1);
+    expect(showDef(u, vr)).not.toContain("notinline");
+    expect(u.inline.inline.has(mr.id)).toBe(true);
+    expect(u.inline.size.get(mr.id)).toBe(LIMITS.huge + 1);
+    expect(u.inline.exp.get(vr.id)).toBe(LIMITS.caller + 1);
     expect(mr.body).toEqual({ $: "Fill", into: ref(mr.params[0]!.v), ctor: "R", args: mr.params.slice(1).map(({ v }) => ref(v)), same: [false, false], ty: R });
     expect([...C.REUSED]).toEqual(["R"]);
   } finally {

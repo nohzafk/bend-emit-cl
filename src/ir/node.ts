@@ -128,6 +128,22 @@ export interface Def {
   // in the machine phase: the def ends in a call whose value SBCL would check after it returns, so its ftype
   // declares no result and the call is a tail call (pass/tails.ts)
   anyResult?: true;
+  // This twin recurses on the machine stack instead of becoming a loop.
+  onStack?: boolean;
+  // A source def given before this one, or this def itself, refers to it.
+  noInline?: boolean;
+  // Bend computes F32 as IEEE 754 does with its traps off: 0/0 and inf-inf are
+  // NaN, 1/0 and an overflow are inf, a comparison with a NaN is false. SBCL
+  // starts with the :overflow, :invalid and :divide-by-zero traps on, and its
+  // float operations signal there. A public function that can reach F32 work
+  // runs its body under ieee-floats, which masks those three traps for the call:
+  // one switch of the float modes per call, none per operation. A function-typed
+  // result is the public function's further
+  // parameters, and the arena runs the call on the same thread. A closure inside
+  // a result (a List of functions) is the one way out: the host calls it after
+  // ieee-floats has ended, so its F32 work runs under SBCL's traps, and the F32
+  // comparisons keep their own NaN tests (f32-eq).
+  f32Work?: boolean;
   origin: Origin;
 }
 
@@ -150,6 +166,16 @@ export interface Module {
   file: string; // the Bend source
 }
 
+export interface InlineDecisions {
+  size: Map<DefId, number>;
+  exp: Map<DefId, number>; // the def's nodes with the inline defs it calls put in; a def of a loop: the whole loop's
+  inline: Set<DefId>;
+  single: Set<DefId>;
+  kept: Set<DefId>; // not inline, but its expansion is kept: a def that names it inline gets it
+  takes: Map<DefId, DefId[]>; // a loop: the kept defs it names inline, as every round of it calls them
+  full: Map<DefId, number>; // such a loop: its nodes with the inline defs and the defs it names put in
+}
+
 export type Phase = "values" | "machine";
 export interface Unit {
   phase: Phase;
@@ -159,11 +185,21 @@ export interface Unit {
   // The field types of a type with one constructor at given arguments, by tyShow of the adt type.
   insts: Map<string, Ty[]>;
   defs: Map<DefId, Def>;
+  // The inline decisions, extended with the reuse twins.
+  inline: InlineDecisions;
+  // The literal tables in this unit, by their Lisp names.
+  litsTables: Map<string, string>;
+  // The runtime needs the buffer-forwarding functions.
+  fwdUsed: boolean;
   nextVar: number;
 }
 
 export function unitNew(): Unit {
-  return { phase: "values", modules: new Map(), types: new Map(), ctors: new Map(), insts: new Map(), defs: new Map(), nextVar: 0 };
+  return {
+    phase: "values", modules: new Map(), types: new Map(), ctors: new Map(), insts: new Map(), defs: new Map(),
+    inline: { size: new Map(), exp: new Map(), inline: new Set(), single: new Set(), kept: new Set(), takes: new Map(), full: new Map() },
+    litsTables: new Map(), fwdUsed: false, nextVar: 0,
+  };
 }
 
 /** A new variable of the unit. */

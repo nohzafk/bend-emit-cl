@@ -17,7 +17,7 @@ import { reportNotes } from "./pass/values.ts";
 import { unitCheck, unitReset } from "./lower/heads.ts";
 import { reuseCells } from "./pass/reuse.ts";
 import { bodyLowered, unreadOnSomePath } from "./pass/strict.ts";
-import { LIMITS, decide } from "./pass/inline.ts";
+import { LIMITS, inlineCl } from "./pass/inline.ts";
 import { STRICT_OPS } from "./pass/strict-ops.ts";
 import { headOf, reachTy } from "./lower/heads.ts";
 import { BEND_VERSION_FILE, CL_RUNTIME_SYMBOLS, DEBUG_MARK, HUGE_UNIT_DEFS, POLICY, POLICY_DEBUG, NAMES_FILE, fnSym, imageDef, namesLoad, imageFlat, imageNew, isBaseData, keyModule, clExactSym, clPublicSym, clRuntime, clSlotSym, ctorName, isBuiltinCtr, name_id, runtimeFile, typeName } from "./codegen/naming.ts";
@@ -421,27 +421,10 @@ export async function emitCl(
     else die(why);
   }
 
-  C.F32_WORK = f32Work(reachableDefs.map(([k]) => k));
+  const f32Defs = f32Work(reachableDefs.map(([k]) => k));
 
   const defPos = new Map<Name, number>(reachableDefs.map(([k], i) => [k, i]));
-  C.NO_INLINE = new Set<Name>();
   unitReset();
-  const refCount = new Map<Name, number>();
-  const lastCaller = new Map<Name, Name>();
-  for (let i = 0; i < reachableDefs.length; i++) {
-    const [caller] = reachableDefs[i];
-    term_any(fun_of(caller).h!, (s) => {
-      if (s.$ === "Ref" && !intr_of(s.k)) {
-        const j = defPos.get(s.k);
-        if (j !== undefined) {
-          refCount.set(s.k, (refCount.get(s.k) ?? 0) + 1);
-          lastCaller.set(s.k, caller);
-          if (j >= i) C.NO_INLINE.add(s.k);
-        }
-      }
-      return false;
-    });
-  }
   // what the value phase saw of Bool.pick: a def's value-phase body is made once, before the first round
   C.PICK_SEEN = new Map();
   const TWINS_OF = new Map<Name, Name[]>();
@@ -639,7 +622,6 @@ export async function emitCl(
       }
     }
     // a call that names a small fuel: the twin that calls itself on the machine stack
-    C.ON_STACK = new Set();
     if (process.env.BEND_EMIT_BOUNDED !== "0") {
       const br = bounded(
         C.UNIT,
@@ -654,12 +636,11 @@ export async function emitCl(
         const fname = name_id("$", t.of) + BOUNDED_SUFFIX;
         C.FL.ids.set("$" + t.id, fname);
         C.FL.taken.add(fname);
-        headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v })), ret: t.ret, body: null, values: t.body, loop: [], inline: "no", origin: { ...h.origin, variant: (h.origin.variant ?? "") + BOUNDED_SUFFIX } }, fname, t.of);
+        headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v })), ret: t.ret, body: null, values: t.body, loop: [], inline: "no", onStack: true, origin: { ...h.origin, variant: (h.origin.variant ?? "") + BOUNDED_SUFFIX } }, fname, t.of);
         const root = rootOf.get(t.of) ?? t.of;
         (TWINS_OF.get(root) ?? TWINS_OF.set(root, []).get(root)!).push(t.id);
         rootOf.set(t.id, root);
         twinIns.push({ id: t.id, params: t.params, body: t.body, loop: [] });
-        C.ON_STACK.add(t.id);
         if (C.REPORTING) report("frames", name_id("$", t.of), `applied, ${t.calls} call${t.calls === 1 ? "" : "s"} that name${t.calls === 1 ? "s" : ""} its depth: a twin that calls itself on the machine stack`);
       }
     }
@@ -679,10 +660,28 @@ export async function emitCl(
       children(n).forEach((c) => calls(from, c));
     };
     for (const d of [...ins, ...twinIns]) calls(d.id, d.body);
-    const twinInline: InlineIn[] = twinIns.map((t) => ({ id: t.id, body: t.body, loop: t.loop, refs: refs.get(t.id) ?? 0, forward: forward.has(t.id), ...(C.ON_STACK.has(t.id) ? { stack: true } : {}), ...(caller.has(t.id) ? { caller: caller.get(t.id)! } : {}) }));
+    const refCount = new Map<Name, number>();
+    const lastCaller = new Map<Name, Name>();
+    for (let i = 0; i < reachableDefs.length; i++) {
+      const [caller] = reachableDefs[i];
+      term_any(fun_of(caller).h!, (s) => {
+        if (s.$ === "Ref" && !intr_of(s.k)) {
+          const j = defPos.get(s.k);
+          if (j !== undefined) {
+            refCount.set(s.k, (refCount.get(s.k) ?? 0) + 1);
+            lastCaller.set(s.k, caller);
+            const head = C.UNIT.defs.get(s.k);
+            if (head && j >= i) head.noInline = true;
+          }
+        }
+        return false;
+      });
+    }
+    const twinInline: InlineIn[] = twinIns.map((t) => ({ id: t.id, body: t.body, loop: t.loop, refs: refs.get(t.id) ?? 0, forward: forward.has(t.id), ...(headOf(t.id).onStack ? { stack: true } : {}), ...(caller.has(t.id) ? { caller: caller.get(t.id)! } : {}) }));
     // which defs are declared inline, on the same bodies
-    C.INLINE = decide(
-      [...ins.map((d): InlineIn => ({ id: d.id, body: d.body, loop: d.loop, refs: refCount.get(d.id) ?? 0, forward: C.NO_INLINE.has(d.id), ...(lastCaller.has(d.id) ? { caller: lastCaller.get(d.id)! } : {}) })), ...twinInline].sort(
+    const inline = inlineCl(
+      C.UNIT,
+      [...ins.map((d): InlineIn => ({ id: d.id, body: d.body, loop: d.loop, refs: refCount.get(d.id) ?? 0, forward: headOf(d.id).noInline === true, ...(lastCaller.has(d.id) ? { caller: lastCaller.get(d.id)! } : {}) })), ...twinInline].sort(
         (a, b) => (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0),
       ),
       // a module of an image is counted as the unit it is when it is emitted alone
@@ -690,15 +689,14 @@ export async function emitCl(
       LIMITS,
       { pick: (n) => n.$ === "Prim" && n.op === P.if, first: (n) => n.$ === "Prim" && (n.op === P.and || n.op === P.or) },
     );
-    if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, twinInline.map((d) => [name_id("$", d.id), C.INLINE.size.get(d.id), C.INLINE.exp.get(d.id), C.INLINE.inline.has(d.id), C.INLINE.single.has(d.id), d.forward, d.loop.length, d.refs, C.INLINE.kept.has(d.id) ? "kept" : "", (C.INLINE.takes.get(d.id) ?? []).map((k) => name_id("$", k)).join(",")].join("\t") + "\n").join(""));
-    if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, [...C.INLINE.full].map(([k, w]) => `full\t${name_id("$", k)}\t${w}\t${C.INLINE.takes.get(k)!.length}\n`).join(""));
+    if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, twinInline.map((d) => [name_id("$", d.id), inline.size.get(d.id), inline.exp.get(d.id), inline.inline.has(d.id), inline.single.has(d.id), d.forward, d.loop.length, d.refs, inline.kept.has(d.id) ? "kept" : "", (inline.takes.get(d.id) ?? []).map((k) => name_id("$", k)).join(",")].join("\t") + "\n").join(""));
+    if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, [...inline.full].map(([k, w]) => `full\t${name_id("$", k)}\t${w}\t${inline.takes.get(k)!.length}\n`).join(""));
     if (process.env.BEND_EMIT_INLINE_LOG)
-      appendFileSync(process.env.BEND_EMIT_INLINE_LOG, ins.map((d) => [name_id("$", d.id), C.INLINE.size.get(d.id), C.INLINE.exp.get(d.id), C.INLINE.inline.has(d.id), C.INLINE.single.has(d.id), C.NO_INLINE.has(d.id), d.loop.length].join("\t") + "\n").join(""));
+      appendFileSync(process.env.BEND_EMIT_INLINE_LOG, ins.map((d) => [name_id("$", d.id), inline.size.get(d.id), inline.exp.get(d.id), inline.inline.has(d.id), inline.single.has(d.id), headOf(d.id).noInline === true, d.loop.length].join("\t") + "\n").join(""));
   }
   // lower every def before turning recursive calls into loops
   C.INLINE_FNS = new Set();
-  C.INLINE_ALL = new Set([...C.INLINE.inline, ...C.INLINE.kept].map((k) => name_id("$", k)));
-  C.LITS_TABLES = new Map();
+  C.INLINE_ALL = new Set([...C.UNIT.inline.inline, ...C.UNIT.inline.kept].map((k) => name_id("$", k)));
   const rawDefKeys: Name[] = [];
   for (const [k] of reachableDefs) {
     for (const d of [k, ...(TWINS_OF.get(k) ?? [])]) {
@@ -708,6 +706,8 @@ export async function emitCl(
     }
   }
   if (C.IMAGE) C.IMAGE.at = null;
+  // Keep the reachability result on the original heads, after lowering has created them.
+  for (const k of f32Defs) headOf(k).f32Work = true;
   reportPicks(reachableDefs.map(([k]) => k));
   reportNotes(reachableDefs.flatMap(([k]) => (C.PASS_NOTES.has(k) ? [[name_id("$", k), C.PASS_NOTES.get(k)]] : [])));
   // each def's body is the machine-phase node of the last round
@@ -730,12 +730,12 @@ export async function emitCl(
   const textMods: string[] = []; // in an image, the module of each text
   const rawDefTexts = rawDefKeys.flatMap((k) => {
     if (C.IMAGE) C.IMAGE.at = C.IMAGE.owner.get(k)!;
-    const texts = [showDef(headOf(k))];
+    const texts = [showDef(C.UNIT, headOf(k))];
     const twin = reuseTwins.get(k);
-    if (twin !== undefined) texts.push(showDef(headOf(twin)));
+    if (twin !== undefined) texts.push(showDef(C.UNIT, headOf(twin)));
     // A maker and its twin see the same earlier inline defs.
-    if ((C.INLINE.inline.has(k) || C.INLINE.kept.has(k)) && !C.DUP_STUBS.has(k)) C.INLINE_FNS.add(name_id("$", k));
-    if (twin !== undefined && C.INLINE.inline.has(twin)) C.INLINE_FNS.add(name_id("$", twin));
+    if ((C.UNIT.inline.inline.has(k) || C.UNIT.inline.kept.has(k)) && !C.DUP_STUBS.has(k)) C.INLINE_FNS.add(name_id("$", k));
+    if (twin !== undefined && C.UNIT.inline.inline.has(twin)) C.INLINE_FNS.add(name_id("$", twin));
     for (let i = 0; i < texts.length; i++) textMods.push(C.IMAGE?.at ?? "");
     return texts;
   });
@@ -956,7 +956,7 @@ export async function emitCl(
   const origin = u.at === null ? resolve : (name: string) => resolve(imageFlat(name));
   const origins = new Map<string, Origin>();
   // a table is a global of the file whose defs read it
-  const tables = [...C.LITS_TABLES].filter(([name]) => u.at === null || u.defTexts.some((t) => t.includes(name))).map(([, t]) => t);
+  const tables = [...C.UNIT.litsTables].filter(([name]) => u.at === null || u.defTexts.some((t) => t.includes(name))).map(([, t]) => t);
 
   const lisp = [
     u.header,
@@ -965,7 +965,7 @@ export async function emitCl(
     ``,
     `(in-package #:${pkgName})`,
     ``,
-    ...(C.RUNTIME_PKG ? debugRuntimeCheck(pkgName) : [`; ---- Runtime ----`, clRuntime(), ...(C.FWD_USED ? [``, CL_FWD_RUNTIME] : []), ``]),
+    ...(C.RUNTIME_PKG ? debugRuntimeCheck(pkgName) : [`; ---- Runtime ----`, clRuntime(), ...(C.UNIT.fwdUsed ? [``, CL_FWD_RUNTIME] : []), ``]),
     `; ---- Data Structures ----`,
     ...structLines,
     ...deftypeLines,

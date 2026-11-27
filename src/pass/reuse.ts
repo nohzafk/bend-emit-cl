@@ -210,11 +210,11 @@ export function reuseCells(keys: Name[], reachable: Name[] = keys): Map<Name, Na
     const ren = new Map(f.d.params.map((p, i) => [p.v, params[i]!.v]));
     const body = reuseEnds(clone(C.UNIT, f.body!, ren), t.ctor, cell, new Map(), request(t))!;
     headTwin({ id: twin, module: f.d.module, params: [{ v: cell }, ...params], ret: f.d.ret, body, loop: [], inline: f.d.inline, origin: { ...f.d.origin, variant: (f.d.origin.variant ?? "") + "$r" } }, f.fn + "$r", id);
-    if (C.INLINE.inline.has(id)) C.INLINE.inline.add(twin);
-    const exp = C.INLINE.exp.get(id);
-    if (exp !== undefined) C.INLINE.exp.set(twin, exp);
-    const size = C.INLINE.size.get(id);
-    if (size !== undefined) C.INLINE.size.set(twin, size);
+    if (C.UNIT.inline.inline.has(id)) C.UNIT.inline.inline.add(twin);
+    const exp = C.UNIT.inline.exp.get(id);
+    if (exp !== undefined) C.UNIT.inline.exp.set(twin, exp);
+    const size = C.UNIT.inline.size.get(id);
+    if (size !== undefined) C.UNIT.inline.size.set(twin, size);
     C.REUSED.add(t.ctor);
     C.REUSE_REPORT.push(f.fn + "$r");
   }

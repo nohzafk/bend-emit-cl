@@ -176,6 +176,10 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
   });
 
   test("F32 comparisons with a NaN give bend's answers and do not signal", async () => {
+    // The shared setup emits f32, then more fixtures, in this process.
+    const first = fs.readFileSync(emitted.f32.lispPath, "utf8");
+    const second = await emitCl(path.join(FIXTURES, "f32.bend"), distDir);
+    expect(fs.readFileSync(second.lispPath, "utf8")).toBe(first);
     // bend's native build answers eq ne lt le gt ge = F T F F F F whenever
     // either side is a NaN, quiet or signalling, and F32.to_u32 of a NaN is 0
     const nanRow = "'(nil t nil nil nil nil)";

@@ -71,6 +71,9 @@ export function defShow(d: Def): string {
     `(:params${d.params.map((p) => ` (${varShow(p.v)} ${tyShow(p.v.ty)})`).join("")})`,
     `(:ret ${tyShow(d.ret)})`,
     `(:inline ${d.inline})`,
+    ...(d.onStack ? ["(:on-stack)"] : []),
+    ...(d.noInline ? ["(:no-inline)"] : []),
+    ...(d.f32Work ? ["(:f32-work)"] : []),
     ...(d.loop.length > 0 ? [`(:loop ${d.loop.join(" ")})`] : []),
   ];
   return `(def ${d.id} ${head.join(" ")}\n  ${d.body ? nodeShow(d.body) : "(:no-body)"})`;

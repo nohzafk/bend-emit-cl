@@ -22,7 +22,7 @@
 // A def that is not inline can still be expanded in a loop that calls it in every round: see
 // "A Call In Every Round" below.
 import { children, readsVar } from "../ir/node.ts";
-import type { DefId, Node, Pat, Var } from "../ir/node.ts";
+import type { DefId, InlineDecisions, Node, Pat, Unit, Var } from "../ir/node.ts";
 
 const fieldsOf = (p: Pat): readonly Var[] => (p.k === "default" ? [] : (p.fields ?? []));
 
@@ -81,15 +81,6 @@ export interface InlineIn {
   /** The def calls itself on the machine stack and is made no loop. */
   stack?: boolean;
 }
-export interface Inline {
-  size: Map<DefId, number>;
-  exp: Map<DefId, number>; // the def's nodes with the inline defs it calls put in; a def of a loop: the whole loop's
-  inline: Set<DefId>;
-  single: Set<DefId>;
-  kept: Set<DefId>; // not inline, but its expansion is kept: a def that names it inline gets it
-  takes: Map<DefId, DefId[]>; // a loop: the kept defs it names inline, as every round of it calls them
-  full: Map<DefId, number>; // such a loop: its nodes with the inline defs and the defs it names put in
-}
 export interface InlineOps {
   /** A node that evaluates its first child and then one of the others. */
   pick: (n: Node) => boolean;
@@ -97,8 +88,13 @@ export interface InlineOps {
   first?: (n: Node) => boolean;
 }
 
+/** Record the inline decisions for this unit. */
+export function inlineCl(u: Unit, ...args: Parameters<typeof decide>): InlineDecisions {
+  return (u.inline = decide(...args));
+}
+
 /** The decision for the defs, given callees first. manyDefs: the unit is one of very many defs. */
-export function decide(defs: readonly InlineIn[], manyDefs: boolean | ((d: DefId) => boolean), limits: Limits = LIMITS, ops: InlineOps = { pick: () => false }): Inline {
+export function decide(defs: readonly InlineIn[], manyDefs: boolean | ((d: DefId) => boolean), limits: Limits = LIMITS, ops: InlineOps = { pick: () => false }): InlineDecisions {
   const many = typeof manyDefs === "function" ? manyDefs : () => manyDefs;
   const sizes = new Map(defs.map((d) => [d.id, size(d.body)]));
   const calls = new Map(defs.map((d) => [d.id, callsOf(d.body)]));
@@ -156,7 +152,7 @@ export function decide(defs: readonly InlineIn[], manyDefs: boolean | ((d: DefId
 // loop's weight with all of it put in (full) is compared to the limit of a caller; past it the loop names nothing.
 const own = (d: InlineIn): boolean => d.loop.length === 1 && d.loop[0] === d.id;
 
-function taken(defs: readonly InlineIn[], sizes: Map<DefId, number>, calls: Map<DefId, DefId[]>, exp: Map<DefId, number>, inline: Set<DefId>, single: Set<DefId>, limits: Limits, ops: InlineOps): Pick<Inline, "kept" | "takes" | "full"> {
+function taken(defs: readonly InlineIn[], sizes: Map<DefId, number>, calls: Map<DefId, DefId[]>, exp: Map<DefId, number>, inline: Set<DefId>, single: Set<DefId>, limits: Limits, ops: InlineOps): Pick<InlineDecisions, "kept" | "takes" | "full"> {
   const takes = new Map<DefId, DefId[]>();
   const full = new Map<DefId, number>();
   const at = new Map(defs.map((d, i) => [d.id, i]));

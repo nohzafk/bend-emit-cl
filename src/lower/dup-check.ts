@@ -518,6 +518,6 @@ export function f32Work(ks: Name[]): Set<Name> {
 // largest F32 overflows).
 export function f32Entry(k: Name, body: string): string {
   const takes = fun_of(k).live.some(([, , A]) => ty_adt(A)?.k === "F32");
-  return C.F32_WORK.has(k) || takes ? `(ieee-floats\n    ${body})` : body;
+  return C.UNIT.defs.get(k)?.f32Work || takes ? `(ieee-floats\n    ${body})` : body;
 }
 

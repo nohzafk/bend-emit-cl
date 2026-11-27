@@ -268,7 +268,7 @@ export function lits_table(vals: string[]): string {
   const name = `**lits-${hash}**`;
   const lines: string[] = [];
   for (let i = 0; i < vals.length; i += 8) lines.push(vals.slice(i, i + 8).join(" "));
-  C.LITS_TABLES.set(
+  C.UNIT.litsTables.set(
     name,
     `(sb-ext:defglobal ${name}\n  (make-array ${vals.length} :element-type '(unsigned-byte ${width}) :initial-contents\n    '(${lines.join("\n      ")})))\n` +
       `(declaim (type (simple-array (unsigned-byte ${width}) (${vals.length})) ${name}))\n`,

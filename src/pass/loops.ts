@@ -641,16 +641,16 @@ function builderCl(key: string, d: Def): void {
 
 /** Turn recursive calls in the machine-phase defs into loops. */
 export function loopsCl(keys: string[]): void {
-  C.FWD_USED = false;
+  C.UNIT.fwdUsed = false;
   for (const key of keys) {
     const d = headOf(key);
     if (!d.body) continue;
     const fn = name_id("$", key);
     const say = (pass: "fwd" | "frames", text: string) => report(pass, fn, text);
-    const res = C.ON_STACK.has(key) ? null : toLoop(C.UNIT, d, say);
+    const res = d.onStack ? null : toLoop(C.UNIT, d, say);
     if (res) d.body = res.loop;
     builderCl(key, d);
-    if (res?.kind === "buffer") C.FWD_USED = true;
+    if (res?.kind === "buffer") C.UNIT.fwdUsed = true;
     else if (res?.kind === "cells") say("frames", `applied, as list cells linked forward, no frames: calls of itself: ${res.jumps} in the loop, ${res.calls} on the stack`);
     else if (res) say("frames", `applied, calls of itself: ${res.jumps} on the heap, ${res.calls} on the stack`);
   }

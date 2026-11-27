@@ -9,25 +9,23 @@ export const C = {
   IMAGE: null as Image | null,
   // Set when the names of an emitted image were read (namesLoad): a describe of one of its modules takes symbols from them.
   NAMES: null as Map<string, Names["modules"][number]> | null,
+  // The Bend book and its per-emission naming and lowering state.
   FL: undefined! as ReturnType<typeof file_new>,
+  // The pass report records, in emission order.
   REPORT: [] as ReportRec[],
   // True while emitCl runs with --report: a pass that is switched off, or that stops before
   // it looks at each def, then still finds its candidates, to say why it stopped.
   REPORTING: false,
-  // The defs of this unit by the Lisp names of their defuns.
   // For the report: each call of Bool.pick that the value lowering met in the round at hand, by the def
   // that holds it, keyed by its test's term (a def can be emitted more than once in a round,
   // as an arm of each loop it shares), with why it stayed a call, or null where it became an if.
   PICK_SEEN: new Map<Name, Map<unknown, string | null>>(),
   // What the passes on the value phase said of each def, for --report.
   PASS_NOTES: new Map<Name, PassNote[]>(),
-  // Heap Frames Pass: [function, self-calls whose frame went to the heap, self-calls
-  // left on the stack, heap frames that hold a closure, whether a pair result goes
-  // through the frames as two values]
   // The directory of the core being emitted: module keys are relative to it.
   ROOT_DIR: "",
-  ROOT_FILE: "", // the root module's file, absolute
-  // Base's package in the image read by the harness.
+  // The root module's absolute file name.
+  ROOT_FILE: "",
   // The runtime package in an image; a standalone core carries its own runtime.
   RUNTIME_PKG: null as string | null,
   // --arena: an eligible public function runs in an arena (see the Arena section).
@@ -40,39 +38,25 @@ export const C = {
   // Each public function of the last emitCl run with the arena on, and why it
   // stays on the heap, or null when it runs in an arena.
   ARENA_REPORT: [] as [Name, string | null][],
-  ON_STACK: new Set<string>(), // the defs that call themselves on the machine stack: no loop is made of them
-  INLINE_FNS: new Set<string>(), // the Lisp names of the defs declared inline so far
-  INLINE_ALL: new Set<string>(), // the Lisp names of all the defs that are declared inline
-  NO_INLINE: new Set<Name>(),
-  // Which defs are declared inline, their sizes in nodes, and the defs a unit of very many defs holds back (pass/inline.ts).
-  INLINE: { size: new Map<Name, number>(), exp: new Map<Name, number>(), inline: new Set<Name>(), single: new Set<Name>(), kept: new Set<Name>(), takes: new Map<Name, Name[]>(), full: new Map<Name, number>() },
+  // The Lisp names of defs declared inline so far.
+  INLINE_FNS: new Set<string>(),
+  // The Lisp names of all the defs that are declared inline.
+  INLINE_ALL: new Set<string>(),
   // The type table and the def heads of the file being emitted (lower/heads.ts).
   UNIT: undefined! as Unit,
   // Per product twin, by its name up to and including its $s or $mv
   // piece: whether that piece takes a record apart, and whether a pair.
   PAIR_TWIN_KINDS: new Map<string, { rec: boolean; pair: boolean }>(),
+  // The Lisp constructor and type names, cached for this Bend book.
   SYMTAB: null as { fl: unknown; ctor: Map<Name, string>; type: Map<Name, string> } | null,
-  // the globals of the round of emission under way: name -> its forms
-  LITS_TABLES: new Map<string, string>(),
+  // The struct accessor names, cached for a module of this Bend book.
   ACCESSORS: null as { at: string | null; book: unknown; set: Set<string> } | null,
+  // Base defs replaced with a stub that signals why their body was refused.
   DUP_STUBS: new Map<Name, string>(),
-  // ---- F32 Traps ----
-  // Bend computes F32 as IEEE 754 does with its traps off: 0/0 and inf-inf are
-  // NaN, 1/0 and an overflow are inf, a comparison with a NaN is false. SBCL
-  // starts with the :overflow, :invalid and :divide-by-zero traps on, and its
-  // float operations signal there. A public function that can reach F32 work
-  // runs its body under ieee-floats, which masks those three traps for the call:
-  // one switch of the float modes per call, none per operation. A function-typed
-  // result is the public function's further
-  // parameters, and the arena runs the call on the same thread. A closure inside
-  // a result (a List of functions) is the one way out: the host calls it after
-  // ieee-floats has ended, so its F32 work runs under SBCL's traps, and the F32
-  // comparisons keep their own NaN tests (f32-eq).
-  // F32_WORK holds the defs of this file that can reach F32 work.
-  F32_WORK: new Set<Name>(),
-  // True once a def of this file uses the bfwd functions, which the runtime then carries.
-  FWD_USED: false,
+  // The product pass report read by tests.
   PAIRS_REPORT: [] as string[],
+  // The cell reuse pass report read by tests.
   REUSE_REPORT: [] as string[],
+  // Constructors whose cells are filled in place; their struct slots must be writable.
   REUSED: new Set<string>(),
 };
