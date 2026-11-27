@@ -4,9 +4,8 @@
 // neither; it keeps the forms the validator checks, and what a node says beside its parts. A
 // pass here runs once on each def, when its body is first lowered, before any parameter's mode
 // is known. docs/pass-pipeline-rfc.md, section 3.3.
-import { report, reportLocal } from "../report.ts";
+import { report } from "../report.ts";
 import type { Def, Node, Unit, Var } from "../ir/node.ts";
-import { rebuild } from "./rebuild.ts";
 
 export interface PassCx {
   u: Unit;
@@ -17,19 +16,7 @@ export interface PassCx {
 }
 export type ValuePass = (cx: PassCx, d: Def, body: Node) => Node;
 
-// In the order they run. The name is the pass's in --report.
-export const VALUE_PASSES: [string, ValuePass][] = [["rebuild", rebuild]];
-
 export type PassNote = { pass: string; text: string };
-
-/** The body after every pass, and what each said of the def. */
-export function valuePasses(u: Unit, d: Def, body: Node, notes: PassNote[]): Node {
-  for (const [pass, run] of VALUE_PASSES) {
-    // a parameter's hint is its Lisp name, another variable's its Bend name: reportLocal gives the Bend name of both
-    body = run({ u, say: (text) => notes.push({ pass, text }), name: (v) => reportLocal(v.hint) }, d, body);
-  }
-  return body;
-}
 
 /** The notes of the defs, in that order, as lines of the report: each under its def's Lisp name. */
 export function reportNotes(defs: [string, PassNote[] | undefined][]): void {

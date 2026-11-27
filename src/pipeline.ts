@@ -1,5 +1,6 @@
 import { appendFileSync } from "node:fs";
 import * as Bend from "../vendor/bend/bend2/bend.ts";
+import { f32Work } from "./codegen/f32-entry.ts";
 import { HUGE_UNIT_DEFS, imageDef, keyModule, name_id } from "./codegen/naming.ts";
 import { showDef } from "./codegen/print-def.ts";
 import { C } from "./context.ts";
@@ -8,11 +9,13 @@ import type { Name } from "./emit-cl.ts";
 import { loop_of } from "./frontend/reach.ts";
 import { fun_of, fun_runs, intr_of, term_any, tld_of } from "./frontend/terms.ts";
 import { BINDING_MATCH_ENDS, children, mapEnds } from "./ir/node.ts";
-import type { Node, Unit, Var } from "./ir/node.ts";
+import type { Def, Node, Unit, Var } from "./ir/node.ts";
 import type { Ty } from "./ir/types.ts";
-import { cl_def, dup_check, f32Work, valuesOf } from "./lower/dup-check.ts";
+import { dup_check } from "./lower/dup-check.ts";
 import { headOf, headTwin, TWINS, unitCheck, unitReset } from "./lower/heads.ts";
+import { cl_def } from "./lower/machine-def.ts";
 import { bare, P } from "./lower/to-values.ts";
+import { lowerDefValues, rebuildDefValues, valuesOf } from "./lower/value-body.ts";
 import { bounded, BOUNDED_SUFFIX } from "./pass/bounded.ts";
 import { cursors } from "./pass/cursor.ts";
 import { inlineCl, LIMITS, size } from "./pass/inline.ts";
@@ -39,6 +42,7 @@ interface PipelineState {
   defPos: Map<Name, number>;
   f32Defs: Set<Name>;
   maxRounds: number;
+  lowered: Def[];
   ins: ValueDef[];
   twinIns: ValueDef[];
   rootOf: Map<Name, Name>;
@@ -146,7 +150,7 @@ export function preparePipeline(pruneBase: boolean): PipelineState {
   C.PASS_NOTES = new Map();
   return {
     unit: C.UNIT, reachableDefs, defPos, f32Defs, maxRounds: 0,
-    ins: [], twinIns: [], rootOf: new Map(), twinsOf: new Map(),
+    lowered: [], ins: [], twinIns: [], rootOf: new Map(), twinsOf: new Map(),
     rawDefKeys: [], reuseTwins: new Map(), rawDefTexts: [], textMods: [],
   };
 }
@@ -167,11 +171,22 @@ function registerTwin(s: PipelineState, t: Twin, fname: string, variant: string,
   s.twinIns.push({ id: t.id, params: t.params, body: t.body, loop });
 }
 
+function hasValueBody(k: Name): boolean {
+  return !intr_of(k) && bodyLowered((d) => C.DUP_STUBS.has(d), k, loop_of(k));
+}
+
+function lowerValues(s: PipelineState): void {
+  for (const [k] of s.reachableDefs) if (hasValueBody(k)) s.lowered.push(lowerDefValues(k));
+}
+
+function rebuildValues(s: PipelineState): void {
+  for (const head of s.lowered) rebuildDefValues(head);
+}
+
 function mergeLoops(s: PipelineState): void {
   const { reachableDefs, defPos, unit } = s;
   // A loop of several defs that one of them can run alone is that def's loop from here on (pass/merge.ts); the
   // others are defs that call it. The one is the def some body calls; with none called, the first that can.
-  const whole = (k: Name) => !intr_of(k) && bodyLowered((d) => C.DUP_STUBS.has(d), k, loop_of(k));
   const groups = new Map<Name, Name[]>();
   for (const [k] of reachableDefs) {
     const g = loop_of(k);
@@ -183,9 +198,9 @@ function mergeLoops(s: PipelineState): void {
       if (n.$ === "Call") called.add(n.def);
       children(n).forEach(see);
     };
-    for (const [k] of reachableDefs) if (whole(k)) see(valuesOf(k));
+    for (const [k] of reachableDefs) if (hasValueBody(k)) see(valuesOf(headOf(k)));
     for (const g of groups.values()) {
-      const ins = g.map((m) => ({ id: m, params: headOf(m).params.map((p) => p.v), body: valuesOf(m) }));
+      const ins = g.map((m) => ({ id: m, params: headOf(m).params.map((p) => p.v), body: valuesOf(headOf(m)) }));
       const kept = g.filter((m) => called.has(m));
       if (kept.length > 1) {
         for (const m of g) report("loop", name_id("$", m), "declined: bodies call more than one def of its loop");
@@ -210,9 +225,8 @@ function mergeLoops(s: PipelineState): void {
         C.FL.loops.set(m, h.loop);
         if (m === one) continue;
         // the def's body again, now that a call of a def of the old loop is a call
-        delete h.values;
         C.PASS_NOTES.delete(m);
-        valuesOf(m);
+        rebuildDefValues(lowerDefValues(m));
       }
       const rest = g.filter((m) => m !== one).map((m) => reportRef(name_id("$", m)));
       report("loop", name_id("$", one), `applied, it runs alone the loop it was in with ${rest.join(", ")}`);
@@ -232,9 +246,9 @@ function sinkArguments(s: PipelineState): void {
   // A small def's body at a call that passes a computed argument to a parameter not every path reads, the
   // argument where the body reads it (pass/sink.ts). A call of the def itself that a path now ends in is a Jump.
   const ins = reachableDefs.flatMap(([k]) => {
-    if (intr_of(k) || !bodyLowered((d) => C.DUP_STUBS.has(d), k, loop_of(k))) return [];
+    if (!hasValueBody(k)) return [];
     const h = headOf(k);
-    return [{ id: k, params: h.params.map((q) => q.v), body: valuesOf(k), loop: h.loop }];
+    return [{ id: k, params: h.params.map((q) => q.v), body: valuesOf(h), loop: h.loop }];
   });
   const unread = unreadOnSomePath(ins, STRICT_OPS, maxRounds);
   const byId = new Map(ins.map((d) => [d.id, d]));
@@ -273,9 +287,9 @@ function splitProducts(s: PipelineState): void {
   const { reachableDefs, unit } = s;
   // Read the heads after merge and sink, which may replace both the cached bodies and loop membership.
   const ins: ValueDef[] = reachableDefs.flatMap(([k]) => {
-    if (intr_of(k) || !bodyLowered((d) => C.DUP_STUBS.has(d), k, loop_of(k))) return [];
+    if (!hasValueBody(k)) return [];
     const h = headOf(k);
-    const body = valuesOf(k);
+    const body = valuesOf(h);
     return [{ id: k, params: h.params.map((q) => q.v), body, loop: h.loop }];
   });
   const PAIR_PRIMS = new Set(["array_get", "array_get_unchecked", "array_swap", "nat_divmod"]);
@@ -505,6 +519,8 @@ function renderDefs(s: PipelineState): void {
 }
 
 export const PIPELINE: readonly { name: string; run: (s: PipelineState) => void; off?: string }[] = [
+  { name: "lower-values", run: lowerValues },
+  { name: "rebuild", run: rebuildValues },
   { name: "loop", run: mergeLoops },
   { name: "strictness-budget", run: measureStrictnessBudget },
   { name: "sink", run: sinkArguments, off: "BEND_EMIT_SINK" },
