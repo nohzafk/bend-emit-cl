@@ -135,7 +135,7 @@ test("prints a loop shared by several defs: its ftype, and each arm's reads of t
 `);
 });
 
-test("prints an ends frame as a round and only falls through for a value frame", () => {
+test("prints an ends frame as a round, and a value frame as a round that ends in a value", () => {
   const u = unitNew();
   const [n, v, r] = [fresh(u, "n", U32), fresh(u, "v", U32), fresh(u, "$r", U32)];
   const zero: Node = { $: "Lit", value: 0, ty: U32 };
@@ -162,7 +162,10 @@ test("prints an ends frame as a round and only falls through for a value frame",
     ...loop, arms: [{ ...arm, body: choose(ref(n), { ...jump, frame: 1 }, arm.body) }],
     frames: { r, sites: [site, { saved: [], hole: ref(r) }] },
   };
-  expect(sx_parse(showFrameLoop(mixed))[0]?.slice(-1)).toEqual([["cl:go", ":unwind"]]);
+  const both = sx_parse(showFrameLoop(mixed))[0]!;
+  // the value frame sets $r to its hole and goes to the next frame itself: nothing follows the frames' steps
+  expect(JSON.stringify(both)).toContain(JSON.stringify(["cl:progn", ["cl:setq", "$r", ["cl:let", [["$r", ["the", "bend-u32", "$r"]]], "$r"]], ["cl:go", ":unwind"]]));
+  expect(both.at(-1)).not.toEqual(["cl:go", ":unwind"]);
 });
 
 test("SBCL expands defbend to the old top-level forms in order", () => {

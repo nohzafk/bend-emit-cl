@@ -110,7 +110,9 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
   });
 
   const step = (i: number): Sx => {
-    const fill: Sx = rs || sites[i]!.ends ? texts[i]! : ["cl:setq", "$r", texts[i]!];
+    // a hole's value is given as a round's value is: set, then on to the next frame
+    const set: Sx = rs ? texts[i]! : ["cl:setq", "$r", texts[i]!];
+    const fill: Sx = sites[i]!.ends ? texts[i]! : ["cl:progn", set, ["cl:go", ":unwind"]];
     const saved = sites[i]!.saved;
     if (saved.length === 0) return many ? fill : ["cl:progn", ["cl:pop", "$k"], fill];
     const pop = (v: Var): Sx => {
@@ -122,9 +124,7 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
   const unwind: Sx = many ? ["cl:case", ["cl:pop", "$k"], ...sites.map((_, i) => [i === sites.length - 1 ? "cl:t" : String(i), step(i)])] : step(0);
   const vars: Sx[] = [["$k", "nil"], ...(rs ?? ["$r"]).map((v): Sx => [v, "nil"])];
   const result: Sx = rs ? ["values", ...rs] : "$r";
-  // a rest of a round goes where it ends: with nothing but those, nothing comes after the frame's step
-  const after: Sx[] = sites.every((s) => s.ends) ? [] : [["cl:go", ":unwind"]];
-  return sx_show(["cl:prog", vars, ":loop", out, ":unwind", ["cl:when", ["cl:null", "$k"], ["cl:return", result]], unwind, ...after], 2);
+  return sx_show(["cl:prog", vars, ":loop", out, ":unwind", ["cl:when", ["cl:null", "$k"], ["cl:return", result]], unwind], 2);
 }
 
 // ---- A Loop with Cells ----
