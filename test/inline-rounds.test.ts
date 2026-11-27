@@ -1,3 +1,4 @@
+import { defBody, requireDef } from "./def-text.ts";
 import "./setup-env.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
@@ -42,37 +43,32 @@ describe("rounds fixture", () => {
     if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  function defun(name: string): { start: number; end: number; text: string } {
-    const start = lisp.indexOf("\n(defun " + name + " ");
-    if (start < 0) throw new Error("missing defun " + name);
-    const next = lisp.indexOf("\n(", start + 1);
-    const end = next < 0 ? lisp.length : next;
-    return { start, end, text: lisp.slice(start, end) };
-  }
+  const defun = (name: string) => requireDef(lisp, name);
 
   test("the every-round helper has a saved expansion and the loop names it", () => {
     const helper = defun("$every_step");
-    expect(lisp.slice(0, helper.start)).toContain("\n(declaim (inline $every_step))\n");
-    expect(lisp.slice(helper.end)).toStartWith("\n(declaim (notinline $every_step))\n");
-    expect(defun("$every_go").text).toContain("(declare (inline $every_step))");
+    expect(helper.inline).toBe(true);
+    expect(helper.kept).toBe(true);
+    expect(defBody(lisp, "$every_go")).toContain("(declare (inline $every_step))");
   });
 
   test("the conditional helper has no saved expansion and the loop names none", () => {
-    expect(defun("$sometimes_go").text).not.toContain("(declare (inline");
-    expect(lisp).not.toContain("(declaim (inline $sometimes_step))");
-    expect(lisp).not.toContain("(declaim (notinline $sometimes_step))");
+    expect(defBody(lisp, "$sometimes_go")).not.toContain("(declare (inline");
+    expect(defun("$sometimes_step").inline).toBe(false);
+    expect(defun("$sometimes_step").kept).toBe(false);
   });
 
   test("a string that spells a later call gets no notinline declaration", () => {
     const literal = defun("$literal");
     const later = defun("$later");
-    expect(literal.text).toContain('"($later 1)"');
-    expect(literal.text).not.toContain("(declare (notinline $later))");
-    expect(lisp.slice(literal.end, later.start)).toContain("(declaim (inline $later))");
+    expect(defBody(lisp, "$literal")).toContain('"($later 1)"');
+    expect(defBody(lisp, "$literal")).not.toContain("(declare (notinline $later))");
+    expect(later.inline).toBe(true);
+    expect(literal.end).toBeLessThan(later.formStart);
   });
 
   function inlineNames(name: string): string[] {
-    const names = defun(name).text.match(/\(declare \(inline ([^)]+)\)\)/)?.[1];
+    const names = defBody(lisp, name).match(/\(declare \(inline ([^)]+)\)\)/)?.[1];
     return names?.split(/\s+/).sort() ?? [];
   }
 

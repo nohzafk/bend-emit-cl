@@ -1,3 +1,4 @@
+import { defs, printForm } from "./def-text.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { C } from "../src/context.ts";
 import { showDef } from "../src/codegen/print-def.ts";
@@ -49,7 +50,7 @@ test("tails: a def that ends in a call of a function value declares no result, a
   expect(ends_it.body).toEqual(letIn(x, one, call("ends_k", U32, ref(k), ref(x))));
   expect(uses.body).toEqual(letIn(y, the("bend-u32", call("ends_k", U32, ref(k), one)), add(ref(y), the("bend-u32", call("ends_it", U32, ref(k))))));
   expect(plain.body).toEqual(add(ref(x), one));
-  expect(showDef(u, ends_k)).toContain("(declaim (ftype (function (function bend-u32) *) ");
+  expect(defs(showDef(u, ends_k)).map((d) => printForm(d.ftype))).toEqual(["(function (function bend-u32) *)"]);
   expect(showDef(u, plain)).toContain("(values bend-u32 &optional)) ");
 });
 

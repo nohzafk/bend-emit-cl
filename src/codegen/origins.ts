@@ -3,6 +3,7 @@ import * as path from "node:path";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
 import { C } from "../context.ts";
 import { die, type Name } from "../emit-support.ts";
+import { defsIn } from "./def-text.ts";
 import { tld_of } from "../frontend/terms.ts";
 
 // ---- Origins: the Bend def each emitted function comes from ----
@@ -105,15 +106,19 @@ export function originResolver(seen: Map<string, string | null>, pubs: Map<strin
 // texts with the origin line put before each defun; each defun's origin goes into out
 // under the name SBCL prints for its symbol.
 export function originLines(texts: string[], origin: (name: string) => Origin, out: Map<string, Origin>): string[] {
-  return texts.map((t) =>
-    t.replace(/^\(defun (\S+)/gm, (m, name: string) => {
+  return texts.map((text) => {
+    let result = "";
+    let from = 0;
+    for (const { name, formStart } of defsIn(text)) {
       const o = origin(name);
       const sym = name.toUpperCase();
       if (out.has(sym)) die(`two defuns of ${name}`);
       out.set(sym, o);
-      return `;; bend: ${o.def} ${o.file}:${o.line}${o.variant ? ", " + o.variant : ""}\n${m}`;
-    }),
-  );
+      result += text.slice(from, formStart) + `;; bend: ${o.def} ${o.file}:${o.line}${o.variant ? ", " + o.variant : ""}\n`;
+      from = formStart;
+    }
+    return result + text.slice(from);
+  });
 }
 
 export function writeOriginMap(lispPath: string, pkg: string, fns: Map<string, Origin>): void {

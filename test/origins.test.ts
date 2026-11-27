@@ -1,3 +1,4 @@
+import { defs } from "./def-text.ts";
 import "./setup-env.ts";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
@@ -44,18 +45,19 @@ test("origins: every defun past the runtime has an origin line and a map entry, 
     const cut = lisp.indexOf("; ---- Compiled Definitions ----");
     expect(cut, name).toBeGreaterThan(0);
     expect(lisp.slice(0, cut), `${name}: runtime and data`).not.toContain(";; bend:");
-    const lines = lisp.slice(cut).split("\n");
+    const compiled = lisp.slice(cut);
     const seen = new Map<string, Origin>();
-    lines.forEach((l, i) => {
-      if (l.startsWith("(defun ")) {
-        const sym = l.split(" ")[1];
-        const m = ORIGIN_LINE.exec(lines[i - 1]);
-        expect(m, `${name}: ${sym} has no origin line`).not.toBeNull();
-        seen.set(sym.toUpperCase(), { def: m![1], file: m![2], line: Number(m![3]), variant: m![4] ?? null });
-      } else if (l.startsWith(";; bend:")) {
-        expect(lines[i + 1], `${name}: origin line not before a defun`).toStartWith("(defun ");
-      }
-    });
+    const formStarts = new Set<number>();
+    for (const { name: sym, formStart } of defs(compiled)) {
+      formStarts.add(formStart);
+      const line = compiled.slice(compiled.lastIndexOf("\n", formStart - 2) + 1, formStart - 1);
+      const m = ORIGIN_LINE.exec(line);
+      expect(m, `${name}: ${sym} has no origin line`).not.toBeNull();
+      seen.set(sym.toUpperCase(), { def: m![1], file: m![2], line: Number(m![3]), variant: m![4] ?? null });
+    }
+    for (const m of compiled.matchAll(/^;; bend: .*\n/gm)) {
+      expect(formStarts.has(m.index + m[0].length), `${name}: origin line not before a def`).toBe(true);
+    }
     expect(seen.size, name).toBeGreaterThan(0);
     expect(map.package, name).toBe(`bend.${name}`);
     expect(map.functions, name).toEqual(Object.fromEntries(seen));

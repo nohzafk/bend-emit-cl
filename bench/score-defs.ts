@@ -29,6 +29,8 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { sx_parse, type Sx } from "../src/codegen/lisp-forms.ts";
 
+import { defForm, type Form } from "../src/codegen/def-text.ts";
+
 export const COUNTS = ["loop", "self", "lazyself", "span", "tail", "slice", "strnode", "cons", "make", "thunk", "lambda", "bforce"] as const;
 export type Count = (typeof COUNTS)[number];
 export type Counts = Record<Count, number>;
@@ -51,7 +53,7 @@ const HEADS: Record<string, Count> = {
   "make-bthunk": "thunk",
   bforce: "bforce",
 };
-const isLambda = (x: Sx): boolean => Array.isArray(x) && (x[0] === "lambda" || x[0] === "cl:lambda");
+const isLambda = (x: Form): boolean => Array.isArray(x) && (x[0] === "lambda" || x[0] === "cl:lambda");
 
 /** The def a defun belongs to: its name up to the second $. */
 export function defOf(defun: string): string {
@@ -62,8 +64,10 @@ export function defOf(defun: string): string {
 /** The counts of one defun form. */
 export function countDefun(form: Sx[]): Counts {
   const c = Object.fromEntries(COUNTS.map((k) => [k, 0])) as Counts;
-  const def = defOf(String(form[1]));
-  const walk = (x: Sx, underLambda: boolean, thunkBody: boolean) => {
+  const parsed = defForm(form);
+  if (!parsed) throw new Error("expected a function definition");
+  const def = defOf(parsed.name);
+  const walk = (x: Form, underLambda: boolean, thunkBody: boolean) => {
     if (!Array.isArray(x)) return;
     const head = x[0];
     if (typeof head === "string") {
@@ -80,7 +84,7 @@ export function countDefun(form: Sx[]): Counts {
     }
     for (const y of x) walk(y, underLambda, head === "make-bthunk" && isLambda(y));
   };
-  for (const x of form.slice(3)) walk(x, false, false);
+  for (const x of parsed.body) walk(x, false, false);
   return c;
 }
 
@@ -88,8 +92,9 @@ export function countDefun(form: Sx[]): Counts {
 export function defunsOf(module: string, text: string): Defun[] {
   const out: Defun[] = [];
   for (const form of sx_parse(text)) {
-    if (!Array.isArray(form) || form[0] !== "defun" || typeof form[1] !== "string" || !form[1].startsWith("$")) continue;
-    out.push({ module, defun: form[1], def: defOf(form[1]), counts: countDefun(form) });
+    const def = defForm(form);
+    if (!def?.name.startsWith("$") || !Array.isArray(form)) continue;
+    out.push({ module, defun: def.name, def: defOf(def.name), counts: countDefun(form) });
   }
   return out;
 }

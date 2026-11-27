@@ -70,3 +70,20 @@ test.each([
   const genDir = join(dir, input);
   expect(score(genDir)).toEqual({ code: 2, out: "", err: "Missing path: " + join(genDir, missing) + "\n" });
 });
+
+test("scores a defun and its defbend with the same counts and their actual byte sizes", () => {
+  const legacy = "(defun $step (x) (bforce x))";
+  const bend = "(bend.rt:defbend $step ((x t)) * (bforce x))";
+  const make = (name: string, text: string) => {
+    const path = join(dir, name);
+    mkdirSync(path);
+    writeFileSync(join(path, "ORDER"), "step\n");
+    writeFileSync(join(path, "step.lisp"), text);
+    return path;
+  };
+  const old = score(make("old-def", legacy.padEnd(bend.length)));
+  expect(old).toEqual({ code: 0, err: "", out: [header,
+    `step\t${bend.length}\t1\t1\t0\t0\t0\t0`, `TOTAL\t${bend.length}\t1\t1\t0\t0\t0\t0`, ""].join("\n") });
+  expect(score(make("new-def", bend))).toEqual(old);
+  expect(score(make("unpadded-def", legacy)).out).toBe(old.out.replaceAll(`\t${bend.length}\t`, `\t${legacy.length}\t`));
+});

@@ -1,3 +1,4 @@
+import { defText as defun, hasDef } from "./def-text.ts";
 import "./setup-env.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
@@ -45,13 +46,6 @@ const call = (fn: string, args: readonly Arg[]) =>
 const signals = (form: string, text: string) =>
   `(assert (search ${JSON.stringify(text)} (handler-case (progn ${form} "no signal") (error (e) (princ-to-string e)))) () "expected ${text} from ~a" ${JSON.stringify(form)})`;
 
-const defunStart = (name: string) => "\n(defun " + name + " ";
-function defun(lisp: string, name: string): string {
-  const start = lisp.indexOf(defunStart(name));
-  if (start < 0) throw new Error("missing defun " + name);
-  const end = lisp.indexOf("\n(", start + 1);
-  return lisp.slice(start, end < 0 ? lisp.length : end);
-}
 
 describe("bounded recursion", () => {
   let tmp = "";
@@ -87,7 +81,7 @@ describe("bounded recursion", () => {
   const body = (mode: Mode, name: string) => defun(variants[mode].lisp, name);
   const caller = (mode: Mode, letter: string) => body(mode, "$case_" + letter);
   const noTwin = (mode: Mode, name: string) =>
-    expect(variants[mode].lisp.includes(defunStart(name + "$st")), `${mode}: ${name}$st`).toBe(false);
+    expect(hasDef(variants[mode].lisp, name + "$st"), `${mode}: ${name}$st`).toBe(false);
   const frameLoop = (mode: Mode, name: string) => expect(body(mode, name)).toContain("(cl:prog (($k nil)");
   const calls = (code: string, name: string) => code.split("(" + name + " ").length - 1;
   function twin(name: string, selfCalls: number): string {

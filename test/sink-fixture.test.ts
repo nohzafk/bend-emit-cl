@@ -1,3 +1,4 @@
+import { defText as defun, defFtype, defs } from "./def-text.ts";
 import "./setup-env.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
@@ -8,12 +9,6 @@ const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURE = path.join(import.meta.dir, "fixtures", "sink.bend");
 const CLI = path.join(ROOT, "src", "emit-cl.ts");
 
-function defun(lisp: string, name: string): string {
-  const start = lisp.indexOf("\n(defun " + name + " ");
-  if (start < 0) throw new Error("missing defun " + name);
-  const end = lisp.indexOf("\n(", start + 1);
-  return lisp.slice(start, end < 0 ? lisp.length : end);
-}
 
 function sbclArgs() {
   const sbcl = Bun.spawnSync(["sh", path.join(ROOT, "tools/check-sbcl.sh")]);
@@ -54,7 +49,7 @@ describe("sink fixture", () => {
   test("the helper call passes one Nat value for the twice-read argument", () => {
     const body = defun(lisp, "$twice");
     expect(body).toContain("($twice_pick _yes_0 ($fail_if_pow2 _k_0))");
-    expect(lisp).toContain("(declaim (ftype (function (boolean bend-nat) (values bend-nat &optional)) $twice_pick))");
+    expect(defFtype(lisp, "$twice_pick")).toBe("(function (boolean bend-nat) (values bend-nat &optional))");
     expect(body + defun(lisp, "$twice_pick")).not.toMatch(/\((?:make-bthunk|bforce|bpass|beager)\b/);
   });
 
@@ -166,13 +161,13 @@ describe("sink fixture", () => {
     const body = defun(lisp, "$made");
     expect(body).not.toContain("make-view");
     expect(body).not.toContain("$made_apart");
-    expect(lisp).toContain("(declaim (ftype (function (boolean boolean bend-nat bend-nat) (values bend-nat &optional)) $made))");
+    expect(defFtype(lisp, "$made")).toBe("(function (boolean boolean bend-nat bend-nat) (values bend-nat &optional))");
     expect(body).toMatch(/\(_yes_0\s+\(nat-chk \(\+ _near_0 _far_0\)\)\)\s+\(t\s+\(nat-chk \(\+ _near_0 1\)\)\)/);
     expect(body).not.toMatch(/\((?:make-bthunk|bforce|bpass|beager)\b/);
   });
 
   test("a loop with frames ends a path in a jump under the test of a string read in place", () => {
-    const name = lisp.match(/\(defun (\$steps\$cur\d+) /)?.[1];
+    const name = defs(lisp).find(({ name }) => /^\$steps\$cur\d+$/.test(name))?.name;
     expect(name).toBeDefined();
     const body = defun(lisp, name!);
     expect(body).toContain("(cl:go :unwind)");

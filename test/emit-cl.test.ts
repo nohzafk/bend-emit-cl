@@ -1,3 +1,4 @@
+import { defBody, defFtype, defFtypePart, defText, defs, hasDef, requireDef } from "./def-text.ts";
 import "./setup-env.ts";
 import { afterAll, beforeAll, describe as testSuite, expect, test } from "bun:test";
 import * as fs from "node:fs";
@@ -10,7 +11,10 @@ const cursorSlices = /\((?:bstr-tail|bstr-slice-tail|make-bstr-slice) /;
 const argumentThunks = /\((?:make-bthunk|bforce|bpass|beager)\b/;
 const natCapSignal = (call: string): string =>
   `(assert (search "bend: a Nat past the largest immediate 2^48-1" (handler-case (progn ${call} "no signal") (error (e) (princ-to-string e)))) () "expected Nat cap from ~a" ${JSON.stringify(call)})`;
-const cursorTwin = /\(defun (\S+?)(\$cur[\d_]+(?:\$suf\d+)?) /g;
+const cursorTwins = (text: string) => defs(text).flatMap(({ name }) => {
+  const twin = /^(\S+?)(\$cur[\d_]+(?:\$suf\d+)?)$/.exec(name);
+  return twin ? [twin] : [];
+});
 import { sx_parse, sx_unreadable } from "../src/codegen/lisp-forms.ts";
 import { C } from "../src/context.ts";
 
@@ -114,13 +118,6 @@ async function sbclEval(expr: string, loads: string[] = []): Promise<{ out: stri
   return sbclEvalForms([expr], loads);
 }
 
-// The text of the defun of name in src, up to the next defun.
-function defText(src: string, name: string): string {
-  const i = src.indexOf(`(defun ${name} `);
-  if (i < 0) throw new Error(`no defun ${name}`);
-  const j = src.indexOf("\n(defun ", i + 1);
-  return src.slice(i, j < 0 ? undefined : j);
-}
 
 testSuite("bend-emit-cl compilation and runtime semantics", () => {
   test("every fixture compiles cleanly under SBCL with zero warnings and zero style-warnings", async () => {
@@ -332,7 +329,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
 
   test("cursor: walkers thread cursors through reader and suffix twins, slicing only at string uses", async () => {
     const lispSrc = fs.readFileSync(emitted.cursor.lispPath, "utf8");
-    const defun = (name: string): string => defText(lispSrc, name).split("\n\n")[0]!;
+    const defun = (name: string): string => defBody(lispSrc, name);
     // A reader gets the advanced cursor and passes it on to its own walker.
     const runs = defun("$runs_go$cur0");
     expect(defun("$runs_go")).toMatch(/\(bstr-span \S+\) \(\$runs_go\$cur0 /);
@@ -346,7 +343,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const suffix = words.match(/\((\S+) \(\$skip_eq\$cur0\$suf0 /)![1];
     expect(words).toMatch(new RegExp("\\(cl:psetq \\$0 \\S+ \\$1 \\S+ \\$2 " + suffix + " "));
     expect(words).not.toMatch(cursorSlices);
-    expect(lispSrc).toContain("(declaim (ftype (function (bend-nat bend-str fixnum fixnum) (values fixnum &optional)) $skip_n$cur1$suf1))");
+    expect(defFtype(lispSrc, "$skip_n$cur1$suf1")).toBe("(function (bend-nat bend-str fixnum fixnum) (values fixnum &optional))");
     // An empty suffix returns the end index, and these cursor-only callees never slice.
     expect(defun("$skip_n$cur1$suf1")).toMatch(/\(>= \(the fixnum \S+\) \(the fixnum (\S+)\)\) \(cl:return \1\)/);
     for (const f of ["$head_is$cur0", "$lead$cur0", "$lead_go$cur0", "$skip_n$cur1$suf1", "$skip_eq$cur0$suf0", "$skip_eq_go$cur2$suf2"]) {
@@ -404,7 +401,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
   test("cursor_cap: only eight twins are made for a def; the ninth caller uses the string path", () => {
     const lispSrc = fs.readFileSync(emitted.cursor_cap.lispPath, "utf8");
     const variants = new Map<string, number>();
-    for (const [, def] of lispSrc.matchAll(cursorTwin)) variants.set(def, (variants.get(def) ?? 0) + 1);
+    for (const [, def] of cursorTwins(lispSrc)) variants.set(def, (variants.get(def) ?? 0) + 1);
     for (const [def, n] of variants) expect(n, def).toBeLessThanOrEqual(CUR_TWINS);
     expect(variants.get("$to0")).toBe(CUR_TWINS);
     for (let i = 0; i < CUR_TWINS; i++) {
@@ -422,7 +419,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
 
   test("cursor_refused: a capped callee takes a slice; the walker spans its returned string", async () => {
     const lispSrc = fs.readFileSync(emitted.cursor_refused.lispPath, "utf8");
-    const made = new Set([...lispSrc.matchAll(cursorTwin)].map(([, def, suffix]) => def + suffix));
+    const made = new Set(cursorTwins(lispSrc).map(([name]) => name));
     for (const [, callee] of lispSrc.matchAll(/\((\$[^\s()]+\$cur[\d_]+(?:\$suf\d+)?) /g)) {
       expect(made.has(callee), callee).toBe(true);
     }
@@ -534,7 +531,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
       expect(body.indexOf("(bstr-span "), f).toBeGreaterThan(sq);
     }
     // an argument the round evaluates comes before the string after it, in each def round_walk becomes
-    const rounds = [...lispSrc.matchAll(/^\(defun (\$round_walk\S*) /gm)].map((m) => defText(lispSrc, m[1]!)).filter((b) => b.includes("($sq "));
+    const rounds = defs(lispSrc).filter((d) => d.name.startsWith("$round_walk")).map((d) => defBody(lispSrc, d.name)).filter((b) => b.includes("($sq "));
     expect(rounds.length).toBeGreaterThan(0);
     for (const b of rounds) expect(b.indexOf("($text "), b.slice(0, 60)).toBeGreaterThan(b.indexOf("($sq "));
     // the call that takes a string apart is an argument: what stands before it in the call around comes first
@@ -672,7 +669,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(defText(lispSrc, "$array_sum")).not.toContain("make-tuple");
     expect(defText(lispSrc, "$sum_go$s1")).not.toContain("make-tuple");
     // a function returning a pair has a twin returning two values, for the split parameter of its caller
-    expect(lispSrc).toContain("(defun $peek$mv (");
+    expect(hasDef(lispSrc, "$peek$mv")).toBe(true);
     expect(defText(lispSrc, "$peek_sum")).toContain("(multiple-value-bind (_t_0 _t_1) ($peek$mv ($fill _depth_0 _n_0) 0) ($peek_sum_go$s1 _k_0 _t_0 _t_1 0 0))");
     for (const f of ["$peek_sum", "$peek_sum_go$s1", "$peek$mv", "$peek_of$s1$mv"]) {
       expect(defText(lispSrc, f), f).not.toContain("make-tuple");
@@ -723,7 +720,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const lispSrc = fs.readFileSync(emitted.nested_pairs.lispPath, "utf8");
     // a loop's triple, refilled each round by a function returning a triple, is three values
     const scan = defText(lispSrc, "$scan_go$s1s$mvs");
-    expect(scan).toContain("(defun $scan_go$s1s$mvs ($0 $1 $2 $3 $4 $5)");
+    expect(requireDef(lispSrc, "$scan_go$s1s$mvs").params).toEqual(["$0", "$1", "$2", "$3", "$4", "$5"]);
     expect(scan).toContain("(multiple-value-bind (_t_2 _t_3 _t_4) ($cls$s0$mvs _t_0 _t_1)");
     expect(scan).toContain("(cl:psetq $0 _h_0 $1 _t_2 $2 _t_3 $3 _t_4");
     expect(scan).not.toContain("make-tuple");
@@ -733,12 +730,12 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(lispSrc).toContain("(multiple-value-bind (_t_0 _t_1 _t_2) ($sort3$mvs _a_0 _b_0) ($spread3_of$s0s _t_0 _t_1 _t_2))");
     // A & B & C & D, and (A & B) & C
     const quad = defText(lispSrc, "$quad_go$s1ss");
-    expect(quad).toContain("(defun $quad_go$s1ss ($0 $1 $2 $3 $4 $5)");
+    expect(requireDef(lispSrc, "$quad_go$s1ss").params).toEqual(["$0", "$1", "$2", "$3", "$4", "$5"]);
     expect(quad).toContain("(multiple-value-bind (_t_0 _t_1 _t_2 _t_3) ($quad_next$mvss _i_0 _q_f_0 _q_s_f_0 _q_s_s_f_0 _q_s_s_s_0)");
     expect(quad).toContain("(cl:psetq $0 _p_0 $1 _t_0 $2 _t_1 $3 _t_2 $4 _t_3");
     expect(quad).not.toContain("make-tuple");
     const left = defText(lispSrc, "$left_go$s1f");
-    expect(left).toContain("(defun $left_go$s1f ($0 $1 $2 $3 $4)");
+    expect(requireDef(lispSrc, "$left_go$s1f").params).toEqual(["$0", "$1", "$2", "$3", "$4"]);
     expect(left).toContain("(multiple-value-bind (_t_0 _t_1 _t_2) ($left_next$mvf _r_f_f_0 _r_f_s_0 _r_s_0)");
     expect(left).toContain("(cl:psetq $0 _p_0 $1 _t_0 $2 _t_1 $3 _t_2");
     expect(left).not.toContain("make-tuple");
@@ -747,7 +744,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     // a component returned whole is made again where the loop returns it
     expect(defText(lispSrc, "$tail_go$s1s")).toMatch(/\(let\* \(\(_t_0 \(make-tuple _r_s_f_0 _r_s_s_0\)\)\)\s*\(cl:return _t_0\)/);
     // a loop of several defs keeps its parameters whole
-    expect(lispSrc).not.toMatch(/\(defun \$(ping|pong|mixa|mixb)\$s/);
+    expect(defs(lispSrc).some((d) => /^\$(ping|pong|mixa|mixb)\$s/.test(d.name))).toBe(false);
     // a component passed on whole to a def that takes its parts goes on as those parts
     expect(defText(lispSrc, "$keep_go$s1s")).toContain("($keep_sum$s0 _r_s_f_0 _r_s_s_0)");
     expect(defText(lispSrc, "$keep_go$s1s")).not.toContain("make-tuple");
@@ -807,7 +804,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
   test("loops: a loop's parameters keep their types in every round, and a Bool.pick its value's type", async () => {
     const lispSrc = fs.readFileSync(emitted.loops.lispPath, "utf8");
     // psetq loses a proclaimed ftype's types after the first round; a declaration keeps them
-    expect(lispSrc).toContain("(defun $mix_go ($0 $1 $2)\n  (declare (type bend-nat $0) (type bend-u32 $1) (type bend-u32 $2))");
+    expect(requireDef(lispSrc, "$mix_go").params).toEqual(["$0", "$1", "$2"]);
+    expect(defBody(lispSrc, "$mix_go")).toStartWith("(declare (type bend-nat $0) (type bend-u32 $1) (type bend-u32 $2))");
     // Bool.pick returns its type parameter, which the ftype has as t
     expect(lispSrc).toContain("(_step_0 (the bend-u32 (if _odd_0 3 5)))");
 
@@ -835,7 +833,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
 
   test("pick: a call of Bool.pick is an if: no thunk for either arm, only the selected arm runs, a self call in an arm is a loop round", async () => {
     const lispSrc = fs.readFileSync(emitted.pick.lispPath, "utf8");
-    const body = (f: string) => lispSrc.slice(lispSrc.indexOf(`(defun ${f} `), lispSrc.indexOf("\n\n", lispSrc.indexOf(`(defun ${f} `)));
+    const body = (f: string) => defBody(lispSrc, f);
     for (const f of ["$walk", "$guard", "$label", "$labels"]) {
       expect(body(f), f).not.toContain("make-bthunk");
       expect(body(f), f).not.toContain("$bool_pick");
@@ -868,21 +866,21 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
   test("eager: calls pass typed U32 values and array-pair twins pass fields separately", async () => {
     const lispSrc = fs.readFileSync(emitted.eager.lispPath, "utf8");
     const body = (f: string): string => defText(lispSrc, f);
-    const ftype = (f: string) => lispSrc.split("\n").find((l) => l.startsWith("(declaim (ftype (function (") && l.endsWith(` ${f}))`))?.match(/^\(declaim \(ftype \(function \(([^)]*)\)/)?.[1];
+    const ftype = (f: string) => defFtypePart(lispSrc, f, "params");
     expect(body("$sum_keep")).toContain("($keep (= _x_0 0) ($inc (logand #xffffffff (* _acc_0 3))))");
     expect(body("$guard")).toContain("($keep2 _c_0 ($deep _n_0))");
     expect(body("$guard2")).toContain("($keep2 _c_0 (logand #xffffffff (+ _k_0 1)))");
     expect(body("$guard3")).toContain("($pass _c_0 ($deep _n_0))");
     expect(body("$g")).toContain("($keep4 _d_0 ($bump _c_0 ($deep _n_0)))");
     expect(body("$fcmp")).toContain("($keepb _c_0 (f32-lt _f_0 1.0f0))");
-    for (const f of ["$keep", "$keep2", "$pass", "$bump"]) expect(ftype(f), f).toBe("boolean bend-u32");
+    for (const f of ["$keep", "$keep2", "$pass", "$bump"]) expect(ftype(f), f).toBe("(boolean bend-u32)");
     for (const f of ["$sum_keep", "$keep", "$guard", "$guard2", "$keep2", "$guard3", "$pass", "$bump", "$g", "$fcmp", "$sumb_go"]) {
       expect(body(f), f).not.toMatch(argumentThunks);
     }
-    expect(lispSrc).toContain("(defun $sumb_go$s1 ");
+    expect(hasDef(lispSrc, "$sumb_go$s1")).toBe(true);
     expect(body("$sumb_go$s1")).not.toContain("make-tuple");
     expect(body("$sumw_go")).toContain("(let* ((");
-    expect(lispSrc).toContain("(defun $sumw_go$s1 ");
+    expect(hasDef(lispSrc, "$sumw_go$s1")).toBe(true);
     expect(body("$sumw_go$s1")).not.toContain("make-tuple");
 
     const script = [
@@ -927,8 +925,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
 
   test("tails: a def that ends in a call of a function value declares no result, and the call is a jump", async () => {
     const lispSrc = fs.readFileSync(emitted.tails.lispPath, "utf8");
-    const body = (f: string) => lispSrc.slice(lispSrc.indexOf(`(defun ${f} `), lispSrc.indexOf("\n\n", lispSrc.indexOf(`(defun ${f} `)));
-    const result = (f: string) => lispSrc.split("\n").find((l) => l.startsWith("(declaim (ftype (function (") && l.endsWith(` ${f}))`))?.match(/^\(declaim \(ftype \(function \([^)]*\) (.*)\) [^ ]+\)\)$/)?.[1];
+    const body = (f: string) => defBody(lispSrc, f);
+    const result = (f: string) => defFtypePart(lispSrc, f, "result");
     // add_then ends in k(..); sum_k and walk are loops that end in k(..); run ends in a call of sum_k, again of walk
     for (const f of ["$add_then", "$sum_k", "$walk", "$run", "$again"]) expect(result(f), f).toBe("*");
     // a def that ends in no such call says its result, and so does every public entry
@@ -953,9 +951,9 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
 
   test("reuse: a function that takes a Type-kinded record apart fills in its cell instead of making a new one", async () => {
     const lispSrc = fs.readFileSync(emitted.reuse.lispPath, "utf8");
-    const body = (f: string) => lispSrc.slice(lispSrc.indexOf(`(defun ${f} `), lispSrc.indexOf("\n\n", lispSrc.indexOf(`(defun ${f} `)));
+    const body = (f: string) => defBody(lispSrc, f);
     // c.store makes a C in each arm: its twin fills in the cell it is given
-    expect(lispSrc).toContain("(defun $c_store$r ($cell ");
+    expect(requireDef(lispSrc, "$c_store$r").params[0]).toBe("$cell");
     expect(body("$c_store$r")).not.toContain("make-c");
     expect(body("$c_put")).toContain("($c_store$r _o_0 ");
     // c.bump stores only the slot that changes
@@ -1011,12 +1009,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
 
   test("build: a loop that puts characters in front of its accumulator fills a buffer; ropes flatten without a cons per node", async () => {
     const lispSrc = fs.readFileSync(emitted.build.lispPath, "utf8");
-    const defOf = (name: string): string => {
-      const i = lispSrc.indexOf(`(defun ${name} `);
-      expect(i, name).toBeGreaterThanOrEqual(0);
-      const j = lispSrc.indexOf("\n(defun ", i + 1);
-      return lispSrc.slice(i, j < 0 ? undefined : j);
-    };
+    const defOf = (name: string) => defBody(lispSrc, name);
     for (const f of ["$fill_go", "$codes_go", "$lenof_go"]) expect(defOf(f), f).toContain("(bsb-con ");
     expect(defOf("$two_go").match(/\(bsb-con /g)?.length).toBe(2);
     expect(defOf("$twice_go").match(/\(bsb-done /g)?.length).toBe(1);
@@ -1129,12 +1122,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
 
   test("fwd: a function that puts pieces in front of a call to itself writes them forward in a loop", async () => {
     const lispSrc = fs.readFileSync(emitted.fwd.lispPath, "utf8");
-    const defOf = (name: string): string => {
-      const i = lispSrc.indexOf(`(defun ${name} `);
-      expect(i, name).toBeGreaterThanOrEqual(0);
-      const j = lispSrc.indexOf("\n(defun ", i + 1);
-      return lispSrc.slice(i, j < 0 ? undefined : j);
-    };
+    const defOf = (name: string) => defBody(lispSrc, name);
     // String entries span once; their cursor workers read the characters in the loop.
     for (const f of ["$clean", "$esc", "$upto"]) {
       const entry = defOf(f);
@@ -1230,12 +1218,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
 
   test("frames: a frame on the heap holds the values its hole reads, not a closure; a pair result goes through as two values", async () => {
     const lispSrc = fs.readFileSync(emitted.frames.lispPath, "utf8");
-    const defOf = (src: string, name: string): string => {
-      const i = src.indexOf(`(defun ${name} `);
-      expect(i, name).toBeGreaterThanOrEqual(0);
-      const j = src.indexOf("\n(defun ", i + 1);
-      return src.slice(i, j < 0 ? undefined : j);
-    };
+    const defOf = defBody;
     // $cons_c's hole calls $c: a function's name, not the pass's variable
     // a cons in front of the call is a cell loop (cells.bend): inc, zeros and sub put their values through put to keep frames
     for (const f of ["$inc", "$zeros", "$two", "$sub", "$total$mv", "$chain$mv", "$cons_c"]) {
@@ -1391,7 +1374,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const { lispPath } = emitted.cells_dep;
     const src = fs.readFileSync(lispPath, "utf8");
     // bad_cur is taken as a cursor: its twin holds the loop
-    expect(src).toContain("(defun $bad_cur$cur1 ");
+    expect(hasDef(src, "$bad_cur$cur1")).toBe(true);
     for (const f of ["$bad", "$bad_poly", "$bad_cur", "$bad_cur$cur1"]) {
       const d = defText(src, f);
       expect(d, f).not.toContain("$head");
@@ -1435,7 +1418,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     // a record in a record, both made again as they were: the outer one; the other arm makes both
     const box = defText(src, "$box_keep");
     expect(box).toContain("(if (= _k_0 _n_0) _o_0 (make-box (make-p _b_0 _a_0) _n_0))");
-    expect(defText(src, "$box_same")).toMatch(/\(defun \$box_same \(_o_0\)\s+_o_0\)/);
+    expect(requireDef(src, "$box_same").params).toEqual(["_o_0"]);
+    expect(defBody(src, "$box_same")).toBe("_o_0");
     // a Type-kinded record made twice on a path: two records, one of which r.inc fills in
     expect(defText(src, "$rebuild_type_r_twice").match(/\(make-r _n_0 _w_0\)/g)?.length).toBe(2);
     expect(defText(src, "$rebuild_type_r_inc")).toContain("(setf (r-n _o_0)");
@@ -1539,7 +1523,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
 
   test("arena: an eligible public function runs in an arena and hands back the same result on the heap", async () => {
     const lispSrc = fs.readFileSync(emitted.arena.lispPath, "utf8");
-    const wrapped = (lisp: string) => new RegExp(`\\(defun ${lisp} \\([^)]*\\)\\n(?:.*\\n){0,2}?.*\\(if \\(arena-idle-p\\)`).test(lispSrc);
+    const wrapped = (name: string) => hasDef(lispSrc, name) &&
+      defBody(lispSrc, name).split("\n").slice(0, 3).some((line) => line.includes("(if (arena-idle-p)"));
     // adder's returned function is eta-expanded into a second parameter
     for (const k of ["build", "names", "text", "drop-n", "keep", "initial", "second-ch", "bend-fill", "bump", "pair-up", "cube", "adder", "chain-sum"]) {
       expect(wrapped(k), `${k} runs in an arena`).toBe(true);
@@ -1697,9 +1682,9 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     fs.writeFileSync(path.join(dir, "notinline_twin.bend"), src);
     const res = await emitCl(path.join(dir, "notinline_twin.bend"), dir);
     const lispSrc = fs.readFileSync(res.lispPath, "utf8");
-    const next = lispSrc.slice(lispSrc.indexOf("(defun $next ("));
-    expect(lispSrc).toContain("(declaim (inline $mk$r))");
-    expect(next.slice(0, next.indexOf("\n(defun ", 1))).toContain("(declare (notinline $step $mk$r))");
+    const next = defBody(lispSrc, "$next");
+    expect(requireDef(lispSrc, "$mk$r").inline).toBe(true);
+    expect(next).toContain("(declare (notinline $step $mk$r))");
   });
 
   test("pairs: in a unit of over 3000 definitions, a single-call function is inlined only under an inlined caller of several calls", async () => {
@@ -1749,10 +1734,10 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const lispSrc = fs.readFileSync(res.lispPath, "utf8");
     const inline = [...lispSrc.matchAll(/^\(declaim \(inline (\S+)\)\)$/gm)].map((m) => m[1]).filter((n) => n.startsWith("$peek"));
     const inl = [...lispSrc.matchAll(/^\(declaim \(inline (\S+)\)\)$/gm)].map((m) => m[1]);
-    expect(lispSrc).toContain("(defun $peek_of (");
+    expect(hasDef(lispSrc, "$peek_of")).toBe(true);
     expect(inline).toContain("$peek_of");
     expect(inline).toContain("$peek$mv");
-    expect(lispSrc).toContain("(defun $leaf (");
+    expect(hasDef(lispSrc, "$leaf")).toBe(true);
     expect(inl).not.toContain("$leaf");
     expect(inl).not.toContain("$node");
     // leaf's twin is referred to once as well, from node's twin
@@ -1774,16 +1759,16 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     // slot 1 holds a Nat in second.a's arm: first.a is never split there
     expect(lispSrc).not.toContain("$first_a$s1");
     // a loop of several defs keeps its parameters whole
-    expect(lispSrc).not.toMatch(/\(defun \$(first|second)_[ab]\$s/);
+    expect(defs(lispSrc).some((d) => /^\$(first|second)_[ab]\$s/.test(d.name))).toBe(false);
   });
 
   test("records: an `is Data` record with one constructor goes in values, as a pair does, and is passed on in values", async () => {
-    const twins = (s: string): string[] => [...s.matchAll(/^\(defun (\$[a-z0-9_]+\$\S+)/gm)].map((m) => m[1]).sort();
+    const twins = (s: string): string[] => defs(s).map((d) => d.name).filter((name) => /^\$[a-z0-9_]+\$\S+$/.test(name)).sort();
     const src = fs.readFileSync(emitted.records.lispPath, "utf8");
     // made by one def and read by the next: no struct; the leaves have the slots' names and types
     for (const f of ["$chain", "$pick"]) expect(defText(src, f), f).not.toContain("make-w");
-    expect(src).toContain("(declaim (ftype (function (bend-u32 bend-u32 bend-u32 bend-u32) (values bend-u32 bend-u32 &optional)) $w_xor$s0_1$mv))");
-    expect(defText(src, "$w_xor$s0_1$mv")).toContain("(defun $w_xor$s0_1$mv (_a_hi_0 _a_lo_0 _b_hi_0 _b_lo_0)");
+    expect(defFtype(src, "$w_xor$s0_1$mv")).toBe("(function (bend-u32 bend-u32 bend-u32 bend-u32) (values bend-u32 bend-u32 &optional))");
+    expect(requireDef(src, "$w_xor$s0_1$mv").params).toEqual(["_a_hi_0", "_a_lo_0", "_b_hi_0", "_b_lo_0"]);
     expect(defText(src, "$chain")).toContain("($w_fold$s0 _t_4 _t_5)");
     // one field: one value
     expect(defText(src, "$one")).toContain("(multiple-value-bind (_t_0) ($one_inc$s0$mv _a_0) (multiple-value-bind (_t_1) ($one_inc$s0$mv _t_0) ($one_get$s0 _t_1)))");
@@ -1852,7 +1837,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
 
     // a vector: its length, the width of its elements, its values, and the arm of a word past it
     const table = (f: string): { n: number; width: number; vals: number[]; rest: string } => {
-      const m = defText(src, f).match(/\n  \(if \(< _i_0 (\d+)\) \(aref (\*\*lits-[0-9a-f]{16}\*\*) _i_0\) (.+)\)\)\n/);
+      const m = defBody(src, f).match(/^ *\(if \(< _i_0 (\d+)\) \(aref (\*\*lits-[0-9a-f]{16}\*\*) _i_0\) (.+)\)$/m);
       if (!m) throw new Error(`${f} reads no vector`);
       const g = src.match(new RegExp(`^\\(sb-ext:defglobal ${m[2].replace(/\*/g, "\\*")}\\n  \\(make-array (\\d+) :element-type '\\(unsigned-byte (\\d+)\\) :initial-contents\\n    '\\(([\\d\\s]+)\\)\\)\\)$`, "m"));
       if (!g) throw new Error(`no global ${m[2]}`);
@@ -1993,10 +1978,10 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
 
     // standalone, an imported module contributes only what the entry module's functions reach
     const muSrc = fs.readFileSync(emitted.module_user.lispPath, "utf8");
-    expect(muSrc).toContain("(defun $symbols_step");
-    expect(muSrc).toContain("(defun $symbols_replace");
-    expect(muSrc).not.toContain("(defun $symbols_first");
-    expect(muSrc).not.toContain("(defun $symbols_length");
+    expect(hasDef(muSrc, "$symbols_step")).toBe(true);
+    expect(hasDef(muSrc, "$symbols_replace")).toBe(true);
+    expect(defs(muSrc).some((d) => d.name.startsWith("$symbols_first"))).toBe(false);
+    expect(defs(muSrc).some((d) => d.name.startsWith("$symbols_length"))).toBe(false);
   });
 
   test("describe() reports public functions, erased counts, and ADT layouts", async () => {

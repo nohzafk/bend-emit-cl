@@ -199,3 +199,24 @@ test.each([[], ["dir", "--against"], ["a", "--other", "b"], ["a", "--against", "
     expect(score(...args)).toEqual({ code: 2, out: "", err: "Usage: bun bench/score-names.ts <gen-dir> [--against <gen-dir>]\n" });
   },
 );
+
+test("lists equivalent public defun and defbend names and ftypes", () => {
+  const old = fixture("old-def", { [a]: `
+(declaim (ftype (function (list) (values list &optional)) elevate))
+(defun elevate (x) x)
+(declaim (ftype (function (t) *) call-it))
+(defun call-it (f) (funcall f))
+(declaim (ftype (function (t) (values a b &optional)) split))
+(defun split (x) (values x x))` }, [a]);
+  const bend = fixture("new-def", { [a]: `
+(bend.rt:defbend (elevate :inline :kept) ((x list)) list x)
+(defbend call-it ((f t)) * (funcall f))
+(defbend split ((x t)) (values a b) (values x x))` }, [a]);
+  expect(score(old)).toEqual({ code: 0, err: "", out: output(
+    row("ftype", "call-it", "(function (t) *)"),
+    row("ftype", "elevate", "(function (list) (values list &optional))"),
+    row("ftype", "split", "(function (t) (values a b &optional))"),
+    row("fun", "call-it", "(f)"), row("fun", "elevate", "(x)"), row("fun", "split", "(x)"), row("order", a, "1"),
+  ) });
+  expect(score(bend)).toEqual(score(old));
+});

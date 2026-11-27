@@ -1,3 +1,4 @@
+import { defBody, defs, hasDef, requireDef } from "./def-text.ts";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -72,36 +73,38 @@ test("a module writes its own names bare and another module's with that module's
   expect(b).toContain("(the bend.a::out (out-a _o_0))");
   expect(b).toContain("(bend.a::out-n _t_0)");
   // a public entry has the def's name, without the module
-  expect(c).toContain("(defun total (a0)\n  ($total (nat-in a0)))");
+  expect(requireDef(c, "total").params).toEqual(["a0"]);
+  expect(defBody(c, "total")).toBe("($total (nat-in a0))");
   expect(c).toContain("(bend.lib.b::$sum_halves ");
 });
 
 test("the passes see the bodies of other modules: a twin is its def's module's, and an argument follows the callee's analysis", () => {
   const [a, b] = [file("a"), file("lib/b")];
   // a.halve returns a pair that lib/b takes apart at once
-  expect(a).toContain("(defun $halve$mv (_n_0)");
+  expect(requireDef(a, "$halve$mv").params).toEqual(["_n_0"]);
   expect(b).toContain("(multiple-value-bind (_t_0 _t_1) (bend.a::$halve$mv _n_0) ($sum_of$s0 _t_0 _t_1))");
   // a.pick reads y on one path: its body is at the call in lib/b, and the square is computed on that path only
-  expect(b).toMatch(/\(defun \$lazy \(_yes_0 _n_0\)\n\s+\(the bend-nat \(if _yes_0 _n_0 [^\n]*\(\* _n_0 _n_0\)/);
+  expect(requireDef(b, "$lazy").params).toEqual(["_yes_0", "_n_0"]);
+  expect(defBody(b, "$lazy")).toMatch(/^\(the bend-nat \(if _yes_0 _n_0 [^\n]*\(\* _n_0 _n_0\)/);
   expect(b).not.toContain("bend.a::$pick");
 });
 
 test("an instance of a template is the module's whose defs reach it first", () => {
   const [base, b, c] = [file("base"), file("lib/b"), file("c")];
-  expect(b).toContain("(defun $list_contains_0 ($0 $1)");
-  expect(b).toContain(", template instance\n(defun $list_contains_0");
+  expect(requireDef(b, "$list_contains_0").params).toEqual(["$0","$1"]);
+  expect(b.slice(0, requireDef(b, "$list_contains_0").formStart)).toEndWith(", template instance\n");
   expect(c).toContain("(bend.lib.b::$list_contains_0 ");
-  expect(c).not.toContain("(defun $list_contains");
-  expect(base).not.toContain("(defun $list_contains_0");
+  expect(defs(c).some((d) => d.name.startsWith("$list_contains"))).toBe(false);
+  expect(hasDef(base, "$list_contains_0")).toBe(false);
   // the template's helper is Base's, and its body is at the instance's call of it: the instance is a loop
-  expect(base).toContain("(defun $list_any_if ");
+  expect(hasDef(base, "$list_any_if")).toBe(true);
   expect(b).not.toContain("$list_any_if");
-  expect(b).toMatch(/\(defun \$list_contains_0 \(\$0 \$1\)[^]*?\(cl:go :loop\)/);
+  expect(defBody(b, "$list_contains_0")).toContain("(cl:go :loop)");
 });
 
 test("a record is filled in place unless a module's defs reach an @unsafe def: Base's own, which no module calls, do not count", () => {
   // Base has Array.fork, and an image has every def of Base
-  expect(file("base")).toContain("(defun $array_fork ");
+  expect(hasDef(file("base"), "$array_fork")).toBe(true);
   expect(fs.readFileSync(path.join(dir, "report.txt"), "utf8")).toContain("reuse bump [$a_bump]: applied, fills in b");
   expect(file("a")).toContain("(setf (box-v _b_0) $u0)");
   expect(file("a")).toContain("(defstruct (box (:constructor make-box (v w)) (:copier nil))\n  (v 0 :type bend-nat)\n");
@@ -172,7 +175,7 @@ test("an image resolves a hash import from BendHub's cache to the manifest's mod
     expect(image.exitCode, image.stderr.toString()).toBe(0);
     const src = fs.readFileSync(path.join(out, "core.lisp"), "utf8");
     expect(src).toContain("hub.m::");
-    expect(src).not.toContain("defun $twice");
+    expect(defs(src).some((d) => d.name.startsWith("$twice"))).toBe(false);
     const result = await evalImage(out, ["half", "m", "core"], '(format t "RUN=~a~%" (hub.core:run 10))');
     expect(result.code, result.err + "\n" + result.out).toBe(0);
     expect(result.out).toContain("RUN=26"); // 10/2 + 20 + 1
@@ -183,7 +186,7 @@ test("an image resolves a hash import from BendHub's cache to the manifest's mod
 
 test("Base of an image builds, and Array.fork signals when it uses its array twice", async () => {
   // Array.join is @unsafe and uses each array once: it is emitted as any def.
-  expect(file("base")).toContain("(defun $array_join (_a_0 _b_0)");
+  expect(requireDef(file("base"), "$array_join").params).toEqual(["_a_0","_b_0"]);
   const result = await evalImage(dir, [], '(handler-case (progn (bend.base::$array_fork (vector 1 2)) (write-line "NO ERROR")) (error (e) (format t "ERR: ~a~%" e)))');
   expect(result.code, result.err + "\n" + result.out).toBe(0);
   expect(result.out).toContain("ERR: bend: @unsafe def Array.fork uses a (Array<T>) more than once: duplicating a non-Data value is not supported");
@@ -351,15 +354,15 @@ test("--prune-base emits only reachable Base defs and ADTs, matches base.prune, 
     expect(baseMan).toBe(baseCli);
 
     // Unused Base defs and ADTs are dropped; reached ones stay with their image symbol names
-    expect(baseCli).not.toContain("(defun $array_fork ");
-    expect(baseCli).not.toContain("(defun $array_join ");
+    expect(hasDef(baseCli, "$array_fork")).toBe(false);
+    expect(hasDef(baseCli, "$array_join")).toBe(false);
     expect(baseCli).not.toContain("(defstruct (mtip ");
     expect(baseCli).not.toContain("(defstruct (pix ");
     expect(baseCli).not.toContain("(defstruct (fail ");
     expect(baseCli).toContain("(defstruct (bend-some ");
     expect(baseCli).toContain("(defstruct (none ");
     expect(baseCli).toContain("(deftype maybe () '(or none bend-some))");
-    expect(baseCli).toContain("(defun $list_any_if ");
+    expect(hasDef(baseCli, "$list_any_if")).toBe(true);
     expect(baseCli.length).toBeLessThan(file("base").length / 10);
 
     const names = JSON.parse(fs.readFileSync(path.join(outCli, "NAMES.json"), "utf8"));
@@ -483,7 +486,7 @@ test("--prune-base with zero Base defs and zero Base ADTs emits a warning-free e
     expect(base).toContain("(defpackage #:bend.base\n  (:use #:cl #:bend.runtime))");
     expect(base).not.toContain("(:export");
     expect(base).not.toContain("(defstruct ");
-    expect(base).not.toContain("(defun ");
+    expect(defs(base)).toHaveLength(0);
     expect(JSON.parse(fs.readFileSync(path.join(outDir, "base.map.json"), "utf8")).functions).toEqual({});
     const names = JSON.parse(fs.readFileSync(path.join(outDir, "NAMES.json"), "utf8"));
     expect(names.modules[0].ctors).toEqual({});
@@ -517,8 +520,8 @@ test("--prune-base still keeps a reached @unsafe Base def (Array.fork) and decli
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain("reuse bump [$forks_bump]: declined: parameter b: a module of the image reaches an @unsafe def, Array.fork, which may use a record twice");
     const base = fs.readFileSync(path.join(tmp, "base.lisp"), "utf8");
-    expect(base).toContain("(defun $array_fork ");
-    expect(base).not.toContain("(defun $array_join ");
+    expect(hasDef(base, "$array_fork")).toBe(true);
+    expect(hasDef(base, "$array_join")).toBe(false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

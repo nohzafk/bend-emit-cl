@@ -41,3 +41,9 @@ test("two trees: a file in one only and a file that differs each get a line", ()
   ]);
   fs.rmSync(root, { recursive: true });
 });
+
+test("compares defbend forms without rewriting them as defuns", () => {
+  const bend = buf("(bend.rt:defbend (f :inline) ((x t)) * x)");
+  expect(sameFile("a.lisp", bend, buf(";; bend: f f.bend:1\n(bend.rt:defbend (f :inline)\n  ((x t)) * x)"))).toBeNull();
+  expect(sameFile("a.lisp", bend, buf("(defun f (x) x)"))).not.toBeNull();
+});

@@ -1,3 +1,4 @@
+import { defText as defun, hasDef as has, defs } from "./def-text.ts";
 import "./setup-env.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
@@ -87,13 +88,6 @@ const MAIN = 1863688;
 // A million rounds of case b: the loop is a loop, not a recursion that exhausts the default control stack.
 const MILLION: Row = ["case_b", [1, 4000000000, 1000000], 1786157696];
 
-function defun(lisp: string, name: string): string {
-  const start = lisp.indexOf("\n(defun " + name + " ");
-  if (start < 0) throw new Error("missing defun " + name);
-  const end = lisp.indexOf("\n(", start + 1);
-  return lisp.slice(start, end < 0 ? lisp.length : end);
-}
-const has = (lisp: string, name: string): boolean => lisp.includes("\n(defun " + name + " ");
 
 function sbclArgs() {
   const sbcl = Bun.spawnSync(["sh", path.join(ROOT, "tools/check-sbcl.sh")]);
@@ -201,9 +195,9 @@ describe("sums fixture", () => {
 
   test("c: the twins of the loop over a pair carry both the product suffix and the sum suffix", () => {
     const { lisp } = variants.on;
-    const loop = lisp.match(/\(defun (\$c_go\$s\d+\$tp\d+) /)?.[1];
+    const loop = defs(lisp).find(({ name }) => /^\$c_go\$s\d+\$tp\d+$/.test(name))?.name;
     expect(loop, "a twin of c.go named by both suffixes").toBeDefined();
-    const helper = lisp.match(/\(defun (\$c_next\$mv\$tr\d+) /)?.[1];
+    const helper = defs(lisp).find(({ name }) => /^\$c_next\$mv\$tr\d+$/.test(name))?.name;
     expect(helper, "a twin of c.next that returns the pair's parts").toBeDefined();
     expect(defun(lisp, loop!)).not.toMatch(/\(make-(scgo|scturn|scstop|tuple)\b/);
     expect(defun(lisp, helper!)).toContain("(values ");
@@ -226,7 +220,7 @@ describe("sums fixture", () => {
   });
 
   test("with the pass off there is no sum twin", () => {
-    expect(variants.off.lisp).not.toMatch(/\(defun \S+\$t[pr]\d/);
+    expect(defs(variants.off.lisp).some(({ name }) => /\S+\$t[pr]\d/.test(name))).toBe(false);
   });
 
   // ---- evaluation order ----
@@ -249,7 +243,7 @@ describe("sums fixture", () => {
   test("f: the loops that need the record, walk a tree, or have a type too wide get no twin", () => {
     const { lisp } = variants.on;
     for (const fn of ["$f1_go", "$f2_down", "$f3_go", "$f4_go"]) expect(has(lisp, fn), fn).toBe(true);
-    expect(lisp).not.toMatch(/\(defun \$f\d_\w+\$t[pr]\d/);
+    expect(defs(lisp).some(({ name }) => /^\$f\d_\w+\$t[pr]\d/.test(name))).toBe(false);
   });
 
   test("--report sums: what is applied and what is declined", () => {

@@ -1,3 +1,4 @@
+import { defText } from "./def-text.ts";
 import "./setup-env.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
@@ -139,12 +140,7 @@ describe("merge fixture", () => {
     if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  function defun(name: string): string {
-    const start = lisp.indexOf("(defun " + name + " ");
-    if (start < 0) throw new Error("missing defun " + name);
-    const end = lisp.indexOf("\n(defun ", start + 1);
-    return lisp.slice(start, end < 0 ? undefined : end);
-  }
+  const defun = (name: string) => defText(lisp, name);
 
   function run(args: string[]): string {
     const r = Bun.spawnSync(args, { env: { ...process.env, BEND_NO_TELEMETRY: "1" }, timeout: 30_000 });

@@ -499,7 +499,15 @@ def main() -> int:
             return row
         files = sorted(f for f in os.listdir(to) if f.endswith(".lisp"))
         row["lisp_bytes"] = sum(os.path.getsize(os.path.join(to, f)) for f in files)
-        row["defuns"] = sum(read(os.path.join(to, f)).count("\n(defun ") for f in files)
+        row["defuns"] = sum(
+            len(
+                re.findall(
+                    r"\n\((?:defun|(?:[^:\s()]+::?)?defbend) ",
+                    read(os.path.join(to, f)),
+                )
+            )
+            for f in files
+        )
         cmd = [
             sbcl,
             "--dynamic-space-size",

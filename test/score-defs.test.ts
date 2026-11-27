@@ -118,3 +118,12 @@ test("--check: cur: is every variant that walks by a cursor, and there has to be
     "line 1: m $go: cur:self=0 fails: no variant walks by a cursor",
   ]);
 });
+
+test("scores equivalent defun and defbend bodies as the same def row", () => {
+  const legacy = "(declaim (ftype (function (list) (values list &optional)) $step))\n(defun $step (xs) (list ($step (bforce xs))))";
+  const bend = "(bend.rt:defbend ($step :inline) ((xs list)) list (list ($step (bforce xs))))";
+  const old = defunsOf("kit/a", legacy);
+  expect(old).toHaveLength(1);
+  expect(old[0]?.counts).toMatchObject({ self: 1, cons: 1, bforce: 1 });
+  expect(defunsOf("kit/a", bend)).toEqual(old);
+});

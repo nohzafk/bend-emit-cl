@@ -7,6 +7,8 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { countDefLines } from "../src/codegen/def-text.ts";
+
 const [genDir, option, packageName, ...extra] = process.argv.slice(2);
 if (!genDir || (option !== undefined && (option !== "--base-package" || !packageName || extra.length))) {
   console.error("Usage: bun bench/score-static.ts <gen-dir> [--base-package <name>]");
@@ -25,7 +27,7 @@ try {
     const calls = [...text.matchAll(/\(([a-z0-9._-]+)::?\$/g)];
     const counts = [
       Buffer.byteLength(text.replace(/^;; bend: .*\n/gm, "")),
-      text.match(/(?:^|\n)\(defun /g)?.length ?? 0,
+      countDefLines(text),
       text.match(/\(bforce /g)?.length ?? 0,
       text.match(/\(make-bthunk\s/g)?.length ?? 0,
       text.match(/ecase \$pc/g)?.length ?? 0,

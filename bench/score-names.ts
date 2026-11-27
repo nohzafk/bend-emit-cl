@@ -20,116 +20,7 @@
 // Exit 0: listed successfully or equal; 1: different; 2: bad arguments or missing path.
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-
-type Form = string | Form[] | { prefix: string; form: Form }
-  | { sign: "+" | "-"; feature: Form; form: Form | undefined };
-
-const whitespace = (c: string) => " \t\n\r\f".includes(c);
-const delimiter = (c: string) => whitespace(c) || "();\"'`,".includes(c);
-
-// Reads syntax without interning symbols, executing reader macros, or loading the image.
-function* read(text: string): Generator<Form> {
-  let i = 0;
-  const fail = (message: string): never => { throw new Error(`${message} at offset ${i}`); };
-
-  function skipTrivia() {
-    while (i < text.length) {
-      if (whitespace(text[i])) i++;
-      else if (text[i] === ";") {
-        while (i < text.length && text[i] !== "\n") i++;
-      } else if (text.startsWith("#|", i)) {
-        let depth = 1;
-        i += 2;
-        while (depth > 0 && i < text.length) {
-          if (text.startsWith("#|", i)) { depth++; i += 2; }
-          else if (text.startsWith("|#", i)) { depth--; i += 2; }
-          else i++;
-        }
-        if (depth) fail("Unclosed block comment");
-      } else break;
-    }
-  }
-
-  function required(): Form {
-    for (;;) {
-      skipTrivia();
-      const form = next();
-      if (form !== undefined) return form;
-    }
-  }
-
-  function list(): Form[] {
-    const items: Form[] = [];
-    for (;;) {
-      skipTrivia();
-      if (text[i] === ")") { i++; return items; }
-      const item = next();
-      if (item !== undefined) items.push(item);
-    }
-  }
-
-  function next(): Form | undefined {
-    const start = i;
-    const c = text[i++];
-    if (c === undefined || c === ")") return fail("Expected a form");
-    if (c === "(") return list();
-    if (c === '"') {
-      while (i < text.length) {
-        if (text[i] === '"') return text.slice(start, ++i);
-        i += text[i] === "\\" ? 2 : 1;
-      }
-      return fail("Unclosed string");
-    }
-    if (c === "'" || c === "`" || c === "," || (c === "#" && text[i] === "'")) {
-      if (c === "#" || (c === "," && "@.".includes(text[i] ?? " "))) i++;
-      return { prefix: text.slice(start, i), form: required() };
-    }
-    if (c === "#" && (text[i] === "+" || text[i] === "-")) {
-      const sign = text[i++] as "+" | "-";
-      const feature = required();
-      skipTrivia();
-      const form = next();
-      if (print(feature) === "sbcl") return sign === "+" ? form : undefined;
-      return { sign, feature, form };
-    }
-    if (c === "#" && text[i] === "(") {
-      i++;
-      return { prefix: "#", form: list() };
-    }
-    if (c === "#" && text[i] === "\\") {
-      i += 2;
-      if (i > text.length) return fail("Expected a character after #\\");
-      if (!delimiter(text[i - 1])) {
-        while (i < text.length && !delimiter(text[i])) i++;
-      }
-      return text.slice(start, i);
-    }
-    i = start;
-    let bars = false;
-    while (i < text.length && (bars || !delimiter(text[i]))) {
-      if (text[i] === "\\") i += 2;
-      else if (text[i++] === "|") bars = !bars;
-    }
-    if (bars || i > text.length) return fail("Unclosed symbol escape");
-    const token = text.slice(start, i);
-    return (token.startsWith("#:") ? token.slice(2) : token).toLowerCase();
-  }
-
-  for (;;) {
-    skipTrivia();
-    if (i === text.length) return;
-    const form = next();
-    if (form !== undefined) yield form;
-  }
-}
-
-function print(form: Form | undefined): string {
-  if (form === undefined) return "";
-  if (typeof form === "string") return form;
-  if (Array.isArray(form)) return `(${form.map(print).join(" ")})`;
-  if ("prefix" in form) return form.prefix + print(form.form);
-  return `#${form.sign}${print(form.feature)}${form.form === undefined ? "" : " " + print(form.form)}`;
-}
+import { defForm, printForm as print, readLisp, type Form } from "../src/codegen/def-text.ts";
 
 function designator(form: Form | undefined): string {
   const name = print(form);
@@ -168,6 +59,12 @@ function collect(form: Form, facts: Fact[]): void {
   }
 
   const [op, name, ...tail] = form;
+  const def = defForm(form);
+  if (def) {
+    add("fun", def.nameForm, print(def.lambdaList));
+    if (def.kind === "defbend") add("ftype", def.nameForm, print(def.ftype));
+    return;
+  }
   switch (op) {
     case "defpackage": {
       const uses: string[] = [];
@@ -199,7 +96,7 @@ function collect(form: Form, facts: Fact[]): void {
       add("struct", struct, [...constructors, ...slots.map((slot) => print(Array.isArray(slot) ? slot[0] : slot))].join(" "));
       break;
     }
-    case "defun": case "defgeneric":
+    case "defgeneric":
       add("fun", name, print(tail[0]));
       break;
     case "defmethod":
@@ -252,7 +149,7 @@ function listing(dir: string): [id: string, lines: string[]][] {
   return order.map((id, index) => {
     const facts: Fact[] = [["order", id, String(index + 1)]];
     const text = readFileSync(join(dir, id + ".lisp"), "utf8");
-    for (const form of read(text)) collect(form, facts);
+    for (const { form } of readLisp(text, true)) collect(form, facts);
     return [id, facts.sort(compareFacts).map((fact) => [id, ...fact].map(field).join("\t"))];
   });
 }

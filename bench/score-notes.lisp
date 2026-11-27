@@ -32,9 +32,13 @@
   "The top-level function the compiler is in, as it prints it after '; in: DEFUN', or the empty string."
   (let* ((context (ignore-errors (sb-c::find-error-context nil)))
          (forms (and context (sb-c::compiler-error-context-context context)))
-         (form (find-if (lambda (f) (and (consp f) (consp (rest f)) (string= (princ-to-string (first f)) "DEFUN")))
+         (form (find-if (lambda (f) (and (consp f) (consp (rest f)) (symbolp (first f))
+                                              (member (symbol-name (first f)) '("DEFUN" "DEFBEND") :test #'string=)))
                         forms :from-end t)))
-    (if form (one-line (princ-to-string (second form))) "")))
+    (if form (one-line (princ-to-string (if (and (string= (symbol-name (first form)) "DEFBEND")
+                                              (consp (second form)))
+                                         (first (second form))
+                                         (second form)))) "")))
 
 (defun fail (id reason)
   (with-open-file (out (format nil "~a/failed-module" *temp*) :direction :output :if-exists :supersede)
