@@ -240,3 +240,47 @@ first-byte bitmap asks `item.has` for each of 128 bytes of a case-folded or prop
 instructions go into a persistent binary trie, one new path a put (332 MB of nodes, 183 MB of `Some`
 held in them, of 1,449 MB a batch); each run makes a 1,024-entry transition table. Nothing the emitter
 decides from the source.
+
+## A call whose arguments are literals (measured, not done)
+
+The comparison tool once wrote every case's arguments as literals in bend's native driver, and one case
+ran in 0.005 s there against 17.6 s in the Lisp: clang inlined the whole chain into `main`, the literals
+decided the branches, and LLVM's loop deletion removed two loops of 2^32 rounds whose results nothing on
+the remaining path read (a loop it keeps when a round can fail). With the same values read at run time
+the native build runs the loops too (6.7 s): it has no rule that moves a computation below a branch. The
+driver now takes its arguments through a run-time mask.
+
+What the like would be here, and what was counted before it lands (values-phase bodies, three corpora):
+
+| | image | benchmarks | BendHub, distinct |
+|---|---:|---:|---:|
+| call sites with a literal argument | 2,105 | 6,140 | 22,129 |
+| the literal decides a branch of the callee | 227 | 188 | 3,569 |
+| of those, the callee neither declared inline nor a `$st` twin | 142 | 103 | 1,485 |
+| a decided-away arm holds a call of a loop | 87 | 47 | 485 |
+| a call left unread after the folding | 0 | 0 | 0 |
+| a binding of a call's result that some arm below does not read, movable, costly, cannot fail | 1 | 3 | 66 |
+
+- Where the callee is declared inline, SBCL folds the dead arm itself; it does not drop an unread call.
+- Nothing is left unread after the folding because `sink` has already put each binding in the arm that
+  reads it. So the rule would be branch folding only.
+- The first decided branch of the case above is five calls down: a rule of one level misses it, and 135
+  of the image's 227 sites pass the literal on.
+- The largest sites of the benchmarks (regex `bfind` by phase, `dfab` by mode) are state machines: the
+  literal is the state of the first round only. Copies made by hand for each literal: median 1.002 over
+  40 rows. One function with a label a state and direct jumps between states where the next state is a
+  literal: three rows 4% to 8% faster, the rest within noise; that is the next entry.
+- Not measured: a callee whose literal is a mode kept for the whole loop (BendHub's template `go` by
+  `iter`, the image's `wf.go`).
+
+A fact to use if this is taken up: every Bend call ends (recursion by structure or by fuel), so a pure
+call whose result nothing reads can be dropped without a proof of termination; only a call that can
+raise (a checked Nat operation, a `Fail`) must stay.
+
+## A jump whose next state is a literal (measured, not done)
+
+In a loop over a split sum, a round that jumps with a literal tag still goes through the dispatch at the
+head of the loop. Jumping straight to that state's arm, by hand on regex's `bfind` and `dfab`: 0.96,
+0.96 and 0.92 on the three rows that run them most, fasl +0.2%, allocation the same. A round there costs
+about 20 ns and the dispatch is a few tag tests; the defs are 7% to 31% of those rows and a few percent
+of the batches.
