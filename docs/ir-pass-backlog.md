@@ -299,3 +299,27 @@ the one for fields 12. What still runs to a limit there, each at most twice per 
 - a size that is already capped and still costly (5 to the power 4096 in `Rd.neg`).
 
 Each further rule reaches one or two functions.
+
+## What the sink pass leaves: branches SBCL deletes, and lambdas it does not open
+
+Not done: SBCL deletes these branches when it compiles, so nothing is left to gain at run time.
+
+The image gives 75 "deleting unreachable code" notes, 35 of them with `BEND_EMIT_SINK=0`. By the
+form deleted (7 functions and the two templates were read; the rest is sorted by shape):
+
+- 31: the division and remainder templates (`nat_divmod` in `lower/to-values.ts`, `u32_mod` in
+  `lower/intrinsics.ts`) given a literal divisor, whose "divisor is 0" arm is dead. 9 of them
+  appear only because sink put the literal there.
+- about 15: a callee sink expanded with a selector that is a literal or a known constructor
+  (`route/adapt` `result_plan`, `wire/anthropic-messages` `result_entry`, `asst_blks`). `known` in
+  `pass/normal.ts` folds a match on a product constructor only, and nothing calls `normal` after
+  sink; a fold of these would go there, run on the body sink returns in `emit-cl.ts`.
+- about 13: after an expansion the same comparison stands twice and SBCL derives the second
+  (the number reader of the toml package). No literal: a fold would need the condition carried
+  into the branch.
+- about 13: a match whose arms are equal in the source.
+
+Lambdas: one def applies a lambda written at the same place (`plan`'s `schedule`: two curried
+applications, and `applied` in `pass/sink.ts` does not look through the Let the first leaves
+around the Lam). 9 more are passed to a callee sink would expand but for its limit of 16
+expansions in one def (`wf.go` 8, `render.late` 1).
