@@ -3,7 +3,7 @@ import { C } from "../context.ts";
 import type { HTerm, Scope } from "../emit-cl.ts";
 import { ctr_live, tele_fill, tele_unbind, term_force, term_spine, tld_of, ty_adt, ty_erased_wnf, ty_wnf } from "../frontend/terms.ts";
 import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "./intrinsics.ts";
-import type { Sx } from "../opt/strictness.ts";
+import type { Sx } from "../codegen/lisp-forms.ts";
 import { reportRef } from "../report.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
 // ---- Common Lisp Code Generation ----

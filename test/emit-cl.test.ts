@@ -11,7 +11,7 @@ const argumentThunks = /\((?:make-bthunk|bforce|bpass|beager)\b/;
 const natCapSignal = (call: string): string =>
   `(assert (search "bend: a Nat past the largest immediate 2^48-1" (handler-case (progn ${call} "no signal") (error (e) (princ-to-string e)))) () "expected Nat cap from ~a" ${JSON.stringify(call)})`;
 const cursorTwin = /\(defun (\S+?)(\$cur[\d_]+(?:\$suf\d+)?) /g;
-import { sx_parse, sx_unreadable } from "../src/opt/strictness.ts";
+import { sx_parse, sx_unreadable } from "../src/codegen/lisp-forms.ts";
 import { C } from "../src/context.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");

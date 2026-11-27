@@ -8,8 +8,8 @@ import type { Node } from "../ir/node.ts";
 import { cheapSx } from "../lower/emit.ts";
 import { CL_OPTIMIZED } from "../lower/intrinsics.ts";
 import { P, bare } from "../lower/to-values.ts";
-import { sx_parse, sx_strict } from "../opt/strictness.ts";
-import type { Sx } from "../opt/strictness.ts";
+import { sx_parse, type Sx } from "../codegen/lisp-forms.ts";
+import { sx_strict } from "./form-strictness.ts";
 import type { StrictOps } from "./strict.ts";
 
 type Op = Extract<Node, { $: "Prim" | "Make" }>;

@@ -20,7 +20,6 @@ export type Ty =
 export const ANY: Ty = { k: "any" };
 export const NAT: Ty = { k: "nat" };
 export const U32: Ty = { k: "u32" };
-export const F32: Ty = { k: "f32" };
 export const CHAR: Ty = { k: "char" };
 export const BOOL: Ty = { k: "bool" };
 export const STRING: Ty = { k: "string" };

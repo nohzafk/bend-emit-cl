@@ -33,7 +33,8 @@
 // temporaries for the parts it evaluated there, so each is evaluated where and as often as it was, and r must be
 // what every end below it ends in. A def whose call is read anywhere else is no buffer loop.
 import { formOf } from "../codegen/form.ts";
-import { name_id } from "../codegen/naming.ts";
+import type { Sx } from "../codegen/lisp-forms.ts";
+import { name_id, symBare } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import { BINDING_MATCH_ENDS, callsOf, children, clone, ends as collectEnds, find, freeVars, fresh, hasJump, mapEnds, ref, rewrap, subst, through, uses, withChildren } from "../ir/node.ts";
 import { binds } from "../ir/node.ts";
@@ -41,7 +42,6 @@ import type { Def, Frames, LoopArm, Node, Piece, Unit, Var } from "../ir/node.ts
 import { BSTR, IDX } from "../ir/types.ts";
 import { headOf, readTy, unitCheck } from "../lower/heads.ts";
 import { P, bare } from "../lower/to-values.ts";
-import { sx_call_head } from "../opt/frames.ts";
 import { report, reportDefSyms, reportLocal, reportParam } from "../report.ts";
 
 type Loop = Extract<Node, { $: "Loop" }>;
@@ -64,6 +64,13 @@ export interface Looped {
   jumps: number; // the calls of itself that became a Jump, with a frame or without
   calls: number; // those a round still makes as calls
   was: boolean; // the def's body was a loop before
+}
+
+// The heads whose arguments are all evaluated, each once, whenever the form is.
+function sx_call_head(h: Sx): boolean {
+  if (typeof h !== "string") return false;
+  const s = symBare(h);
+  return s.startsWith("$") || s.startsWith("make-") || ["cons", "+", "-", "*", "1+", "1-"].includes(h);
 }
 
 /** A call, a make or an operation whose every part is evaluated, once, whenever it is: its form is such a head over its parts' forms.

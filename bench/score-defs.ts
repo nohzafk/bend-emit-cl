@@ -27,7 +27,7 @@
 //               that start with # are skipped.
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { sx_parse, type Sx } from "../src/opt/strictness.ts";
+import { sx_parse, type Sx } from "../src/codegen/lisp-forms.ts";
 
 export const COUNTS = ["loop", "self", "lazyself", "span", "tail", "slice", "strnode", "cons", "make", "thunk", "lambda", "bforce"] as const;
 export type Count = (typeof COUNTS)[number];

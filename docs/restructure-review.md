@@ -1,6 +1,6 @@
 # The emitter after the redesign: what to put in order
 
-Status: a review, for a decision. Nothing here is done.
+Status: a review and proposed order. The directory cleanup in S6 is complete.
 
 The design is settled: one whole-image analysis, by-value evaluation, an IR of two
 phases, passes on the IR, one printer. This document says what the code and the Lisp
@@ -137,14 +137,15 @@ a named stage of the pipeline; `dup-check.ts` keeps only the duplicate check.
 About a dozen fields of the context `C` and several module-level tables are written
 by one stage and read by a later one: `ON_STACK` (bounded, read by inline and
 loops), `INLINE` (inline, written again by reuse, read by the printer),
-`PAIR_TWIN_KINDS`, `LITS_TABLES`, `FWD_USED`, `REUSED`, `NO_INLINE`. Three have no
-reader: `DEFPARAMS`, `PAIRS_REPORT`, `REUSE_REPORT`. Four are never cleared: `TPL`,
+`PAIR_TWIN_KINDS`, `LITS_TABLES`, `FWD_USED`, `REUSED`, `NO_INLINE`. The dead
+`DEFPARAMS` table was removed. Tests read `PAIRS_REPORT` and `REUSE_REPORT`.
+Four tables are never cleared: `TPL`,
 `ALONE`, `TEMPLATES` and the node-keyed weak maps (these are caches, so that may be
 right, but nothing says so).
 
 Proposal: what a pass decides about a def is a field of the `Def` (`onStack`,
 `inline`, `twinKind`), validated and dumped like the rest; what belongs to a unit is
-a field of the `Unit`. The dead three are deleted.
+a field of the `Unit`.
 
 ### S4. Helpers written more than once
 
@@ -169,7 +170,8 @@ with the set of forms as its one definition; one `through`; one `find`; one
 ### S5. Lisp text outside the printer
 
 Beyond `writeUnit`: the host entry and exit of `dup-check.ts` (6 lines), the literal
-tests and tables of `match.ts` (4 lines), `FWD_PROG` in `opt/forward-string.ts`.
+tests and tables of `match.ts` (4 lines). The printer’s `FWD_PROG` is in
+`codegen/print-frames.ts`.
 The operation templates are data, in two places: `CL_OPERATIONS` (90 entries),
 `CL_OPTIMIZED` (7 types) and the `PAIR_VALUES`/`CUR_FORMS` tables of `to-values.ts`.
 They are spliced by two functions called `tpl` (`emit-cl.ts:125` on text,
@@ -178,9 +180,10 @@ They are spliced by two functions called `tpl` (`emit-cl.ts:125` on text,
 
 ### S6. Leftovers
 
-`src/opt/` (3 files, 199 lines) is what remains of the text passes:
-`forward-string.ts` (one constant), `frames.ts`, `strictness.ts`. They go to where
-their users are and the directory is removed.
+The Lisp-form reader is in `src/codegen/lisp-forms.ts`; the strictness analysis
+is in `src/pass/form-strictness.ts`. The buffer runtime is in
+`src/codegen/forward-string-runtime.ts`. Frame layout lives in `src/codegen/print-frames.ts`,
+and the call-head classifier lives in `src/pass/loops.ts`.
 
 ## 3. An order
 

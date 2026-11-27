@@ -2,10 +2,7 @@ import { children, hasJump, readsVar } from "../ir/node.ts";
 import type { Node, Var } from "../ir/node.ts";
 import { readTy } from "../lower/heads.ts";
 import { P } from "../lower/to-values.ts";
-import { FWD_PROG } from "../opt/forward-string.ts";
-import { sx_flat, sx_show } from "../opt/frames.ts";
-import { sx_parse } from "../opt/strictness.ts";
-import type { Sx } from "../opt/strictness.ts";
+import { sx_parse, type Sx } from "./lisp-forms.ts";
 import { cellLink } from "./form.ts";
 import { show, showArm, showSub } from "./print.ts";
 
@@ -19,6 +16,28 @@ import { show, showArm, showSub } from "./print.ts";
 // A loop that gives several values keeps them in the frames' result variables, and sets them together.
 // $k holds anything and a result variable starts as nil, so SBCL has no type for what is read from them: a saved
 // variable taken off $k, and a result variable read in a hole, are told their types there (readTy).
+
+const FWD_PROG = `(cl:prog ((\$fb "") (\$fp 0))\n`;
+
+function sx_flat(x: Sx): string {
+  return typeof x === "string" ? x : `(${x.map(sx_flat).join(" ")})`;
+}
+
+function sx_show(x: Sx, ind: number): string {
+  if (typeof x === "string") return x;
+  const flat = sx_flat(x);
+  if (ind + flat.length <= 112 || x.length === 0) return flat;
+  const head = x[0];
+  let s = `(${typeof head === "string" ? head : sx_show(head, ind + 1)}`;
+  let start = 1;
+  if (typeof head === "string" && x.length > 1 && ["let*", "let", "cl:prog", "cl:lambda", "lambda", "cl:return", "cl:push"].includes(head)) {
+    s += ` ${sx_show(x[1], ind + head.length + 2)}`;
+    start = 2;
+  }
+  const pad = " ".repeat(ind + 2);
+  for (let i = start; i < x.length; i++) s += `\n${pad}${sx_show(x[i], ind + 2)}`;
+  return `${s})`;
+}
 
 const one = (text: string): Sx => {
   const read = sx_parse(text);

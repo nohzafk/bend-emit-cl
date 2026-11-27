@@ -7,7 +7,7 @@ import type { Name, Scope } from "../emit-cl.ts";
 import { ctr_live, tld_of } from "../frontend/terms.ts";
 import { CL_LOCKED_SYMBOLS } from "../lower/dup-check.ts";
 import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "../lower/intrinsics.ts";
-import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS } from "../opt/forward-string.ts";
+import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS } from "./forward-string-runtime.ts";
 import { CL_RUNTIME } from "../runtime/runtime.ts";
 // ---- Naming Helpers (Case-Insensitive Safe for Common Lisp) ----
 
@@ -166,7 +166,6 @@ export const HUGE_UNIT_DEFS = 3000;
 // components; leaf: per component, the piece a leaf's name gets (v$f, v$hi);
 // code: per component, the piece a twin's name gets (f, s; r0, r1, ...).
 export type ProdKind = { type: string; make: string; acc: string[]; leaf: string[]; code: string[] };
-export const TUPLE: ProdKind = { type: "tuple", make: "make-tuple", acc: ["tuple-fst", "tuple-snd"], leaf: ["f", "s"], code: ["f", "s"] };
 // Per emitted function: the kind and the Lisp types of the components of each
 // parameter and of the result that is a product (null where it is none), for the
 // twins of product unboxing, which take or return those components apart. A

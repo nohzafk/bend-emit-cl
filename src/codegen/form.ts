@@ -3,8 +3,7 @@ import type { Node } from "../ir/node.ts";
 import { clTy, readTy } from "../lower/heads.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
 import { CUR_FORMS, P, PAIR_VALUES } from "../lower/to-values.ts";
-import { sx_parse } from "../opt/strictness.ts";
-import type { Sx } from "../opt/strictness.ts";
+import { sx_parse, type Sx } from "./lisp-forms.ts";
 import { READS_ANY, clSlotSym, ctorName, fnSym, slotDeclared } from "./naming.ts";
 import { show } from "./print.ts";
 // ---- The Form of a Node ----

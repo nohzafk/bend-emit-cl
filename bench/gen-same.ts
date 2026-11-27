@@ -5,8 +5,8 @@
 // only, then a line with the counts. Exit 0: the same; 1: not; 2: a path is missing.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { sx_parse } from "../src/opt/strictness.ts";
-import type { Sx } from "../src/opt/strictness.ts";
+import { sx_parse } from "../src/codegen/lisp-forms.ts";
+import type { Sx } from "../src/codegen/lisp-forms.ts";
 
 /** The files under `dir`, as paths from it, in order. */
 export function filesOf(dir: string): string[] {

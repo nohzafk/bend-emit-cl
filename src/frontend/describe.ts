@@ -3,7 +3,6 @@ import { clExactSym, clSlotSym, ctorName, js_tag } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import { DUMMY } from "../emit-cl.ts";
 import type { HTerm, Name, Of } from "../emit-cl.ts";
-import { DEFPARAMS } from "./file.ts";
 import { ctr_live, ctr_flds, def_foreign, dom_live, done_live, fun_of, isIOType, let_live, tele_unbind, term_open, term_spine, term_strip, tld_of, ty_adt } from "./terms.ts";
 import { CL_LOCKED_SYMBOLS } from "../lower/dup-check.ts";
 import { CL_OPTIMIZED, WORDS } from "../lower/intrinsics.ts";
@@ -342,7 +341,6 @@ export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Re
     throw e;
   }
   C.FL = file_new(book);
-  DEFPARAMS.clear();
   const adts: Record<string, AdtD> = {};
   const tyOf = (A: HTerm | null, depth = 0): Ty => {
     if (depth > 20) return { k: "no", why: "deep" };

@@ -1,9 +1,4 @@
-// ---- Strictness Pass ----
-// Asks of a body's form (codegen/form.ts) whether running it always reads a
-// parameter. The forms are few: cond, if, and/or, let/let*, the loop forms,
-// calls. A call evaluates all its arguments; a lambda does not evaluate
-// its body. sx_parse reads text as such forms, for the passes that
-// work on emitted text.
+// Lisp forms and readback for the subset of Common Lisp the emitter prints.
 
 export type Sx = string | Sx[];
 
@@ -74,42 +69,3 @@ export function sx_unreadable(src: string): boolean {
   }
   return false;
 }
-
-export function sx_strict(f: Sx, p: string): boolean {
-  if (typeof f === "string") return f === p;
-  if (f.length === 0) return false;
-  const [h, ...xs] = f;
-  const any = (ys: Sx[]) => ys.some((y) => sx_strict(y, p));
-  if (typeof h !== "string") return any(f);
-  switch (h) {
-    case "lambda": case "quote": case "function": case "declare":
-    case "cl:go":
-      return false;
-    case "and": case "or":
-      return xs.length > 0 && sx_strict(xs[0], p);
-    case "if":
-      return sx_strict(xs[0], p) || (sx_strict(xs[1], p) && sx_strict(xs[2] ?? "nil", p));
-    case "cond": {
-      const go = (i: number): boolean => {
-        if (i >= xs.length) return false;
-        const cl = xs[i] as Sx[];
-        const [c, ...body] = cl;
-        const last = i === xs.length - 1;
-        if (last && c === "t") return any(body);
-        return sx_strict(c, p) || (any(body) && go(i + 1));
-      };
-      return go(0);
-    }
-    case "let": case "let*": {
-      const binds = (xs[0] as Sx[]) ?? [];
-      return binds.some((b) => Array.isArray(b) && b.length > 1 && sx_strict(b[1], p)) || any(xs.slice(1));
-    }
-    case "cl:prog":
-      return any(xs.slice(1));
-    case "the":
-      return sx_strict(xs[1], p);
-    default:
-      return any(xs);
-  }
-}
-

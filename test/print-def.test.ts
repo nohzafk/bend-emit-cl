@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import "../src/emit-cl.ts"; // Initialize the emitter before importing its codegen modules.
 import { showDef } from "../src/codegen/print-def.ts";
 import { showFrameLoop } from "../src/codegen/print-frames.ts";
-import { sx_parse } from "../src/opt/strictness.ts";
+import { sx_parse } from "../src/codegen/lisp-forms.ts";
 import { C } from "../src/context.ts";
 import { fresh, ref, unitNew } from "../src/ir/node.ts";
 import type { Def, Node, Param, Unit } from "../src/ir/node.ts";

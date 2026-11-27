@@ -282,7 +282,7 @@ A self-tail loop that builds a string one character at a time, such as `Bytes.to
 
 A definition whose recursive ends put characters or strings in front of one self-call can write the pieces into a buffer in output order. The machine loop pass recognizes that case before trying frames. A nonrecursive end supplies the remaining string. A self-call bound by a let can be used if it is the suffix at the ends below that binding, with any pieces computed at the let still computed there. A use of the self-call outside the suffix position, or a definition whose loop runs several definitions, rules out the buffer loop.
 
-`src/codegen/print-frames.ts` prints a buffer loop with local buffer and position registers. The helpers in `src/opt/forward-string.ts` append characters or strings, grow the buffer when needed, and finish it with the nonrecursive end. The generated file includes these helpers if it uses a buffer loop and embeds its runtime; the separate runtime file includes them too. The fwd fixture writes a character before updating the loop's arguments:
+`src/codegen/print-frames.ts` prints a buffer loop with local buffer and position registers. The helpers in `src/codegen/forward-string-runtime.ts` append characters or strings, grow the buffer when needed, and finish it with the nonrecursive end. The generated file includes these helpers if it uses a buffer loop and embeds its runtime; the separate runtime file includes them too. The fwd fixture writes a character before updating the loop's arguments:
 
 ```lisp
 (multiple-value-setq ($fb $fp) (bfwd-con $fb $fp (the bend-u32 (if (= _v_0 0) 63 _v_0))))

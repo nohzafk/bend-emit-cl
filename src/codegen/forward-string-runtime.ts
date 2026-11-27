@@ -1,7 +1,4 @@
-// ---- Forward String: the runtime, and the last text passes ----
-// The pass that makes a def a loop over a buffer is src/pass/loops.ts, on the IR; its loops are
-// written by src/codegen/print-frames.ts. Here are the buffer's functions, which a file carries
-// when one of its defs uses them, and the two passes that declare types in the emitted text.
+// Buffer functions for the Forward String loops printed in print-frames.ts.
 
 export const FWD_RUNTIME_SYMBOLS = ["bfwd-grow", "bfwd-con", "bfwd-append", "bfwd-done"];
 
@@ -43,6 +40,3 @@ export const CL_FWD_RUNTIME = `
   (declare (type bend-str fb) (type fixnum fp))
   (if (= fp 0) s (bstr-append (subseq fb 0 fp) (bstr-store s))))
 `.trim();
-
-export const FWD_PROG = `(cl:prog ((\$fb "") (\$fp 0))\n`;
-

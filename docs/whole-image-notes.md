@@ -65,7 +65,7 @@ each def’s module and name there, and the module being written, `at`.
 - A def is lowered and printed with `at` set to its module: the lowering keeps text of what it
   binds. While the passes run `at` is null and every name is written with its package; the
   two places that test a symbol's text for `$` or `make-` take the package off first
-  (`symBare`, in `opt/frames.ts` and `lower/emit.ts`). `inlineCallsIn` (`lower/arena.ts`) reads
+  (`symBare`, called from `pass/loops.ts` and `lower/emit.ts`). `inlineCallsIn` (`lower/arena.ts`) reads
   the calls of a printed body back to their flat names with `imageFlat`.
 
 `bench/score-names.ts` takes two image directories with `--against` and compares every name

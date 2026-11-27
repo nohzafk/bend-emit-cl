@@ -9,7 +9,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as Bend from "../vendor/bend/bend2/bend.ts";
 import { C } from "./context.ts";
-import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS } from "./opt/forward-string.ts";
+import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS } from "./codegen/forward-string-runtime.ts";
 import { showDef } from "./codegen/print-def.ts";
 import { tailsCl } from "./pass/tails.ts";
 import { loopsCl } from "./pass/loops.ts";
@@ -20,11 +20,10 @@ import { bodyLowered, unreadOnSomePath } from "./pass/strict.ts";
 import { LIMITS, decide } from "./pass/inline.ts";
 import { STRICT_OPS } from "./pass/strict-ops.ts";
 import { headOf, reachTy } from "./lower/heads.ts";
-import { BEND_VERSION_FILE, CL_RUNTIME_SYMBOLS, DEBUG_MARK, HUGE_UNIT_DEFS, POLICY, POLICY_DEBUG, NAMES_FILE, fnSym, imageDef, namesLoad, imageFlat, imageNew, isBaseData, keyModule, clExactSym, clPublicSym, clRuntime, clSlotSym, ctorName, isBuiltinCtr, js_tag, name_id, runtimeFile, typeName } from "./codegen/naming.ts";
+import { BEND_VERSION_FILE, CL_RUNTIME_SYMBOLS, DEBUG_MARK, HUGE_UNIT_DEFS, POLICY, POLICY_DEBUG, NAMES_FILE, fnSym, imageDef, namesLoad, imageFlat, imageNew, isBaseData, keyModule, clExactSym, clPublicSym, clRuntime, clSlotSym, ctorName, isBuiltinCtr, name_id, runtimeFile, typeName } from "./codegen/naming.ts";
 import type { Names } from "./codegen/naming.ts";
 import { imageLoad, manifestRead } from "./frontend/load.ts";
 import type { Manifest } from "./frontend/load.ts";
-import { DEFPARAMS } from "./frontend/file.ts";
 import { file_book, loop_of } from "./frontend/reach.ts";
 import { ctr_live, done_live, fun_of, fun_runs, intr_of, isIOType, term_any, tld_of } from "./frontend/terms.ts";
 import { arenaBar, clSlotDefault } from "./lower/arena.ts";
@@ -49,14 +48,12 @@ import { CL_LOCKED_SYMBOLS, cl_def, dup_check, f32Entry, f32Work, host_in, host_
 import { clTypeOf } from "./lower/emit.ts";
 import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "./lower/intrinsics.ts";
 import { REPORT_PASSES, REPORT_REF, file_new, report, reportLocal, reportPicks, reportRef } from "./report.ts";
-export { TUPLE, clSlotSym, ctorName, isBuiltinCtr, js_tag, name_id, typeName } from "./codegen/naming.ts";
-export type { PairParts, ProdKind } from "./codegen/naming.ts";
+export { clSlotSym, ctorName, isBuiltinCtr, name_id, typeName } from "./codegen/naming.ts";
 export { describe } from "./frontend/describe.ts";
 export type { AdtD, CtorD, FnD, Ty } from "./frontend/describe.ts";
-export { ctr_live, fun_of, tld_of, ty_adt } from "./frontend/terms.ts";
+export { ctr_live, fun_of, tld_of } from "./frontend/terms.ts";
 export { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "./lower/intrinsics.ts";
-export { REPORT_PASSES, report, reportDefSyms, reportLocal, reportParam, reportRef } from "./report.ts";
-export type { ReportRec } from "./report.ts";
+export { REPORT_PASSES, report, reportLocal, reportRef } from "./report.ts";
 export { C };
 export type { file_new };
 
@@ -307,7 +304,6 @@ export async function emitCl(
   }
 
   C.FL = file_new(book);
-  DEFPARAMS.clear();
   C.IMAGE = image ? imageNew(image.base.package, image.modules) : null;
 
   // Collect all public non-IO, non-Base definitions

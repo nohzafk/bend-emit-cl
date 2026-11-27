@@ -1,12 +1,12 @@
 import { name_local } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import type { HTerm, Name, Of, Scope } from "../emit-cl.ts";
-import { DEFPARAMS } from "../frontend/file.ts";
 import { ctr_flds, fun_of, intr_of, op_name, term_any, term_force, term_spine, term_strip, tld_of, ty_adt, ty_ann } from "../frontend/terms.ts";
 import { TWINS, defClTypes, headOf, headParams } from "./heads.ts";
 import { show, showArm } from "../codegen/print.ts";
 import { formOf, formRead, formSame } from "../codegen/form.ts";
-import { sx_parse, sx_strict } from "../opt/strictness.ts";
+import { sx_parse } from "../codegen/lisp-forms.ts";
+import { sx_strict } from "../pass/form-strictness.ts";
 import { bodyMachine } from "./to-machine.ts";
 import { Unsupported, bodyValues } from "./to-values.ts";
 import { valuePasses } from "../pass/values.ts";
@@ -248,7 +248,6 @@ export function cl_def(k: Name): boolean {
   if (stub || loop.length === 0) {
     const params = live.map((x) => name_local(sc, x));
     headParams(k, params);
-    DEFPARAMS.set(k, params);
     if (!stub) {
       const node = bodyOf(k, sc);
       head.body = node;
@@ -266,7 +265,6 @@ export function cl_def(k: Name): boolean {
     const fx: Scope = { def: d, fresh: new Map(), binds: [] };
     const ps = srcNames(d).map((x) => name_local(fx, x));
     headParams(d, ps);
-    DEFPARAMS.set(d, ps);
     const mine: Def = { ...headOf(d), params: headOf(d).params.map((p, j) => ({ ...p, v: fresh(C.UNIT, ps[j]!, p.v.ty) })) };
     armParams.push(mine.params);
     const node = bodyOf(d, fx, mine);

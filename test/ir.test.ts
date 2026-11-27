@@ -3,7 +3,7 @@ import "../src/emit-cl.ts"; // Initialize the emitter before importing its codeg
 import { formOf } from "../src/codegen/form.ts";
 import { show } from "../src/codegen/print.ts";
 import { C } from "../src/context.ts";
-import { sx_parse } from "../src/opt/strictness.ts";
+import { sx_parse } from "../src/codegen/lisp-forms.ts";
 import { defShow, nodeShow, unitShow } from "../src/ir/dump.ts";
 import { clone, ends, fresh, freeVars, mapEnds, ref, rewrap, subst, through, unitNew, uses, varShow } from "../src/ir/node.ts";
 import type { Def, Node, Param, Pat, Unit, Var } from "../src/ir/node.ts";
