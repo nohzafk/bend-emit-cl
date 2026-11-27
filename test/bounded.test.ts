@@ -189,8 +189,8 @@ describe("bounded recursion", () => {
   test("i: the twin turns a self jump into a call and runs 256 deep on SBCL's default stack", () => {
     const code = twin("$deep_go", 2);
     expect(code).not.toContain("cl:go");
-    expect(caller("on", "i")).toContain("($deep_go$st 256 ");
-    expect(caller("off", "i")).toContain("($deep_go 256 ");
+    expect(caller("on", "i")).toMatch(/\(\$deep_go\$st 256\s/);
+    expect(caller("off", "i")).toMatch(/\(\$deep_go 256\s/);
     compare("i");
   });
 

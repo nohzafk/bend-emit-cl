@@ -8,11 +8,12 @@ import { defClTypes } from "../lower/heads.ts";
 import { LIMITS } from "../pass/inline.ts";
 import { fnSym, hugeDecl } from "./naming.ts";
 import { showBufferLoop, showCellLoop, showFrameLoop } from "./print-frames.ts";
+import { layoutDef } from "./print-layout.ts";
 import { show, showLoop } from "./print.ts";
 
-/** A defbend header; leave the body and its declarations to the caller. */
-export function defbendHead(name: string, params: string[], types: string[], result: string): string {
-  return `(defbend ${name} (${params.map((p, i) => `(${p} ${types[i]})`).join(" ")}) ${result}`;
+/** The shared writer for compiled defs and public entries. */
+export function showDefbend(name: string, params: string[], types: string[], result: string, ...body: string[]): string {
+  return layoutDef(`(defbend ${name} (${params.map((p, i) => `(${p} ${types[i]})`).join(" ")}) ${result} ${body.join(" ")})`);
 }
 
 /** The Lisp text of a machine-phase def, including its declarations. */
@@ -24,8 +25,8 @@ export function showDef(u: Unit, d: Def): string {
   const stub = C.DUP_STUBS.get(d.id);
   if (stub !== undefined) {
     const params = d.params.map((p) => show(ref(p.v)));
-    const ig = params.length > 0 ? `(declare (ignore ${params.join(" ")}))\n  ` : "";
-    return `${defbendHead(fname, params, paramTypes, result)}\n  ${ig}(error ${clQuoteString("bend: " + stub)}))\n`;
+    const ig = params.length > 0 ? `(declare (ignore ${params.join(" ")}))` : "";
+    return showDefbend(fname, params, paramTypes, result, ig, `(error ${clQuoteString("bend: " + stub)})`);
   }
 
   const node = d.body;
@@ -36,10 +37,10 @@ export function showDef(u: Unit, d: Def): string {
   const callees = inlineCallsIn(body);
   const over = (u.inline.exp.get(d.id) ?? 0) > LIMITS.caller;
   const barred = [...(over ? callees : []), ...lateInlineCallsIn(body)];
-  const noInlineDecl = barred.length > 0 ? `(declare (notinline ${barred.join(" ")}))\n  ` : "";
+  const noInlineDecl = barred.length > 0 ? `(declare (notinline ${barred.join(" ")}))` : "";
   // the kept defs every round of this loop calls, expanded here and in the inline defs it calls
   const takes = over ? [] : (u.inline.takes.get(d.id) ?? []).map((k) => fnSym(k));
-  const takesDecl = takes.length > 0 ? `(declare (inline ${takes.join(" ")}))\n  ` : "";
+  const takesDecl = takes.length > 0 ? `(declare (inline ${takes.join(" ")}))` : "";
   const kept = u.inline.kept.has(d.id) && stub === undefined;
 
   const params = d.params.map((p, i) => (slots ? slots.names[i]! : show(ref(p.v))));
@@ -61,6 +62,6 @@ export function showDef(u: Unit, d: Def): string {
     const used = identSet(body);
     unused = params.filter((p) => !used.has(p));
   }
-  const ig = unused.length > 0 ? `(declare (ignorable ${unused.join(" ")}))\n  ` : "";
-  return `${defbendHead(name, params, paramTypes, result)}\n  ${optDecl}${noInlineDecl}${takesDecl}${ig}${body})\n`;
+  const ig = unused.length > 0 ? `(declare (ignorable ${unused.join(" ")}))` : "";
+  return showDefbend(name, params, paramTypes, result, optDecl, noInlineDecl, takesDecl, ig, body);
 }

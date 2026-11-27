@@ -3,42 +3,11 @@ import { children, hasJump, readsVar } from "../ir/node.ts";
 import type { Node, Var } from "../ir/node.ts";
 import { readTy } from "../lower/heads.ts";
 import { P } from "../lower/to-values.ts";
-import { sx_parse, type Sx } from "./lisp-forms.ts";
 import { show, showArm, showSub } from "./print.ts";
 
 // ---- The Printer: a Loop with Frames ----
 // A frame saves its variables in order; its resume clause binds them in reverse stack order.
 // The stack and result variables have no declared types, so their reads say the types here.
-
-function sx_flat(x: Sx): string {
-  return typeof x === "string" ? x : `(${x.map(sx_flat).join(" ")})`;
-}
-
-function sx_show(x: Sx, ind: number): string {
-  if (typeof x === "string") return x;
-  const flat = sx_flat(x);
-  if (ind + flat.length <= 112 || x.length === 0) return flat;
-  const head = x[0];
-  let s = `(${typeof head === "string" ? head : sx_show(head, ind + 1)}`;
-  let start = 1;
-  if (typeof head === "string" && x.length > 1 && ["let*", "let", "cl:prog", "cl:lambda", "lambda", "cl:return", "cl:push", "frame-loop", "resume"].includes(head)) {
-    s += ` ${sx_show(x[1], ind + head.length + 2)}`;
-    start = 2;
-  }
-  if (head === "frame-loop") {
-    s += ` ${sx_flat(x[2]!)}`;
-    start = 3;
-  }
-  const pad = " ".repeat(ind + 2);
-  for (let i = start; i < x.length; i++) s += `\n${pad}${sx_show(x[i], ind + 2)}`;
-  return `${s})`;
-}
-
-const one = (text: string): Sx => {
-  const read = sx_parse(text);
-  if (read.length !== 1) throw new Error(`bend-emit-cl: not one form: ${text}`);
-  return read[0]!;
-};
 
 /** The loop's text. */
 export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>, { named, names } = loopSlots(loop)): string {
@@ -75,7 +44,7 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>, { named, names
         return give(x);
     }
   };
-  const out = one(showArm(named ? [] : arm.params.map((p) => p.v.hint), arm.body, 1, tail));
+  const out = showArm(named ? [] : arm.params.map((p) => p.v.hint), arm.body, 1, tail);
   // A function value made in a hole that reads the result: it reads this frame's result, so it
   // gets a binding of its own; the loop's variable is set again by the next frame.
   const held = (h: Node): string[] => {
@@ -100,14 +69,14 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>, { named, names
     const value = h.$ === "Values" ? `(values ${h.vals.map(show).join(" ")})` : show(h);
     return `(cl:let (${binds.join(" ")}) ${value})`;
   };
-  const clauses = sites.map((s): Sx => {
-    const saved = s.saved.map((v): Sx => {
+  const clauses = sites.map((s) => {
+    const saved = s.saved.map((v) => {
       const ty = readTy(v.ty);
-      return ty === null ? v.hint : [v.hint, one(ty)];
+      return ty === null ? v.hint : `(${v.hint} ${ty})`;
     });
-    return ["resume", saved, one(s.ends ? tail(s.hole) : give(s.hole, own(s.hole)))];
+    return `(resume (${saved.join(" ")}) ${s.ends ? tail(s.hole) : give(s.hole, own(s.hole))})`;
   });
-  return sx_show(["frame-loop", names, rs ?? "$r", out, ...clauses], 2);
+  return `(frame-loop (${names.join(" ")}) ${rs ? `(${rs.join(" ")})` : "$r"} ${out} ${clauses.join(" ")})`;
 }
 
 // ---- A Loop with Cells ----
@@ -133,9 +102,8 @@ export function showCellLoop(loop: Extract<Node, { $: "Loop" }>, { named, names 
         return `(done ${show(x)})`;
     }
   };
-  const out = one(showArm(named ? [] : arm.params.map((p) => p.v.hint), arm.body, 1, tail));
-  return `(collect-loop (${names.join(" ")})
-    ${sx_show(out, 4)})`;
+  const out = showArm(named ? [] : arm.params.map((p) => p.v.hint), arm.body, 1, tail);
+  return `(collect-loop (${names.join(" ")}) ${out})`;
 }
 
 // ---- A Loop with a Buffer ----
@@ -159,7 +127,6 @@ export function showBufferLoop(loop: Extract<Node, { $: "Loop" }>, { named, name
         return `(done ${show(x)})`;
     }
   };
-  const out = one(showArm(named ? [] : arm.params.map((p) => p.v.hint), arm.body, 1, tail));
-  return `(buffer-loop (${names.join(" ")})
-    ${sx_show(out, 4)})`;
+  const out = showArm(named ? [] : arm.params.map((p) => p.v.hint), arm.body, 1, tail);
+  return `(buffer-loop (${names.join(" ")}) ${out})`;
 }

@@ -52,6 +52,22 @@ test("scores every module in ORDER and sums each column", () => {
   ].join("\n") });
 });
 
+test("counts calls and dispatches when their arguments start on another line", () => {
+  const wrapped = join(dir, "wrapped");
+  mkdirSync(wrapped);
+  writeFileSync(join(wrapped, "ORDER"), "wrap\n");
+  writeFileSync(join(wrapped, "wrap.lisp"), `(defun f ()
+  (bforce
+    (make-bthunk
+      (cl:ecase
+        $pc
+        (0 (bend.base::$go))))))
+`);
+  const result = score(wrapped);
+  expect(result.code).toBe(0);
+  expect(result.out.split("\n")[1]?.split("\t").slice(2)).toEqual(["1", "1", "1", "1", "1", "1"]);
+});
+
 test("--base-package changes which calls count as base calls", () => {
   expect(score(gen, "--base-package", "kit.extra-2")).toEqual({ code: 0, err: "", out: [
     header,

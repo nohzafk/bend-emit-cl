@@ -7,7 +7,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { countDefLines } from "../src/codegen/def-text.ts";
+import { defForm, readLisp } from "../src/codegen/def-text.ts";
 
 const [genDir, option, packageName, ...extra] = process.argv.slice(2);
 if (!genDir || (option !== undefined && (option !== "--base-package" || !packageName || extra.length))) {
@@ -24,16 +24,25 @@ try {
   for (const id of order.split(/\r?\n/)) {
     if (id === "") continue;
     const text = readFileSync(join(genDir, id + ".lisp"), "utf8");
-    const calls = [...text.matchAll(/\(([a-z0-9._-]+)::?\$/g)];
-    const counts = [
-      Buffer.byteLength(text.replace(/^;; bend: .*\n/gm, "")),
-      countDefLines(text),
-      text.match(/\(bforce /g)?.length ?? 0,
-      text.match(/\(make-bthunk\s/g)?.length ?? 0,
-      text.match(/ecase \$pc/g)?.length ?? 0,
-      calls.length,
-      calls.filter((call) => call[1] === basePackage).length,
-    ];
+    const bytes = Buffer.byteLength(text.replace(/^;; bend: .*\n/gm, ""));
+    let defs = 0, forces = 0, thunks = 0, pc = 0, calls = 0, baseCalls = 0;
+    for (const _ of readLisp(text, false, {
+      onList(form, start) {
+        // Count column-zero defs, including the runtime's feature-guarded defs.
+        if ((start === 0 || text[start - 1] === "\n") && defForm(form)) defs++;
+        const [head, arg] = form;
+        if (typeof head !== "string") return;
+        if (head === "bforce" && arg !== undefined) forces++;
+        if (head === "make-bthunk" && arg !== undefined) thunks++;
+        if ((head === "ecase" || head === "cl:ecase") && arg === "$pc") pc++;
+        const call = /^([a-z0-9._-]+)::?\$/.exec(head);
+        if (call) {
+          calls++;
+          if (call[1] === basePackage) baseCalls++;
+        }
+      },
+    })) { /* consume */ }
+    const counts = [bytes, defs, forces, thunks, pc, calls, baseCalls];
     counts.forEach((count, i) => { totals[i] += count; });
     rows.push([id, ...counts].join("\t"));
   }

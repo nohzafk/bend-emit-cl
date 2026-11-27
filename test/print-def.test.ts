@@ -6,6 +6,7 @@ import { CL_RUNTIME } from "../src/runtime/runtime.ts";
 import { positionalSlotReasons } from "../src/codegen/loop-slots.ts";
 import { showLoop } from "../src/codegen/print.ts";
 import { showDef } from "../src/codegen/print-def.ts";
+import { layoutDef } from "../src/codegen/print-layout.ts";
 import { showFrameLoop } from "../src/codegen/print-frames.ts";
 import { sx_parse } from "../src/codegen/lisp-forms.ts";
 import { C } from "../src/context.ts";
@@ -47,6 +48,20 @@ test("prints the cell's type first in a $r twin's ftype", () => {
   }
 });
 
+test("lays out nested bindings and clauses without re-spelling reader tokens", () => {
+  const name = "|a symbol with spaces and an escaped \\\\ slash|";
+  const quoted = "'(#\\; #xFf `(,x) #'(lambda (p) p) \"keep  both spaces\")";
+  const input = `(defbend (Example :inline) ((x t)) *
+    (cond ((test x) x)
+          (t (let* ((a ${name}) (b (combine x ${quoted})))
+               (use a b ${quoted})))))`;
+  const text = layoutDef(input);
+  expect([...readLisp(text)].map(({ form }) => form)).toEqual([...readLisp(input)].map(({ form }) => form));
+  expect(text).toContain("  (cond\n    ((test x) x)\n    (t\n     (let* ((a ");
+  expect(text).toContain("            (b (combine ");
+  expect(text.split("\n").every((line) => line.length <= 112)).toBe(true);
+});
+
 test("prints a plain def", () => {
   const u = unitNew();
   const x = fresh(u, "_x_0", U32);
@@ -72,8 +87,7 @@ test("prints a single-arm loop with slot parameters and its ftype", () => {
   const d = def(u, "print_loop", [{ v: x }], U32,
     { $: "Loop", arms: [{ params: [{ v: a }], body: ref(a) }], entry: 0, inits: [ref(x)], ty: U32 }, ["print_loop"]);
   expect(showDef(u, d)).toBe(`(defbend $print_loop ((_x_0 bend-u32)) bend-u32
-  (tail-loop (_x_0)
-    (done _x_0)))
+  (tail-loop (_x_0) (done _x_0)))
 `);
 });
 
@@ -174,7 +188,8 @@ test("prints a loop shared by several defs: its ftype, and each arm's reads of t
   ] satisfies Extract<Node, { $: "Loop" }>["arms"];
   const d = def(u, "print_mutual", [{ v: x }], U32,
     { $: "Loop", arms, entry: 0, inits: [ref(x)], ty: U32 }, ["print_mutual", "print_other"]);
-  expect(showDef(u, d)).toBe(`(defbend ($print_mutual :shared-slots) (($0 bend-u32)) bend-u32
+  const [actual] = readLisp(showDef(u, d));
+  const [expected] = readLisp(`(defbend ($print_mutual :shared-slots) (($0 bend-u32)) bend-u32
   (let (($pc 0))
     (cl:prog ()
      :loop
@@ -186,6 +201,7 @@ test("prints a loop shared by several defs: its ftype, and each arm's reads of t
        (let* ((_y_0 (the bend-u32 $0)))
         (cl:return _y_0)))))))
 `);
+  expect(actual?.form).toEqual(expected?.form);
 });
 
 test("prints an ends frame as a round, and a value frame as a round that ends in a value", () => {

@@ -67,7 +67,7 @@ describe("sink fixture", () => {
     const late = /\(- _z_\d+ 3\)/;
     expect(ahead).not.toMatch(late);
     const arms = body.slice(match);
-    const other = arms.indexOf("(t\n");
+    const other = arms.search(/\(t\s/);
     expect(other).toBeGreaterThan(0);
     expect(arms.slice(0, other)).toMatch(late);
     expect(arms.slice(other)).not.toMatch(late);

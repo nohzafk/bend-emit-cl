@@ -37,6 +37,11 @@ export function defBody(text: string, name: string): string {
   return text.slice(bodyStart, formEnd - 1).trimEnd();
 }
 
+/** Text assertions about a def's tokens, independent of its layout. */
+export function flatBody(text: string, name: string): string {
+  return requireDef(text, name).body.map(printForm).join(" ");
+}
+
 export function defFtype(text: string, name: string): string {
   return printForm(requireDef(text, name).ftype);
 }

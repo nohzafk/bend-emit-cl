@@ -7,7 +7,7 @@ import { f32Entry } from "./f32-entry.ts";
 import { host_in, host_out } from "./host-conversions.ts";
 import { CL_LOCKED_SYMBOLS } from "./locked-symbols.ts";
 import { clExactSym, clPublicSym, fnSym } from "./naming.ts";
-import { defbendHead } from "./print-def.ts";
+import { showDefbend } from "./print-def.ts";
 
 export function entryForms(rootOuts: Name[], funSyms: Set<string>, registerFun: (s: string) => void) {
   // Emit public wrapper functions for root-module defs (no ":" namespace)
@@ -70,10 +70,10 @@ export function entryForms(rootOuts: Name[], funSyms: Set<string>, registerFun: 
     const exact = taken(clExactSym(bare)) ? kebab : clExactSym(bare);
     pubName[k] = kebab;
     pubDef.set(kebab, k).set(exact, k);
-    pubLines.push(`${defbendHead(kebab, ps, pubParamTypes, pubRetType)}\n  ${body})\n`);
+    pubLines.push(showDefbend(kebab, ps, pubParamTypes, pubRetType, body));
     registerFun(kebab);
     if (exact !== kebab) {
-      pubLines.push(`${defbendHead(exact, ps, pubParamTypes, pubRetType)}\n  (${kebab} ${ps.join(" ")}))\n`);
+      pubLines.push(showDefbend(exact, ps, pubParamTypes, pubRetType, `(${kebab} ${ps.join(" ")})`));
       registerFun(exact);
     }
   }

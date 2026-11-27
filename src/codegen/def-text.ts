@@ -6,8 +6,10 @@ export type Form = string | Form[] | { prefix: string; form: Form }
 const whitespace = (c: string) => " \t\n\r\f".includes(c);
 const delimiter = (c: string) => whitespace(c) || "();\"'`,".includes(c);
 
+type ReadOptions = { source?: boolean; onList?: (form: Form[], start: number) => void };
+
 // Reads syntax without interning symbols, executing reader macros, or loading the image.
-export function* readLisp(text: string, normalize = false, onLineList?: (form: Form[]) => void): Generator<LocatedForm> {
+export function* readLisp(text: string, normalize = false, { source, onList }: ReadOptions = {}): Generator<LocatedForm> {
   let depth = 0;
   let itemStarts: number[] = [];
   let i = 0;
@@ -17,8 +19,10 @@ export function* readLisp(text: string, normalize = false, onLineList?: (form: F
     while (i < text.length) {
       if (whitespace(text[i])) i++;
       else if (text[i] === ";") {
+        if (source) fail("Unexpected comment in generated definition");
         while (i < text.length && text[i] !== "\n") i++;
       } else if (text.startsWith("#|", i)) {
+        if (source) fail("Unexpected comment in generated definition");
         let depth = 1;
         i += 2;
         while (depth > 0 && i < text.length) {
@@ -47,7 +51,7 @@ export function* readLisp(text: string, normalize = false, onLineList?: (form: F
       if (text[i] === ")") {
         i++;
         depth--;
-        if (start === 0 || text[start - 1] === "\n") onLineList?.(items);
+        onList?.(items, start);
         return items;
       }
       const itemStart = i;
@@ -80,7 +84,7 @@ export function* readLisp(text: string, normalize = false, onLineList?: (form: F
       const feature = required();
       skipTrivia();
       const form = next();
-      if (printForm(feature).toLowerCase() === "sbcl") return sign === "+" ? form : undefined;
+      if (!source && printForm(feature).toLowerCase() === "sbcl") return sign === "+" ? form : undefined;
       return { sign, feature, form };
     }
     if (c === "#" && text[i] === "(") {
@@ -216,11 +220,4 @@ export function defsIn(text: string): TextDef[] {
       bodyStart: entry.itemStarts[def.bodyIndex] ?? entry.end - 1 });
   }
   return defs;
-}
-
-// Static image scores count column-zero defs, including the forms in the runtime's feature guards.
-export function countDefLines(text: string): number {
-  let count = 0;
-  for (const _ of readLisp(text, false, (form) => { if (defForm(form)) count++; })) { /* consume */ }
-  return count;
 }
