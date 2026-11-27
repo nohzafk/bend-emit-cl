@@ -502,7 +502,7 @@ def main() -> int:
         row["defuns"] = sum(
             len(
                 re.findall(
-                    r"\n\((?:defun|(?:[^:\s()]+::?)?defbend) ",
+                    r"\n\((?:defun|(?:[^:\s()]+::?)?defbend)\s",
                     read(os.path.join(to, f)),
                 )
             )
