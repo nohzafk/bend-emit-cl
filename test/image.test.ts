@@ -1,4 +1,4 @@
-import { defBody, defs, hasDef, requireDef } from "./def-text.ts";
+import { defBody, defs, defText, hasDef, requireDef } from "./def-text.ts";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -121,16 +121,56 @@ test("a record is filled in place unless a module's defs reach an @unsafe def: B
   }
 });
 
-async function evalImage(dir: string, modules: string[], form: string) {
+async function evalImage(dir: string, modules: string[], form: string, clean: string[] = []) {
   const script = path.join(dir, "run.lisp");
   fs.writeFileSync(script, [
-    ...["runtime", "base", ...modules].map((m) => `(load (compile-file ${JSON.stringify(path.join(dir, m + ".lisp"))}))`),
+    ...["runtime", "base", ...modules].map((m) => {
+      const source = JSON.stringify(path.join(dir, m + ".lisp"));
+      if (!clean.includes(m)) return `(load (compile-file ${source}))`;
+      return `(multiple-value-bind (fasl warnings-p failure-p) (compile-file ${source})
+                  (when (or warnings-p failure-p) (error "Compilation was not clean: ~a" ${source}))
+                  (load fasl))`;
+    }),
     form,
   ].join("\n"));
   const proc = Bun.spawn([SBCL, "--script", script], { stdout: "pipe", stderr: "pipe", timeout: 120_000 });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { out, err, code };
 }
+
+test.each([
+  ["tail", "0", "7"],
+  ["collect", "nil", "(3 3 3)"],
+  ["buffer", '""', '"xxx!"'],
+  ["frame", "0", "7"],
+])("%s-loop inlines across image packages", async (kind, seed, expected) => {
+  const a = file("a");
+  const c = file("c");
+  const callee = `$loop_${kind}`;
+  const caller = `$run_${kind}`;
+  const entry = `run-${kind}`;
+  const def = requireDef(a, callee);
+  expect(def.inline).toBe(true);
+  const loop = def.body.at(-1);
+  expect(Array.isArray(loop) && loop[0]).toBe(`${kind}-loop`);
+  expect(defBody(c, caller)).toContain(`(declare (inline bend.a::${callee}))`);
+  expect(defBody(c, caller)).toContain(`(bend.a::${callee} `);
+
+  // Compile just this caller in c's package so an error in another caller cannot mask its result.
+  const module = `c-${kind}`;
+  const source = path.join(dir, module + ".lisp");
+  const header = c.slice(0, defs(c)[0]!.start);
+  fs.writeFileSync(source, [header, defText(c, caller), defText(c, entry)].join("\n"));
+  try {
+    const { out, err, code } = await evalImage(dir, ["a", module],
+      `(format t "~%RESULT ~s~%" (bend.c:${entry} 1 3 ${seed}))`, ["a", module]);
+    expect(code, err).toBe(0);
+    expect(out.split("\n").find((l) => l.startsWith("RESULT"))).toBe(`RESULT ${expected}`);
+  } finally {
+    fs.rmSync(source, { force: true });
+    fs.rmSync(path.join(dir, module + ".fasl"), { force: true });
+  }
+}, 30_000);
 
 test("the image loads in SBCL in the manifest's order and computes what the modules define", async () => {
   const forms = [
