@@ -45,9 +45,9 @@ class Comparison:
 
 log = work / "run/results.jsonl"
 with patch.object(sweep.subprocess, "Popen", Comparison), contextlib.redirect_stdout(io.StringIO()):
-    sweep.run_values(str(work), str(root), {"BEND_LIB": str(lib)}, 1, 1, 2, units)
+    sweep.run_values(str(work), str(root), {"BEND_LIB": str(lib)}, 1, 1, 300, 2, units)
     first = log.read_bytes()
-    sweep.run_values(str(work), str(root), {"BEND_LIB": str(lib)}, 1, 1, 2, units)
+    sweep.run_values(str(work), str(root), {"BEND_LIB": str(lib)}, 1, 1, 300, 2, units)
 assert log.read_bytes() == first
 assert sorted(called) == sorted(compared), called
 rows = [json.loads(line) for line in first.splitlines()]
