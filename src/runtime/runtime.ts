@@ -22,14 +22,24 @@ export const CL_RUNTIME = `
             (list (list* 'defun name (mapcar #'first parameters) body))
             (when (member :kept options) (list (list 'declaim (list 'notinline name)))))))
 
+;; The local macros of the loop forms below are on the symbols the form itself spells: a loop
+;; inlined into another package's code keeps the symbols of the package it was read in.
+(cl:eval-when (:compile-toplevel :load-toplevel :execute)
+  (cl:defun %local-name (name tree)
+    (labels ((find-in (x)
+               (cond ((and (symbolp x) x (string= (symbol-name x) name)) (return-from %local-name x))
+                     ((consp x) (find-in (car x)) (find-in (cdr x))))))
+      (find-in tree)
+      (intern name *package*))))
+
 (cl:defmacro tail-loop (slots body)
   \`(cl:prog ()
       :loop
-       (cl:macrolet ((,(intern "AGAIN" *package*) (&rest args)
+       (cl:macrolet ((,(%local-name "AGAIN" body) (&rest args)
                        (list 'cl:progn
                              (cons 'cl:psetq (mapcan #'list ',slots args))
                              '(cl:go :loop)))
-                     (,(intern "DONE" *package*) (value)
+                     (,(%local-name "DONE" body) (value)
                        (list 'cl:return value)))
          ,body)))
 
@@ -42,15 +52,15 @@ export const CL_RUNTIME = `
     \`(cl:prog ((,head nil) (,last nil) (,result nil))
         (declare (type list ,head ,result) (type (or null cons) ,last))
         :loop
-         (cl:macrolet ((,(intern "COLLECT" *package*) (element)
+         (cl:macrolet ((,(%local-name "COLLECT" body) (element)
                          (list 'cl:let (list (list ',cell (list 'cons element nil)))
                                '(cl:if ,last (cl:setf (cl:cdr ,last) ,cell) (cl:setq ,head ,cell))
                                '(cl:setq ,last ,cell)))
-                       (,(intern "AGAIN" *package*) (&rest args)
+                       (,(%local-name "AGAIN" body) (&rest args)
                          (list 'cl:progn
                                (cons 'cl:psetq (mapcan #'list ',slots args))
                                '(cl:go :loop)))
-                       (,(intern "DONE" *package*) (value)
+                       (,(%local-name "DONE" body) (value)
                          (list 'cl:progn (list 'cl:setq ',result value) '(cl:go :done))))
            ,body)
         :done
@@ -64,15 +74,15 @@ export const CL_RUNTIME = `
     \`(cl:prog ((,buffer "") (,pos 0))
         (declare (type bend-str ,buffer) (type fixnum ,pos))
         :loop
-         (cl:macrolet ((,(intern "PUT-CHAR" *package*) (piece)
+         (cl:macrolet ((,(%local-name "PUT-CHAR" body) (piece)
                          (list 'multiple-value-setq '(,buffer ,pos) (list 'bfwd-con ',buffer ',pos piece)))
-                       (,(intern "PUT-STRING" *package*) (piece)
+                       (,(%local-name "PUT-STRING" body) (piece)
                          (list 'multiple-value-setq '(,buffer ,pos) (list 'bfwd-append ',buffer ',pos piece)))
-                       (,(intern "AGAIN" *package*) (&rest args)
+                       (,(%local-name "AGAIN" body) (&rest args)
                          (list 'cl:progn
                                (cons 'cl:psetq (mapcan #'list ',slots args))
                                '(cl:go :loop)))
-                       (,(intern "DONE" *package*) (value)
+                       (,(%local-name "DONE" body) (value)
                          (list 'cl:return (list 'bfwd-done ',buffer ',pos value))))
            ,body))))
 
@@ -84,7 +94,7 @@ export const CL_RUNTIME = `
          (pop-form (list 'cl:pop stack)))
     (labels ((resume-form (clause)
                (destructuring-bind (resume saved form) clause
-                 (assert (eq resume (intern "RESUME" *package*)))
+                 (assert (string= (symbol-name resume) "RESUME"))
                  (cond (saved
                         \`(let* ,(loop for var in (reverse saved)
                                      collect (if (consp var)
@@ -93,23 +103,23 @@ export const CL_RUNTIME = `
                            ,form))
                        (many form)
                        (t \`(cl:progn ,pop-form ,form))))))
-      \`(cl:macrolet ((,(intern "AGAIN" *package*) (&rest args)
+      \`(cl:macrolet ((,(%local-name "AGAIN" (cons body clauses)) (&rest args)
                        (list 'cl:progn
                              (cons 'cl:psetq (mapcan #'list ',slots args))
                              '(cl:go :loop)))
-                     (,(intern "SAVE" *package*) ,(if many '(site saved) '(saved))
+                     (,(%local-name "SAVE" (cons body clauses)) ,(if many '(site saved) '(saved))
                        (cons 'cl:progn
                              (append (mapcar (lambda (var) (list 'cl:push var ',stack))
                                              ,(if many 'saved '(or saved '(nil))))
                                      ,(when many \`(list (list 'cl:push site ',stack))))))
-                     (,(intern "YIELD" *package*) (&rest args)
+                     (,(%local-name "YIELD" (cons body clauses)) (&rest args)
                        (assert (= (length args) ,(length results)))
                        (list 'cl:progn
                              ,(if values-p
                                   \`(cons 'cl:psetq (mapcan #'list ',results args))
                                   \`(list 'cl:setq ',result (first args)))
                              '(cl:go :unwind)))
-                     (,(intern "YIELD-VALUES" *package*) (value)
+                     (,(%local-name "YIELD-VALUES" (cons body clauses)) (value)
                        (list 'cl:progn
                              (list 'cl:multiple-value-setq ',results value)
                              '(cl:go :unwind))))
