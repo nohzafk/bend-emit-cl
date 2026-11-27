@@ -30,7 +30,7 @@ export function sx_strict(f: Sx, p: string): boolean {
       const binds = (xs[0] as Sx[]) ?? [];
       return binds.some((b) => Array.isArray(b) && b.length > 1 && sx_strict(b[1], p)) || any(xs.slice(1));
     }
-    case "cl:prog": case "tail-loop":
+    case "cl:prog": case "tail-loop": case "collect-loop": case "buffer-loop":
       return any(xs.slice(1));
     case "the":
       return sx_strict(xs[1], p);

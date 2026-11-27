@@ -3,7 +3,6 @@ import type { Node, Var } from "../ir/node.ts";
 import { readTy } from "../lower/heads.ts";
 import { P } from "../lower/to-values.ts";
 import { sx_parse, type Sx } from "./lisp-forms.ts";
-import { cellLink } from "./form.ts";
 import { show, showArm, showSub } from "./print.ts";
 
 // ---- The Printer: a Loop with Frames ----
@@ -16,8 +15,6 @@ import { show, showArm, showSub } from "./print.ts";
 // A loop that gives several values keeps them in the frames' result variables, and sets them together.
 // $k holds anything and a result variable starts as nil, so SBCL has no type for what is read from them: a saved
 // variable taken off $k, and a result variable read in a hole, are told their types there (readTy).
-
-const FWD_PROG = `(cl:prog ((\$fb "") (\$fp 0))\n`;
 
 function sx_flat(x: Sx): string {
   return typeof x === "string" ? x : `(${x.map(sx_flat).join(" ")})`;
@@ -131,10 +128,6 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
 }
 
 // ---- A Loop with Cells ----
-// The loop keeps the first cell of the list it builds in $head and the last in $last. A Jump with a cell makes the
-// cell, (cons e nil), links it into $last's tail or makes it $head, sets the slots and goes to :loop. A round that
-// ends in a value sets $r and goes to :done, which returns $r when the loop made no cell, and else puts $r in the
-// last cell's tail and returns $head. The cells are the loop's own until it returns: no one else sees a tail set.
 export function showCellLoop(loop: Extract<Node, { $: "Loop" }>): string {
   const arm = loop.arms[0];
   if (!loop.cells || !arm || loop.arms.length !== 1) throw new Error("bend-emit-cl: showCellLoop takes a loop of one arm with cells");
@@ -147,25 +140,22 @@ export function showCellLoop(loop: Extract<Node, { $: "Loop" }>): string {
       case "Fail":
         return show(x);
       case "Jump": {
-        const steps = [...(x.cell ? [sx_flat(cellLink(one(show(x.cell))))] : []), `(cl:psetq ${x.args.map((a, i) => `$${i} ${show(a)}`).join(" ")})`, "(cl:go :loop)"];
-        return `(cl:progn ${steps.join(" ")})`;
+        const again = `(again${x.args.map((a) => ` ${show(a)}`).join("")})`;
+        return x.cell ? `(cl:progn (collect ${show(x.cell)}) ${again})` : again;
       }
       default:
         // a choice that goes round at one end, and a type said around one: each end is written as an end
         if (x.$ === "Prim" && x.op === P.if && hasJump(x)) return `(if ${show(x.args[0]!)} ${tail(x.args[1]!)} ${tail(x.args[2]!)})`;
         if (x.$ === "Prim" && x.op === P.the && hasJump(x.args[1]!)) return tail(x.args[1]!);
-        return `(cl:progn (cl:setq $r ${show(x)}) (cl:go :done))`;
+        return `(done ${show(x)})`;
     }
   };
   const out = one(showArm(arm.params.map((p) => p.v.hint), arm.body, 1, tail));
-  const vars: Sx[] = [["$head", "nil"], ["$last", "nil"], ["$r", "nil"]];
-  const decl: Sx = ["declare", ["type", "list", "$head", "$r"], ["type", ["or", "null", "cons"], "$last"]];
-  return sx_show(["cl:prog", vars, decl, ":loop", out, ":done", ["cl:when", ["cl:null", "$last"], ["cl:return", "$r"]], ["cl:setf", ["cl:cdr", "$last"], "$r"], ["cl:return", "$head"]], 2);
+  return `(collect-loop (${arm.params.map((_, i) => `$${i}`).join(" ")})
+    ${sx_show(out, 4)})`;
 }
 
 // ---- A Loop with a Buffer ----
-// The buffer is $fb, written below $fp. A Jump writes its pieces (bfwd-con a character, bfwd-append a string), sets
-// the slots and goes to :loop; a round that ends in a value returns the buffer joined in front of it (bfwd-done).
 export function showBufferLoop(loop: Extract<Node, { $: "Loop" }>): string {
   const arm = loop.arms[0];
   if (!loop.buffer || !arm || loop.arms.length !== 1) throw new Error("bend-emit-cl: showBufferLoop takes a loop of one arm with a buffer");
@@ -178,13 +168,15 @@ export function showBufferLoop(loop: Extract<Node, { $: "Loop" }>): string {
       case "Fail":
         return show(x);
       case "Jump": {
-        const writes = (x.pieces ?? []).map((p) => `(multiple-value-setq ($fb $fp) (${p.char ? "bfwd-con" : "bfwd-append"} $fb $fp ${show(p.e)}))`);
-        return `(cl:progn ${[...writes, `(cl:psetq ${x.args.map((a, i) => `$${i} ${show(a)}`).join(" ")})`, "(cl:go :loop)"].join(" ")})`;
+        const writes = (x.pieces ?? []).map((p) => `(${p.char ? "put-char" : "put-string"} ${show(p.e)})`);
+        const again = `(again${x.args.map((a) => ` ${show(a)}`).join("")})`;
+        return writes.length === 0 ? again : `(cl:progn ${[...writes, again].join(" ")})`;
       }
       default:
-        return `(cl:return (bfwd-done $fb $fp ${show(x)}))`;
+        return `(done ${show(x)})`;
     }
   };
   const out = one(showArm(arm.params.map((p) => p.v.hint), arm.body, 1, tail));
-  return `${FWD_PROG}   (declare (type bend-str $fb) (type fixnum $fp))\n   :loop\n    ${sx_show(out, 4)})`;
+  return `(buffer-loop (${arm.params.map((_, i) => `$${i}`).join(" ")})
+    ${sx_show(out, 4)})`;
 }

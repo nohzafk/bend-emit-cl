@@ -55,6 +55,15 @@ test("plain loops count the same as their expansion", () => {
   expect(defunsOf("m", plain)).toEqual(defunsOf("m", old));
 });
 
+test("cell and buffer loops count the same as their expansions", () => {
+  const cell = "(defun $go ($0) (collect-loop ($0) (cl:progn (collect (list $0)) (again ($next $0)))))";
+  const cellOld = "(defun $go ($0) (cl:prog (($head nil) ($last nil) ($r nil)) :loop (cl:progn (cl:let (($cell (cons (list $0) nil))) (cl:if $last (cl:setf (cl:cdr $last) $cell) (cl:setq $head $cell)) (cl:setq $last $cell)) (cl:psetq $0 ($next $0)) (cl:go :loop))))";
+  const buffer = "(defun $go ($0) (buffer-loop ($0) (cl:progn (put-char $0) (put-string (bstr-tail $0)) (again ($next $0)))))";
+  const bufferOld = '(defun $go ($0) (cl:prog (($fb "") ($fp 0)) :loop (cl:progn (multiple-value-setq ($fb $fp) (bfwd-con $fb $fp $0)) (multiple-value-setq ($fb $fp) (bfwd-append $fb $fp (bstr-tail $0))) (cl:psetq $0 ($next $0)) (cl:go :loop))))';
+  expect(defunsOf("m", cell)).toEqual(defunsOf("m", cellOld));
+  expect(defunsOf("m", buffer)).toEqual(defunsOf("m", bufferOld));
+});
+
 test("only the defuns named $..., a def's variants with it", () => {
   const ds = defunsOf("kit/a", LOOP);
   expect(ds.map((d) => d.defun)).toEqual(["$walk", "$walk$s1", "$walker"]);

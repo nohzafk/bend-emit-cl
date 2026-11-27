@@ -1175,15 +1175,16 @@ def walk(n: Nat, a: Nat) -> Nat:
     // $copies takes a pair: its rounds run in the twin that takes the pair's parts.
     expect(defOf("$copies")).toContain("($copies$s1 ");
     for (const f of ["$clean$cur0", "$esc$cur0", "$upto$cur0", "$pad", "$joinl", "$codes", "$copies$s1", "$bound"]) {
-      expect(defOf(f), f).toContain("(bfwd-done ");
+      expect(defOf(f), f).toContain("(buffer-loop (");
+      expect(defOf(f), f).toContain("(done ");
       expect(defOf(f).split("(" + f + " ").length, f + " calls itself").toBe(1);
     }
     // The recursive result read twice is bound to a name: a frame on the heap for what is done with it, and no buffer.
     expect(defOf("$twice$cur0")).not.toContain("($twice$cur0 ");
     expect(defOf("$twice$cur0")).toContain("(cl:push _c_0 $k)");
     expect(defOf("$twice$cur0")).toContain("(cl:setq $r (bstr-append _x_0 _r_0))");
-    expect(defOf("$twice$cur0")).not.toContain("bfwd");
-    expect(defOf("$twice")).not.toContain("bfwd");
+    expect(defOf("$twice$cur0")).not.toContain("(buffer-loop ");
+    expect(defOf("$twice")).not.toContain("(buffer-loop ");
     // expected values: bend's run of the fixture (bend fwd.bend), but for the code
     // points that are not Unicode scalars, which are the runtime's (bchar), and the
     // 1,000,000 characters, which bend's interpreter does not get through
@@ -1269,7 +1270,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     }
     // a declaration of a parameter the body does not read names the slot the defun has now
     // spare's cons is a cell loop
-    expect(defOf(lispSrc, "$spare")).toContain(":done");
+    expect(defOf(lispSrc, "$spare")).toContain("(collect-loop (");
     expect(defOf(lispSrc, "$spare")).toContain("(declare (ignorable $1))");
     // one site, one value: one cons a frame
     expect(defOf(lispSrc, "$inc").match(/\(cl:push /g)?.length).toBe(1);
@@ -1294,7 +1295,8 @@ def walk(n: Nat, a: Nat) -> Nat:
   test("frames: a recursive argument under a multiple-value binding still becomes a loop, here one with cells", () => {
     const src = fs.readFileSync(emitted.frames.lispPath, "utf8");
     const twin = defText(src, "$fltf_go$s1");
-    expect(twin).toContain("(cl:setq $last $cell)");
+    expect(twin).toContain("(collect-loop ($0 $1 $2)");
+    expect(twin).toContain("(collect _p_f_0)");
     expect(twin).not.toContain("$k");
     expect(twin).not.toContain("($fltf_go$s1 ");
   });
@@ -1371,18 +1373,19 @@ def walk(n: Nat, a: Nat) -> Nat:
     const src = fs.readFileSync(emitted.cells.lispPath, "utf8");
     for (const f of ["$scale", "$add", "$take", "$bump", "$nonzero", "$pows"]) {
       const d = defText(src, f);
-      expect(d, f).toContain("(cl:setq $last $cell)");
+      expect(d, f).toContain("(collect-loop (");
+      expect(d, f).toContain("(collect ");
       expect(d, f).not.toContain("$k");
       expect(d, f).not.toContain(":unwind");
       expect(d.split(`(${f} `).length, `${f} calls itself`).toBe(1);
     }
     // two sites with a cell each
-    expect(defText(src, "$bump").match(/\(\$cell \(cons /g)?.length).toBe(2);
+    expect(defText(src, "$bump").match(/\(collect /g)?.length).toBe(2);
     // a list given back at the end is the last cell's tail
-    expect(defText(src, "$add")).toContain("(cl:setq $r _b_0)");
+    expect(defText(src, "$add")).toContain("(done _b_0)");
     // the cell's value is computed in the round, before the next round's arguments: written first, computed first
     const pows = defText(src, "$pows").replace(/\s+/g, " ");
-    expect(pows).toContain("(cl:let (($cell (cons ($pow2 _x_0) nil))) (cl:if $last (cl:setf (cl:cdr $last) $cell) (cl:setq $head $cell)) (cl:setq $last $cell)) (cl:psetq $0 _t_0) (cl:go :loop)");
+    expect(pows).toContain("(cl:progn (collect ($pow2 _x_0)) (again _t_0))");
     const script = [
       "(defun u32 (x) (logand x #xffffffff))",
       "(assert (equal (bend.cells:main) '(25 31 25 12)) () \"main ~a\" (bend.cells:main))",
@@ -1416,8 +1419,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(hasDef(src, "$bad_cur$cur1")).toBe(true);
     for (const f of ["$bad", "$bad_poly", "$bad_cur", "$bad_cur$cur1"]) {
       const d = defText(src, f);
-      expect(d, f).not.toContain("$head");
-      expect(d, f).not.toContain("$last");
+      expect(d, f).not.toContain("(collect-loop ");
     }
     // a cell loop declares its head a list: here a U32 or an argument's value
     const fasl = path.join(tmpDir, "cells_dep_own.fasl");
@@ -1521,7 +1523,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(C.REUSE_REPORT).toEqual(["$r_bump _o_0"]);
     const src = fs.readFileSync(res.lispPath, "utf8");
     for (const f of ["$bars", "$fence_go", "$q_keep", "$cut_go$mv", "$cut_of$s0", "$r_bump"]) expect(defText(src, f), f).toContain('"|"');
-    expect(defText(src, "$bars")).toContain("(bfwd-done ");
+    expect(defText(src, "$bars")).toContain("(buffer-loop (");
     expect(defText(src, "$fence_go")).toContain("(bsb-con ");
     expect(defText(src, "$q_keep")).toContain(" _o_0 (make-q ");
     expect(defText(src, "$r_bump")).not.toContain("make-r");

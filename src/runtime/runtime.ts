@@ -33,6 +33,49 @@ export const CL_RUNTIME = `
                        (list 'cl:return value)))
          ,body)))
 
+;; Cells belong to the loop until it returns: no other code sees a tail set.
+(cl:defmacro collect-loop (slots body)
+  (let ((head (intern "$HEAD" *package*))
+        (last (intern "$LAST" *package*))
+        (result (intern "$R" *package*))
+        (cell (intern "$CELL" *package*)))
+    \`(cl:prog ((,head nil) (,last nil) (,result nil))
+        (declare (type list ,head ,result) (type (or null cons) ,last))
+        :loop
+         (cl:macrolet ((,(intern "COLLECT" *package*) (element)
+                         (list 'cl:let (list (list ',cell (list 'cons element nil)))
+                               '(cl:if ,last (cl:setf (cl:cdr ,last) ,cell) (cl:setq ,head ,cell))
+                               '(cl:setq ,last ,cell)))
+                       (,(intern "AGAIN" *package*) (&rest args)
+                         (list 'cl:progn
+                               (cons 'cl:psetq (mapcan #'list ',slots args))
+                               '(cl:go :loop)))
+                       (,(intern "DONE" *package*) (value)
+                         (list 'cl:progn (list 'cl:setq ',result value) '(cl:go :done))))
+           ,body)
+        :done
+         (cl:when (cl:null ,last) (cl:return ,result))
+         (cl:setf (cl:cdr ,last) ,result)
+         (cl:return ,head))))
+
+(cl:defmacro buffer-loop (slots body)
+  (let ((buffer (intern "$FB" *package*))
+        (pos (intern "$FP" *package*)))
+    \`(cl:prog ((,buffer "") (,pos 0))
+        (declare (type bend-str ,buffer) (type fixnum ,pos))
+        :loop
+         (cl:macrolet ((,(intern "PUT-CHAR" *package*) (piece)
+                         (list 'multiple-value-setq '(,buffer ,pos) (list 'bfwd-con ',buffer ',pos piece)))
+                       (,(intern "PUT-STRING" *package*) (piece)
+                         (list 'multiple-value-setq '(,buffer ,pos) (list 'bfwd-append ',buffer ',pos piece)))
+                       (,(intern "AGAIN" *package*) (&rest args)
+                         (list 'cl:progn
+                               (cons 'cl:psetq (mapcan #'list ',slots args))
+                               '(cl:go :loop)))
+                       (,(intern "DONE" *package*) (value)
+                         (list 'cl:return (list 'bfwd-done ',buffer ',pos value))))
+           ,body))))
+
 (deftype bend-nat () '(unsigned-byte 48))
 (deftype bend-u32 () '(unsigned-byte 32))
 

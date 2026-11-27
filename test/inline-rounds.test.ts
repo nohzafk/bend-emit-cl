@@ -19,6 +19,10 @@ test("the scans for calls of inline defs read past a string and a character, and
   try {
     expect(inlineCallsIn(body)).toEqual(["$a", "$b"]);
     expect(lateInlineCallsIn(body)).toEqual(["$d"]);
+    C.INLINE_FNS.add("$fb").add("$head").add("$cell").add("$0");
+    expect(inlineCallsIn('(buffer-loop ($0) (put-char ($a 1)))')).toEqual(["$fb", "$a"]);
+    expect(inlineCallsIn('(collect-loop ($0) (list ($a 1) "(collect bogus)" (collect ($b 2))))'))
+      .toEqual(["$head", "$a", "$cell", "$b"]);
     expect(inlineCallsIn('(f "($a 1)" #\\( "($b 2)")')).toEqual([]);
   } finally {
     C.INLINE_FNS = prev.fns;

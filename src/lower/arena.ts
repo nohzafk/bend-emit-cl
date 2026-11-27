@@ -70,7 +70,16 @@ export function arenaBar(A: HTerm | null, param: boolean, seen = new Set<string>
 }
 
 // A call is found in the body's code: what a string or a character of it spells is no call.
-const codeOf = (body: string): string => body.replace(/#\\.|"(?:[^"\\]|\\.)*"/g, '""');
+function codeOf(body: string): string {
+  const code = body.replace(/#\\.|"(?:[^"\\]|\\.)*"/g, '""');
+  // Keep the same declaration decisions: the scans see the expansion's $-headed
+  // bindings as well as its calls, but not the macro's list of slots.
+  if (code.startsWith("(collect-loop "))
+    return code.replace(/^\(collect-loop \([^()]*\)/, '(($head nil) ($last nil) ($r nil))').replace(/\(collect(?=\s)/g, '($cell');
+  if (code.startsWith("(buffer-loop "))
+    return code.replace(/^\(buffer-loop \([^()]*\)/, '(($fb "") ($fp 0))');
+  return code;
+}
 
 /** The defs declared inline that the body's text calls, each once, in the order it names them. */
 export function inlineCallsIn(body: string): string[] {
