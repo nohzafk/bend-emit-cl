@@ -174,6 +174,7 @@ export type PairPart = { t: string; sub: PairParts };
 export type PairParts = { k: ProdKind; parts: PairPart[] } | null;
 const BUILTIN_CTRS = new Set(["Tuple", "LT", "EQ", "GT", "WNil", "WCon"]);
 export const CL_RUNTIME_SYMBOLS = new Set([
+  "defbend",
   "bend-nat", "bend-u32", "bend-cmp", "bend-word", "bend-str", "bend-string-val",
   "tuple", "make-tuple", "tuple-p", "tuple-fst", "tuple-snd",
   "lt", "make-lt", "lt-p", "+lt+",

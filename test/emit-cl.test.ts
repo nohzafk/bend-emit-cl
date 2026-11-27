@@ -685,8 +685,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(lispSrc).toContain("(values $ga (the bend-u32 (aref $ga (logand $gi (1- (length $ga))))))");
     expect(lispSrc).toContain("(the bend-u32 (aref $ga $gx))");
     expect(lispSrc).toContain("(let* (($ga _b_0) ($gi 3)) (values $ga (the bend-u32 (aref $ga $gi))))");
-    expect(lispSrc).toContain("(function (bend-u32 simple-vector bend-u32) (values tuple &optional)) $peek_of$s1)");
-    expect(lispSrc).toContain("(function (bend-u32 simple-vector bend-u32) (values simple-vector bend-u32 &optional)) $peek_of$s1$mv)");
+    expect(defFtype(lispSrc, "$peek_of$s1")).toBe("(function (bend-u32 simple-vector bend-u32) (values tuple &optional))");
+    expect(defFtype(lispSrc, "$peek_of$s1$mv")).toBe("(function (bend-u32 simple-vector bend-u32) (values simple-vector bend-u32 &optional))");
 
     const fasl = emitted.pairs.faslPath;
     const script = [
@@ -725,7 +725,7 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     expect(scan).toContain("(cl:psetq $0 _h_0 $1 _t_2 $2 _t_3 $3 _t_4");
     expect(scan).not.toContain("make-tuple");
     // the leaves are declared with the types of the triple's components
-    expect(lispSrc).toContain("(function (simple-vector bend-u32) (values simple-vector bend-u32 boolean &optional)) $cls$s0$mvs)");
+    expect(defFtype(lispSrc, "$cls$s0$mvs")).toBe("(function (simple-vector bend-u32) (values simple-vector bend-u32 boolean &optional))");
     // a triple returned and taken apart by the caller
     expect(lispSrc).toContain("(multiple-value-bind (_t_0 _t_1 _t_2) ($sort3$mvs _a_0 _b_0) ($spread3_of$s0s _t_0 _t_1 _t_2))");
     // A & B & C & D, and (A & B) & C
@@ -1732,8 +1732,8 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     fs.writeFileSync(path.join(dir, "huge_unit.bend"), src);
     const res = await emitCl(path.join(dir, "huge_unit.bend"), dir);
     const lispSrc = fs.readFileSync(res.lispPath, "utf8");
-    const inline = [...lispSrc.matchAll(/^\(declaim \(inline (\S+)\)\)$/gm)].map((m) => m[1]).filter((n) => n.startsWith("$peek"));
-    const inl = [...lispSrc.matchAll(/^\(declaim \(inline (\S+)\)\)$/gm)].map((m) => m[1]);
+    const inl = defs(lispSrc).filter((d) => d.inline).map((d) => d.name);
+    const inline = inl.filter((n) => n.startsWith("$peek"));
     expect(hasDef(lispSrc, "$peek_of")).toBe(true);
     expect(inline).toContain("$peek_of");
     expect(inline).toContain("$peek$mv");

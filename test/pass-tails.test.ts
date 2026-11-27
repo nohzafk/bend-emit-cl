@@ -1,4 +1,4 @@
-import { defs, printForm } from "./def-text.ts";
+import { defFtypePart, defs, printForm } from "./def-text.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { C } from "../src/context.ts";
 import { showDef } from "../src/codegen/print-def.ts";
@@ -51,7 +51,7 @@ test("tails: a def that ends in a call of a function value declares no result, a
   expect(uses.body).toEqual(letIn(y, the("bend-u32", call("ends_k", U32, ref(k), one)), add(ref(y), the("bend-u32", call("ends_it", U32, ref(k))))));
   expect(plain.body).toEqual(add(ref(x), one));
   expect(defs(showDef(u, ends_k)).map((d) => printForm(d.ftype))).toEqual(["(function (function bend-u32) *)"]);
-  expect(showDef(u, plain)).toContain("(values bend-u32 &optional)) ");
+  expect(defFtypePart(showDef(u, plain), "$plain", "result")).toBe("(values bend-u32 &optional)");
 });
 
 test("tails: a def whose declaration says less matters where the two are on a round of tail calls", () => {

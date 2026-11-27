@@ -9,17 +9,22 @@ import { fnSym, hugeDecl } from "./naming.ts";
 import { showBufferLoop, showCellLoop, showFrameLoop } from "./print-frames.ts";
 import { show, showLoop } from "./print.ts";
 
+/** A defbend header; leave the body and its declarations to the caller. */
+export function defbendHead(name: string, params: string[], types: string[], result: string): string {
+  return `(defbend ${name} (${params.map((p, i) => `(${p} ${types[i]})`).join(" ")}) ${result}`;
+}
+
 /** The Lisp text of a machine-phase def, including its declarations. */
 export function showDef(u: Unit, d: Def): string {
   const fname = fnSym(d.id);
   const { params: paramTypes, results } = defClTypes(d);
-  const ftypeDecl = `(declaim (ftype (function (${paramTypes.join(" ")}) ${d.anyResult ? "*" : `(values ${results.join(" ")} &optional)`}) ${fname}))\n`;
+  const result = d.anyResult ? "*" : results.length === 1 ? results[0]! : `(values${results.map((ty) => " " + ty).join("")})`;
 
   const stub = C.DUP_STUBS.get(d.id);
   if (stub !== undefined) {
     const params = d.params.map((p) => show(ref(p.v)));
     const ig = params.length > 0 ? `(declare (ignore ${params.join(" ")}))\n  ` : "";
-    return `${ftypeDecl}(defun ${fname} (${params.join(" ")})\n  ${ig}(error ${clQuoteString("bend: " + stub)}))\n`;
+    return `${defbendHead(fname, params, paramTypes, result)}\n  ${ig}(error ${clQuoteString("bend: " + stub)}))\n`;
   }
 
   const node = d.body;
@@ -43,7 +48,7 @@ export function showDef(u: Unit, d: Def): string {
 
   // The value-phase loop group identifies defs lowered directly to loops.
   const plain = !loop || d.loop.length === 0;
-  const inlineDecl = u.inline.inline.has(d.id) || kept ? `(declaim (inline ${fname}))\n` : "";
+  const name = u.inline.inline.has(d.id) || kept ? `(${fname} :inline${kept ? " :kept" : ""})` : fname;
   const optDecl = plain && (over || (u.inline.size.get(d.id) ?? 0) > LIMITS.huge) ? hugeDecl() : "";
   let unused: string[] = [];
   if (plain && loop) {
@@ -57,5 +62,5 @@ export function showDef(u: Unit, d: Def): string {
     unused = params.filter((p) => !used.has(p));
   }
   const ig = unused.length > 0 ? `(declare (ignorable ${unused.join(" ")}))\n  ` : "";
-  return `${ftypeDecl}${inlineDecl}(defun ${fname} (${params.join(" ")})\n  ${typeDecl}${optDecl}${noInlineDecl}${takesDecl}${ig}${body})\n${kept ? `(declaim (notinline ${fname}))\n` : ""}`;
+  return `${defbendHead(name, params, paramTypes, result)}\n  ${typeDecl}${optDecl}${noInlineDecl}${takesDecl}${ig}${body})\n`;
 }

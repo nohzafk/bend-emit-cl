@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import "../src/emit-cl.ts"; // Initialize the emitter before importing its codegen modules.
+import { printForm, readLisp, type Form } from "../src/codegen/def-text.ts";
+import { expandDefbend } from "../src/codegen/expand-defbend.ts";
+import { CL_RUNTIME } from "../src/runtime/runtime.ts";
 import { showDef } from "../src/codegen/print-def.ts";
 import { showFrameLoop } from "../src/codegen/print-frames.ts";
 import { sx_parse } from "../src/codegen/lisp-forms.ts";
 import { C } from "../src/context.ts";
 import { fresh, ref, unitNew } from "../src/ir/node.ts";
 import type { Def, Node, Param, Unit } from "../src/ir/node.ts";
-import { NAT, U32 } from "../src/ir/types.ts";
+import { ANY, NAT, U32 } from "../src/ir/types.ts";
 import type { Ty } from "../src/ir/types.ts";
 import { file_new } from "../src/report.ts";
 
@@ -36,7 +39,7 @@ test("prints the cell's type first in a $r twin's ftype", () => {
     const cell = fresh(u, "$cell", record);
     const x = fresh(u, "x", U32);
     const d = def(u, "build$r", [{ v: cell }, { v: x }], record, ref(cell));
-    expect(showDef(u, d).split("\n")[0]).toBe("(declaim (ftype (function (record bend-u32) (values record &optional)) $build$r))");
+    expect(showDef(u, d).split("\n")[0]).toBe("(defbend $build$r (($cell record) (x bend-u32)) record");
   } finally {
     C.UNIT = previousUnit;
   }
@@ -46,8 +49,7 @@ test("prints a plain def", () => {
   const u = unitNew();
   const x = fresh(u, "_x_0", U32);
   const d = def(u, "print_plain", [{ v: x }], U32, ref(x));
-  expect(showDef(u, d)).toBe(`(declaim (ftype (function (bend-u32) (values bend-u32 &optional)) $print_plain))
-(defun $print_plain (_x_0)
+  expect(showDef(u, d)).toBe(`(defbend $print_plain ((_x_0 bend-u32)) bend-u32
   _x_0)
 `);
 });
@@ -56,8 +58,7 @@ test("prints each result type of a multiple-value def", () => {
   const u = unitNew();
   const ret: Ty = { k: "values", of: [U32, NAT] };
   const d = def(u, "print_values", [], ret, { $: "Values", vals: [{ $: "Lit", value: 3, ty: U32 }, { $: "Lit", value: 5, ty: NAT }], ty: ret });
-  expect(showDef(u, d)).toBe(`(declaim (ftype (function () (values bend-u32 bend-nat &optional)) $print_values))
-(defun $print_values ()
+  expect(showDef(u, d)).toBe(`(defbend $print_values () (values bend-u32 bend-nat)
   (values 3 5))
 `);
 });
@@ -68,8 +69,7 @@ test("prints a single-arm loop with slot parameters and its ftype", () => {
   const a = fresh(u, "_x_0", U32);
   const d = def(u, "print_loop", [{ v: x }], U32,
     { $: "Loop", arms: [{ params: [{ v: a }], body: ref(a) }], entry: 0, inits: [ref(x)], ty: U32 }, ["print_loop"]);
-  expect(showDef(u, d)).toBe(`(declaim (ftype (function (bend-u32) (values bend-u32 &optional)) $print_loop))
-(defun $print_loop ($0)
+  expect(showDef(u, d)).toBe(`(defbend $print_loop (($0 bend-u32)) bend-u32
   (cl:prog ()
    :loop
     (let* ((_x_0 $0))
@@ -77,7 +77,7 @@ test("prints a single-arm loop with slot parameters and its ftype", () => {
 `);
 });
 
-test("declares non-t parameter types immediately after a single-arm loop's defun", () => {
+test("declares non-t parameter types at the start of a single-arm loop's body", () => {
   const u = unitNew();
   const [x, a] = [fresh(u, "x", U32), fresh(u, "a", U32)];
   const [y, b] = [fresh(u, "y", NAT), fresh(u, "b", NAT)];
@@ -86,9 +86,8 @@ test("declares non-t parameter types immediately after a single-arm loop's defun
     inits: [ref(x), ref(y)],
     arms: [{ params: [{ v: a }, { v: b }], body: { $: "Jump", to: 0, args: [ref(a), ref(b)], ty: U32 } }],
   }, ["print_typed_loop"]);
-  expect(showDef(u, d).split("\n").slice(0, 3)).toEqual([
-    "(declaim (ftype (function (bend-u32 bend-nat) (values bend-u32 &optional)) $print_typed_loop))",
-    "(defun $print_typed_loop ($0 $1)",
+  expect(showDef(u, d).split("\n").slice(0, 2)).toEqual([
+    "(defbend $print_typed_loop (($0 bend-u32) ($1 bend-nat)) bend-u32",
     "  (declare (type bend-u32 $0) (type bend-nat $1))",
   ]);
 });
@@ -104,8 +103,8 @@ test("keeps a plain def's ignorable parameters under slot names in a frame loop"
     } }],
   });
   const text = showDef(u, d);
-  expect(text.split("\n").slice(1, 4)).toEqual([
-    "(defun $print_frame_loop ($0 $1)",
+  expect(text.split("\n").slice(0, 3)).toEqual([
+    "(defbend $print_frame_loop (($0 bend-u32) ($1 bend-u32)) bend-u32",
     "  (declare (type bend-u32 $0) (type bend-u32 $1))",
     "  (declare (ignorable $1))",
   ]);
@@ -123,8 +122,7 @@ test("prints a loop shared by several defs: its ftype, and each arm's reads of t
   ] satisfies Extract<Node, { $: "Loop" }>["arms"];
   const d = def(u, "print_mutual", [{ v: x }], U32,
     { $: "Loop", arms, entry: 0, inits: [ref(x)], ty: U32 }, ["print_mutual", "print_other"]);
-  expect(showDef(u, d)).toBe(`(declaim (ftype (function (bend-u32) (values bend-u32 &optional)) $print_mutual))
-(defun $print_mutual ($0)
+  expect(showDef(u, d)).toBe(`(defbend $print_mutual (($0 bend-u32)) bend-u32
   (let (($pc 0))
     (cl:prog ()
      :loop
@@ -166,4 +164,59 @@ test("prints an ends frame as a round and only falls through for a value frame",
     frames: { r, sites: [site, { saved: [], hole: ref(r) }] },
   };
   expect(sx_parse(showFrameLoop(mixed))[0]?.slice(-1)).toEqual([["cl:go", ":unwind"]]);
+});
+
+test("SBCL expands defbend to the old top-level forms in order", () => {
+  const u = unitNew();
+  const x = fresh(u, "x", ANY);
+  const d = def(u, "expand_plain", [{ v: x }], ANY, ref(x));
+  const plain = showDef(u, d);
+  u.inline.inline.add(d.id);
+  const inline = showDef(u, d);
+  u.inline.inline.delete(d.id);
+  u.inline.kept.add(d.id);
+  const kept = showDef(u, d);
+  expect(plain).toContain("(defbend $expand_plain ((x t)) t");
+  expect(inline).toContain("(defbend ($expand_plain :inline)");
+  expect(kept).toContain("(defbend ($expand_plain :inline :kept)");
+
+  const a = fresh(u, "a", U32);
+  const n = fresh(u, "n", U32);
+  const loop = def(u, "expand_loop", [{ v: n }], U32, {
+    $: "Loop", entry: 0, ty: U32, inits: [ref(n)],
+    arms: [{ params: [{ v: a }], body: { $: "Jump", to: 0, args: [ref(a)], ty: U32 } }],
+  }, ["expand_loop"]);
+  const loopText = showDef(u, loop);
+  expect(loopText).toContain("(declare (type bend-u32 $0))");
+  const stub = def(u, "expand_stub", [{ v: x }], ANY, ref(x));
+  stub.anyResult = true;
+  C.DUP_STUBS.set(stub.id, "duplicate stub");
+  let stubText: string;
+  try {
+    stubText = showDef(u, stub);
+  } finally {
+    C.DUP_STUBS.delete(stub.id);
+  }
+  expect(stubText).toContain("((x t)) *\n  (declare (ignore x))");
+  const samples = [plain, inline, kept, loopText, stubText,
+    "(defbend $multi () (values bend-u32 bend-nat) (values 3 5))",
+    ";; bend: expand_plain /fixture.bend:1, public entry\n(defbend expand-plain ((a0 t)) t ($expand_plain a0))",
+  ];
+  const macro = [...readLisp(CL_RUNTIME)].find(({ form }) =>
+    Array.isArray(form) && form[0] === "cl:defmacro" && form[1] === "defbend");
+  if (!macro) throw new Error("missing defbend macro in runtime");
+  // SBCL in CL-USER omits inherited CL qualifiers and prints () as NIL.
+  const sbclSpelling = (form: Form): Form => typeof form === "string" ? form.replace(/^cl:/, "") :
+    Array.isArray(form) ? (form.length ? form.map(sbclSpelling) : "nil") : form;
+  const script = CL_RUNTIME.slice(macro.start, macro.end) + `\n
+    (let ((*print-pretty* nil) (*print-case* :downcase))
+      ${samples.map((sample) => `(write (macroexpand-1 '${printForm([...readLisp(sample)][0]!.form)})) (terpri)`).join("\n")})`;
+  const run = Bun.spawnSync([process.env.SBCL || "sbcl", "--script", "/dev/stdin"],
+    { stdin: Buffer.from(script), stdout: "pipe", stderr: "pipe" });
+  if (run.exitCode !== 0) throw new Error(run.stderr.toString());
+  const actual = [...readLisp(run.stdout.toString(), true)].map(({ form }) => form);
+  const expected = samples.map((sample) => ["progn",
+    ...[...readLisp(expandDefbend(sample), true)].map(({ form }) => sbclSpelling(form)),
+  ]);
+  expect(actual).toEqual(expected);
 });

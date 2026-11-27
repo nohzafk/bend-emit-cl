@@ -9,6 +9,19 @@ export const CL_RUNTIME = `
     (when (and s (boundp s) (member :system-tlabs (symbol-value s)))
       (pushnew :bend-arena *features*))))
 
+(cl:defmacro defbend (head parameters result &body body)
+  (let* ((name (if (consp head) (first head) head))
+         (options (when (consp head) (rest head)))
+         (returns (cond ((eq result '*) '*)
+                        ((and (consp result) (eq (first result) 'values))
+                         (append result '(&optional)))
+                        (t (list 'values result '&optional)))))
+    (append (list 'progn
+                  (list 'declaim (list 'ftype (list 'function (mapcar #'second parameters) returns) name)))
+            (when (member :inline options) (list (list 'declaim (list 'inline name))))
+            (list (list* 'defun name (mapcar #'first parameters) body))
+            (when (member :kept options) (list (list 'declaim (list 'notinline name)))))))
+
 (deftype bend-nat () '(unsigned-byte 48))
 (deftype bend-u32 () '(unsigned-byte 32))
 
