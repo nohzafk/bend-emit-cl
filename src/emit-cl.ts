@@ -4,50 +4,25 @@
 //
 // Pipeline: .bend -> Bend.book_load / Bend.book_valid (vendor/bend/bend2/bend.ts) -> HTerm -> .lisp
 
-import { appendFileSync } from "node:fs";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as Bend from "../vendor/bend/bend2/bend.ts";
 import { C } from "./context.ts";
 import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS } from "./codegen/forward-string-runtime.ts";
-import { showDef } from "./codegen/print-def.ts";
-import { tailsCl } from "./pass/tails.ts";
-import { loopsCl } from "./pass/loops.ts";
-import { reportNotes } from "./pass/values.ts";
-import { unitCheck, unitReset } from "./lower/heads.ts";
-import { reuseCells } from "./pass/reuse.ts";
-import { bodyLowered, unreadOnSomePath } from "./pass/strict.ts";
-import { LIMITS, inlineCl } from "./pass/inline.ts";
-import { STRICT_OPS } from "./pass/strict-ops.ts";
-import { headOf, reachTy } from "./lower/heads.ts";
-import { BEND_VERSION_FILE, CL_RUNTIME_SYMBOLS, DEBUG_MARK, HUGE_UNIT_DEFS, POLICY, POLICY_DEBUG, NAMES_FILE, fnSym, imageDef, namesLoad, imageFlat, imageNew, isBaseData, keyModule, clExactSym, clPublicSym, clRuntime, clSlotSym, ctorName, isBuiltinCtr, name_id, runtimeFile, typeName } from "./codegen/naming.ts";
+import { BEND_VERSION_FILE, CL_RUNTIME_SYMBOLS, DEBUG_MARK, POLICY, POLICY_DEBUG, NAMES_FILE, fnSym, namesLoad, imageFlat, imageNew, isBaseData, keyModule, clExactSym, clPublicSym, clRuntime, clSlotSym, ctorName, isBuiltinCtr, name_id, runtimeFile, typeName } from "./codegen/naming.ts";
 import type { Names } from "./codegen/naming.ts";
 import { imageLoad, manifestRead } from "./frontend/load.ts";
 import type { Manifest } from "./frontend/load.ts";
-import { file_book, loop_of } from "./frontend/reach.ts";
-import { ctr_live, done_live, fun_of, fun_runs, intr_of, isIOType, term_any, tld_of } from "./frontend/terms.ts";
+import { file_book } from "./frontend/reach.ts";
+import { ctr_live, done_live, fun_of, fun_runs, intr_of, isIOType, tld_of } from "./frontend/terms.ts";
 import { arenaBar, clSlotDefault } from "./lower/arena.ts";
-import { products } from "./pass/products.ts";
-import { cursors } from "./pass/cursor.ts";
-import { mergeLoop } from "./pass/merge.ts";
-import { sinkCalls } from "./pass/sink.ts";
-import { sums } from "./pass/sums.ts";
-import { bounded, BOUNDED_SUFFIX } from "./pass/bounded.ts";
-import { size } from "./pass/inline.ts";
-import { bare } from "./lower/to-values.ts";
 import { slotDeclared } from "./codegen/naming.ts";
-import { TWINS } from "./lower/heads.ts";
-import { BINDING_MATCH_ENDS, children, mapEnds } from "./ir/node.ts";
-import type { Node } from "./ir/node.ts";
-import type { InlineIn } from "./pass/inline.ts";
-import { headTwin } from "./lower/heads.ts";
-import { suffix } from "./pass/sig.ts";
-import type { Sig } from "./pass/sig.ts";
-import { P } from "./lower/to-values.ts";
-import { CL_LOCKED_SYMBOLS, cl_def, dup_check, f32Entry, f32Work, host_in, host_out, valuesOf } from "./lower/dup-check.ts";
+import { CL_LOCKED_SYMBOLS, f32Entry, host_in, host_out } from "./lower/dup-check.ts";
 import { clTypeOf } from "./lower/emit.ts";
 import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "./lower/intrinsics.ts";
-import { REPORT_PASSES, REPORT_REF, file_new, report, reportLocal, reportPicks, reportRef } from "./report.ts";
+import { REPORT_PASSES, REPORT_REF, file_new } from "./report.ts";
+import { headOf, reachTy } from "./lower/heads.ts";
+import { PIPELINE, preparePipeline } from "./pipeline.ts";
 export { clSlotSym, ctorName, isBuiltinCtr, name_id, typeName } from "./codegen/naming.ts";
 export { describe } from "./frontend/describe.ts";
 export type { AdtD, CtorD, FnD, Ty } from "./frontend/describe.ts";
@@ -263,10 +238,6 @@ export function configure(o: { names?: string }): void {
   if (o.names) namesLoad(o.names);
 }
 
-// The @unsafe defs of Base that run as a template:
-// Array.get_unchecked: its elements are Data (-T: Data), and the template gives the array back
-// and reads one element of it; @unsafe is for the index, which the caller promises is in range.
-const UNSAFE_TEMPLATES = new Set(["Array.get_unchecked"]);
 
 export async function emitCl(
   corePath: string,
@@ -339,413 +310,18 @@ export async function emitCl(
   // Standalone, the file carries only what the entry module's public functions reach.
   file_book(image ? outs : outs.filter((k) => !k.includes(":")));
 
-  // Emit all reachable defs in topological post-order (callees before callers)
-  // so SBCL can inline `(declaim (inline ...))` leaf helpers into loops.
-  // Visit dependencies of an entire mutual tail-loop SCC together so none of
-  // its helpers are defined after a member of the SCC that inlines it.
-  const visitedTopo = new Set<Name>();
-  const topoOrder: Name[] = [];
-  // the root whose traversal is under way, and for each def the root whose traversal met it first
-  let seed: Name = "";
-  const metFrom = new Map<Name, Name>();
-  const visitTopo = (k: Name) => {
-    if (visitedTopo.has(k) || !C.FL.srcs.has(k)) return;
-    const loop = loop_of(k);
-    const scc = loop.length > 1 ? loop : [k];
-    for (const m of scc) visitedTopo.add(m);
-    for (const m of scc) {
-      const tld = tld_of(m);
-      if (fun_runs(tld)) {
-        term_any(fun_of(m).h!, (s) => {
-          if (s.$ === "Ref" && !intr_of(s.k)) visitTopo(s.k);
-          return false;
-        });
-      }
-    }
-    for (const m of scc) {
-      if (C.FL.srcs.has(m)) {
-        topoOrder.push(m);
-        metFrom.set(m, seed);
-      }
-    }
-  };
-  // When Base is pruned in an image, its reachable non-template defs were discovered from modules
-  // rather than seeded ahead of them: visit them first so any template instance Base calls stays in Base.
-  const topoSeeds =
-    C.IMAGE && pruneBase
-      ? [
-          ...[...C.FL.srcs].filter((k) => !k.includes(":") && !k.includes("~")),
-          ...[...C.FL.srcs].filter((k) => k.includes(":") || k.includes("~")),
-        ]
-      : C.FL.srcs;
-  for (const k of topoSeeds) {
-    seed = k;
-    visitTopo(k);
+  const state = preparePipeline(pruneBase);
+  for (const stage of PIPELINE) {
+    if (stage.off !== undefined && process.env[stage.off] === "0") continue;
+    stage.run(state);
   }
-  if (C.IMAGE) {
-    // A def is its key's module's. An instance of a template is the module's whose defs reach it first: the roots
-    // are in load order, Base's first, so that module has every type the instance was made for. The defs of a
-    // module are put together, each module's in the order the traversal gave them.
-    const im = C.IMAGE;
-    const at = new Map([...im.mods.keys()].map((id, i) => [id, i]));
-    const modOf = (k: Name): string => keyModule(k.includes("~") && metFrom.get(k) !== k ? metFrom.get(k)! : k);
-    for (const k of topoOrder) if (!at.has(modOf(k))) die(`bend-emit-cl: ${k} is of no module of the image`);
-    const grouped = topoOrder
-      .map((k, i) => [k, i] as const)
-      .sort((a, b) => at.get(modOf(a[0]))! - at.get(modOf(b[0]))! || a[1] - b[1])
-      .map(([k]) => k);
-    topoOrder.splice(0, topoOrder.length, ...grouped);
-    for (const k of topoOrder) if (fun_runs(tld_of(k))) imageDef(k, modOf(k));
-  }
+  const { rawDefTexts, textMods } = state;
+  return writeOutput({ corePath, fullPath, outDir, pkgOverride, image, pruneBase, seen, outs, wanted, rawDefTexts, textMods });
+}
 
-  const reachableDefs = topoOrder
-    .map((k) => [k, tld_of(k)] as [Name, Bend.Def])
-    .filter(([, d]) => fun_runs(d));
-
-  // An @unsafe def that may use a non-Data value twice is refused; one of Base's
-  // is emitted as a function that signals, so Base still builds.
-  C.DUP_STUBS = new Map();
-  // An @unsafe def of Base that runs as a template of the emitter is not among the defs, so it is
-  // neither checked nor a reason to turn cell reuse off: its template is what runs, and it is
-  // listed in UNSAFE_TEMPLATES with why that template uses no non-Data value twice.
-  for (const k of Object.keys(C.FL.book.tlds)) {
-    const t = C.FL.book.tlds[k];
-    if (t?.$ === "Def" && t.u === true && intr_of(k) && !UNSAFE_TEMPLATES.has(Bend.name_key(k)))
-      die(`@unsafe def ${Bend.name_key(k)} has a template, and nothing says that the template uses no non-Data value twice (UNSAFE_TEMPLATES)`);
-  }
-  for (const [k, d] of reachableDefs) {
-    if (d.u !== true || intr_of(k)) continue;
-    const why = dup_check(k);
-    if (why === null) continue;
-    if (d.b === true) C.DUP_STUBS.set(k, why);
-    else die(why);
-  }
-
-  const f32Defs = f32Work(reachableDefs.map(([k]) => k));
-
-  const defPos = new Map<Name, number>(reachableDefs.map(([k], i) => [k, i]));
-  unitReset();
-  // what the value phase saw of Bool.pick: a def's value-phase body is made once, before the first round
-  C.PICK_SEEN = new Map();
-  const TWINS_OF = new Map<Name, Name[]>();
-  C.PASS_NOTES = new Map();
-  // A loop of several defs that one of them can run alone is that def's loop from here on (pass/merge.ts); the
-  // others are defs that call it. The one is the def some body calls; with none called, the first that can.
-  {
-    const whole = (k: Name) => !intr_of(k) && bodyLowered((d) => C.DUP_STUBS.has(d), k, loop_of(k));
-    const groups = new Map<Name, Name[]>();
-    for (const [k] of reachableDefs) {
-      const g = loop_of(k);
-      if (g.length > 1 && !groups.has(g[0]!) && g.every((m) => defPos.has(m) && !intr_of(m) && !C.DUP_STUBS.has(m))) groups.set(g[0]!, g);
-    }
-    if (groups.size > 0) {
-      const called = new Set<Name>();
-      const see = (n: Node): void => {
-        if (n.$ === "Call") called.add(n.def);
-        children(n).forEach(see);
-      };
-      for (const [k] of reachableDefs) if (whole(k)) see(valuesOf(k));
-      for (const g of groups.values()) {
-        const ins = g.map((m) => ({ id: m, params: headOf(m).params.map((p) => p.v), body: valuesOf(m) }));
-        const kept = g.filter((m) => called.has(m));
-        if (kept.length > 1) {
-          for (const m of g) report("loop", name_id("$", m), "declined: bodies call more than one def of its loop");
-          continue;
-        }
-        let one: Name | null = null;
-        for (const e of kept.length === 1 ? kept : g) {
-          const body = mergeLoop(C.UNIT, ins, g.indexOf(e), { pick: (n) => n.$ === "Prim" && n.op === P.if });
-          if (body === null) continue;
-          headOf(e).values = body;
-          one = e;
-          break;
-        }
-        if (one === null) {
-          const why = kept.length === 1 ? `the one def of its loop that bodies call, ${reportRef(name_id("$", kept[0]!))}, cannot run the loop alone` : "no def of its loop can run the loop alone";
-          for (const m of g) report("loop", name_id("$", m), "declined: " + why);
-          continue;
-        }
-        for (const m of g) {
-          const h = headOf(m);
-          h.loop = m === one ? [m] : [];
-          C.FL.loops.set(m, h.loop);
-          if (m === one) continue;
-          // the def's body again, now that a call of a def of the old loop is a call
-          delete h.values;
-          C.PASS_NOTES.delete(m);
-          valuesOf(m);
-        }
-        const rest = g.filter((m) => m !== one).map((m) => reportRef(name_id("$", m)));
-        report("loop", name_id("$", one), `applied, it runs alone the loop it was in with ${rest.join(", ")}`);
-      }
-    }
-  }
-  const paramCount = reachableDefs.reduce((n, [k]) => n + fun_of(k).live.length, 0);
-  const maxRounds = Math.max(100, (reachableDefs.length + 2 * paramCount) * 2 + 20);
-  // A small def's body at a call that passes a computed argument to a parameter not every path reads, the
-  // argument where the body reads it (pass/sink.ts). A call of the def itself that a path now ends in is a Jump.
-  if (process.env.BEND_EMIT_SINK !== "0") {
-    const ins = reachableDefs.flatMap(([k]) => {
-      if (intr_of(k) || !bodyLowered((d) => C.DUP_STUBS.has(d), k, loop_of(k))) return [];
-      const h = headOf(k);
-      return [{ id: k, params: h.params.map((q) => q.v), body: valuesOf(k), loop: h.loop }];
-    });
-    const unread = unreadOnSomePath(ins, STRICT_OPS, maxRounds);
-    const byId = new Map(ins.map((d) => [d.id, d]));
-    const pick = (n: Node) => n.$ === "Prim" && n.op === P.if;
-    for (const d of ins) {
-      const r = sinkCalls(C.UNIT, d, byId, (x) => unread.get(x) ?? [], { pick, constant: (n) => n.$ !== "Var" && bare(n), size });
-      if (r === null) continue;
-      const h = headOf(d.id);
-      const at = h.loop.indexOf(d.id);
-      let jumps = 0;
-      // or and and give their second operand's value when they evaluate it: a call of the def there ends the path too
-      const bool = (value: boolean): Node => ({ $: "Make", ctor: value ? "True" : "False", args: [], ty: { k: "bool" } });
-      const ends = (n: Node): Node =>
-        mapEnds(
-          n,
-          (t) => {
-            if (t.$ === "Call" && t.def === d.id && !t.declared) return jumps++, { $: "Jump", to: Math.max(at, 0), args: t.args, ty: t.ty };
-            if (t.$ !== "Prim" || (t.op !== P.or && t.op !== P.and) || t.args.length !== 2) return t;
-            const before = jumps;
-            const rest = ends(t.args[1]!);
-            if (jumps === before) return t;
-            return { $: "Prim", op: P.if, args: t.op === P.or ? [t.args[0]!, bool(true), rest] : [t.args[0]!, rest, bool(false)], ty: t.ty };
-          },
-          { ...BINDING_MATCH_ENDS, choice: pick },
-        );
-      h.values = ends(r.body);
-      if (jumps > 0 && at < 0) {
-        h.loop = [d.id];
-        C.FL.loops.set(d.id, h.loop);
-      }
-      report("sink", name_id("$", d.id), `applied, in place of a call: the body of ${r.took.map((e) => reportRef(name_id("$", e))).join(", ")}` + (jumps > 0 && at < 0 ? "; a call of itself now ends a path, so it is a loop" : ""));
-    }
-  }
-  {
-    const ins = reachableDefs.flatMap(([k]) => {
-      if (intr_of(k) || !bodyLowered((d) => C.DUP_STUBS.has(d), k, loop_of(k))) return [];
-      const h = headOf(k);
-      const body = valuesOf(k);
-      return [{ id: k, params: h.params.map((q) => q.v), body, loop: h.loop }];
-    });
-    const PAIR_PRIMS = new Set(["array_get", "array_get_unchecked", "array_swap", "nat_divmod"]);
-    const pr = products(
-      C.UNIT,
-      ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop })),
-      { pairPrim: (n) => n.$ === "Prim" && PAIR_PRIMS.has(n.op), pick: (n) => n.$ === "Prim" && n.op === P.if, fn: (d, sig) => name_id("$", d) + (sig ? suffix(sig) : ""), local: (v) => reportLocal(v.hint) },
-    );
-    if (C.REPORTING) for (const x of pr.notes) report("pairs", name_id("$", x.def), x.text);
-    for (const d of ins) {
-      d.body = pr.bodies.get(d.id)!;
-      headOf(d.id).values = d.body;
-    }
-    // what each twin takes apart, for its origin line
-    const holds = (r: Sig["params"][number] | Sig["ret"], rec: boolean): boolean => r.k === "prod" && ((r.kind !== "pair") === rec || r.parts.some((x) => holds(x, rec)));
-    const kindsOf = (rs: (Sig["params"][number] | Sig["ret"])[]) => ({ rec: rs.some((x) => holds(x, true)), pair: rs.some((x) => holds(x, false)) });
-    C.PAIR_TWIN_KINDS = new Map();
-    C.PAIRS_REPORT = [];
-    for (const t of pr.twins.values()) {
-      const h = headOf(t.of);
-      const fname = name_id("$", t.of) + suffix(t.sig);
-      const mv = t.sig.ret.k === "prod";
-      if (t.sig.params.some((r) => r.k === "prod")) C.PAIR_TWIN_KINDS.set(mv ? fname.slice(0, fname.lastIndexOf("$mv")) : fname, kindsOf(t.sig.params));
-      if (mv) C.PAIR_TWIN_KINDS.set(fname, kindsOf([t.sig.ret]));
-      C.PAIRS_REPORT.push(fname);
-      C.FL.ids.set("$" + t.id, fname);
-      C.FL.taken.add(fname);
-      headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v })), ret: t.ret, body: null, values: t.body, loop: h.loop.length > 0 ? [t.id] : [], inline: "no", origin: { ...h.origin, variant: suffix(t.sig) } }, fname, t.of);
-      (TWINS_OF.get(t.of) ?? TWINS_OF.set(t.of, []).get(t.of)!).push(t.id);
-    }
-    const twinIns = [...pr.twins.values()].map((t) => ({ id: t.id, params: t.params, body: t.body, loop: headOf(t.id).loop }));
-    const rootOf = new Map<Name, Name>([...pr.twins.values()].map((t) => [t.id, t.of]));
-    const cr = cursors(
-      C.UNIT,
-      [
-        ...ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop })),
-        ...[...pr.twins.values()].map((t) => ({ id: t.id, params: t.params, ret: t.ret, body: t.body, loop: headOf(t.id).loop })),
-      ],
-      { span: P.curSpan, end: P.idxEnd, head: P.curHead, next: P.idxNext, slice: P.curSlice, len: "string_length", curLen: P.curLen, pick: P.if, fn: (d, sig) => name_id("$", d) + (sig ? suffix(sig) : ""), local: (v) => reportLocal(v.hint), ...(process.env.BEND_EMIT_CUR_LOG ? { log: (l: string) => appendFileSync(process.env.BEND_EMIT_CUR_LOG!, l + "\n") } : {}) },
-    );
-    if (C.REPORTING) for (const x of cr.notes) report("peel", name_id("$", x.def), x.text);
-    const twinInOf = new Map(twinIns.map((t) => [t.id, t]));
-    const wasLoop = new Map([...cr.twins.values()].map((t) => [t.of, headOf(t.of).loop.length > 0]));
-    for (const [id, body] of cr.bodies) {
-      // an entry: it takes the string apart and calls its twin, which is the loop now
-      const h = headOf(id);
-      h.values = body;
-      h.loop = [];
-      const d = ins.find((x) => x.id === id) ?? twinInOf.get(id)!;
-      d.body = body;
-      d.loop = [];
-    }
-    for (const t of cr.twins.values()) {
-      const h = headOf(t.of);
-      const fname = name_id("$", t.of) + suffix(t.sig);
-      C.FL.ids.set("$" + t.id, fname);
-      C.FL.taken.add(fname);
-      const loops = wasLoop.get(t.of)!;
-      headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v })), ret: t.ret, body: null, values: t.body, loop: loops ? [t.id] : [], inline: "no", origin: { ...h.origin, variant: (h.origin.variant ?? "") + suffix(t.sig) } }, fname, t.of);
-      const root = rootOf.get(t.of) ?? t.of;
-      (TWINS_OF.get(root) ?? TWINS_OF.set(root, []).get(root)!).push(t.id);
-      rootOf.set(t.id, root);
-      twinIns.push({ id: t.id, params: t.params, body: t.body, loop: loops ? [t.id] : [] });
-    }
-    // a loop whose state is a sum: the tag and the fields as values
-    if (process.env.BEND_EMIT_SUMS !== "0") {
-      const sr = sums(
-        C.UNIT,
-        [...ins, ...twinIns].map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop })),
-        { pick: (n) => n.$ === "Prim" && n.op === P.if, skip: (t) => t === "Maybe", fn: (d) => name_id("$", d), ...(process.env.BEND_EMIT_SUMS_LOG ? { log: (l: string) => appendFileSync(process.env.BEND_EMIT_SUMS_LOG!, l + "\n") } : {}) },
-      );
-      if (C.REPORTING) for (const x of sr.notes) report("sums", name_id("$", x.def), x.text);
-      const wasLoopS = new Map([...sr.twins.values()].map((t) => [t.of, headOf(t.of).loop.length > 0]));
-      for (const [id, body] of sr.bodies) {
-        const h = headOf(id);
-        h.values = body;
-        h.loop = [];
-        const d = ins.find((x) => x.id === id) ?? twinIns.find((x) => x.id === id)!;
-        d.body = body;
-        d.loop = [];
-      }
-      for (const t of sr.twins.values()) {
-        const h = headOf(t.of);
-        const fname = name_id("$", t.of) + t.suffix;
-        C.FL.ids.set("$" + t.id, fname);
-        C.FL.taken.add(fname);
-        const loops = wasLoopS.get(t.of)!;
-        headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v })), ret: t.ret, body: null, values: t.body, loop: loops ? [t.id] : [], inline: "no", origin: { ...h.origin, variant: (h.origin.variant ?? "") + t.suffix } }, fname, t.of);
-        const root = rootOf.get(t.of) ?? t.of;
-        (TWINS_OF.get(root) ?? TWINS_OF.set(root, []).get(root)!).push(t.id);
-        rootOf.set(t.id, root);
-        twinIns.push({ id: t.id, params: t.params, body: t.body, loop: loops ? [t.id] : [] });
-      }
-    }
-    // a call that names a small fuel: the twin that calls itself on the machine stack
-    if (process.env.BEND_EMIT_BOUNDED !== "0") {
-      const br = bounded(
-        C.UNIT,
-        [...ins, ...twinIns].map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop })),
-      );
-      for (const [id, body] of br.bodies) {
-        headOf(id).values = body;
-        (ins.find((x) => x.id === id) ?? twinIns.find((x) => x.id === id)!).body = body;
-      }
-      for (const t of br.twins) {
-        const h = headOf(t.of);
-        const fname = name_id("$", t.of) + BOUNDED_SUFFIX;
-        C.FL.ids.set("$" + t.id, fname);
-        C.FL.taken.add(fname);
-        headTwin({ id: t.id, module: h.module, params: t.params.map((v) => ({ v })), ret: t.ret, body: null, values: t.body, loop: [], inline: "no", onStack: true, origin: { ...h.origin, variant: (h.origin.variant ?? "") + BOUNDED_SUFFIX } }, fname, t.of);
-        const root = rootOf.get(t.of) ?? t.of;
-        (TWINS_OF.get(root) ?? TWINS_OF.set(root, []).get(root)!).push(t.id);
-        rootOf.set(t.id, root);
-        twinIns.push({ id: t.id, params: t.params, body: t.body, loop: [] });
-        if (C.REPORTING) report("frames", name_id("$", t.of), `applied, ${t.calls} call${t.calls === 1 ? "" : "s"} that name${t.calls === 1 ? "s" : ""} its depth: a twin that calls itself on the machine stack`);
-      }
-    }
-    // a twin is declared inline as a def is, by its body's weight: it is given after its def, so a call of it from
-    // a def given later can be inlined
-    const at = new Map<Name, number>();
-    for (const [k] of reachableDefs) for (const d of [k, ...(TWINS_OF.get(k) ?? [])]) at.set(d, at.size);
-    const refs = new Map<Name, number>();
-    const caller = new Map<Name, Name>();
-    const forward = new Set<Name>();
-    const calls = (from: Name, n: Node): void => {
-      if (n.$ === "Call" && TWINS.has(n.def)) {
-        refs.set(n.def, (refs.get(n.def) ?? 0) + 1);
-        caller.set(n.def, from);
-        if ((at.get(n.def) ?? 0) >= (at.get(from) ?? 0)) forward.add(n.def);
-      }
-      children(n).forEach((c) => calls(from, c));
-    };
-    for (const d of [...ins, ...twinIns]) calls(d.id, d.body);
-    const refCount = new Map<Name, number>();
-    const lastCaller = new Map<Name, Name>();
-    for (let i = 0; i < reachableDefs.length; i++) {
-      const [caller] = reachableDefs[i];
-      term_any(fun_of(caller).h!, (s) => {
-        if (s.$ === "Ref" && !intr_of(s.k)) {
-          const j = defPos.get(s.k);
-          if (j !== undefined) {
-            refCount.set(s.k, (refCount.get(s.k) ?? 0) + 1);
-            lastCaller.set(s.k, caller);
-            const head = C.UNIT.defs.get(s.k);
-            if (head && j >= i) head.noInline = true;
-          }
-        }
-        return false;
-      });
-    }
-    const twinInline: InlineIn[] = twinIns.map((t) => ({ id: t.id, body: t.body, loop: t.loop, refs: refs.get(t.id) ?? 0, forward: forward.has(t.id), ...(headOf(t.id).onStack ? { stack: true } : {}), ...(caller.has(t.id) ? { caller: caller.get(t.id)! } : {}) }));
-    // which defs are declared inline, on the same bodies
-    const inline = inlineCl(
-      C.UNIT,
-      [...ins.map((d): InlineIn => ({ id: d.id, body: d.body, loop: d.loop, refs: refCount.get(d.id) ?? 0, forward: headOf(d.id).noInline === true, ...(lastCaller.has(d.id) ? { caller: lastCaller.get(d.id)! } : {}) })), ...twinInline].sort(
-        (a, b) => (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0),
-      ),
-      // a module of an image is counted as the unit it is when it is emitted alone
-      C.IMAGE ? (d: Name) => (C.IMAGE!.mods.get(C.IMAGE!.owner.get(d) ?? "")?.defs ?? 0) > HUGE_UNIT_DEFS : reachableDefs.length > HUGE_UNIT_DEFS,
-      LIMITS,
-      { pick: (n) => n.$ === "Prim" && n.op === P.if, first: (n) => n.$ === "Prim" && (n.op === P.and || n.op === P.or) },
-    );
-    if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, twinInline.map((d) => [name_id("$", d.id), inline.size.get(d.id), inline.exp.get(d.id), inline.inline.has(d.id), inline.single.has(d.id), d.forward, d.loop.length, d.refs, inline.kept.has(d.id) ? "kept" : "", (inline.takes.get(d.id) ?? []).map((k) => name_id("$", k)).join(",")].join("\t") + "\n").join(""));
-    if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, [...inline.full].map(([k, w]) => `full\t${name_id("$", k)}\t${w}\t${inline.takes.get(k)!.length}\n`).join(""));
-    if (process.env.BEND_EMIT_INLINE_LOG)
-      appendFileSync(process.env.BEND_EMIT_INLINE_LOG, ins.map((d) => [name_id("$", d.id), inline.size.get(d.id), inline.exp.get(d.id), inline.inline.has(d.id), inline.single.has(d.id), headOf(d.id).noInline === true, d.loop.length].join("\t") + "\n").join(""));
-  }
-  // lower every def before turning recursive calls into loops
-  C.INLINE_FNS = new Set();
-  C.INLINE_ALL = new Set([...C.UNIT.inline.inline, ...C.UNIT.inline.kept].map((k) => name_id("$", k)));
-  const rawDefKeys: Name[] = [];
-  for (const [k] of reachableDefs) {
-    for (const d of [k, ...(TWINS_OF.get(k) ?? [])]) {
-      // a def is lowered for the module it is written in: the lowering keeps the text of what it binds
-      if (C.IMAGE) C.IMAGE.at = C.IMAGE.owner.get(d)!;
-      if (cl_def(d)) rawDefKeys.push(d);
-    }
-  }
-  if (C.IMAGE) C.IMAGE.at = null;
-  // Keep the reachability result on the original heads, after lowering has created them.
-  for (const k of f32Defs) headOf(k).f32Work = true;
-  reportPicks(reachableDefs.map(([k]) => k));
-  reportNotes(reachableDefs.flatMap(([k]) => (C.PASS_NOTES.has(k) ? [[name_id("$", k), C.PASS_NOTES.get(k)]] : [])));
-  // each def's body is the machine-phase node of the last round
-  C.UNIT.phase = "machine";
-  unitCheck();
-  loopsCl(rawDefKeys);
-  // An image has every def of Base, called or not: what counts for the pass is what a module's defs can reach.
-  const reached = new Set<Name>();
-  if (C.IMAGE) {
-    const reach = (k: Name): void => {
-      if (reached.has(k) || !C.FL.srcs.has(k)) return;
-      reached.add(k);
-      const tld = tld_of(k);
-      if (fun_runs(tld)) term_any(fun_of(k).h!, (s) => (s.$ === "Ref" && !intr_of(s.k) && reach(s.k), false));
-    };
-    for (const k of C.FL.srcs) if (k.includes(":")) reach(k);
-  }
-  const reuseTwins = reuseCells(rawDefKeys, reachableDefs.map(([k]) => k).filter((k) => !C.IMAGE || reached.has(k)));
-  tailsCl([...rawDefKeys, ...reuseTwins.values()].map(headOf));
-  const textMods: string[] = []; // in an image, the module of each text
-  const rawDefTexts = rawDefKeys.flatMap((k) => {
-    if (C.IMAGE) C.IMAGE.at = C.IMAGE.owner.get(k)!;
-    const texts = [showDef(C.UNIT, headOf(k))];
-    const twin = reuseTwins.get(k);
-    if (twin !== undefined) texts.push(showDef(C.UNIT, headOf(twin)));
-    // A maker and its twin see the same earlier inline defs.
-    if ((C.UNIT.inline.inline.has(k) || C.UNIT.inline.kept.has(k)) && !C.DUP_STUBS.has(k)) C.INLINE_FNS.add(name_id("$", k));
-    if (twin !== undefined && C.UNIT.inline.inline.has(twin)) C.INLINE_FNS.add(name_id("$", twin));
-    for (let i = 0; i < texts.length; i++) textMods.push(C.IMAGE?.at ?? "");
-    return texts;
-  });
-  if (C.IMAGE) C.IMAGE.at = null;
-  const defTexts = rawDefTexts;
-  const stem = path.basename(corePath, ".bend");
-
-  // One file: a package, its data types, its defs and its public entries. An image has one for each module (at: the
-  // module, adts: its own data types); a program has one (at: null).
-  const writeUnit = (u: { at: string | null; rootOuts: Name[]; defTexts: string[]; pkgName: string; lispPath: string; header: string; adts: Name[] }) => {
+// One file: a package, its data types, its defs and its public entries. An image has one for each module (at: the
+// module, adts: its own data types); a program has one (at: null).
+function writeUnit(u: { at: string | null; rootOuts: Name[]; defTexts: string[]; pkgName: string; lispPath: string; header: string; adts: Name[] }, seen: Map<string, string | null>) {
   if (C.IMAGE) C.IMAGE.at = u.at;
 
   // Also ensure any ADT referenced in public wrapper signatures is emitted.
@@ -982,7 +558,23 @@ export async function emitCl(
   fs.writeFileSync(lispPath, lisp);
   writeOriginMap(lispPath, pkgName, origins);
   return { lispPath, exportSyms, pubName, emittedTags, usedAdts, origin: resolve };
-  };
+}
+
+function writeOutput(args: {
+  corePath: string;
+  fullPath: string;
+  outDir: string;
+  pkgOverride?: string;
+  image: Manifest | null;
+  pruneBase: boolean;
+  seen: Map<string, string | null>;
+  outs: Name[];
+  wanted: readonly string[];
+  rawDefTexts: string[];
+  textMods: string[];
+}) {
+  const { corePath, fullPath, outDir, pkgOverride, image, pruneBase, seen, outs, wanted, rawDefTexts, textMods } = args;
+  const stem = path.basename(corePath, ".bend");
   const BASE_HEADER = pruneBase
     ? `;;;; Generated by bend-emit-cl: Base's data types and functions reached by this image. Do not edit; rebuild.`
     : `;;;; Generated by bend-emit-cl: Base's data types and functions, the same to every emitted core. Do not edit; rebuild.`;
@@ -1033,7 +625,7 @@ export async function emitCl(
         lispPath: path.join(path.resolve(outDir), `${files.get(id)!}.lisp`),
         header: id === "" ? BASE_HEADER : `;;;; Generated by bend-emit-cl from ${path.basename(sources.get(id)!)}. Do not edit; rebuild.`,
         adts,
-      });
+      }, seen);
       // the names of this module, as its own file writes them
       const bare = (k: Name): string => (k.includes(":") ? k.slice(k.indexOf(":") + 1) : k);
       const table = (keys: Iterable<Name>, sym: (k: Name) => string) => Object.fromEntries([...keys].sort().map((k) => [bare(k), sym(k)]));
@@ -1053,12 +645,12 @@ export async function emitCl(
     out = writeUnit({
       at: null,
       rootOuts: outs.filter((k) => !k.includes(":")),
-      defTexts,
+      defTexts: rawDefTexts,
       pkgName: pkgOverride ?? `bend.${stem === "core" ? path.basename(path.dirname(fullPath)) : stem}`,
       lispPath: path.join(path.resolve(outDir), `${stem}.lisp`),
       header: `;;;; Generated by bend-emit-cl from ${path.basename(corePath)}. Do not edit; rebuild.`,
       adts: [],
-    });
+    }, seen);
   }
   const { exportSyms, pubName, origin } = out!;
   const lispPath = image ? path.resolve(outDir) : out!.lispPath;
