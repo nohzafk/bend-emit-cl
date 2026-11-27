@@ -5,7 +5,7 @@ import { show } from "../src/codegen/print.ts";
 import { C } from "../src/context.ts";
 import { sx_parse } from "../src/opt/strictness.ts";
 import { defShow, nodeShow, unitShow } from "../src/ir/dump.ts";
-import { clone, fresh, freeVars, ref, subst, unitNew, uses, varShow } from "../src/ir/node.ts";
+import { clone, ends, fresh, freeVars, mapEnds, ref, rewrap, subst, through, unitNew, uses, varShow } from "../src/ir/node.ts";
 import type { Def, Node, Param, Pat, Unit, Var } from "../src/ir/node.ts";
 import { BOOL, NAT, U32, tyFits } from "../src/ir/types.ts";
 import type { Ty } from "../src/ir/types.ts";
@@ -16,6 +16,95 @@ const W64: Ty = { k: "adt", id: "W64", args: [] };
 const prim = (op: string, ty: Ty, ...args: Node[]): Node => ({ $: "Prim", op, args, ty });
 const call = (def: string, ty: Ty, ...args: Node[]): Node => ({ $: "Call", def, args, ty });
 const u32 = (value: number): Node => ({ $: "Lit", value, ty: U32 });
+
+const testEnds = (n: Node, options: Parameters<typeof ends>[1], expected: Node[]): void => {
+  expect(ends(n, {})).toEqual([n]);
+  expect(ends(n, options)).toEqual(expected);
+};
+
+test("tail walk descends only into a named Let body", () => {
+  const v = fresh(unitNew(), "x", U32);
+  const val = u32(1), body = u32(2), replacement = u32(3);
+  const n: Node = { $: "Let", v, val, body, ty: U32 };
+  testEnds(n, { Let: true }, [body]);
+  expect(mapEnds(n, () => replacement, { Let: true })).toEqual({ ...n, body: replacement });
+});
+
+test("tail walk descends only into a named BindValues body", () => {
+  const val: Node = { $: "Values", vals: [u32(1)], ty: { k: "values", of: [U32] } };
+  const body = u32(2);
+  testEnds({ $: "BindValues", vars: [fresh(unitNew(), "x", U32)], val, body, ty: U32 }, { BindValues: true }, [body]);
+});
+
+test("tail walk descends into named Match arms in order", () => {
+  const a = u32(2), b = u32(3);
+  testEnds({ $: "Match", on: u32(1), arms: [{ pat: { k: "lit", value: 0 }, body: a }, { pat: { k: "default" }, body: b }], ty: U32 }, { Match: true }, [a, b]);
+});
+
+test("declaring a Match as traversable can still treat it as an end when it has no arms", () => {
+  const n: Node = { $: "Match", on: u32(1), arms: [], ty: U32 };
+  expect(ends(n, { Match: true })).toEqual([]);
+  expect(ends(n, { Match: true, emptyMatchIsEnd: true })).toEqual([n]);
+});
+
+test("tail walk descends into the branches of a selected choice", () => {
+  const a = u32(2), b = u32(3);
+  const n = prim(":if", U32, u32(1), a, b);
+  testEnds(n, { choice: (x) => x.op === ":if" }, [a, b]);
+  expect(ends(n, { choice: () => false })).toEqual([n]);
+  expect(mapEnds(n, (x) => x, { choice: () => true, resultType: NAT })).toEqual({ ...n, ty: NAT });
+});
+
+test("tail walk descends into a selected the's value", () => {
+  const a = u32(2);
+  const n = prim(":the", U32, { $: "Lit", value: "fixnum", ty: U32 }, a);
+  testEnds(n, { the: () => true }, [a]);
+  expect(ends(n, { the: () => false })).toEqual([n]);
+});
+
+test("tail walk descends into only the second operand of a named and", () => {
+  const a = u32(2);
+  testEnds(prim(":and", U32, u32(1), a), { and: true }, [a]);
+});
+
+test("tail walk descends into only the second operand of a named or", () => {
+  const a = u32(2);
+  testEnds(prim(":or", U32, u32(1), a), { or: true }, [a]);
+});
+
+test("tail walk descends into selected Loop arms, not inits", () => {
+  const a = u32(2), b = u32(3);
+  const n: Node = { $: "Loop", arms: [{ params: [], body: a }, { params: [], body: b }], inits: [u32(1)], entry: 0, ty: U32 };
+  testEnds(n, { Loop: () => true }, [a, b]);
+  expect(ends(n, { Loop: () => false })).toEqual([n]);
+});
+
+test("tail walk skips a Jump only when requested, and never descends into it", () => {
+  testEnds({ $: "Jump", to: 0, args: [u32(1)], ty: U32 }, { skipJump: true }, []);
+});
+
+test("tail walk skips a Fail only when requested", () => {
+  testEnds({ $: "Fail", ty: U32 }, { skipFail: true }, []);
+});
+
+test("tail walk never descends into a Lam", () => {
+  const n: Node = { $: "Lam", params: [], body: u32(1), ty: { k: "any" } };
+  testEnds(n, { Let: true, BindValues: true, Match: true, choice: () => true, the: () => true, and: true, or: true, Loop: () => true }, [n]);
+});
+
+test("look through and rewrap both kinds of binding without visiting their initializers", () => {
+  const u = unitNew();
+  const val = u32(1), body = u32(2);
+  const many: Node = { $: "Values", vals: [val], ty: { k: "values", of: [U32] } };
+  const bind: Node = { $: "BindValues", vars: [fresh(u, "y", U32)], val: many, body, ty: U32 };
+  const letIn: Node = { $: "Let", v: fresh(u, "x", U32), val, body: bind, ty: U32, more: true };
+  const replacement: Node = { $: "Lit", value: 3, ty: NAT };
+  expect(through(letIn)).toBe(body);
+  expect(rewrap(letIn, body)).toBe(letIn);
+  expect(rewrap(letIn, replacement)).toEqual({ ...letIn, body: { ...bind, body: replacement, ty: NAT }, ty: NAT });
+  expect(rewrap(letIn, replacement, "preserve")).toEqual({ ...letIn, body: { ...bind, body: replacement } });
+  expect(rewrap(body, replacement)).toBe(replacement);
+});
 
 function unit(): Unit {
   const u = unitNew();

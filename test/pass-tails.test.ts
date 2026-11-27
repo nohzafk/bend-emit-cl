@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { C } from "../src/context.ts";
 import { showDef } from "../src/codegen/print-def.ts";
-import { fresh, ref, unitNew } from "../src/ir/node.ts";
+import { ends, fresh, ref, unitNew } from "../src/ir/node.ts";
 import type { Def, Node, Var } from "../src/ir/node.ts";
 import { U32 } from "../src/ir/types.ts";
 import type { Ty } from "../src/ir/types.ts";
 import { P } from "../src/lower/to-values.ts";
-import { ends, tailsCl } from "../src/pass/tails.ts";
+import { DECLARATION_ENDS, tailsCl } from "../src/pass/tails.ts";
 import { file_new } from "../src/report.ts";
 
 const previousFile = C.FL;
@@ -100,10 +100,10 @@ test("tails: a round of a loop with frames or cells ends in the loop, not the de
   const arm = { params: [{ v: k }, { v: x }], body: pick(ref(x), apply(k, ref(x)), jump) };
   const plain: Node = { $: "Loop", arms: [arm], entry: 0, inits: [ref(k), ref(x)], ty: U32 };
   const framed: Node = { ...plain, frames: { r, sites: [] } } as Node;
-  expect(ends(plain).map((n) => n.$)).toEqual(["Apply"]);
-  expect(ends(framed).map((n) => n.$)).toEqual(["Loop"]);
+  expect(ends(plain, DECLARATION_ENDS).map((n) => n.$)).toEqual(["Apply"]);
+  expect(ends(framed, DECLARATION_ENDS).map((n) => n.$)).toEqual(["Loop"]);
   // the value of a round of a loop with cells goes into the last cell's tail
-  expect(ends({ ...plain, cells: true } as Node).map((n) => n.$)).toEqual(["Loop"]);
+  expect(ends({ ...plain, cells: true } as Node, DECLARATION_ENDS).map((n) => n.$)).toEqual(["Loop"]);
   const a = def("a", [k, x], U32, plain);
   const b = def("b", [k, x], U32, framed);
   tailsCl([a, b]);

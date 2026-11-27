@@ -7,41 +7,14 @@
 // result: nothing is checked after the call, and the call is a jump. What a caller knew from the declaration, each
 // call of such a def that is not itself where a function ends says with a checked `the`.
 import { C } from "../context.ts";
-import { children, find, withChildren } from "../ir/node.ts";
-import type { Def, DefId, Node } from "../ir/node.ts";
+import { IF_THE_ENDS, children, endRange, ends, find, withChildren } from "../ir/node.ts";
+import type { Def, DefId, EndThrough, Node } from "../ir/node.ts";
 import { defClTypes, headOf } from "../lower/heads.ts";
 import { P } from "../lower/to-values.ts";
 
-/** Whether the i-th child of n is where n ends: its value is n's value, and n has nothing left to do after it. */
-function last(n: Node, i: number): boolean {
-  switch (n.$) {
-    case "Let":
-    case "BindValues":
-      return i === 1;
-    case "Match":
-      return i > 0;
-    case "Loop":
-      // a round of a loop with frames, a buffer or cells ends in the loop, which goes on with its value
-      return !n.frames && !n.buffer && !n.cells && i >= n.inits.length;
-    case "Prim":
-      return n.op === P.if ? i > 0 : n.op === P.the || n.op === P.and || n.op === P.or ? i === 1 : false;
-    default:
-      return false;
-  }
-}
-
-/** The nodes a function's body ends in: the value of each is the function's value. A Jump is none: it goes round. */
-export function ends(n: Node, out: Node[] = []): Node[] {
-  if (n.$ === "Jump") return out;
-  let through = false;
-  children(n).forEach((k, i) => {
-    if (!last(n, i)) return;
-    through = true;
-    ends(k, out);
-  });
-  if (!through) out.push(n);
-  return out;
-}
+export const DECLARATION_ENDS: EndThrough = {
+  ...IF_THE_ENDS, and: true, or: true, emptyMatchIsEnd: true, Loop: (n) => !n.frames && !n.buffer && !n.cells, skipJump: true,
+};
 
 const isCall = (n: Node): boolean => n.$ === "Call" || n.$ === "Apply";
 
@@ -58,7 +31,7 @@ export function tailsCl(defs: Def[]): void {
     return r;
   };
   const bodies = defs.filter((d) => d.body !== null && !C.DUP_STUBS.has(d.id));
-  const tails = new Map(bodies.map((d) => [d.id, ends(d.body!).filter(isCall)]));
+  const tails = new Map(bodies.map((d) => [d.id, ends(d.body!, DECLARATION_ENDS).filter(isCall)]));
   const open = new Set<DefId>();
   // Whether d is reached from e by calls that are each where a def ends: then a call of e where d ends is on a
   // round of tail calls, and a frame it left behind would be one for every time round.
@@ -112,11 +85,13 @@ export function tailsCl(defs: Def[]): void {
   };
   // a node where a function ends. free: the function declares no result, so a type said around a call it ends in
   // would be a check after the call, and is dropped.
+  // Not mapEnds: rewrite non-tail children too, then decide whether to keep the enclosing type.
   const end = (n: Node, free: boolean): Node => {
     if (n.$ === "Lam") return inner(n);
     const ks = children(n);
-    const ms = ks.map((k, i) => (last(n, i) ? end(k, free) : inner(k)));
-    if (free && n.$ === "Prim" && n.op === P.the && ends(ms[1]!).some(isCall)) return ms[1]!;
+    const [start, stop] = endRange(n, DECLARATION_ENDS) ?? [0, 0];
+    const ms = ks.map((k, i) => (i >= start && i < stop ? end(k, free) : inner(k)));
+    if (free && n.$ === "Prim" && n.op === P.the && ends(ms[1]!, DECLARATION_ENDS).some(isCall)) return ms[1]!;
     return ms.every((k, i) => k === ks[i]) ? n : withChildren(n, ms);
   };
   for (const d of bodies) {

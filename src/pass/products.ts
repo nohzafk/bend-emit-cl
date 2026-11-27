@@ -16,13 +16,13 @@
 //      as deep as its type, and loses what a read does not allow.
 //   a twin is made when a call asks for it, at most VARIANTS for a def.
 // Taking a product apart preserves the evaluation order of its parts.
-import { children, fresh, readsVar, ref, subst, withChildren } from "../ir/node.ts";
+import { BINDING_MATCH_ENDS, children, fresh, mapEnds, readsVar, ref, rewrap, subst, through, withChildren } from "../ir/node.ts";
 import type { CtorId, DefId, Node, Unit, Var } from "../ir/node.ts";
 import type { Ty } from "../ir/types.ts";
 import { PAIR, normal } from "./normal.ts";
 import { VAL, prod, repEq, twinId } from "./sig.ts";
 import type { Rep, Sig } from "./sig.ts";
-import { ctorOf, flatArgs, leafTys, makeOf, mapTails, partTys, splitTwin } from "./twin.ts";
+import { ctorOf, flatArgs, leafTys, makeOf, partTys, splitTwin } from "./twin.ts";
 import type { FlatCx, Prod } from "./twin.ts";
 
 export interface ProdDef {
@@ -106,7 +106,8 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
   // ---- R ----
   const R = new Map<DefId, Rep>();
   // how deep the node is a product being made. env: what the variables a Let binds are
-  const given = (a: Node, env?: ReadonlyMap<Var, Rep>): Rep => {
+  const given = (value: Node, env?: ReadonlyMap<Var, Rep>): Rep => {
+    const a = through(value);
     switch (a.$) {
       case "Make": {
         const k = kindOf(a.ctor);
@@ -120,9 +121,6 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
         return ops.pairPrim(a) ? prod("pair", VAL, VAL) : VAL;
       case "Var":
         return env?.get(a.v) ?? VAL;
-      case "Let":
-      case "BindValues":
-        return given(a.body, env);
       default:
         return VAL;
     }
@@ -229,6 +227,7 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
       if (multi(d) || !isProd(retT.get(d.id)!)) continue;
       let r: Rep = VAL;
       // what a Let binds is what its value is; what a Match on a product binds are the product's parts
+      // Not mapEnds: each binding and Match arm extends its own product environment.
       const ends = (n: Node, env: ReadonlyMap<Var, Rep>): void => {
         if (n.$ === "Let") return ends(n.body, new Map(env).set(n.v, given(n.val, env)));
         if (n.$ === "BindValues") return ends(n.body, env);
@@ -260,15 +259,15 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
   const count = new Map<DefId, number>();
   const failed = new Set<DefId>();
   const values = (of: Ty[]): Ty => ({ k: "values", of });
+  // The arguments' part bindings stay around a call that gives parts.
   const give = (n: Node, rep: Prod): Node | null => {
+    const body = giveInner(through(n), rep);
+    return body && rewrap(n, body);
+  };
+  const giveInner = (n: Node, rep: Prod): Node | null => {
     if (n.$ === "Prim" && ops.pairPrim(n)) {
       const tys = rep.kind === "pair" && rep.parts.every((p) => p.k === "val") ? partTys(u, n.ty, rep) : null;
       return tys ? { ...n, ty: values(tys) } : null;
-    }
-    // a call under the bindings of its arguments' parts
-    if (n.$ === "BindValues" || n.$ === "Let") {
-      const body = give(n.body, rep);
-      return body && { ...n, body, ty: body.ty };
     }
     if (n.$ !== "Call") return null;
     const tw = twins.get(n.def);
@@ -307,7 +306,7 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
     let body = typeof t === "string" ? entry.body : t.body;
     if (!why && isProd(sig.ret)) {
       const rep = sig.ret;
-      body = mapTails(
+      body = mapEnds(
         body,
         (x) => {
           if (x.$ === "Jump" || x.$ === "Fail") return { ...x, ty };
@@ -321,13 +320,16 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
           if (typeof f === "string") return ((why ??= f), x);
           return f.wrap({ $: "Values", vals: f.args, ty });
         },
-        // each end of a choice gives the values, when none goes round
-        (x) => {
-          let jumps = false;
-          if (ops.pick(x)) eachJump(x, () => (jumps = true));
-          return ops.pick(x) && !jumps;
+        {
+          ...BINDING_MATCH_ENDS,
+          // Each end of a choice gives the values, when none goes round.
+          choice: (x) => {
+            let jumps = false;
+            if (ops.pick(x)) eachJump(x, () => (jumps = true));
+            return ops.pick(x) && !jumps;
+          },
+          resultType: ty,
         },
-        ty,
       );
     }
     if (why || typeof t === "string") {
@@ -373,8 +375,7 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
         })!;
         const body = rewrite(normal(u, subst(n.body, new Map([[n.v, made]]))), cx, w);
         // what is bound around the call that gives the values is bound around this: the call stands where a loop can see it
-        const around = (val: Node): Node => (val.$ === "BindValues" || val.$ === "Let" ? { ...val, body: around(val.body), ty: body.ty } : { $: "BindValues", vars, val, body, ty: body.ty });
-        return around(vals);
+        return rewrap(vals, { $: "BindValues", vars, val: through(vals), body, ty: body.ty });
       }
       // a product made here, bound, and only read apart: its parts stand where it is read
       if (isProd(W) && tys && val.$ === "Make") {
@@ -400,6 +401,7 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
       return val === n.val && body === n.body ? n : { ...n, val, body };
     }
     const kids = children(n);
+    // Not mapEnds: rewrite both tail and non-tail children with their respective wanted shapes.
     const tail = n.$ === "BindValues" ? [1] : n.$ === "Match" ? kids.map((_, i) => i).slice(1) : ops.pick(n) ? [1, 2] : [];
     const next = kids.map((c, i) => rewrite(c, cx, tail.includes(i) ? w : VAL));
     const x = next.every((c, i) => c === kids[i]) ? n : withChildren(n, next);

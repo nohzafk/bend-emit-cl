@@ -241,6 +241,95 @@ export function callsOf(n: Node, id: DefId): number {
   return k;
 }
 
+/** The binding chain's innermost body; initializers are not visited. */
+export function through(n: Node): Node {
+  while (n.$ === "Let" || n.$ === "BindValues") n = n.body;
+  return n;
+}
+
+/** Put the binding chain around a replacement, adopting its result type unless asked to preserve types. */
+export function rewrap(n: Node, inner: Node, types: "replace" | "preserve" = "replace"): Node {
+  if (n.$ !== "Let" && n.$ !== "BindValues") return inner;
+  const body = rewrap(n.body, inner, types);
+  const ty = types === "replace" ? body.ty : n.ty;
+  return n.body === body && n.ty === ty ? n : { ...n, body, ty };
+}
+
+type Prim = Of<"Prim">;
+export interface EndThrough {
+  readonly Let?: true;
+  readonly BindValues?: true;
+  readonly Match?: true;
+  readonly choice?: (n: Prim) => boolean;
+  readonly the?: (n: Prim) => boolean;
+  readonly and?: true;
+  readonly or?: true;
+  readonly Loop?: (n: Of<"Loop">) => boolean;
+  readonly emptyMatchIsEnd?: true;
+  readonly skipJump?: true;
+  readonly skipFail?: true;
+  readonly resultType?: Ty;
+}
+
+export const BINDING_MATCH_ENDS = { Let: true, BindValues: true, Match: true } as const;
+export const IF_THE_ENDS: EndThrough = { ...BINDING_MATCH_ENDS, choice: (n) => n.op === ":if", the: () => true };
+
+/** The half-open child index range in tail position, in children() order. */
+export function endRange(n: Node, through: EndThrough): readonly [number, number] | undefined {
+  switch (n.$) {
+    case "Let": return through.Let ? [1, 2] : undefined;
+    case "BindValues": return through.BindValues ? [1, 2] : undefined;
+    case "Match": return through.Match ? [1, 1 + n.arms.length] : undefined;
+    case "Loop": return through.Loop?.(n) ? [n.inits.length, n.inits.length + n.arms.length] : undefined;
+    case "Prim":
+      if (through.choice?.(n)) return [1, n.args.length];
+      if ((n.op === ":the" && through.the?.(n)) || (n.op === ":and" && through.and) || (n.op === ":or" && through.or)) return [1, Math.min(2, n.args.length)];
+  }
+}
+
+/* Tail positions by caller. L/B/M = Let body / BindValues body / Match arms;
+ * choice = branches 1 and 2, the/and/or = operand 1. No row passes tail position into a Lam.
+ * A dash means no descent; "ordinary" means the same as any other end.
+ *
+ * A plain Loop has no frames, buffer or cells. Only tails: collect treats an empty Match as an end.
+ *
+ * Walk                         L/B/M  choice                   the               and/or       Loop       Jump / Fail; action at an end
+ * tails: collect               yes    :if                      yes               yes          plain      skip / ordinary; collect
+ * tails: declare               yes    :if                      yes               yes          plain      both ordinary; rewrite non-tail children, drop checked types at free ends
+ * twin: adjust arguments       yes    caller's pick            —                 —            —          rewrite / unchanged; other ends unchanged
+ * products: give parts         yes    pick without a Jump      —                 —            —          both retype; other ends give parts
+ * emit: self-tail calls        yes    pick                     —                 via callback —          both ordinary; turn self calls into Jumps
+ * reuse: map                   yes    :if                      yes               —            —          both ordinary; fill a cell or find a maker
+ * reuse: inspect uses          yes    :if                      yes               —            —          both ordinary; classify reads, visiting non-tail children too
+ * loops: builder               yes    :if with Jump            value with Jump   —            —          rewrite / skip; other ends supply the result
+ * loops: find frame sites      yes    :if with self call       branch with call  —            —          both unchanged; otherwise find a call and its frame hole
+ * products: infer result       yes    pick                     —                 —            —          both skipped; join product shapes in a binding environment
+ * products: rewrite            yes    pick                     —                 —            —          try a twin / ordinary; pass result shape to tail children, VAL elsewhere
+ * cursor: scan                yes    cursor pick              —                 —            —          scan arguments / skip; classify the end
+ * cursor: rewrite             yes    cursor pick              —                 —            —          rewrite arguments / retype; rewrite result and operands
+ * sums: convert               yes    pick                     —                 —            —          contextual Jump / retype; convert with sum environment
+ * print: showTail              yes    :if with Jump            value with Jump   —            —          loop again / print error; otherwise return the value
+ * print-frames: frame / cell   yes    :if with Jump            value with Jump   —            —          loop again / print error; otherwise set result and go to unwind / done
+ * print-frames: buffer         yes    —                        —                 —            —          write pieces and loop / print error; otherwise return the joined buffer
+ */
+export function mapEnds(n: Node, f: (n: Node) => Node, through: EndThrough): Node {
+  if ((n.$ === "Jump" && through.skipJump) || (n.$ === "Fail" && through.skipFail)) return n;
+  const range = endRange(n, through);
+  if (!range || (range[0] >= range[1] && (n.$ !== "Match" || through.emptyMatchIsEnd))) return f(n);
+  const [start, stop] = range;
+  const kids = children(n);
+  const next = kids.map((k, i) => i >= start && i < stop ? mapEnds(k, f, through) : k);
+  const out = next.every((k, i) => k === kids[i]) ? n : withChildren(n, next);
+  return through.resultType ? { ...out, ty: through.resultType } : out;
+}
+
+/** The ends in traversal order, excluding the terminals skipped by this caller. */
+export function ends(n: Node, through: EndThrough): Node[] {
+  const out: Node[] = [];
+  mapEnds(n, (end) => (out.push(end), end), through);
+  return out;
+}
+
 /** The same node over other children: `kids` are what children() gave, each replaced. */
 export function withChildren(n: Node, kids: Node[]): Node {
   switch (n.$) {

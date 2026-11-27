@@ -34,12 +34,11 @@ import { mergeLoop } from "./pass/merge.ts";
 import { sinkCalls } from "./pass/sink.ts";
 import { sums } from "./pass/sums.ts";
 import { bounded, BOUNDED_SUFFIX } from "./pass/bounded.ts";
-import { mapTails } from "./pass/twin.ts";
 import { size } from "./pass/inline.ts";
 import { bare } from "./lower/to-values.ts";
 import { slotDeclared } from "./codegen/naming.ts";
 import { TWINS } from "./lower/heads.ts";
-import { children } from "./ir/node.ts";
+import { BINDING_MATCH_ENDS, children, mapEnds } from "./ir/node.ts";
 import type { Node } from "./ir/node.ts";
 import type { InlineIn } from "./pass/inline.ts";
 import { headTwin } from "./lower/heads.ts";
@@ -524,7 +523,7 @@ export async function emitCl(
       // or and and give their second operand's value when they evaluate it: a call of the def there ends the path too
       const bool = (value: boolean): Node => ({ $: "Make", ctor: value ? "True" : "False", args: [], ty: { k: "bool" } });
       const ends = (n: Node): Node =>
-        mapTails(
+        mapEnds(
           n,
           (t) => {
             if (t.$ === "Call" && t.def === d.id && !t.declared) return jumps++, { $: "Jump", to: Math.max(at, 0), args: t.args, ty: t.ty };
@@ -534,7 +533,7 @@ export async function emitCl(
             if (jumps === before) return t;
             return { $: "Prim", op: P.if, args: t.op === P.or ? [t.args[0]!, bool(true), rest] : [t.args[0]!, rest, bool(false)], ty: t.ty };
           },
-          pick,
+          { ...BINDING_MATCH_ENDS, choice: pick },
         );
       h.values = ends(r.body);
       if (jumps > 0 && at < 0) {

@@ -14,7 +14,7 @@
 // caller can give as several values (a call of a def that has a twin for that, an operation
 // that makes a pair); or any value, read apart where it is. What is before such an argument
 // and computed is bound first, preserving evaluation order.
-import { clone, fresh, ref, subst } from "../ir/node.ts";
+import { BINDING_MATCH_ENDS, clone, fresh, mapEnds, ref, rewrap, subst, through } from "../ir/node.ts";
 import type { CtorId, DefId, Node, Unit, Var } from "../ir/node.ts";
 import { tyShow } from "../ir/types.ts";
 import type { Ty } from "../ir/types.ts";
@@ -106,7 +106,7 @@ export function flatArgs(cx: FlatCx, args: readonly Node[], reps: readonly Rep[]
       bindBefore();
       const vars = tys.map((t) => fresh(u, "", t));
       // what is bound around the node that gives the values is bound around the rest: the node stands where a loop sees it
-      const around = (val: Node, rest: Node): Node => (val.$ === "BindValues" || val.$ === "Let" ? { ...val, body: around(val.body, rest), ty: rest.ty } : { $: "BindValues", vars, val, body: rest, ty: rest.ty });
+      const around = (val: Node, rest: Node): Node => rewrap(val, { $: "BindValues", vars, val: through(val), body: rest, ty: rest.ty });
       wraps.push((rest) => around(vals, rest));
       return vars;
     };
@@ -131,26 +131,6 @@ export function flatArgs(cx: FlatCx, args: readonly Node[], reps: readonly Rep[]
   };
   args.forEach((a, i) => flat(a, reps[i]!, i));
   return why ?? { args: out, wrap: (rest) => wraps.reduceRight<Node>((x, w) => w(x), rest) };
-}
-
-/** The tree with f of each node its value ends in: through a Let, the arms of a Match, the two ends of a pick.
- *  ty: the type of the new ends, given to the nodes above them. */
-export function mapTails(n: Node, f: (t: Node) => Node, pick: (n: Node) => boolean, ty?: Ty): Node {
-  const go = (x: Node): Node => {
-    const typed = (y: Node): Node => (ty ? { ...y, ty } : y);
-    switch (x.$) {
-      case "Let":
-      case "BindValues":
-        return typed({ ...x, body: go(x.body) });
-      case "Match":
-        return typed({ ...x, arms: x.arms.map((a) => ({ pat: a.pat, body: go(a.body) })) });
-      case "Prim":
-        return pick(x) ? typed({ ...x, args: [x.args[0]!, go(x.args[1]!), go(x.args[2]!)] }) : f(x);
-      default:
-        return f(x);
-    }
-  };
-  return go(n);
 }
 
 export interface SplitCx {
@@ -194,7 +174,7 @@ export function splitTwin(u: Unit, d: TwinIn, reps: readonly Rep[], cx: Partial<
   if (d.loop.length === 0) return { params, of, body };
   const fcx: FlatCx = { u, give: cx.give ?? (() => null) };
   let why: string | null = null;
-  body = mapTails(
+  body = mapEnds(
     body,
     (x) => {
       if (x.$ !== "Jump") return x;
@@ -202,7 +182,7 @@ export function splitTwin(u: Unit, d: TwinIn, reps: readonly Rep[], cx: Partial<
       if (typeof f === "string") return ((why ??= f), x);
       return f.wrap({ ...x, args: f.args });
     },
-    cx.pick ?? (() => false),
+    { ...BINDING_MATCH_ENDS, choice: cx.pick },
   );
   return why ?? { params, of, body };
 }

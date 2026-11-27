@@ -179,6 +179,7 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
       const x = s === null ? undefined : derOf(n.args[s]!);
       return x ? { j: x.j, adv: true } : null;
     };
+    // Not mapEnds: both tail and non-tail reads update the cursor-derivation state.
     const go = (n: Node, tail: boolean): void => {
       switch (n.$) {
         case "Var": {
@@ -435,6 +436,7 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
         node = pre.reduceRight((body, w) => w(body), node);
         return { node, ...(rest ? { rest } : {}) };
       };
+      // Not mapEnds: cursor bindings and non-tail operands are rewritten as well as the result.
       const rw = (n: Node, tail: boolean): Node => {
         const ix = tail && sufAt !== null; // an end of a twin that gives an index
         const ty = ix ? IDX : n.ty;

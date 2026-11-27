@@ -332,6 +332,7 @@ export function sums(u: Unit, defs: readonly SumDef[], ops: SumOps): Sums {
         return close(wraps, { $: "Jump", to: 0, args, ty });
       };
       const top: K = { ty: R.length > 0 ? retTy : null, leaf: R.length > 0 ? leaf : null, jump: true };
+      // Not mapEnds: bindings and pattern arms change the sum environment, and operands are converted too.
       const conv = (n: Node, env: Map<Var, Sp>, k: K | null): Node => {
         const tyOf = (x: Node): Ty => k?.ty ?? x.ty;
         switch (n.$) {

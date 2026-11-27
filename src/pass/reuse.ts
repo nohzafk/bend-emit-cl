@@ -1,7 +1,7 @@
 import { ctorName, js_tag, name_id } from "../codegen/naming.ts";
 import { C } from "../context.ts";
 import type { Name } from "../emit-cl.ts";
-import { children, clone, find, fresh, reads, ref, uses, withChildren } from "../ir/node.ts";
+import { IF_THE_ENDS, children, clone, endRange, ends, find, fresh, mapEnds, reads, ref, uses, withChildren } from "../ir/node.ts";
 import type { Node, Of, Var } from "../ir/node.ts";
 import type { Ty } from "../ir/types.ts";
 import { tld_of } from "../frontend/terms.ts";
@@ -34,20 +34,6 @@ function reuseTypes(defs: Name[]): { types: Map<string, ReuseType>; off: string 
     out.set(t.id, { ctor: c.id, sym: ctorName(c.id), bend: js_tag(t.id) });
   }
   return { types: out, off };
-}
-
-function mapEnds(n: Node, end: (n: Node) => Node): Node {
-  switch (n.$) {
-    case "Let":
-    case "BindValues":
-      return { ...n, body: mapEnds(n.body, end) };
-    case "Match":
-      return { ...n, arms: n.arms.map((a) => ({ ...a, body: mapEnds(a.body, end) })) };
-    case "Prim":
-      if (n.op === P.if) return { ...n, args: [n.args[0]!, mapEnds(n.args[1]!, end), mapEnds(n.args[2]!, end)] };
-      if (n.op === P.the) return { ...n, args: [n.args[0]!, mapEnds(n.args[1]!, end)] };
-  }
-  return end(n);
 }
 
 function useAt(n: Node | null): string {
@@ -91,21 +77,13 @@ function inspect(body: Node, p: Var, ctor: string): { why: string | null; known:
       if (!tail || delayed) stray ??= useAt(delayed ?? parent);
       return;
     }
-    const isEnd = (i: number): boolean => {
-      if (!tail) return false;
-      switch (n.$) {
-        case "Let":
-        case "BindValues": return i === 1;
-        case "Match": return i > 0;
-        case "Prim": return (n.op === P.if && i > 0) || (n.op === P.the && i === 1);
-        default: return false;
-      }
-    };
+    // Not mapEnds: inspect non-tail reads too, tracking their parent and whether they are delayed.
+    const [start, stop] = tail ? endRange(n, IF_THE_ENDS) ?? [0, 0] : [0, 0];
     const late = n.$ === "Lam" ? n : delayed;
     children(n).forEach((c, i) => {
       // A record match also takes the cell apart. It is not itself a field read.
       if (!late && n.$ === "Match" && i === 0 && c.$ === "Var" && c.v === p) return;
-      walk(c, n, isEnd(i), late);
+      walk(c, n, i >= start && i < stop, late);
     });
   };
   walk(body, null, true, null);
@@ -136,7 +114,7 @@ function reuseEnds(body: Node, ctor: string, p: Var, known: ReadonlyMap<Var, Of<
       }
     }
     return n;
-  });
+  }, IF_THE_ENDS);
   return changed ? out : null;
 }
 
@@ -178,13 +156,12 @@ export function reuseCells(keys: Name[], reachable: Name[] = keys): Map<Name, Na
     changed = false;
     for (const { d, body, ret } of defs) {
       if (!ret || !body || body.$ === "Loop" || makers.has(d.id)) continue;
-      mapEnds(body, (n) => {
+      for (const n of ends(body, IF_THE_ENDS)) {
         if (isMake(n, ret.ctor) || (n.$ === "Call" && byId.get(n.def)?.ret === ret && makers.has(n.def))) {
           makers.add(d.id);
           changed = true;
         }
-        return n;
-      });
+      }
     }
   }
   const syms = C.REPORTING ? reportDefSyms() : new Map();

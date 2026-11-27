@@ -35,7 +35,7 @@
 import { formOf } from "../codegen/form.ts";
 import { name_id } from "../codegen/naming.ts";
 import { C } from "../context.ts";
-import { callsOf, children, clone, find, freeVars, fresh, hasJump, ref, subst, uses, withChildren } from "../ir/node.ts";
+import { BINDING_MATCH_ENDS, callsOf, children, clone, ends as collectEnds, find, freeVars, fresh, hasJump, mapEnds, ref, rewrap, subst, through, uses, withChildren } from "../ir/node.ts";
 import { binds } from "../ir/node.ts";
 import type { Def, Frames, LoopArm, Node, Piece, Unit, Var } from "../ir/node.ts";
 import { BSTR, IDX } from "../ir/types.ts";
@@ -392,6 +392,7 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
     return { $: "Jump", to: 0, args: h[1].args, ty: d.ret, frame: sites.length - 1 };
   };
   // n with each value it ends in, inside `wrap`, as a site
+  // Not mapEnds: the frame hole depends on calls in bindings or tests and on the enclosing type checks.
   const ends = (n: Node, wrap: (e: Node) => Node): Node => {
     switch (n.$) {
       case "Let": {
@@ -476,26 +477,13 @@ const ownJumps = (n: Node, f: (j: Jump) => Node): Node => {
 };
 const jumpsOf = (n: Node, out: Jump[] = []): Jump[] => (n.$ === "Jump" ? (out.push(n), out) : (children(n).forEach((c) => jumpsOf(c, out)), out));
 const deferred = (n: Node, v: Var): boolean => (n.$ === "Lam" ? uses(n, v) > 0 : children(n).some((c) => deferred(c, v)));
-// The nodes an arm ends in, as the printer takes them (showTail): a Jump goes round, any other gives the loop's value.
-function mapEnds(n: Node, jump: (j: Jump) => Node, end: (x: Node) => Node): Node {
-  switch (n.$) {
-    case "Let":
-    case "BindValues":
-      return { ...n, body: mapEnds(n.body, jump, end) };
-    case "Match":
-      return { ...n, arms: n.arms.map((a) => ({ ...a, body: mapEnds(a.body, jump, end) })) };
-    case "Jump":
-      return jump(n);
-    case "Fail":
-      return n;
-    case "Prim":
-      if (n.op === P.if && hasJump(n)) return { ...n, args: [n.args[0]!, mapEnds(n.args[1]!, jump, end), mapEnds(n.args[2]!, jump, end)] };
-      if (n.op === P.the && hasJump(n.args[1]!)) return { ...n, args: [n.args[0]!, mapEnds(n.args[1]!, jump, end)] };
-      return end(n);
-    default:
-      return end(n);
-  }
-}
+// The builder follows the same tail positions as showTail.
+const BUILDER_ENDS = {
+  ...BINDING_MATCH_ENDS,
+  choice: (n: Extract<Node, { $: "Prim" }>) => n.op === P.if && hasJump(n),
+  the: (n: Extract<Node, { $: "Prim" }>) => hasJump(n.args[1]!),
+  skipFail: true,
+} as const;
 
 /** The loop with a buffer for each parameter it builds from the back, or null when it has none. name: a parameter as a report names it. */
 export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name: (k: number, v: Var | null) => string, ops: Ops = FORMS): Loop | null {
@@ -527,18 +515,12 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
     };
     const piece = n.$ === "Let" && front(n.val) && uses(n.body, n.v) === 1 ? still(n.val) : null;
     if (n.$ === "Let" && piece) {
-      let put = false;
-      const at = (x: Node): Node => {
-        if (x.$ === "Jump" && x.args.some((a) => a.$ === "Var" && a.v === n.v)) {
-          put = true;
-          return { ...x, args: x.args.map((a) => (a.$ === "Var" && a.v === n.v ? piece : a)) };
-        }
-        if (x.$ !== "Let" && x.$ !== "BindValues") return x;
-        const body = at(x.body);
-        return body === x.body ? x : { ...x, body };
-      };
-      const body = at(n.body);
-      if (put) return kept.reduce<Node>((b, [t, val]) => ({ $: "Let", v: t, val, body: b, ty: b.ty }), unbind(body));
+      const end = through(n.body);
+      if (end.$ === "Jump" && end.args.some((a) => a.$ === "Var" && a.v === n.v)) {
+        const args = end.args.map((a) => (a.$ === "Var" && a.v === n.v ? piece : a));
+        const body = rewrap(n.body, { ...end, args }, "preserve");
+        return kept.reduce<Node>((b, [t, val]) => ({ $: "Let", v: t, val, body: b, ty: b.ty }), unbind(body));
+      }
     }
     const kids = children(n);
     const next = kids.map(unbind);
@@ -587,12 +569,12 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
     // the rest of the reads are where the loop ends, evaluated there
     let atEnds = 0;
     let late = false;
-    mapEnds(body, (j) => j, (x) => {
+    for (const x of collectEnds(body, BUILDER_ENDS)) {
+      if (x.$ === "Jump") continue;
       const r = uses(x, v);
       atEnds += r;
       if (r > 0 && deferred(x, v)) late = true;
-      return x;
-    });
+    }
     if (late) {
       no("a value the loop returns reads it inside a lambda");
       continue;
@@ -603,31 +585,33 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
     }
     const sb = fresh(u, `${v.hint}$sb`, BSTR);
     const sp = fresh(u, `${v.hint}$sp`, IDX);
+    const put = (j: Jump): Node => {
+      const [c] = children(j.args[k]!) as [Node, Node];
+      // what the Jump evaluated before the character is evaluated before it still
+      const early: [Var, Node][] = [];
+      const args = j.args.map((x, i): Node => {
+        if (i === k) return ref(v);
+        if (i > k || bare(x)) return x;
+        const t = fresh(u, `$bd${tmp++}`, x.ty);
+        early.push([t, x]);
+        return ref(t);
+      });
+      const nb = fresh(u, `${v.hint}$nb`, BSTR);
+      const np = fresh(u, `${v.hint}$np`, IDX);
+      let out: Node = { $: "BindValues", vars: [nb, np], val: { $: "Prim", op: P.sbCon, args: [ref(sb), ref(sp), c], ty: { k: "values", of: [BSTR, IDX] } }, body: { ...j, args: [...args, ref(nb), ref(np)] }, ty: j.ty };
+      for (const [t, x] of early.reverse()) out = { $: "BindValues", vars: [t], val: { $: "Values", vals: [x], ty: { k: "values", of: [x.ty] } }, body: out, ty: j.ty };
+      return out;
+    };
     body = mapEnds(
       body,
-      (j) => {
-        const [c] = children(j.args[k]!) as [Node, Node];
-        // what the Jump evaluated before the character is evaluated before it still
-        const early: [Var, Node][] = [];
-        const args = j.args.map((x, i): Node => {
-          if (i === k) return ref(v);
-          if (i > k || bare(x)) return x;
-          const t = fresh(u, `$bd${tmp++}`, x.ty);
-          early.push([t, x]);
-          return ref(t);
-        });
-        const nb = fresh(u, `${v.hint}$nb`, BSTR);
-        const np = fresh(u, `${v.hint}$np`, IDX);
-        let out: Node = { $: "BindValues", vars: [nb, np], val: { $: "Prim", op: P.sbCon, args: [ref(sb), ref(sp), c], ty: { k: "values", of: [BSTR, IDX] } }, body: { ...j, args: [...args, ref(nb), ref(np)] }, ty: j.ty };
-        for (const [t, x] of early.reverse()) out = { $: "BindValues", vars: [t], val: { $: "Values", vals: [x], ty: { k: "values", of: [x.ty] } }, body: out, ty: j.ty };
-        return out;
-      },
       (x) => {
+        if (x.$ === "Jump") return put(x);
         if (uses(x, v) === 0) return x;
         // the whole string, made once: the name stands for it in this end
         const whole = fresh(u, v.hint, v.ty);
         return { $: "Let", v: whole, val: { $: "Prim", op: P.sbDone, args: [ref(sb), ref(sp), ref(v)], ty: v.ty }, body: subst(x, new Map([[v, ref(whole)]])), ty: x.ty };
       },
+      BUILDER_ENDS,
     );
     params.push({ v: sb }, { v: sp });
     inits.push({ $: "Lit", value: '""', ty: BSTR }, { $: "Lit", value: 0, ty: IDX });
