@@ -1,3 +1,4 @@
+import { frameLoopForm } from "../codegen/frame-loop-form.ts";
 import type { Sx } from "../codegen/lisp-forms.ts";
 
 // Whether evaluating a Lisp form always reads the parameter.
@@ -8,6 +9,7 @@ export function sx_strict(f: Sx, p: string): boolean {
   const any = (ys: Sx[]) => ys.some((y) => sx_strict(y, p));
   if (typeof h !== "string") return any(f);
   switch (h) {
+    case "frame-loop": return sx_strict(frameLoopForm(f), p);
     case "lambda": case "quote": case "function": case "declare":
     case "cl:go":
       return false;

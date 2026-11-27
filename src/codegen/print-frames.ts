@@ -6,15 +6,8 @@ import { sx_parse, type Sx } from "./lisp-forms.ts";
 import { show, showArm, showSub } from "./print.ts";
 
 // ---- The Printer: a Loop with Frames ----
-// The loop keeps its frames on a list, $k. A Jump with a frame pushes the site's saved variables (nil when it saves
-// none and the loop has one site), then the site's number when the loop has more than one, sets the slots and goes
-// to :loop. A round that ends in a value sets $r and goes to :unwind, which returns $r when $k is empty, and else
-// pops the newest frame: the site's number, the saved variables under their own names, and sets $r to the hole.
-// A site whose hole is the rest of a round is written as a round's end is: it sets $r and goes to :unwind, or
-// sets the slots and goes to :loop.
-// A loop that gives several values keeps them in the frames' result variables, and sets them together.
-// $k holds anything and a result variable starts as nil, so SBCL has no type for what is read from them: a saved
-// variable taken off $k, and a result variable read in a hole, are told their types there (readTy).
+// A frame saves its variables in order; its resume clause binds them in reverse stack order.
+// The stack and result variables have no declared types, so their reads say the types here.
 
 function sx_flat(x: Sx): string {
   return typeof x === "string" ? x : `(${x.map(sx_flat).join(" ")})`;
@@ -27,9 +20,13 @@ function sx_show(x: Sx, ind: number): string {
   const head = x[0];
   let s = `(${typeof head === "string" ? head : sx_show(head, ind + 1)}`;
   let start = 1;
-  if (typeof head === "string" && x.length > 1 && ["let*", "let", "cl:prog", "cl:lambda", "lambda", "cl:return", "cl:push"].includes(head)) {
+  if (typeof head === "string" && x.length > 1 && ["let*", "let", "cl:prog", "cl:lambda", "lambda", "cl:return", "cl:push", "frame-loop", "resume"].includes(head)) {
     s += ` ${sx_show(x[1], ind + head.length + 2)}`;
     start = 2;
+  }
+  if (head === "frame-loop") {
+    s += ` ${sx_flat(x[2]!)}`;
+    start = 3;
   }
   const pad = " ".repeat(ind + 2);
   for (let i = start; i < x.length; i++) s += `\n${pad}${sx_show(x[i], ind + 2)}`;
@@ -50,9 +47,12 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
   const sites = fr.sites;
   const many = sites.length > 1;
   const res = [fr.r, ...(fr.rs ?? [])];
-  // several values: they are kept in the variables rs, and set together
   const rs = fr.rs?.map((v) => v.hint);
-  const setAll = (x: Node): string => (x.$ === "Values" ? `(cl:psetq ${x.vals.map((v, i) => `${rs![i]} ${show(v)}`).join(" ")})` : `(cl:multiple-value-setq (${rs!.join(" ")}) ${show(x)})`);
+  const give = (x: Node, own?: string | null): string => {
+    if (!rs) return `(yield ${own ?? show(x)})`;
+    if (own) return `(yield-values ${own})`;
+    return x.$ === "Values" ? `(yield ${x.vals.map(show).join(" ")})` : `(yield-values ${show(x)})`;
+  };
   const tail = (x: Node): string => {
     switch (x.$) {
       case "Let":
@@ -62,20 +62,16 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
       case "Fail":
         return show(x);
       case "Jump": {
-        const steps = [`(cl:psetq ${x.args.map((a, i) => `$${i} ${show(a)}`).join(" ")})`, "(cl:go :loop)"];
-        if (x.frame !== undefined) {
-          const vals = sites[x.frame]!.saved.map((v) => v.hint);
-          const pushes = (vals.length > 0 || many ? vals : ["nil"]).map((v) => `(cl:push ${v} $k)`);
-          if (many) pushes.push(`(cl:push ${x.frame} $k)`);
-          steps.unshift(...pushes);
-        }
-        return `(cl:progn ${steps.join(" ")})`;
+        const again = `(again${x.args.map((a) => ` ${show(a)}`).join("")})`;
+        if (x.frame === undefined) return again;
+        const vals = sites[x.frame]!.saved.map((v) => v.hint);
+        return `(cl:progn (save ${many ? `${x.frame} ` : ""}(${vals.join(" ")})) ${again})`;
       }
       default:
-        // a choice that goes round at one end, and a type said around one: each end is written as an end
+        // A choice or a type wrapper can contain a jump; each end is written as an end.
         if (x.$ === "Prim" && x.op === P.if && hasJump(x)) return `(if ${show(x.args[0]!)} ${tail(x.args[1]!)} ${tail(x.args[2]!)})`;
         if (x.$ === "Prim" && x.op === P.the && hasJump(x.args[1]!)) return tail(x.args[1]!);
-        return `(cl:progn ${rs ? setAll(x) : `(cl:setq $r ${show(x)})`} (cl:go :unwind))`;
+        return give(x);
     }
   };
   const out = one(showArm(arm.params.map((p) => p.v.hint), arm.body, 1, tail));
@@ -103,28 +99,14 @@ export function showFrameLoop(loop: Extract<Node, { $: "Loop" }>): string {
     const value = h.$ === "Values" ? `(values ${h.vals.map(show).join(" ")})` : show(h);
     return `(cl:let (${binds.join(" ")}) ${value})`;
   };
-  const texts = sites.map((s) => {
-    if (s.ends) return one(tail(s.hole));
-    const o = own(s.hole);
-    return one(rs ? (o ? `(cl:multiple-value-setq (${rs.join(" ")}) ${o})` : setAll(s.hole)) : (o ?? show(s.hole)));
-  });
-
-  const step = (i: number): Sx => {
-    // a hole's value is given as a round's value is: set, then on to the next frame
-    const set: Sx = rs ? texts[i]! : ["cl:setq", "$r", texts[i]!];
-    const fill: Sx = sites[i]!.ends ? texts[i]! : ["cl:progn", set, ["cl:go", ":unwind"]];
-    const saved = sites[i]!.saved;
-    if (saved.length === 0) return many ? fill : ["cl:progn", ["cl:pop", "$k"], fill];
-    const pop = (v: Var): Sx => {
+  const clauses = sites.map((s): Sx => {
+    const saved = s.saved.map((v): Sx => {
       const ty = readTy(v.ty);
-      return ty === null ? ["cl:pop", "$k"] : ["the", one(ty), ["cl:pop", "$k"]];
-    };
-    return ["let*", [...saved].reverse().map((v) => [v.hint, pop(v)]), fill];
-  };
-  const unwind: Sx = many ? ["cl:case", ["cl:pop", "$k"], ...sites.map((_, i) => [i === sites.length - 1 ? "cl:t" : String(i), step(i)])] : step(0);
-  const vars: Sx[] = [["$k", "nil"], ...(rs ?? ["$r"]).map((v): Sx => [v, "nil"])];
-  const result: Sx = rs ? ["values", ...rs] : "$r";
-  return sx_show(["cl:prog", vars, ":loop", out, ":unwind", ["cl:when", ["cl:null", "$k"], ["cl:return", result]], unwind], 2);
+      return ty === null ? v.hint : [v.hint, one(ty)];
+    });
+    return ["resume", saved, one(s.ends ? tail(s.hole) : give(s.hole, own(s.hole)))];
+  });
+  return sx_show(["frame-loop", arm.params.map((_, i) => `$${i}`), rs ?? "$r", out, ...clauses], 2);
 }
 
 // ---- A Loop with Cells ----

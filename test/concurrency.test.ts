@@ -53,7 +53,7 @@ test("closures that share one computed value, each called once on its own thread
   // the closure is the value of a list cell, made in the round and linked forward: no frame saves x
   expect(share).toContain("(collect-loop ($0 $1)");
   expect(share).toContain("(collect (lambda ");
-  expect(share).not.toContain("$k");
+  expect(share).not.toContain("(frame-loop ");
   expect(share).not.toMatch(/\b(?:make-bthunk|bforce|bpass|beager)\b/);
   const proc = Bun.spawn([SBCL, "--script", path.join(ROOT, "test/fixtures/thunk-share.lisp"), path.join(dir, "thunk_share.lisp"), dir + "/"], { stdout: "pipe", stderr: "pipe", timeout: 120_000 });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);

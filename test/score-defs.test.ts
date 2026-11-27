@@ -64,6 +64,14 @@ test("cell and buffer loops count the same as their expansions", () => {
   expect(defunsOf("m", buffer)).toEqual(defunsOf("m", bufferOld));
 });
 
+test("frame loops count the same as their expansion, including an empty save and site tags", () => {
+  const frame = "(defun $go ($0) (frame-loop ($0) $r (if $0 (cl:progn (save 0 ($0)) (again nil)) (cl:progn (save 1 ()) (yield $0))) (resume ($0) (yield ($go $0))) (resume () (yield $r))))";
+  const old = "(defun $go ($0) (cl:prog (($k nil) ($r nil)) :loop (if $0 (cl:progn (cl:push $0 $k) (cl:push 0 $k) (cl:psetq $0 nil) (cl:go :loop)) (cl:progn (cl:push 1 $k) (cl:setq $r $0) (cl:go :unwind))) :unwind (cl:when (cl:null $k) (cl:return $r)) (cl:case (cl:pop $k) (0 (let* (($0 (cl:pop $k))) (cl:progn (cl:setq $r ($go $0)) (cl:go :unwind)))) (cl:t (cl:progn (cl:setq $r $r) (cl:go :unwind))))))";
+  const empty = "(defun $go () (frame-loop () $r (cl:progn (save ()) (yield nil)) (resume () (yield $r))))";
+  expect(defunsOf("m", frame)).toEqual(defunsOf("m", old));
+  expect(defunsOf("m", empty)[0]?.counts.cons).toBe(1);
+});
+
 test("only the defuns named $..., a def's variants with it", () => {
   const ds = defunsOf("kit/a", LOOP);
   expect(ds.map((d) => d.defun)).toEqual(["$walk", "$walk$s1", "$walker"]);

@@ -1,3 +1,5 @@
+import { frameLoopForm } from "../codegen/frame-loop-form.ts";
+import { sx_parse, type Sx } from "../codegen/lisp-forms.ts";
 import { C } from "../context.ts";
 import { imageFlat } from "../codegen/naming.ts";
 import type { HTerm } from "../emit-cl.ts";
@@ -78,6 +80,10 @@ function codeOf(body: string): string {
     return code.replace(/^\(collect-loop \([^()]*\)/, '(($head nil) ($last nil) ($r nil))').replace(/\(collect(?=\s)/g, '($cell');
   if (code.startsWith("(buffer-loop "))
     return code.replace(/^\(buffer-loop \([^()]*\)/, '(($fb "") ($fp 0))');
+  if (code.startsWith("(frame-loop ")) {
+    const text = (f: Sx): string => Array.isArray(f) ? `(${f.map(text).join(" ")})` : f;
+    return sx_parse(code).map((f) => text(Array.isArray(f) && f[0] === "frame-loop" ? frameLoopForm(f) : f)).join(" ");
+  }
   return code;
 }
 

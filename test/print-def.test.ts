@@ -107,7 +107,8 @@ test("keeps a plain def's ignorable parameters under slot names in a frame loop"
     "  (declare (type bend-u32 $0) (type bend-u32 $1))",
     "  (declare (ignorable $1))",
   ]);
-  expect(text).toContain("(cl:push a $k)");
+  expect(text).toContain("(cl:progn (save (a)) (again 1 2))");
+  expect(text).toContain("(resume ((a bend-u32)) (yield a))");
 });
 
 test("prints a loop shared by several defs: its ftype, and each arm's reads of the slots typed", () => {
@@ -141,7 +142,7 @@ test("prints an ends frame as a round, and a value frame as a round that ends in
   const zero: Node = { $: "Lit", value: 0, ty: U32 };
   const jump: Extract<Node, { $: "Jump" }> = { $: "Jump", to: 0, args: [ref(n)], ty: U32 };
   const choose = (on: Node, ifZero: Node, other: Node): Node => ({
-    $: "Match", on, arms: [{ pat: { k: "lit", value: 0 }, body: ifZero }, { pat: { k: "default" }, body: other }], ty: U32,
+    $: "Match", on, arms: [{ pat: { k: "lit", value: 0, bits: 32 }, body: ifZero }, { pat: { k: "default" }, body: other }], ty: U32,
   });
   const hole: Node = { $: "Let", v, val: ref(r), body: choose(ref(v), jump, ref(v)), ty: U32 };
   const site = { ends: true as const, saved: [n], hole };
@@ -150,22 +151,22 @@ test("prints an ends frame as a round, and a value frame as a round that ends in
     $: "Loop", arms: [arm], entry: 0, inits: [zero], ty: U32, frames: { r, sites: [site] },
   };
   const [prog] = sx_parse(showFrameLoop(loop));
-  if (!Array.isArray(prog)) throw new Error("expected a cl:prog form");
-  const label = prog.indexOf(":unwind");
-  expect(label).toBeGreaterThan(0);
-  const unwind = JSON.stringify(prog.slice(label + 1));
-  expect(unwind).toContain(JSON.stringify(["cl:progn", ["cl:setq", "$r", "v"], ["cl:go", ":unwind"]]));
-  expect(unwind).toContain(JSON.stringify(["cl:progn", ["cl:psetq", "$0", "n"], ["cl:go", ":loop"]]));
-  expect(prog.at(-1)).not.toEqual(["cl:go", ":unwind"]);
+  if (!Array.isArray(prog)) throw new Error("expected a frame-loop form");
+  expect(prog.slice(0, 3)).toEqual(["frame-loop", ["$0"], "$r"]);
+  expect(prog.slice(4)).toEqual([["resume", [["n", "bend-u32"]],
+    ["let*", [["v", "$r"]], ["cond", [["=", "v", "0"], ["again", "n"]], ["t", ["yield", "v"]]]]]]);
 
   const mixed: typeof loop = {
     ...loop, arms: [{ ...arm, body: choose(ref(n), { ...jump, frame: 1 }, arm.body) }],
     frames: { r, sites: [site, { saved: [], hole: ref(r) }] },
   };
   const both = sx_parse(showFrameLoop(mixed))[0]!;
-  // the value frame sets $r to its hole and goes to the next frame itself: nothing follows the frames' steps
-  expect(JSON.stringify(both)).toContain(JSON.stringify(["cl:progn", ["cl:setq", "$r", ["cl:let", [["$r", ["the", "bend-u32", "$r"]]], "$r"]], ["cl:go", ":unwind"]]));
-  expect(both.at(-1)).not.toEqual(["cl:go", ":unwind"]);
+  if (!Array.isArray(both)) throw new Error("expected a frame-loop form");
+  // Each resume ends on its own, including the value frame with a typed read of $r.
+  expect(both.slice(4)).toEqual([prog[4],
+    ["resume", [], ["yield", ["cl:let", [["$r", ["the", "bend-u32", "$r"]]], "$r"]]]]);
+  expect(JSON.stringify(both[3])).toContain(JSON.stringify(["save", "1", []]));
+  expect(JSON.stringify(both[3])).toContain(JSON.stringify(["save", "0", ["n"]]));
 });
 
 test("SBCL expands defbend to the old top-level forms in order", () => {

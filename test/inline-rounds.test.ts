@@ -23,6 +23,10 @@ test("the scans for calls of inline defs read past a string and a character, and
     expect(inlineCallsIn('(buffer-loop ($0) (put-char ($a 1)))')).toEqual(["$fb", "$a"]);
     expect(inlineCallsIn('(collect-loop ($0) (list ($a 1) "(collect bogus)" (collect ($b 2))))'))
       .toEqual(["$head", "$a", "$cell", "$b"]);
+    C.INLINE_FNS.add("$k").add("$ra").add("$rb").add("$saved");
+    const frame = '(frame-loop ($0) ($ra $rb) (cl:progn (save ($saved)) (again ($a 1))) (resume ($saved) (yield-values ($d $saved))))';
+    expect(inlineCallsIn(frame)).toEqual(["$k", "$ra", "$rb", "$a", "$saved"]);
+    expect(lateInlineCallsIn(frame)).toEqual(["$d"]);
     expect(inlineCallsIn('(f "($a 1)" #\\( "($b 2)")')).toEqual([]);
   } finally {
     C.INLINE_FNS = prev.fns;

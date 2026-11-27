@@ -82,14 +82,13 @@ describe("bounded recursion", () => {
   const caller = (mode: Mode, letter: string) => body(mode, "$case_" + letter);
   const noTwin = (mode: Mode, name: string) =>
     expect(hasDef(variants[mode].lisp, name + "$st"), `${mode}: ${name}$st`).toBe(false);
-  const frameLoop = (mode: Mode, name: string) => expect(body(mode, name)).toContain("(cl:prog (($k nil)");
+  const frameLoop = (mode: Mode, name: string) => expect(body(mode, name)).toContain("(frame-loop (");
   const calls = (code: string, name: string) => code.split("(" + name + " ").length - 1;
   function twin(name: string, selfCalls: number): string {
     for (const mode of MODES) frameLoop(mode, name);
     noTwin("off", name);
     const code = body("on", name + "$st");
-    expect(code).not.toMatch(/cl:prog|tail-loop/);
-    expect(code).not.toContain("$k");
+    expect(code).not.toMatch(/cl:prog|tail-loop|frame-loop/);
     expect(calls(code, name + "$st")).toBe(selfCalls);
     expect(calls(code, name)).toBe(0);
     return code;
@@ -143,7 +142,7 @@ describe("bounded recursion", () => {
       const loop = body(mode, "$tail_go");
       expect(loop).toContain("(tail-loop ($0 $1)");
       expect(loop).toContain("(again ");
-      expect(loop).not.toContain("$k");
+      expect(loop).not.toContain("(frame-loop ");
       expect(caller(mode, "e")).toContain("($tail_go 5 ");
     }
     compare("e");

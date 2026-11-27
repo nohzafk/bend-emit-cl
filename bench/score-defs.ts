@@ -27,6 +27,7 @@
 //               that start with # are skipped.
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { frameLoopForm } from "../src/codegen/frame-loop-form.ts";
 import { sx_parse, type Sx } from "../src/codegen/lisp-forms.ts";
 
 import { defForm, type Form } from "../src/codegen/def-text.ts";
@@ -71,6 +72,10 @@ export function countDefun(form: Sx[]): Counts {
   const walk = (x: Form, underLambda: boolean, thunkBody: boolean) => {
     if (!Array.isArray(x)) return;
     const head = x[0];
+    if (head === "frame-loop") {
+      walk(frameLoopForm(x as Sx[]), underLambda, false);
+      return;
+    }
     if (typeof head === "string") {
       if (head === "tail-loop" || head === "collect-loop" || head === "buffer-loop" || (head === "cl:prog" && x.includes(":loop"))) c.loop = 1;
       if (head === def || head.startsWith(def + "$")) c[underLambda ? "lazyself" : "self"]++;

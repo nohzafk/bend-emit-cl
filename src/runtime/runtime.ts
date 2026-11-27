@@ -76,6 +76,53 @@ export const CL_RUNTIME = `
                          (list 'cl:return (list 'bfwd-done ',buffer ',pos value))))
            ,body))))
 
+(cl:defmacro frame-loop (slots result body &rest clauses)
+  (let* ((stack (intern "$K" *package*))
+         (values-p (consp result))
+         (results (if values-p result (list result)))
+         (many (cdr clauses))
+         (pop-form (list 'cl:pop stack)))
+    (labels ((resume-form (clause)
+               (destructuring-bind (resume saved form) clause
+                 (assert (eq resume (intern "RESUME" *package*)))
+                 (cond (saved
+                        \`(let* ,(loop for var in (reverse saved)
+                                     collect (if (consp var)
+                                                 \`(,(first var) (the ,(second var) ,pop-form))
+                                                 \`(,var ,pop-form)))
+                           ,form))
+                       (many form)
+                       (t \`(cl:progn ,pop-form ,form))))))
+      \`(cl:macrolet ((,(intern "AGAIN" *package*) (&rest args)
+                       (list 'cl:progn
+                             (cons 'cl:psetq (mapcan #'list ',slots args))
+                             '(cl:go :loop)))
+                     (,(intern "SAVE" *package*) ,(if many '(site saved) '(saved))
+                       (cons 'cl:progn
+                             (append (mapcar (lambda (var) (list 'cl:push var ',stack))
+                                             ,(if many 'saved '(or saved '(nil))))
+                                     ,(when many \`(list (list 'cl:push site ',stack))))))
+                     (,(intern "YIELD" *package*) (&rest args)
+                       (assert (= (length args) ,(length results)))
+                       (list 'cl:progn
+                             ,(if values-p
+                                  \`(cons 'cl:psetq (mapcan #'list ',results args))
+                                  \`(list 'cl:setq ',result (first args)))
+                             '(cl:go :unwind)))
+                     (,(intern "YIELD-VALUES" *package*) (value)
+                       (list 'cl:progn
+                             (list 'cl:multiple-value-setq ',results value)
+                             '(cl:go :unwind))))
+         (cl:prog ((,stack nil) ,@(mapcar (lambda (var) (list var nil)) results))
+           :loop ,body
+           :unwind
+            (cl:when (cl:null ,stack) (cl:return ,(if values-p (cons 'values results) result)))
+            ,(if many
+                 \`(cl:case ,pop-form
+                    ,@(loop for rest on clauses for i from 0
+                            collect (list (if (cdr rest) i 'cl:t) (resume-form (car rest)))))
+                 (resume-form (first clauses))))))))
+
 (deftype bend-nat () '(unsigned-byte 48))
 (deftype bend-u32 () '(unsigned-byte 32))
 

@@ -1181,8 +1181,8 @@ def walk(n: Nat, a: Nat) -> Nat:
     }
     // The recursive result read twice is bound to a name: a frame on the heap for what is done with it, and no buffer.
     expect(defOf("$twice$cur0")).not.toContain("($twice$cur0 ");
-    expect(defOf("$twice$cur0")).toContain("(cl:push _c_0 $k)");
-    expect(defOf("$twice$cur0")).toContain("(cl:setq $r (bstr-append _x_0 _r_0))");
+    expect(defOf("$twice$cur0")).toContain("(save (_c_0))");
+    expect(defOf("$twice$cur0")).toContain("(yield (bstr-append _x_0 _r_0))");
     expect(defOf("$twice$cur0")).not.toContain("(buffer-loop ");
     expect(defOf("$twice")).not.toContain("(buffer-loop ");
     // expected values: bend's run of the fixture (bend fwd.bend), but for the code
@@ -1263,7 +1263,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     // a cons in front of the call is a cell loop (cells.bend): inc, zeros and sub put their values through put to keep frames
     for (const f of ["$inc", "$zeros", "$two", "$sub", "$total$mv", "$chain$mv", "$cons_c"]) {
       const d = defOf(lispSrc, f);
-      expect(d, f).toContain(":unwind");
+      expect(d, f).toContain("(frame-loop ");
       expect(d, f).not.toContain("cl:lambda");
       expect(d, f).not.toContain("bunwind");
       expect(d.split(`(${f} `).length, `${f} calls itself`).toBe(1);
@@ -1273,14 +1273,15 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(defOf(lispSrc, "$spare")).toContain("(collect-loop (");
     expect(defOf(lispSrc, "$spare")).toContain("(declare (ignorable $1))");
     // one site, one value: one cons a frame
-    expect(defOf(lispSrc, "$inc").match(/\(cl:push /g)?.length).toBe(1);
-    expect(defOf(lispSrc, "$zeros")).toContain("(cl:push nil $k)");
+    expect(defOf(lispSrc, "$inc").match(/\(save /g)?.length).toBe(1);
+    expect(defOf(lispSrc, "$zeros")).toContain("(save ())");
     // two sites: each frame has its site's number on top
-    expect(defOf(lispSrc, "$two")).toContain("(cl:case");
-    expect(defOf(lispSrc, "$two")).toContain("(cl:push 1 $k)");
+    expect(defOf(lispSrc, "$two").match(/\(resume /g)).toHaveLength(2);
+    expect(defOf(lispSrc, "$two")).toContain("(save 1 (_y_0 _k_0 _x_0))");
     // The unwinder returns two values; only the whole-result def constructs a pair.
     const total = defOf(lispSrc, "$total$mv");
-    expect(total).toContain("(cl:return (values $ra $rb))");
+    expect(total).toContain("(frame-loop ($0 $1) ($ra $rb)");
+    expect(total).toContain("(yield nil _n_0)");
     expect(total).not.toMatch(/make-tuple|tuple-fst|tuple-snd/);
     expect(defOf(lispSrc, "$total").match(/make-tuple/g)?.length).toBe(1);
     expect(defOf(lispSrc, "$total")).toMatch(/\(multiple-value-bind \(_t_1 _t_2\) \(\$total\$mv .*\(\$total_con\$s1 _x_0 _t_1 _t_2\)/);
@@ -1288,8 +1289,47 @@ def walk(n: Nat, a: Nat) -> Nat:
     // $chain's hole hands the pair on to a def that takes its parts: the rounds run in the twin that gives two values
     expect(defOf(lispSrc, "$chain")).toContain("(multiple-value-bind (_t_0 _t_1) ($chain$mv _p_0) ($step$s0 _t_0 _t_1))");
     // the hole reads the two results under their types: the loop's variables start as nil
-    expect(defOf(lispSrc, "$chain$mv").replace(/\s+/g, " ")).toContain("(cl:multiple-value-setq ($ra $rb) (cl:let (($ra (the function $ra)) ($rb (the bend-u32 $rb))) ($step$s0$mv $ra $rb)))");
-    expect(defOf(lispSrc, "$chain$mv")).toContain("(cl:return (values $ra $rb))");
+    expect(defOf(lispSrc, "$chain$mv").replace(/\s+/g, " ")).toContain("(yield-values (cl:let (($ra (the function $ra)) ($rb (the bend-u32 $rb))) ($step$s0$mv $ra $rb)))");
+    expect(defOf(lispSrc, "$chain$mv")).toContain("(frame-loop ($0) ($ra $rb)");
+  });
+
+  test("frames: a one-field record still uses a values-mode result list", async () => {
+    const dir = path.join(tmpDir, "one_field_frame");
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "one_field_frame.bend");
+    fs.writeFileSync(file, `import Base
+
+type Box is Data:
+  Box{val: U32}
+
+def step(+x: U32, r: Box) -> Box:
+  Box{+v} = r
+  Box{(x + v : U32)}
+
+def chain(xs: List<&2, U32>) -> Box:
+  match xs:
+    case []:
+      Box{0}
+    case x <> t:
+      step(x, chain(t))
+
+def unbox(r: Box) -> U32:
+  Box{v} = r
+  v
+
+def answer(xs: List<&2, U32>) -> U32:
+  unbox(chain(xs))
+`);
+    const res = await emitCl(file, dir);
+    const chain = defBody(fs.readFileSync(res.lispPath, "utf8"), "$chain$mv");
+    expect(chain).toContain("(frame-loop ($0) ($ra)");
+    expect(chain).toContain("(yield 0)");
+    expect(chain).toContain("(yield-values ");
+    const run = await sbclEvalForms([
+      `(load (compile-file ${JSON.stringify(res.lispPath)} :verbose nil :print nil))`,
+      "(assert (= 9 (bend.one_field_frame:answer '(2 3 4))))",
+    ]);
+    expect(run.code, run.err + "\n" + run.out).toBe(0);
   });
 
   test("frames: a recursive argument under a multiple-value binding still becomes a loop, here one with cells", () => {
@@ -1297,7 +1337,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     const twin = defText(src, "$fltf_go$s1");
     expect(twin).toContain("(collect-loop ($0 $1 $2)");
     expect(twin).toContain("(collect _p_f_0)");
-    expect(twin).not.toContain("$k");
+    expect(twin).not.toContain("(frame-loop ");
     expect(twin).not.toContain("($fltf_go$s1 ");
   });
 
@@ -1308,8 +1348,8 @@ def walk(n: Nat, a: Nat) -> Nat:
     for (const name of ["half", "half_call", "dbl"]) {
       const f = `$${name}`;
       const d = defText(src, f);
-      expect(d, f).toContain("(cl:prog ");
-      expect(d, f).toContain("(cl:push nil $k)");
+      expect(d, f).toContain("(frame-loop ");
+      expect(d, f).toContain("(save ())");
       expect(d, f).not.toContain(`(${f} `);
       expect(r.out.split("\n")).toContain(`frames ${name} [${f}]: applied, calls of itself: 1 on the heap, 0 on the stack`);
     }
@@ -1375,8 +1415,7 @@ def walk(n: Nat, a: Nat) -> Nat:
       const d = defText(src, f);
       expect(d, f).toContain("(collect-loop (");
       expect(d, f).toContain("(collect ");
-      expect(d, f).not.toContain("$k");
-      expect(d, f).not.toContain(":unwind");
+      expect(d, f).not.toContain("(frame-loop ");
       expect(d.split(`(${f} `).length, `${f} calls itself`).toBe(1);
     }
     // two sites with a cell each
@@ -1471,8 +1510,8 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(step).not.toContain("make-r");
     // a frame holds the record, one value, and no record is made when it is unwound
     const bt = defText(src, "$rebuild_type_bt$mv");
-    expect(bt.match(/\(cl:push /g)?.length).toBe(1);
-    expect(bt).toContain("(cl:push _t_0 $k)");
+    expect(bt.match(/\(save /g)?.length).toBe(1);
+    expect(bt).toContain("(save (_t_0))");
     expect(bt).not.toContain("make-b");
     expect(bt).not.toContain("(b-xs ");
 
@@ -1678,9 +1717,9 @@ def walk(n: Nat, a: Nat) -> Nat:
     const res = await emitCl(path.join(dir, "saved_value.bend"), dir);
     const rec = defText(fs.readFileSync(res.lispPath, "utf8"), "$rec");
     expect(rec).not.toMatch(argumentThunks);
-    expect(rec).toContain("(_m_0 (the bend-nat (cl:pop $k)))");
-    expect(rec).toContain("(_q_s_0 (the bend-nat (cl:pop $k)))");
-    expect(rec).toContain("(_q_f_0 (the bend-nat (cl:pop $k)))");
+    expect(rec).toContain("(_m_0 bend-nat)");
+    expect(rec).toContain("(_q_s_0 bend-nat)");
+    expect(rec).toContain("(_q_f_0 bend-nat)");
     const r = await sbclEvalForms([`(load (compile-file ${JSON.stringify(res.lispPath)} :verbose nil :print nil))`, '(format t "SAVED=~a~%" (bend.saved_value:main))']);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("SAVED=(15 17 18 20)");
@@ -1824,7 +1863,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     ];
     for (const f of noStruct) expect(defText(src, f), f).not.toMatch(/\(make-[wq] /);
     // passed to itself from under an addition: the next round takes the leaves
-    expect(defText(src, "$climb$s1")).toContain("(cl:psetq $0 _p_0 $1 _a_hi_0 $2 _a_lo_0)");
+    expect(defText(src, "$climb$s1")).toContain("(again _p_0 _a_hi_0 _a_lo_0)");
     // whole as a field of the record a def returns: its leaves are values of the result
     expect(defText(src, "$q_set$s0r0xr1xr2xr3_1$mvr0xr1xr2xr3")).toContain("(values _w_hi_0 _w_lo_0 _s_v1_hi_0 _s_v1_lo_0 _t_0 _t_1 _s_v3_hi_0 _s_v3_lo_0)");
     // carried by a loop, and in the pair a loop returns

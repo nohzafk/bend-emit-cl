@@ -3,6 +3,7 @@ import type { Node } from "../ir/node.ts";
 import { clTy, readTy } from "../lower/heads.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
 import { CUR_FORMS, P, PAIR_VALUES } from "../lower/to-values.ts";
+import { frameLoopForm } from "./frame-loop-form.ts";
 import { sx_parse, type Sx } from "./lisp-forms.ts";
 import { READS_ANY, clSlotSym, ctorName, fnSym, slotDeclared } from "./naming.ts";
 import { show } from "./print.ts";
@@ -167,6 +168,7 @@ export function cellLink(e: Sx): Sx {
 /** A form sx_parse read, less each (declare ...) and with a loop's exits taken off: what formOf gives for the node it was printed from. */
 export function formRead(f: Sx): Sx {
   if (typeof f === "string") return f;
+  if (f[0] === "frame-loop") return formRead(frameLoopForm(f));
   if ((f[0] === "cl:return" || f[0] === "done") && f.length === 2) return formRead(f[1]!);
   if (f[0] === "again") return ["cl:progn", ["cl:psetq", ...f.slice(1).map(formRead)], ["cl:go", ":loop"]];
   if (f[0] === "collect") return cellLink(formRead(f[1]!));

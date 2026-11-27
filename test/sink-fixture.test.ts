@@ -77,8 +77,8 @@ describe("sink fixture", () => {
     const body = defun(lisp, "$collect");
     expect(body).not.toContain("($collect_join ");
     expect(body).not.toContain("($collect ");
-    expect(body).toMatch(/\(cl:push [^ )]+ \$k\)/);
-    expect(body).toContain("(cl:pop $k)");
+    expect(body).toContain("(save (_yes_0 _x_0))");
+    expect(body).toContain("(resume ((_yes_0 boolean) (_x_0 bend-u32))");
   });
 
   test("the tree walk saves the left branch and jumps to it from unwind", () => {
@@ -86,10 +86,8 @@ describe("sink fixture", () => {
     expect(body).not.toContain("make-bthunk");
     expect(body).not.toContain("($tree_walk ");
     expect(body).not.toContain("($right_then_left ");
-    expect(body).toMatch(/\(cl:push [^ )]+ \$k\)/);
-    const unwind = body.indexOf("\n    :unwind");
-    expect(unwind).toBeGreaterThan(0);
-    expect(body.slice(unwind)).toMatch(/\(cl:pop \$k\)[^]*\(cl:go :loop\)/);
+    expect(body).toContain("(save (_left_0))");
+    expect(body).toMatch(/\(resume \(_left_0\)[^]*\(again _left_0\)/);
   });
 
   function runLisp(file: string, asserts: readonly string[]) {
@@ -112,10 +110,7 @@ describe("sink fixture", () => {
     const body = defun(lisp, "$tree_small");
     expect(body).not.toContain("($tree_small ");
     expect(body).not.toContain("make-bthunk");
-    const unwind = body.slice(body.indexOf("\n    :unwind"));
-    expect(unwind).toMatch(/\(the boolean \$r\)\s+\(cl:progn \(cl:psetq \$0 _right_0 /);
-    expect(unwind).toContain("(cl:go :loop)");
-    expect(unwind).toContain("(cl:progn (cl:setq $r nil) (cl:go :unwind))");
+    expect(body).toContain("(resume (_right_0 (_strict_0 boolean)) (if (the boolean $r) (again _right_0 _strict_0) (yield nil)))");
   });
 
   function assertNatCap(form: string): string {
@@ -170,8 +165,8 @@ describe("sink fixture", () => {
     const name = defs(lisp).find(({ name }) => /^\$steps\$cur\d+$/.test(name))?.name;
     expect(name).toBeDefined();
     const body = defun(lisp, name!);
-    expect(body).toContain("(cl:go :unwind)");
-    expect(body).toMatch(/\(if\s+\(>= \(the fixnum _s_i_0\) \(the fixnum _s_e_0\)\)[^]*?\(cl:go :loop\)/);
+    expect(body).toContain("(yield nil)");
+    expect(body).toMatch(/\(if\s+\(>= \(the fixnum _s_i_0\) \(the fixnum _s_e_0\)\)[^]*?\(again\s/);
     expect(body).not.toContain("funcall");
   });
 
