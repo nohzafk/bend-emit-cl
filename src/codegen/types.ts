@@ -1,0 +1,110 @@
+import { C } from "../context.ts";
+import { die, type Name } from "../emit-support.ts";
+import { ctr_live, tld_of } from "../frontend/terms.ts";
+import { clSlotDefault } from "../lower/arena.ts";
+import { clTypeOf } from "../lower/emit.ts";
+import { headOf, reachTy } from "../lower/heads.ts";
+import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "../lower/intrinsics.ts";
+import { clSlotSym, ctorName, isBuiltinCtr, slotDeclared, typeName } from "./naming.ts";
+
+export function typeForms(
+  at: string | null,
+  adts: Name[],
+  rootOuts: Name[],
+  registerSym: (s: string) => void,
+  registerFun: (s: string) => void,
+) {
+  // Emit defstructs and sum-type deftypes for all used non-native ADTs
+  const structLines: string[] = [];
+  const deftypeLines: string[] = [];
+  const emittedTags = new Set<string>();
+  const usedAdts = new Set<Name>(at === null ? C.FL.usedAdts : adts);
+
+  // First pass over used constructors: collect all parent ADTs so all their
+  // constructors are emitted before `(deftype <adt> '(or ...))`.
+  for (const ck of at === null ? C.FL.usedCtrs : []) {
+    const ctr = C.FL.book.ctrs[ck];
+    if (ctr && !CL_OPTIMIZED[ctr.f] && !WORDS[ctr.f] && !RUNTIME_BUILTINS.has(ctr.f)) {
+      usedAdts.add(ctr.f);
+    }
+  }
+  // The types a host needs for the arguments and results of the public functions, after those the code uses.
+  // With interfaces each module defines its own types, and a type of another module is not looked up for this.
+  for (const k of at !== null ? [] : rootOuts) {
+    const h = headOf(k);
+    for (const p of h.params) reachTy(p.v.ty);
+    reachTy(h.ret);
+  }
+  if (at === null) for (const k of C.FL.usedAdts) usedAdts.add(k);
+  const ctrs = at === null ? C.FL.usedCtrs : new Set<Name>();
+  for (const adtName of usedAdts) {
+    const adt = tld_of(adtName);
+    if (adt?.$ === "ADT") {
+      for (const c of adt.c) ctrs.add(c.k);
+    }
+  }
+
+  for (const ck of ctrs) {
+    if (isBuiltinCtr(ck) || emittedTags.has(ck)) continue;
+    emittedTags.add(ck);
+
+    const ctr = C.FL.book.ctrs[ck];
+    const flds = ctr_live(ctr);
+    const sym = ctorName(ck);
+    const slots = flds.map(([, f, A]) => ({
+      name: clSlotSym(f),
+      ty: clTypeOf(A, false),
+    }));
+
+
+    if (slots.length === 0) {
+      structLines.push(
+        `(defstruct (${sym} (:constructor make-${sym} ()) (:copier nil)))`,
+        `(declaim (type ${sym} +${sym}+))`,
+        `(defparameter +${sym}+ (make-${sym}))`,
+      );
+      registerSym(sym);
+      registerFun(`make-${sym}`);
+      registerFun(`${sym}-p`);
+      registerSym(`+${sym}+`);
+    } else {
+
+      const slotNames = slots.map((s) => s.name);
+      const twice = slotNames.findIndex((s, i) => slotNames.indexOf(s) !== i);
+      if (twice >= 0) {
+        const same = flds.filter(([, f]) => clSlotSym(f) === slotNames[twice]).map(([, f]) => f);
+        die(`constructor ${ck}: fields ${same.join(" and ")} get one slot name, ${slotNames[twice]} (a Lisp symbol does not tell upper case from lower); rename one`);
+      }
+      const slotDefs = slots
+        .map((s) => {
+          // Only attach :type when the default initform satisfies the type or when
+          // the type is a built-in scalar/list/string type.
+          const init = clSlotDefault(s.ty);
+          const typeSpec = slotDeclared(s.ty) ? ` :type ${s.ty}` : "";
+          return `  (${s.name} ${init}${typeSpec}${C.REUSED.has(ck) ? "" : " :read-only t"})`;
+        })
+        .join("\n");
+      // SBCL calls a structure's constructor out of line unless it is declared inline.
+      structLines.push(
+        `(declaim (inline make-${sym}))`,
+        `(defstruct (${sym} (:constructor make-${sym} (${slotNames.join(" ")})) (:copier nil))\n${slotDefs})`,
+      );
+      registerSym(sym);
+      registerFun(`make-${sym}`);
+      registerFun(`${sym}-p`);
+      for (const s of slots) registerFun(`${sym}-${s.name}`);
+    }
+  }
+
+  for (const adtName of usedAdts) {
+    const adt = tld_of(adtName);
+    if (adt?.$ !== "ADT" || adt.c.length === 0) continue;
+    const adtSym = typeName(adtName);
+    const ctrSyms = adt.c.map((c) => ctorName(c.k));
+    if (!ctrSyms.includes(adtSym)) {
+      deftypeLines.push(`(deftype ${adtSym} () '(or ${ctrSyms.join(" ")}))`);
+      registerSym(adtSym);
+    }
+  }
+  return { structLines, deftypeLines, emittedTags, usedAdts };
+}

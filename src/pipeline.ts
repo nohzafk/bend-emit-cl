@@ -4,7 +4,7 @@ import { f32Work } from "./codegen/f32-entry.ts";
 import { HUGE_UNIT_DEFS, imageDef, keyModule, name_id } from "./codegen/naming.ts";
 import { showDef } from "./codegen/print-def.ts";
 import { C } from "./context.ts";
-import { die } from "./emit-cl.ts";
+import { die } from "./emit-support.ts";
 import type { Name } from "./emit-cl.ts";
 import { loop_of } from "./frontend/reach.ts";
 import { fun_of, fun_runs, intr_of, term_any, tld_of } from "./frontend/terms.ts";

@@ -1,6 +1,6 @@
 import { imageTwin, keyModule, name_id, typeName } from "../codegen/naming.ts";
 import { C } from "../context.ts";
-import { DUMMY, die } from "../emit-cl.ts";
+import { DUMMY, die } from "../emit-support.ts";
 import type { HTerm, Name } from "../emit-cl.ts";
 import { loop_of } from "../frontend/reach.ts";
 import { ctr_doms, ctr_live, fun_of, tele_fill, tele_unbind, tld_of, ty_adt, ty_erased_wnf, ty_wnf } from "../frontend/terms.ts";

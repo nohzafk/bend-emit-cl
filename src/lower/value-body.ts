@@ -1,7 +1,7 @@
 import { appendFileSync } from "node:fs";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
 import { C } from "../context.ts";
-import { die } from "../emit-cl.ts";
+import { die } from "../emit-support.ts";
 import type { Name } from "../emit-cl.ts";
 import { nodeShow } from "../ir/dump.ts";
 import type { Def, Node } from "../ir/node.ts";

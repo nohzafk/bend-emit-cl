@@ -1,5 +1,5 @@
 import { C } from "../context.ts";
-import { CLO_APPLY, DUMMY, FV0, die, memo, probe } from "../emit-cl.ts";
+import { CLO_APPLY, DUMMY, FV0, die, memo, probe } from "../emit-support.ts";
 import type { Dom, Fun, HTerm, Name, Of, Open, Spine } from "../emit-cl.ts";
 import { CL_OPERATIONS } from "../lower/intrinsics.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";

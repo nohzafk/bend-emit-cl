@@ -1,6 +1,6 @@
 import * as crypto from "node:crypto";
 import { C } from "../context.ts";
-import { DUMMY, probe } from "../emit-cl.ts";
+import { DUMMY, probe } from "../emit-support.ts";
 import type { HTerm, Name, Of, Row } from "../emit-cl.ts";
 import { adt_of, rest_use, term_const, term_open, term_strip, term_uses, ty_all } from "../frontend/terms.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";

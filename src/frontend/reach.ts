@@ -1,5 +1,5 @@
 import { C } from "../context.ts";
-import { CLO_APPLY, die, memo } from "../emit-cl.ts";
+import { CLO_APPLY, die, memo } from "../emit-support.ts";
 import type { Name } from "../emit-cl.ts";
 import { fun_of, fun_runs, intr_of, op_name, term_any, term_spine, tld_of } from "./terms.ts";
 import { CL_OPTIMIZED, OWNED, WORDS } from "../lower/intrinsics.ts";

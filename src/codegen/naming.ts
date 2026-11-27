@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { C } from "../context.ts";
-import { die, memo } from "../emit-cl.ts";
+import { die, memo } from "../emit-support.ts";
 import type { Name, Scope } from "../emit-cl.ts";
 import { ctr_live, tld_of } from "../frontend/terms.ts";
 import { CL_LOCKED_SYMBOLS } from "./locked-symbols.ts";

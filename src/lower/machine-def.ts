@@ -5,7 +5,7 @@ import { sx_parse } from "../codegen/lisp-forms.ts";
 import { name_local } from "../codegen/naming.ts";
 import { show, showArm } from "../codegen/print.ts";
 import { C } from "../context.ts";
-import { die } from "../emit-cl.ts";
+import { die } from "../emit-support.ts";
 import type { Name, Scope } from "../emit-cl.ts";
 import { fun_of, intr_of } from "../frontend/terms.ts";
 import { nodeShow } from "../ir/dump.ts";

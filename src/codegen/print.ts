@@ -1,5 +1,5 @@
 import { C } from "../context.ts";
-import { tpl } from "../emit-cl.ts";
+import { tpl } from "../emit-support.ts";
 import { hasJump } from "../ir/node.ts";
 import type { LoopArm, Node } from "../ir/node.ts";
 import { clF32, clQuoteString, identSet, ignorableBinds } from "../lower/emit.ts";

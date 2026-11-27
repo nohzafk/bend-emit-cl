@@ -1,6 +1,6 @@
 import { name_id } from "./codegen/naming.ts";
 import { C } from "./context.ts";
-import { PROBES } from "./emit-cl.ts";
+import { PROBES } from "./emit-support.ts";
 import type { Dom, Fun, HTerm, Name, Of, Open, Row, Spine } from "./emit-cl.ts";
 import { fun_of, tld_of } from "./frontend/terms.ts";
 import type * as Bend from "../vendor/bend/bend2/bend.ts";
