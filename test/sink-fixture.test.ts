@@ -1,4 +1,4 @@
-import { defText as defun, defFtype, defs } from "./def-text.ts";
+import { defText as defun, defFtype, defs, printForm, requireDef } from "./def-text.ts";
 import "./setup-env.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
@@ -59,18 +59,16 @@ describe("sink fixture", () => {
   });
 
   test("always-read arguments are bound in argument order before the match; the other stays in its arm", () => {
-    const body = defun(lisp, "$ordered");
-    const match = body.indexOf("(cond");
-    expect(match).toBeGreaterThan(0);
-    const ahead = body.slice(0, match);
-    expect(ahead).toMatch(/\(let\*\s+\(\(_a_\d+ \(logand #xffffffff \(\+ _x_\d+ 1\)\)\)\s+\(_b_\d+ \(logand #xffffffff \(\* _y_\d+ 2\)\)\)\)/);
+    const [body] = requireDef(lisp, "$ordered").body;
+    if (!Array.isArray(body) || body[0] !== "let*" || !Array.isArray(body[2]) || body[2][0] !== "if") {
+      throw new Error("expected ordered bindings followed by a choice");
+    }
+    const [, binds, [, test, yes, no]] = body;
+    expect(printForm(binds!)).toMatch(/^\(\(_a_\d+ \(logand #xffffffff \(\+ _x_\d+ 1\)\)\) \(_b_\d+ \(logand #xffffffff \(\* _y_\d+ 2\)\)\)\)$/);
+    expect(test).toBe("_yes_0");
     const late = /\(- _z_\d+ 3\)/;
-    expect(ahead).not.toMatch(late);
-    const arms = body.slice(match);
-    const other = arms.search(/\(t\s/);
-    expect(other).toBeGreaterThan(0);
-    expect(arms.slice(0, other)).toMatch(late);
-    expect(arms.slice(other)).not.toMatch(late);
+    expect(printForm(yes!)).toMatch(late);
+    expect(printForm(no!)).not.toMatch(late);
   });
 
   test("a self call in an always-read argument resumes from a frame", () => {
@@ -157,7 +155,7 @@ describe("sink fixture", () => {
     expect(body).not.toContain("make-view");
     expect(body).not.toContain("$made_apart");
     expect(defFtype(lisp, "$made")).toBe("(function (boolean boolean bend-nat bend-nat) (values bend-nat &optional))");
-    expect(body).toMatch(/\(_yes_0\s+\(nat-chk \(\+ _near_0 _far_0\)\)\)\s+\(t\s+\(nat-chk \(\+ _near_0 1\)\)\)/);
+    expect(body).toMatch(/\(if\s+_yes_0\s+\(nat-chk \(\+ _near_0 _far_0\)\)\s+\(nat-chk \(\+ _near_0 1\)\)\)/);
     expect(body).not.toMatch(/\((?:make-bthunk|bforce|bpass|beager)\b/);
   });
 

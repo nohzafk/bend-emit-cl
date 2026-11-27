@@ -56,9 +56,11 @@ test("lays out nested bindings and clauses without re-spelling reader tokens", (
           (t (let* ((a ${name}) (b (combine x ${quoted})))
                (use a b ${quoted})))))`;
   const text = layoutDef(input);
-  expect([...readLisp(text)].map(({ form }) => form)).toEqual([...readLisp(input)].map(({ form }) => form));
-  expect(text).toContain("  (cond\n    ((test x) x)\n    (t\n     (let* ((a ");
-  expect(text).toContain("            (b (combine ");
+  const expected = `(defbend (Example :inline) ((x t)) *
+    (if (test x) x (let* ((a ${name}) (b (combine x ${quoted}))) (use a b ${quoted}))))`;
+  expect([...readLisp(text)].map(({ form }) => form)).toEqual([...readLisp(expected)].map(({ form }) => form));
+  expect(text).toContain("  (if (test x)\n      x\n      (let* ((a ");
+  expect(text).toContain("             (b (combine ");
   expect(text.split("\n").every((line) => line.length <= 112)).toBe(true);
 });
 
@@ -125,10 +127,11 @@ test("layout indents a spilled let binding value from the binding opening", () =
   const arg = "x".repeat(55);
   for (const binder of ["let", "let*"]) {
     const pad = " ".repeat(binder.length + 7);
-    expect(layoutDef(`(defbend f () * (${binder} ((${variable} (make ${arg}))) ${variable}))`)).toBe(
+    expect(layoutDef(`(defbend f () * (${binder} ((${variable} (make ${arg})) (other 0)) ${variable}))`)).toBe(
       `(defbend f () *
   (${binder} ((${variable}
-${pad}(make ${arg})))
+${pad}(make ${arg}))
+${" ".repeat(binder.length + 5)}(other 0))
     ${variable}))
 `);
   }
@@ -137,7 +140,7 @@ ${pad}(make ${arg})))
 test("layout keeps structural indentation even with fewer than 40 columns left", () => {
   const nest = 36;
   const arg = "x".repeat(40);
-  const input = `(defbend f () * ${"(progn ".repeat(nest)}(call ${arg} tail)${")".repeat(nest + 1)}`;
+  const input = `(defbend f () * ${"(progn nil ".repeat(nest)}(call ${arg} tail)${")".repeat(nest + 1)}`;
   const lines = layoutDef(input).trimEnd().split("\n");
   expect(lines.slice(-3)).toEqual([
     `${" ".repeat(74)}(call`,
@@ -187,11 +190,15 @@ test("layout fixes the image multiple-value-bind pattern verbatim", () => {
                       _cc_0
                       t)))))`;
   const text = layoutDef(input);
-  expect([...readLisp(text)].map(({ form }) => form)).toEqual([...readLisp(input)].map(({ form }) => form));
-  expect(text.split("\n").slice(4, 7)).toEqual([
-    "     (multiple-value-bind (_t_0 _t_1 _t_2 _t_3 _t_4 _t_5 _t_6 _t_7 _t_8 _t_9 _t_10 _t_11 _t_12 _t_13 _t_14)",
-    '         ($val_take$mv _st_0 (make-vstr (bstr-store "")))',
-    "       ($bare_hold$s0 _t_0",
+  const [source] = readLisp(input);
+  const expected = source!.form as Form[];
+  const [, yes, no] = expected[4] as Form[][];
+  expected[4] = ["if", yes![0]!, yes![1]!, no![1]!];
+  expect([...readLisp(text)].map(({ form }) => form)).toEqual([expected]);
+  expect(text.split("\n").slice(3, 6)).toEqual([
+    "      (multiple-value-bind (_t_0 _t_1 _t_2 _t_3 _t_4 _t_5 _t_6 _t_7 _t_8 _t_9 _t_10 _t_11 _t_12 _t_13 _t_14)",
+    '          ($val_take$mv _st_0 (make-vstr (bstr-store "")))',
+    "        ($bare_hold$s0 _t_0",
   ]);
   expect(text.split("\n").every((line) => line.length <= 112)).toBe(true);
 });
@@ -329,10 +336,10 @@ test("prints a loop shared by several defs: its ftype, and each arm's reads of t
      :loop
       (cl:ecase $pc
       (0
-       (let* ((_x_0 (the bend-u32 $0)))
+       (let ((_x_0 (the bend-u32 $0)))
         (cl:progn (cl:psetq $0 _x_0 $pc 1) (cl:go :loop))))
       (1
-       (let* ((_y_0 (the bend-u32 $0)))
+       (let ((_y_0 (the bend-u32 $0)))
         (cl:return _y_0)))))))
 `);
   expect(actual?.form).toEqual(expected?.form);

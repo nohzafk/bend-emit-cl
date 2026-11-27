@@ -1,4 +1,5 @@
 import { readLisp, type Form } from "./def-text.ts";
+import { tidyDef } from "./tidy.ts";
 
 const WIDTH = 112;
 const ALIGN_LIMIT = 16;
@@ -13,7 +14,7 @@ const bindings = new Set([
 const special = new Set(["progn", "cl:progn", "declare", "locally", "cl:locally"]);
 const clauses = new Set(["cl:case", "cl:ecase", "case", "ecase"]);
 
-/** Lay out the whole definition, preserving the spelling of each Lisp token. */
+/** Tidy and lay out the whole definition, preserving the spelling of unchanged tokens. */
 export function layoutDef(text: string): string {
   const [entry, extra] = readLisp(text, false, { source: true });
   if (!entry || extra || !Array.isArray(entry.form) || entry.form[0] !== "defbend") {
@@ -142,6 +143,6 @@ export function layoutDef(text: string): string {
     }
     write(")");
   }
-  formAt(entry.form, 0, "def");
+  formAt(tidyDef(entry.form), 0, "def");
   return output + "\n";
 }

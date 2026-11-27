@@ -335,7 +335,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(r.out).toContain("LAZY_OK");
     const lazy = fs.readFileSync(emitted.lazy.lispPath, "utf8");
     const loop = (name: string): string => defText(lazy, name);
-    expect(defText(lazy, "$lazy_choice")).toMatch(/\(cond\s+\(_flag_0\s+\(nat-chk \(\+ _n_0 1\)\)\)\s+\(t\s+\(\$pow2 _n_0\)\)\)/);
+    expect(defText(lazy, "$lazy_choice")).toMatch(/\(if\s+_flag_0\s+\(nat-chk \(\+ _n_0 1\)\)\s+\(\$pow2 _n_0\)\)/);
     expect(loop("$late_k_go")).toContain("(tail-loop (_n_0 _k_0 _acc_0)");
     expect(loop("$late_k_go")).toContain("(again _p_0 0 (nat-chk (+ _acc_0 _k_0)))");
     expect(loop("$round_v_go")).toContain("(tail-loop (_n_0 _f_0 _a_0 _d_0)");
@@ -406,7 +406,10 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(defun("$tails_go$cur1")).toMatch(/\(cons \(bstr-store \(let \(\(cur-i .*\(make-bstr-slice /);
     expect(defun("$after_go")).toMatch(/\(let \(\(cur-i \(\$after_go\$cur1\$suf1 .*\(make-bstr-slice /);
     // choose's body is at its call: the slice is made in the arm that reads it, and no thunk holds the cursor
-    expect(defun("$flip_go$cur1")).toMatch(/\(_b_0 .*\(make-bstr-slice [^]*\(t "="\)/);
+    const flip = requireDef(lispSrc, "$flip_go$cur1").body.flatMap(lists).find(x => x[0] === "if" && x[1] === "_b_0");
+    expect(flip?.[2]).toBeDefined();
+    expect(lists(flip![2]!).some(x => x[0] === "make-bstr-slice")).toBe(true);
+    expect(flip?.[3]).toBe('"="');
     expect(defun("$flip_go$cur1")).not.toContain("make-bthunk");
     expect(defun("$flip_go$cur1")).not.toContain("$choose");
 
@@ -801,7 +804,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     // A round enters the twin with the nested pair split into fields.
     expect(flatBody(lispSrc, "$lazy3_go")).toContain("(done ($lazy3_go$s2s");
     // a component returned whole is made again where the loop returns it
-    expect(flatBody(lispSrc, "$tail_go$s1s")).toMatch(/\(let\* \(\(_t_0 \(make-tuple _r_s_f_0 _r_s_s_0\)\)\)\s*\(done _t_0\)/);
+    expect(flatBody(lispSrc, "$tail_go$s1s")).toMatch(/\(let \(\(_t_0 \(make-tuple _r_s_f_0 _r_s_s_0\)\)\)\s*\(done _t_0\)/);
     // a loop of several defs keeps its parameters whole
     expect(defs(lispSrc).some((d) => /^\$(ping|pong|mixa|mixb)\$s/.test(d.name))).toBe(false);
     // a component passed on whole to a def that takes its parts goes on as those parts
@@ -1515,7 +1518,8 @@ def answer(xs: List<&2, U32>) -> U32:
     expect(defText(src, "$p_mix")).toContain("(make-p _a_0 _d_0)");
     // SA's fields made into an SB: made; SB's made into an SB: the record
     expect(defText(src, "$s_flip")).toContain("(make-sb _x_0 _y_0)");
-    expect(defText(src, "$s_flip")).toMatch(/\(t\s+_s_0\)/);
+    const [choice] = requireDef(src, "$s_flip").body;
+    expect(Array.isArray(choice) && [choice[0], choice[1], choice[3]]).toEqual(["if", ["sa-p", "_s_0"], "_s_0"]);
     // a record in a record, both made again as they were: the outer one; the other arm makes both
     const box = defText(src, "$box_keep");
     expect(box).toContain("(if (= _k_0 _n_0) _o_0 (make-box (make-p _b_0 _a_0) _n_0))");
@@ -1526,7 +1530,7 @@ def answer(xs: List<&2, U32>) -> U32:
     expect(defText(src, "$rebuild_type_r_inc")).toContain("(setf (r-n _o_0)");
     // a Type-kinded record rebuilt in one arm: o; the reuse pass fills in o in the other
     const step = defText(src, "$rebuild_type_r_step");
-    expect(step).toMatch(/\(cond\s+\(_c_0\s+_o_0\)/);
+    expect(step).toMatch(/\(if\s+_c_0\s+_o_0\s+\(let\s/);
     expect(step).toContain("(setf (r-n _o_0) $u0 (r-w _o_0) $u1)");
     expect(step).not.toContain("make-r");
     // a frame holds the record, one value, and no record is made when it is unwound
