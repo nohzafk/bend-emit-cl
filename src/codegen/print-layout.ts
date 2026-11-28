@@ -1,18 +1,114 @@
-import { readLisp, type Form } from "./def-text.ts";
+import { printForm, readLisp, type Form } from "./def-text.ts";
 import { tidyDef } from "./tidy.ts";
 
-const WIDTH = 112;
-const ALIGN_LIMIT = 16;
-const valueBindings = new Set([
-  "multiple-value-bind", "cl:multiple-value-bind", "destructuring-bind", "cl:destructuring-bind",
-]);
-const letForms = new Set(["let", "let*", "cl:let", "cl:let*"]);
-const bindings = new Set([
-  "lambda", "cl:lambda", "cl:prog", "cl:prog*",
-  "tail-loop", "collect-loop", "buffer-loop", "frame-loop", "resume",
-]);
-const special = new Set(["progn", "cl:progn", "declare", "locally", "cl:locally"]);
-const clauses = new Set(["cl:case", "cl:ecase", "case", "ecase"]);
+type Layout = { form: Form; hasBlock: boolean; opensInline?: boolean; write?: (indent: number) => string };
+const flat = (form: Form): Layout => ({ form, hasBlock: false });
+const render = (part: Layout, indent: number): string => part.write ? part.write(indent) : printForm(part.form);
+const nextLine = (indent: number): string => "\n" + " ".repeat(indent);
+
+// A broken list has an inline header, followed by one item per line. A broken
+// header operand also moves to a line of its own; it never sets a column.
+function list(form: Form[], parts: Layout[], header: number, breaks: boolean, hasBlock: boolean): Layout {
+  return { form, hasBlock, write: breaks ? indent => {
+    let out = "(";
+    let inline = true;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i]!;
+      inline &&= i < header && (i === 0 || !part.write || part.opensInline === true);
+      out += inline ? (i === 0 ? "" : " ") + render(part, indent)
+        : nextLine(indent + 2) + render(part, indent + 2);
+    }
+    return out + ")";
+  } : undefined };
+}
+
+const kind = (head: Form | undefined): string => typeof head === "string" ? head.toLowerCase().replace(/^cl:/, "") : "";
+const binding = (form: Form): Layout => syntax(form, 1, false);
+const localFunction = (form: Form): Layout => syntax(form, 2, true);
+const condClause = (form: Form): Layout => syntax(form, 0, true, 1);
+const caseClause = (form: Form): Layout => syntax(form, 1, true);
+
+// Binding names, parameter lists and case keys are syntax, not calls.
+function syntax(form: Form, prefix: number, splitOnBlock: boolean, header = prefix): Layout {
+  if (!Array.isArray(form)) return flat(form);
+  const parts = form.map((part, i) => i < prefix ? flat(part) : expr(part));
+  const hasBlock = parts.some(part => part.hasBlock);
+  return list(form, parts, header, (splitOnBlock && hasBlock) || parts.some(part => part.write), hasBlock);
+}
+
+function bindingList(form: Form[], parts: Layout[], splitMany: boolean): Layout {
+  const hasBlock = parts.some(part => part.hasBlock);
+  return { ...list(form, parts, 0, hasBlock || (splitMany && parts.length > 1), hasBlock), opensInline: true };
+}
+
+function expr(form: Form, isResume = false): Layout {
+  if (typeof form === "string") return flat(form);
+  if (!Array.isArray(form)) {
+    if ("prefix" in form && form.prefix !== "#'") return flat(form);
+    if (form.form === undefined) return flat(form);
+    const body = expr(form.form);
+    return { form, hasBlock: body.hasBlock, write: body.write ? indent => "prefix" in form
+      ? form.prefix + render(body, indent)
+      : "#" + form.sign + printForm(form.feature) + nextLine(indent + 2) + render(body, indent + 2)
+      : undefined };
+  }
+
+  const op = kind(form[0]);
+  let header = 1;
+  let block = true;
+  let splitMany = false;
+  let bindingEntry: ((item: Form) => Layout) | undefined;
+  let operand: (item: Form, i: number) => Layout = item => expr(item);
+  switch (op) {
+    case "let": case "let*": case "prog": case "prog*":
+      header = 2;
+      splitMany = op.startsWith("let");
+      bindingEntry = binding;
+      break;
+    case "multiple-value-bind":
+      header = 2;
+      splitMany = true;
+      bindingEntry = flat;
+      break;
+    case "flet": case "labels": case "macrolet":
+      header = 2;
+      bindingEntry = localFunction;
+      break;
+    case "frame-loop":
+      header = 3;
+      operand = (item, i) => i < 3 ? flat(item) : expr(item, i > 3);
+      break;
+    case "resume": block = isResume;
+      // The frame's saved slots have the same syntax as loop parameters.
+      if (!block) break;
+      // fall through
+    case "lambda": case "tail-loop": case "collect-loop": case "buffer-loop":
+      header = 2;
+      operand = (item, i) => i === 1 ? flat(item) : expr(item);
+      break;
+    case "if": header = 2; break;
+    case "progn": case "tagbody": break;
+    case "cond": operand = condClause; break;
+    case "case": case "ecase": case "ccase": case "typecase": case "etypecase": case "ctypecase":
+      header = 2;
+      operand = (item, i) => i === 1 ? expr(item) : caseClause(item);
+      break;
+    case "quote": case "declare": case "go": case "save": return flat(form);
+    case "the": case "array-get-as": case "array-swap-as": case "destructuring-bind":
+      operand = (item, i) => i === 1 ? flat(item) : expr(item);
+      // fall through
+    default: block = false;
+  }
+  const group = Array.isArray(form[1]) && bindingEntry ? form[1] : undefined;
+  const entries = group && bindingEntry ? group.map(bindingEntry) : [];
+  const parts = form.map((item, i) => i === 0 ? expr(item)
+    : i === 1 && group ? bindingList(group, entries, false) : operand(item, i));
+  const nested = parts.some(part => part.hasBlock);
+  const many = entries.length > 1;
+  const breaks = (block && (nested || (splitMany && many))) || parts.some(part => part.write);
+  if (breaks && many && group) parts[1] = bindingList(group, entries, true);
+  return list(form, parts, header, breaks, block || nested);
+}
 
 /** Tidy and lay out the whole definition, preserving the spelling of unchanged tokens. */
 export function layoutDef(text: string): string {
@@ -20,129 +116,7 @@ export function layoutDef(text: string): string {
   if (!entry || extra || !Array.isArray(entry.form) || entry.form[0] !== "defbend") {
     throw new Error("bend-emit-cl: expected one defbend to lay out");
   }
-  const flat = new Map<Form, string>();
-  function flatten(form: Form): string {
-    if (typeof form === "string") return form;
-    let s = flat.get(form);
-    if (s === undefined) {
-      s = Array.isArray(form) ? "(" + form.map(flatten).join(" ") + ")" :
-        "prefix" in form ? form.prefix + flatten(form.form) :
-        "#" + form.sign + flatten(form.feature) + (form.form === undefined ? "" : " " + flatten(form.form));
-      flat.set(form, s);
-    }
-    return s;
-  }
-
-  let output = "";
-  let col = 0;
-  function write(s: string) {
-    output += s;
-    const nl = s.lastIndexOf("\n");
-    col = nl < 0 ? col + s.length : s.length - nl - 1;
-  }
-  function line(indent: number) {
-    write("\n" + " ".repeat(indent));
-  }
-  function fits(form: Form, after = 0, at = col): boolean {
-    const s = flatten(form);
-    return !s.includes("\n") && at + s.length + after <= WIDTH;
-  }
-
-  type Role = "expr" | "items" | "let-items" | "binding" | "clause" | "def";
-  function formAt(form: Form, after = 0, role: Role = "expr"): void {
-    if (typeof form === "string" || (role !== "def" && fits(form, after))) {
-      write(flatten(form));
-      return;
-    }
-    const indent = col;
-    if (!Array.isArray(form)) {
-      if ("prefix" in form) {
-        write(form.prefix);
-        formAt(form.form, after);
-      } else {
-        write("#" + form.sign);
-        formAt(form.feature, form.form === undefined ? after : 0);
-        if (form.form !== undefined) {
-          if (fits(form.form, after, col + 1)) write(" ");
-          else line(indent + 2);
-          formAt(form.form, after);
-        }
-      }
-      return;
-    }
-    const [head, ...args] = form;
-    write("(");
-    // Pass the space for all closing parentheses to the last child, not to a new line.
-    const end = after + 1;
-    if (head === undefined) { write(")"); return; }
-    const rest = (i: number) => i === args.length - 1 ? end : 0;
-    const following = (start: number, at = indent + 2, childRole: Role = "expr") => {
-      for (let i = start; i < args.length; i++) {
-        line(at);
-        formAt(args[i]!, rest(i), childRole);
-      }
-    };
-    const header = (i: number, childRole: Role = "expr", openList = false) => {
-      const item = args[i];
-      if (item === undefined) return;
-      if (fits(item, rest(i), col + 1) ||
-          (openList && Array.isArray(item) && col + 2 < WIDTH)) write(" ");
-      else line(indent + 2);
-      formAt(item, rest(i), childRole);
-    };
-    const kind = typeof head === "string" ? head : "";
-    if (role === "items" || role === "let-items" || role === "clause") {
-      const pad = indent + 1;
-      const childRole = role === "let-items" ? "binding" : "expr";
-      const headRest = args.length === 0 ? end : 0;
-      if (role === "items" && !fits(head, headRest)) line(pad);
-      formAt(head, headRest, childRole);
-      following(0, pad, childRole);
-    } else {
-      formAt(head, args.length === 0 ? end : 0);
-      if (role === "def") {
-        header(0);
-        header(1, "items", true);
-        header(2);
-        following(3);
-      } else if (role === "binding") {
-        following(0);
-      } else if (valueBindings.has(kind)) {
-        const value = args[1];
-        const together = args[0] !== undefined && value !== undefined &&
-          fits(args[0], 0, col + 1) && fits(value, rest(1), col + 2 + flatten(args[0]).length);
-        header(0, "items", true);
-        if (value !== undefined) {
-          if (together) write(" ");
-          else line(indent + 4);
-          formAt(value, rest(1));
-        }
-        following(2);
-      } else if (letForms.has(kind)) {
-        header(0, "let-items", true);
-        following(1);
-      } else if (bindings.has(kind)) {
-        header(0, "items", true);
-        const n = kind === "frame-loop" ? 2 : 1;
-        if (n === 2) header(1);
-        following(n);
-      } else if (kind === "cond" || kind === "cl:cond") {
-        following(0, indent + 2, "clause");
-      } else if (clauses.has(kind)) {
-        header(0);
-        following(1, indent + 2, "clause");
-      } else if (special.has(kind)) {
-        following(0);
-      } else if (args[0] !== undefined && fits(args[0], rest(0), col + 1)) {
-        const at = col + 1;
-        header(0);
-        following(1, at - indent <= ALIGN_LIMIT ? at : indent + 2);
-      } else {
-        following(0);
-      }
-    }
-    write(")");
-  }
-  formAt(tidyDef(entry.form), 0, "def");
-  return output + "\n";
+  const def = tidyDef(entry.form);
+  const parts = def.map((form, i) => i < 4 ? flat(form) : expr(form));
+  return render(list(def, parts, 4, true, false), 0) + "\n";
 }

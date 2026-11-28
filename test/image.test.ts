@@ -1,4 +1,4 @@
-import { defBody, defs, defText, hasDef, requireDef } from "./def-text.ts";
+import { defBody, defs, defText, flatBody, hasDef, requireDef } from "./def-text.ts";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -82,7 +82,7 @@ test("the passes see the bodies of other modules: a twin is its def's module's, 
   const [a, b] = [file("a"), file("lib/b")];
   // a.halve returns a pair that lib/b takes apart at once
   expect(requireDef(a, "$halve$mv").params).toEqual(["_n_0"]);
-  expect(b).toContain("(multiple-value-bind (_t_0 _t_1) (bend.a::$halve$mv _n_0) ($sum_of$s0 _t_0 _t_1))");
+  expect(flatBody(b, "$sum_halves")).toBe("(multiple-value-bind (_t_0 _t_1) (bend.a::$halve$mv _n_0) ($sum_of$s0 _t_0 _t_1))");
   // a.pick reads y on one path: its body is at the call in lib/b, and the square is computed on that path only
   expect(requireDef(b, "$lazy").params).toEqual(["_yes_0", "_n_0"]);
   expect(defBody(b, "$lazy")).toMatch(/^\(the bend-nat \(if _yes_0 _n_0 [^\n]*\(\* _n_0 _n_0\)/);

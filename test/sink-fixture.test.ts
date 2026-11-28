@@ -1,4 +1,4 @@
-import { defText as defun, defFtype, defs, printForm, requireDef } from "./def-text.ts";
+import { defText as defun, defFtype, defs, flatBody, printForm, requireDef } from "./def-text.ts";
 import "./setup-env.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
@@ -108,7 +108,7 @@ describe("sink fixture", () => {
     const body = defun(lisp, "$tree_small");
     expect(body).not.toContain("($tree_small ");
     expect(body).not.toContain("make-bthunk");
-    expect(body).toContain("(resume (_right_0 (_strict_0 boolean)) (if (the boolean $r) (again _right_0 _strict_0) (yield nil)))");
+    expect(flatBody(lisp, "$tree_small")).toContain("(resume (_right_0 (_strict_0 boolean)) (if (the boolean $r) (again _right_0 _strict_0) (yield nil)))");
   });
 
   function assertNatCap(form: string): string {

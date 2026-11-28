@@ -1,3 +1,4 @@
+import { readLisp } from "../src/codegen/def-text.ts";
 import { defBody, defFtype, defFtypePart, defText, defs, flatBody, hasDef, printForm, requireDef } from "./def-text.ts";
 import "./setup-env.ts";
 import { afterAll, beforeAll, describe as testSuite, expect, test } from "bun:test";
@@ -529,7 +530,7 @@ def walk(n: Nat, a: Nat) -> Nat:
 
   test("cursor_suffix: a loop that steps its string only through a callee that returns a suffix carries it as a cursor", () => {
     const lispSrc = fs.readFileSync(emitted.cursor_suffix.lispPath, "utf8");
-    expect(defText(lispSrc, "$only_step")).toMatch(/\(bstr-span \S+\) \(\$only_step\$cur1 /);
+    expect(flatBody(lispSrc, "$only_step")).toMatch(/\(bstr-span \S+\) \(\$only_step\$cur1 /);
     const only = defText(lispSrc, "$only_step$cur1");
     expect(only).toContain("(tail-loop (_n_0 _s_b_0 _s_i_0 _s_e_0)");
     expect(only).toMatch(/\((\S+) \(\$ddrop\$cur1\$suf1 1 (\S+) \S+ ([^\s()]+)\)\)\)\s+\(again \S+ \2 \1 \3\)/);
@@ -539,7 +540,7 @@ def walk(n: Nat, a: Nat) -> Nat:
   test("cursor_literal: call-shaped string data survives a suffix twin and a reader", async () => {
     const { lispPath } = await emitCl(path.join(FIXTURES, "cursor_literal.bend"), distDir);
     const lispSrc = fs.readFileSync(lispPath, "utf8");
-    expect(defText(lispSrc, "$walk")).toMatch(/\(bstr-span \S+\) \(\$walk\$cur1 /);
+    expect(flatBody(lispSrc, "$walk")).toMatch(/\(bstr-span \S+\) \(\$walk\$cur1 /);
     const walk = defText(lispSrc, "$walk$cur1");
     expect(walk).toContain("($skip$cur1$suf1 0 ");
     expect(walk).toContain("(done ($read ");
@@ -743,7 +744,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     // components of a pair taken apart or returned as two values
     expect(lispSrc).toContain("(values $ga (the bend-u32 (aref $ga (logand $gi (1- (length $ga))))))");
     expect(lispSrc).toContain("(the bend-u32 (aref $ga $gx))");
-    expect(lispSrc).toContain("(let* (($ga _b_0) ($gi 3)) (values $ga (the bend-u32 (aref $ga $gi))))");
+    expect(defs(lispSrc).flatMap(d => d.body.map(printForm)).join(" ")).toContain("(let* (($ga _b_0) ($gi 3)) (values $ga (the bend-u32 (aref $ga $gi))))");
     expect(defFtype(lispSrc, "$peek_of$s1")).toBe("(function (bend-u32 simple-vector bend-u32) (values tuple &optional))");
     expect(defFtype(lispSrc, "$peek_of$s1$mv")).toBe("(function (bend-u32 simple-vector bend-u32) (values simple-vector bend-u32 &optional))");
 
@@ -787,7 +788,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     // the leaves are declared with the types of the triple's components
     expect(defFtype(lispSrc, "$cls$s0$mvs")).toBe("(function (simple-vector bend-u32) (values simple-vector bend-u32 boolean &optional))");
     // a triple returned and taken apart by the caller
-    expect(lispSrc).toContain("(multiple-value-bind (_t_0 _t_1 _t_2) ($sort3$mvs _a_0 _b_0) ($spread3_of$s0s _t_0 _t_1 _t_2))");
+    expect(defs(lispSrc).flatMap(d => d.body.map(printForm)).join(" ")).toContain("(multiple-value-bind (_t_0 _t_1 _t_2) ($sort3$mvs _a_0 _b_0) ($spread3_of$s0s _t_0 _t_1 _t_2))");
     // A & B & C & D, and (A & B) & C
     const quad = flatBody(lispSrc, "$quad_go$s1ss");
     expect(requireDef(lispSrc, "$quad_go$s1ss").params).toEqual(["_n_0", "_q_f_0", "_q_s_f_0", "_q_s_s_f_0", "_q_s_s_s_0", "_i_0"]);
@@ -854,7 +855,7 @@ def walk(n: Nat, a: Nat) -> Nat:
 
   test("a field read from a list cell, a pair or a slot that is not declared says its type", () => {
     const text = (k: keyof typeof emitted) => fs.readFileSync(emitted[k].lispPath, "utf8");
-    expect(text("frames")).toContain("(let* ((_x_0 (the bend-u32 (car _xs_0))) (_t_0 (the list (cdr _xs_0))))");
+    expect(defs(text("frames")).flatMap(d => d.body.map(printForm)).join(" ")).toContain("(let* ((_x_0 (the bend-u32 (car _xs_0))) (_t_0 (the list (cdr _xs_0))))");
     expect(text("lazy")).toContain("(_a_0 (the bend-u32 (tuple-fst _p_0)))");
     // a slot that holds a vector or a record has no declared type
     expect(text("reuse")).toContain("(_buf_0 (the simple-vector (c-buf _o_0)))");
@@ -942,7 +943,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     }
     expect(hasDef(lispSrc, "$sumb_go$s1")).toBe(true);
     expect(body("$sumb_go$s1")).not.toContain("make-tuple");
-    expect(body("$sumw_go")).toContain("(let* ((");
+    expect(flatBody(lispSrc, "$sumw_go")).toContain("(let* ((");
     expect(hasDef(lispSrc, "$sumw_go$s1")).toBe(true);
     expect(body("$sumw_go$s1")).not.toContain("make-tuple");
 
@@ -1591,7 +1592,7 @@ def answer(xs: List<&2, U32>) -> U32:
     expect(defText(src, "$fence_go")).toContain("(bsb-con ");
     expect(defText(src, "$q_keep")).toContain(" _o_0 (make-q ");
     expect(defText(src, "$r_bump")).not.toContain("make-r");
-    expect(defText(src, "$cut")).toContain("(multiple-value-bind (_t_0 _t_1) ($cut_go$mv _n_0 0 _s_0) ($cut_of$s0 _t_0 _t_1))");
+    expect(flatBody(src, "$cut")).toContain("(multiple-value-bind (_t_0 _t_1) ($cut_go$mv _n_0 0 _s_0) ($cut_of$s0 _t_0 _t_1))");
     expect(defText(src, "$cut_go$mv")).not.toContain("make-tuple");
     expect([...C.PAIRS_REPORT].sort()).toEqual(["$cut_go$mv", "$cut_of$s0", "$q_keep$s0$mv", "$q_out$s0"]);
     // bend's answers (bend run on the same calls)
@@ -1628,8 +1629,13 @@ def answer(xs: List<&2, U32>) -> U32:
 
   test("arena: an eligible public function runs in an arena and hands back the same result on the heap", async () => {
     const lispSrc = fs.readFileSync(emitted.arena.lispPath, "utf8");
-    const wrapped = (name: string) => hasDef(lispSrc, name) &&
-      defBody(lispSrc, name).split("\n").slice(0, 3).some((line) => line.includes("(if (arena-idle-p)"));
+    const wrapped = (name: string) => {
+      if (!hasDef(lispSrc, name)) return false;
+      const [entry] = readLisp(defBody(lispSrc, name));
+      const body = entry?.form;
+      const guard = Array.isArray(body) && body[0] === "let" ? body[2] : body;
+      return Array.isArray(guard) && guard[0] === "if" && printForm(guard[1]) === "(arena-idle-p)";
+    };
     // adder's returned function is eta-expanded into a second parameter
     for (const k of ["build", "names", "text", "drop-n", "keep", "initial", "second-ch", "bend-fill", "bump", "pair-up", "cube", "adder", "chain-sum"]) {
       expect(wrapped(k), `${k} runs in an arena`).toBe(true);

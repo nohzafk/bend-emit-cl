@@ -59,105 +59,95 @@ test("lays out nested bindings and clauses without re-spelling reader tokens", (
   const expected = `(defbend (Example :inline) ((x t)) *
     (if (test x) x (let* ((a ${name}) (b (combine x ${quoted}))) (use a b ${quoted}))))`;
   expect([...readLisp(text)].map(({ form }) => form)).toEqual([...readLisp(expected)].map(({ form }) => form));
-  expect(text).toContain("  (if (test x)\n      x\n      (let* ((a ");
-  expect(text).toContain("             (b (combine ");
-  expect(text.split("\n").every((line) => line.length <= 112)).toBe(true);
+  expect(text).toContain("  (if (test x)\n    x\n    (let* (\n      (a ");
+  expect(text).toContain("      (b (combine ");
 });
 
-test("layout puts closing parentheses on the last argument line", () => {
-  const arg = "x".repeat(106);
-  expect(layoutDef(`(defbend f () * (f ${arg}))`)).toBe(
-    `(defbend f () *
-  (f
-    ${arg}))
-`);
+test("layout keeps the entire signature on one line", () => {
+  const header = "(defbend (" + "f".repeat(150) + " :inline) ((" + "p".repeat(150) + " bend-u32)) (values bend-u32 bend-nat)";
+  expect(layoutDef(header + " (values 1 2))")).toBe(header + "\n  (values 1 2))\n");
 });
 
-test("layout aligns all continuation arguments of a call", () => {
-  const arg = "x".repeat(48);
-  expect(layoutDef(`(defbend f () * (call first (inner ${arg}) ${arg} last))`)).toBe(
-    `(defbend f () *
-  (call first
-        (inner ${arg})
-        ${arg}
-        last))
-`);
+const layBody = (body: string) => layoutDef("(defbend f () * " + body + ")").split("\n").slice(1, -1);
+
+test("width never breaks an atom, a call, or a call containing only a flat block", () => {
+  const arg = '"' + "x".repeat(2200) + '"';
+  const body = "(call first (inner " + arg + ") (if p a b) last)";
+  expect(layBody(body)).toEqual(["  " + body + ")"]);
 });
 
-test("layout indents a spilled binding value by four and its body by two", () => {
-  const arg = "x".repeat(46);
-  for (const binder of ["multiple-value-bind", "cl:multiple-value-bind", "destructuring-bind"]) {
-    expect(layoutDef(`(defbend f () * (${binder} (a b) (produce ${arg} ${arg}) (use a b)))`)).toBe(
-      `(defbend f () *
-  (${binder} (a b)
-      (produce ${arg} ${arg})
-    (use a b)))
-`);
-  }
-});
-
-test("layout uses structural call indentation beyond the 16-column alignment cutoff", () => {
-  const arg = "x".repeat(48);
-  const aligned = "f".repeat(14);
-  const structural = "f".repeat(15);
-  const pad = " ".repeat(18);
-  expect(layoutDef(`(defbend f () * (${aligned} first ${arg} ${arg}))`)).toBe(
-    `(defbend f () *
-  (${aligned} first
-${pad}${arg}
-${pad}${arg}))
-`);
-  expect(layoutDef(`(defbend f () * (${structural} first ${arg} ${arg}))`)).toBe(
-    `(defbend f () *
-  (${structural} first
-    ${arg}
-    ${arg}))
-`);
-  const first = "a".repeat(95);
-  expect(layoutDef(`(defbend f () * (${structural} ${first} last))`)).toBe(
-    `(defbend f () *
-  (${structural}
-    ${first}
-    last))
-`);
-});
-
-test("layout indents a spilled let binding value from the binding opening", () => {
-  const variable = "v".repeat(50);
-  const arg = "x".repeat(55);
-  for (const binder of ["let", "let*"]) {
-    const pad = " ".repeat(binder.length + 7);
-    expect(layoutDef(`(defbend f () * (${binder} ((${variable} (make ${arg})) (other 0)) ${variable}))`)).toBe(
-      `(defbend f () *
-  (${binder} ((${variable}
-${pad}(make ${arg}))
-${" ".repeat(binder.length + 5)}(other 0))
-    ${variable}))
-`);
-  }
-});
-
-test("layout keeps structural indentation even with fewer than 40 columns left", () => {
-  const nest = 36;
-  const arg = "x".repeat(40);
-  const input = `(defbend f () * ${"(progn nil ".repeat(nest)}(call ${arg} tail)${")".repeat(nest + 1)}`;
-  const lines = layoutDef(input).trimEnd().split("\n");
-  expect(lines.slice(-3)).toEqual([
-    `${" ".repeat(74)}(call`,
-    `${" ".repeat(76)}${arg}`,
-    `${" ".repeat(76)}tail${")".repeat(nest + 2)}`,
+test("a block breaks for a nested block, even through a flat call", () => {
+  expect(layBody("(if p (call (if q a b)) c)")).toEqual([
+    "  (if p", "    (call (if q a b))", "    c))",
   ]);
-  expect(lines.at(-2)!.length).toBeGreaterThan(112);
+  expect(layBody("(cond ((test x) (if p a b) x) (t (otherwise x)))")).toEqual([
+    "  (cond", "    ((test x)", "      (if p a b)", "      x)", "    (t (otherwise x))))",
+  ]);
+  expect(layBody("(cl:ecase x ((1 2) (if p a b) x) (3 a))")).toEqual([
+    "  (cl:ecase x", "    ((1 2)", "      (if p a b)", "      x)", "    (3 a)))",
+  ]);
 });
 
-test("layout keeps an indivisible atom at its structural column", () => {
-  const atom = `"${"x".repeat(108)}"`;
-  const text = layoutDef(`(defbend f () * (call ${atom}))`);
-  expect(text).toBe(`(defbend f () *
-  (call
-    ${atom}))
-`);
-  expect(text.split("\n")[2]!.length).toBe(116);
+test("only multiple bindings force a block with no nested block to break", () => {
+  const arg = "x".repeat(150);
+  for (const op of ["let", "let*", "cl:let"]) {
+    const body = "(" + op + " ((v (make " + arg + "))) (use v))";
+    expect(layBody(body)).toEqual(["  " + (op === "let*" ? body.replace("(let* ", "(let ") : body) + ")"]);
+    expect(layBody("(" + op + " ((v (make " + arg + ")) (w 0)) (use v) (use w))")).toEqual([
+      "  (" + op + " (", "    (v (make " + arg + "))", "    (w 0))", "    (use v)", "    (use w)))",
+    ]);
+  }
+  for (const op of ["multiple-value-bind", "cl:multiple-value-bind"]) {
+    const body = "(" + op + " (v) (produce " + arg + ") (use v))";
+    expect(layBody(body)).toEqual(["  " + body + ")"]);
+    expect(layBody("(" + op + " (a b) (produce " + arg + ") (use a b))")).toEqual([
+      "  (" + op + " (", "    a", "    b)", "    (produce " + arg + ")", "    (use a b)))",
+    ]);
+  }
+  const local = "(flet ((a () a) (b () b)) (use a b))";
+  expect(layBody(local)).toEqual(["  " + local + ")"]);
+});
+
+test("layout recognizes every block family", () => {
+  for (const body of [
+    "(let ((v 0)) (if p v 0))", "(let* ((v 0)) (if p v 0))",
+    "(if p (if q a b) c)", "(cond (p (if q a b)) (q c))",
+    "(cl:case p (1 (if q a b)) (2 c))", "(cl:ecase p (1 (if q a b)) (2 c))",
+    "(multiple-value-bind (v) (produce) (if p v 0))", "(lambda (x) (if p x 0))",
+    "(flet ((f (x) (if p x 0))) (f a))", "(labels ((f (x) (if p x 0))) (f a))",
+    "(macrolet ((f (x) (if p x 0))) (f a))", "(cl:progn a (if p x 0))", "(progn a (if p x 0))",
+    "(cl:prog ((v 0)) tag (if p v 0))", "(tagbody tag (if p a b))",
+    "(tail-loop (x) (if p (again x) (done x)))", "(collect-loop (x) (if p (collect x) (done x)))",
+    "(buffer-loop (x) (if p (again x) (done x)))",
+    "(frame-loop (x) * (yield x) (resume (x) (done x)))",
+  ]) {
+    expect(layBody(body).length, body).toBeGreaterThan(1);
+  }
+  const frame = "(frame-loop (x) * (yield x) (resume (x) (if p (done x) (again x))))";
+  expect(layBody(frame)).toEqual([
+    "  (frame-loop (x) *", "    (yield x)", "    (resume (x)", "      (if p (done x) (again x)))))",
+  ]);
+  expect(layBody("(if p (call '(let ((a 1) (b 2)) a)) (call b))")).toEqual([
+    "  (if p (call '(let ((a 1) (b 2)) a)) (call b)))",
+  ]);
+});
+
+test("a broken block splits every argument of enclosing calls and initializers", () => {
+  const inner = "(first (let ((a 1) (b 2)) (pair a b)) last)";
+  expect(layBody("(the t " + inner + ")")).toEqual([
+    "  (the", "    t", "    (first", "      (let (", "        (a 1)", "        (b 2))", "        (pair a b))", "      last)))",
+  ]);
+  expect(layBody("(let ((v " + inner + ")) (use v))")).toEqual([
+    "  (let (", "    (v", "      (first", "        (let (", "          (a 1)", "          (b 2))",
+    "          (pair a b))", "        last)))", "    (use v)))",
+  ]);
+});
+
+test("renaming a call or a binding never moves its continuation", () => {
+  const make = (op: string, v: string) => layBody("(" + op + " first (let ((" + v + " 1) (b 2)) (pair " + v + " b)) last)");
+  const before = make("short-call", "old-variable");
+  const longCall = "f".repeat(150), longVar = "v".repeat(150);
+  expect(make(longCall, longVar)).toEqual(before.map(line => line.replace("short-call", longCall).replace("old-variable", longVar)));
 });
 
 test("layout fixes the image multiple-value-bind pattern verbatim", () => {
@@ -195,12 +185,17 @@ test("layout fixes the image multiple-value-bind pattern verbatim", () => {
   const [, yes, no] = expected[4] as Form[][];
   expected[4] = ["if", yes![0]!, yes![1]!, no![1]!];
   expect([...readLisp(text)].map(({ form }) => form)).toEqual([expected]);
-  expect(text.split("\n").slice(3, 6)).toEqual([
-    "      (multiple-value-bind (_t_0 _t_1 _t_2 _t_3 _t_4 _t_5 _t_6 _t_7 _t_8 _t_9 _t_10 _t_11 _t_12 _t_13 _t_14)",
-    '          ($val_take$mv _st_0 (make-vstr (bstr-store "")))',
-    "        ($bare_hold$s0 _t_0",
+  expect(text.split("\n").slice(3, 10)).toEqual([
+    "    (multiple-value-bind (",
+    "      _t_0",
+    "      _t_1",
+    "      _t_2",
+    "      _t_3",
+    "      _t_4",
+    "      _t_5",
   ]);
-  expect(text.split("\n").every((line) => line.length <= 112)).toBe(true);
+  expect(text).toContain('      ($val_take$mv _st_0 (make-vstr (bstr-store "")))');
+  expect(text).toContain("      ($bare_hold$s0 _t_0 _t_1 _t_2 _t_3 _t_4 _t_5 _t_6 _t_7 _t_8 _t_9 _t_10 _t_11 _t_12 _t_13 _t_14 _cc_0 t)");
 });
 
 test("prints a plain def", () => {
