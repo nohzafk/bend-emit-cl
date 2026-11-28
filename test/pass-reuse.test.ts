@@ -105,7 +105,7 @@ test("reuse: only the first parameter is filled, through a twin calling another 
     expect(twins).toEqual(new Map([["via", "via$r"], ["maker", "maker$r"]]));
     expect(consumer.body).toEqual(call("via$r", ref(p), field(p), field(q)));
     expect(showDef(u, consumer)).toContain("($via$r p (r-a p) (r-a q))");
-    expect([...TWINS]).toEqual(["via$r", "maker$r"]);
+    expect([...TWINS]).toEqual([["via$r", "via"], ["maker$r", "maker"]]);
     const vr = u.defs.get("via$r")!;
     const mr = u.defs.get("maker$r")!;
     expect(vr.body).toEqual(call("maker$r", ...vr.params.map(({ v }) => ref(v))));

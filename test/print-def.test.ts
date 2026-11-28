@@ -409,7 +409,8 @@ test("SBCL and expandDefbend agree on top-level forms and declaration order", ()
   expect(stubText).toContain("((x bend-u32)) *\n  (declare (ignore x))");
   expect(stubText).not.toContain("(declare (type");
   const shared = "(defbend ($expand_shared :shared-slots) (($0 bend-u32)) bend-u32 $0)";
-  const samples = [plain, inline, kept, loopText, shared, stubText,
+  const annotated = kept.replace(":kept)", ':kept :entry (:from "expand_plain" "fixture:1") (:twin $expand_parent "record parameters split"))');
+  const samples = [kept, annotated, plain, inline, loopText, shared, stubText,
     "(defbend $multi () (values bend-u32 bend-nat) (values 3 5))",
     ";; bend: expand_plain /fixture.bend:1, public entry\n(defbend expand-plain ((a0 t)) t ($expand_plain a0))",
   ];
@@ -424,6 +425,8 @@ test("SBCL and expandDefbend agree on top-level forms and declaration order", ()
     ...[...readLisp(expandDefbend(sample), true)].map(({ form }) => sbclSpelling(form)),
   ]);
   expect(actual).toEqual(expected);
+  expect(actual[1]).toEqual(actual[0]);
+  expect(expandDefbend(annotated)).toBe(expandDefbend(kept));
   const expandedBody = (name: string) => {
     for (const expansion of actual) {
       if (!Array.isArray(expansion)) continue;

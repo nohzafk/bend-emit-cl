@@ -1,4 +1,4 @@
-import { defText as defun, defFtype, defs, flatBody, printForm, requireDef } from "./def-text.ts";
+import { defBody as defun, defFtype, defs, flatBody, printForm, requireDef } from "./def-text.ts";
 import "./setup-env.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";

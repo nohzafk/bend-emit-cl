@@ -179,8 +179,8 @@ def walk(n: Nat, a: Nat) -> Nat:
 `);
     const { lispPath } = await emitCl(source, distDir);
     const lisp = fs.readFileSync(lispPath, "utf8");
-    expect(lisp).toContain("(defbend again ");
-    expect(lisp).toContain("(defbend done ");
+    expect(requireDef(lisp, "again").options).toContain(":entry");
+    expect(requireDef(lisp, "done").options).toContain(":entry");
     const walk = defBody(lisp, "$walk");
     expect(walk).toContain("(tail-loop (_n_0 _a_0)");
     expect(walk).toContain("($again ");
@@ -868,7 +868,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     const lispSrc = fs.readFileSync(emitted.loops.lispPath, "utf8");
     // defbend declares the head's types so they still apply after psetq updates the slots.
     expect(requireDef(lispSrc, "$mix_go").params).toEqual(["_n_0", "_i_0", "_acc_0"]);
-    expect(defText(lispSrc, "$mix_go")).toStartWith("(defbend $mix_go ((_n_0 bend-nat) (_i_0 bend-u32) (_acc_0 bend-u32)) bend-u32");
+    expect(defFtype(lispSrc, "$mix_go")).toBe("(function (bend-nat bend-u32 bend-u32) (values bend-u32 &optional))");
     expect(defBody(lispSrc, "$mix_go")).not.toContain("(declare (type");
     // Bool.pick returns its type parameter, which the ftype has as t
     expect(lispSrc).toContain("(_step_0 (the bend-u32 (if _odd_0 3 5)))");
@@ -1359,7 +1359,7 @@ def answer(xs: List<&2, U32>) -> U32:
 
   test("frames: a recursive argument under a multiple-value binding still becomes a loop, here one with cells", () => {
     const src = fs.readFileSync(emitted.frames.lispPath, "utf8");
-    const twin = defText(src, "$fltf_go$s1");
+    const twin = defBody(src, "$fltf_go$s1");
     expect(twin).toContain("(collect-loop (_n_0 _p_f_0 _p_s_0)");
     expect(twin).toContain("(collect _p_f_0)");
     expect(twin).not.toContain("(frame-loop ");
@@ -1372,7 +1372,7 @@ def answer(xs: List<&2, U32>) -> U32:
     const src = fs.readFileSync(emitted.frames.lispPath, "utf8");
     for (const name of ["half", "half_call", "dbl"]) {
       const f = `$${name}`;
-      const d = defText(src, f);
+      const d = defBody(src, f);
       expect(d, f).toContain("(frame-loop ");
       expect(d, f).toContain("(save ())");
       expect(d, f).not.toContain(`(${f} `);
@@ -1437,7 +1437,7 @@ def answer(xs: List<&2, U32>) -> U32:
   test("cells: a cons in front of a call of itself is a loop that links its cells forward, with no frame; 1,000,000 cells run in SBCL's default control stack", async () => {
     const src = fs.readFileSync(emitted.cells.lispPath, "utf8");
     for (const f of ["$scale", "$add", "$take", "$bump", "$nonzero", "$pows"]) {
-      const d = defText(src, f);
+      const d = defBody(src, f);
       expect(d, f).toContain("(collect-loop (");
       expect(d, f).toContain("(collect ");
       expect(d, f).not.toContain("(frame-loop ");

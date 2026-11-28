@@ -12,6 +12,7 @@ type ReadOptions = { source?: boolean; onList?: (form: Form[], start: number) =>
 export function* readLisp(text: string, normalize = false, { source, onList }: ReadOptions = {}): Generator<LocatedForm> {
   let depth = 0;
   let itemStarts: number[] = [];
+  let headEnd = 0;
   let i = 0;
   const fail = (message: string): never => { throw new Error(`${message} at offset ${i}`); };
 
@@ -58,7 +59,10 @@ export function* readLisp(text: string, normalize = false, { source, onList }: R
       const item = next();
       if (item !== undefined) {
         items.push(item);
-        if (outer) itemStarts.push(itemStart);
+        if (outer) {
+          itemStarts.push(itemStart);
+          if (items.length === 2) headEnd = i;
+        }
       }
     }
   }
@@ -114,9 +118,10 @@ export function* readLisp(text: string, normalize = false, { source, onList }: R
     skipTrivia();
     if (i === text.length) return;
     itemStarts = [];
+    headEnd = 0;
     const start = i;
     const form = next();
-    if (form !== undefined) yield { form, start, end: i, itemStarts };
+    if (form !== undefined) yield { form, start, end: i, itemStarts, headEnd };
   }
 }
 
@@ -128,12 +133,13 @@ export function printForm(form: Form | undefined): string {
   return `#${form.sign}${printForm(form.feature)}${form.form === undefined ? "" : " " + printForm(form.form)}`;
 }
 
-export type LocatedForm = { form: Form; start: number; end: number; itemStarts: number[] };
+export type LocatedForm = { form: Form; start: number; end: number; itemStarts: number[]; headEnd: number };
 
 export type DefForm = {
   kind: "defun" | "defbend";
   name: string;
   nameForm: Form;
+  options: Form[];
   params: string[];
   lambdaList: Form;
   bodyIndex: number;
@@ -154,6 +160,7 @@ export function defForm(form: Form, before: Form[] = [], after?: Form): DefForm 
   const nameForm = bend && Array.isArray(form[1]) ? form[1][0] : form[1];
   const lambda = form[2];
   if (nameForm === undefined || lambda === undefined) return;
+  const options = bend && Array.isArray(form[1]) ? form[1].slice(1) : [];
   const name = printForm(nameForm);
   const pairs = Array.isArray(lambda) ? lambda : [];
   const lambdaList = bend ? pairs.map((p) => Array.isArray(p) ? p[0] : p) : lambda;
@@ -172,14 +179,14 @@ export function defForm(form: Form, before: Form[] = [], after?: Form): DefForm 
       if (spec) ftype = spec[1];
     }
   }
-  const inline = bend ? Array.isArray(form[1]) && form[1].includes(":inline") :
+  const inline = bend ? options.includes(":inline") :
     before.some((decl) => declaration(decl, "inline", name));
-  const kept = bend ? Array.isArray(form[1]) && form[1].includes(":kept") :
+  const kept = bend ? options.includes(":kept") :
     declaration(after, "notinline", name) !== undefined;
-  const shared = bend && Array.isArray(form[1]) && form[1].includes(":shared-slots");
+  const shared = options.includes(":shared-slots");
   const types: Form[] = bend && !shared ? pairs.flatMap((p): Form[] => Array.isArray(p) && p[1] !== undefined && p[1] !== "t" ? [["type", p[1], p[0]!]] : []) : [];
   const typed: Form | undefined = types.length > 0 ? ["declare", ...types] : undefined;
-  return { kind: bend ? "defbend" : "defun", name, nameForm, params, lambdaList, bodyIndex, body: form.slice(bodyIndex), ftype, inline, kept, typed };
+  return { kind: bend ? "defbend" : "defun", name, nameForm, options, params, lambdaList, bodyIndex, body: form.slice(bodyIndex), ftype, inline, kept, typed };
 }
 
 function declaration(form: Form | undefined, kind: string, name: string, from = 1): Form[] | undefined {
@@ -220,4 +227,24 @@ export function defsIn(text: string): TextDef[] {
       bodyStart: entry.itemStarts[def.bodyIndex] ?? entry.end - 1 });
   }
   return defs;
+}
+
+/** Rewrite only defbend heads, leaving each signature's types and the rest of the file untouched. */
+export function rewriteDefbendOptions(text: string, options: (def: DefForm) => Form[] | undefined): string {
+  let result = "";
+  let from = 0;
+  for (const entry of readLisp(text)) {
+    const def = defForm(entry.form);
+    if (def?.kind !== "defbend") continue;
+    const next = options(def);
+    if (next === undefined) continue;
+    result += text.slice(from, entry.itemStarts[1]) + printForm(next.length ? [def.nameForm, ...next] : def.nameForm);
+    from = entry.headEnd;
+  }
+  return result + text.slice(from);
+}
+
+/** True of the options recording a def's provenance rather than changing its expansion. */
+export function isOriginOption(option: Form): boolean {
+  return option === ":entry" || (Array.isArray(option) && (option[0] === ":from" || option[0] === ":twin"));
 }

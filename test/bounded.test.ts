@@ -1,4 +1,4 @@
-import { defText as defun, hasDef } from "./def-text.ts";
+import { defBody, hasDef } from "./def-text.ts";
 import "./setup-env.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
@@ -78,7 +78,7 @@ describe("bounded recursion", () => {
     if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  const body = (mode: Mode, name: string) => defun(variants[mode].lisp, name);
+  const body = (mode: Mode, name: string) => defBody(variants[mode].lisp, name);
   const caller = (mode: Mode, letter: string) => body(mode, "$case_" + letter);
   const noTwin = (mode: Mode, name: string) =>
     expect(hasDef(variants[mode].lisp, name + "$st"), `${mode}: ${name}$st`).toBe(false);

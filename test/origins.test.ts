@@ -1,4 +1,4 @@
-import { defs } from "./def-text.ts";
+import { defs, requireDef } from "./def-text.ts";
 import "./setup-env.ts";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
@@ -7,8 +7,7 @@ import * as path from "node:path";
 import { BASE_BEND } from "../vendor/bend/bend2/bend.ts";
 import { emitCl, type Origin } from "../src/emit-cl.ts";
 
-// Each emitted function's origin: the `;; bend:` line before its defun and its entry in
-// <stem>.map.json, for every fixture.
+// Match each emitted definition to its source map entry.
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURES = path.join(ROOT, "test/fixtures");
@@ -37,30 +36,61 @@ afterAll(() => {
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-const ORIGIN_LINE = /^;; bend: (\S+) (\S+):(\d+)(?:, (.+))?$/;
-
-test("origins: every defun past the runtime has an origin line and a map entry, and nothing else has either", () => {
+test("origins: each compiled def has header metadata and a matching source map entry", () => {
   for (const name of NAMES) {
     const { lisp, map } = got[name];
     const cut = lisp.indexOf("; ---- Compiled Definitions ----");
     expect(cut, name).toBeGreaterThan(0);
-    expect(lisp.slice(0, cut), `${name}: runtime and data`).not.toContain(";; bend:");
-    const compiled = lisp.slice(cut);
-    const seen = new Map<string, Origin>();
-    const formStarts = new Set<number>();
-    for (const { name: sym, formStart } of defs(compiled)) {
-      formStarts.add(formStart);
-      const line = compiled.slice(compiled.lastIndexOf("\n", formStart - 2) + 1, formStart - 1);
-      const m = ORIGIN_LINE.exec(line);
-      expect(m, `${name}: ${sym} has no origin line`).not.toBeNull();
-      seen.set(sym.toUpperCase(), { def: m![1], file: m![2], line: Number(m![3]), variant: m![4] ?? null });
-    }
-    for (const m of compiled.matchAll(/^;; bend: .*\n/gm)) {
-      expect(formStarts.has(m.index + m[0].length), `${name}: origin line not before a def`).toBe(true);
-    }
-    expect(seen.size, name).toBeGreaterThan(0);
+    expect(lisp, name).not.toContain(";; bend:");
+    expect(defs(lisp.slice(0, cut)).every((d) => d.options.length === 0), name).toBe(true);
+    const compiled = defs(lisp.slice(cut));
+    expect(compiled.length, name).toBeGreaterThan(0);
     expect(map.package, name).toBe(`bend.${name}`);
-    expect(map.functions, name).toEqual(Object.fromEntries(seen));
+    expect(compiled.map((d) => d.name.toUpperCase()), name).toEqual(Object.keys(map.functions));
+    for (const { name: sym, options } of compiled) {
+      const { def, line, variant } = map.functions[sym.toUpperCase()]!;
+      const from = [":from", JSON.stringify(def), JSON.stringify(name + ":" + line)];
+      const twin = options.find((op) => Array.isArray(op) && op[0] === ":twin");
+      const entry = variant === "public entry";
+      if (variant && !entry && variant !== "template instance") {
+        expect(twin, sym).toEqual([":twin", expect.stringMatching(/^\$/), JSON.stringify(variant)]);
+      } else {
+        expect(twin, sym).toBeUndefined();
+      }
+      const expected = [...(entry ? [":entry"] : []), from, ...(twin ? [twin] : [])];
+      expect(options.slice(-expected.length), sym).toEqual(expected);
+      expect(options.slice(0, -expected.length).every((x) => typeof x === "string" && [":inline", ":kept", ":shared-slots"].includes(x)), sym).toBe(true);
+    }
+  }
+});
+
+test("origins: a source def and an entry use the single-file input stem", () => {
+  expect(requireDef(got.basic.lisp, "$apply_op").options).toEqual([":inline", [":from", '"apply_op"', '"basic:8"']]);
+  expect(requireDef(got.basic.lisp, "apply-op").options).toEqual([":entry", [":from", '"apply_op"', '"basic:8"']]);
+});
+
+test("origins: pass-made twins name their direct parent", () => {
+  const cases = [
+    ["boundary", "$in_field_second$s0", "$in_field_second"],
+    ["boundary", "$in_round_of_fields_go$s1", "$in_round_of_fields_go"],
+    ["boundary", "$in_order_big$mv", "$in_order_big"],
+    ["bounded", "$tree_grow$st", "$tree_grow"],
+    ["bounded", "$pair_bump$s0$mv", "$pair_bump"],
+    ["bounded", "$pair_go$mv$st", "$pair_go$mv"],
+    ["bounded", "$sum_fuel_helper$tp1", "$sum_fuel_helper"],
+    ["bounded", "$sum_fuel_helper$tp1$st", "$sum_fuel_helper$tp1"],
+    ["cells_dep", "$bad_cur$cur1", "$bad_cur"],
+    ["cursor", "$skip_n$cur1$suf1", "$skip_n"],
+    ["lazy", "$rec_read_boom$s0$mv", "$rec_read_boom"],
+    ["records", "$acc_go$s2$mvs", "$acc_go"],
+    ["records", "$acc_out$s0s", "$acc_out"],
+    ["reuse", "$c_store$r", "$c_store"],
+    ["sums", "$c_next$mv$tr1", "$c_next$mv"],
+    ["sums", "$c_fin$s0$tp1", "$c_fin$s0"],
+  ];
+  for (const [fixture, name, parent] of cases) {
+    const twin = requireDef(got[fixture].lisp, name).options.at(-1);
+    expect(Array.isArray(twin) && twin[1], name).toBe(parent);
   }
 });
 

@@ -1,13 +1,12 @@
 // bun bench/score-static.ts <gen-dir> [--base-package <name>]
 // Counts what a generated directory holds (ORDER and <id>.lisp), one row per module and a TOTAL:
 //   module  bytes  defuns  bforce  thunks  pc  xcalls  xcalls_base
-// bytes leaves out the lines that say where a definition came from (";; bend: ..."): those of
-// Base hold the absolute path of the emitter's checkout, so they differ from one checkout to
-// another. xcalls counts the calls into another package, xcalls_base those into Base's.
+// bytes excludes provenance annotations so it counts the code, not where it came from.
+// xcalls counts the calls into another package, xcalls_base those into Base's.
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { defForm, readLisp } from "../src/codegen/def-text.ts";
+import { defForm, isOriginOption, readLisp, rewriteDefbendOptions } from "../src/codegen/def-text.ts";
 
 const [genDir, option, packageName, ...extra] = process.argv.slice(2);
 if (!genDir || (option !== undefined && (option !== "--base-package" || !packageName || extra.length))) {
@@ -24,7 +23,9 @@ try {
   for (const id of order.split(/\r?\n/)) {
     if (id === "") continue;
     const text = readFileSync(join(genDir, id + ".lisp"), "utf8");
-    const bytes = Buffer.byteLength(text.replace(/^;; bend: .*\n/gm, ""));
+    const code = rewriteDefbendOptions(text.replace(/^;; bend: .*\n/gm, ""), ({ options }) =>
+      options.some(isOriginOption) ? options.filter((option) => !isOriginOption(option)) : undefined);
+    const bytes = Buffer.byteLength(code);
     let defs = 0, forces = 0, thunks = 0, pc = 0, calls = 0, baseCalls = 0;
     for (const _ of readLisp(text, false, {
       onList(form, start) {

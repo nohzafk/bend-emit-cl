@@ -7,8 +7,8 @@ import { clTypeOf } from "../lower/emit.ts";
 import { entryForms } from "./entries.ts";
 import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS } from "./forward-string-runtime.ts";
 import { CL_LOCKED_SYMBOLS } from "./locked-symbols.ts";
-import { CL_RUNTIME_SYMBOLS, DEBUG_MARK, POLICY, POLICY_DEBUG, clRuntime, imageFlat } from "./naming.ts";
-import { originLines, originResolver, writeOriginMap, type Origin } from "./origins.ts";
+import { CL_RUNTIME_SYMBOLS, DEBUG_MARK, POLICY, POLICY_DEBUG, clRuntime } from "./naming.ts";
+import { originResolver, withOrigins, writeOriginMap, type Origin } from "./origins.ts";
 import { typeForms } from "./types.ts";
 
 // The image runtime's policy does not reach the module file. With --debug,
@@ -69,9 +69,7 @@ export function writeUnit(u: { at: string | null; rootOuts: Name[]; defTexts: st
   ];
   defpkgClauses[defpkgClauses.length - 1] += ")";
 
-  // in an image a defun has its name in its module: the origin is its flat name's
-  const resolve = originResolver(seen, pubDef);
-  const origin = u.at === null ? resolve : (name: string) => resolve(imageFlat(name));
+  const origin = originResolver(seen, pubDef);
   const origins = new Map<string, Origin>();
   // a table is a global of the file whose defs read it
   const tables = [...C.UNIT.litsTables].filter(([name]) => u.at === null || u.defTexts.some((t) => t.includes(name))).map(([, t]) => t);
@@ -90,14 +88,14 @@ export function writeUnit(u: { at: string | null; rootOuts: Name[]; defTexts: st
     ``,
     ...(tables.length > 0 ? [`; ---- Tables ----`, ...tables] : []),
     `; ---- Compiled Definitions ----`,
-    ...originLines(u.defTexts, origin, origins),
+    ...withOrigins(u.defTexts, origin, origins),
     `; ---- Public Exports ----`,
-    ...originLines(pubLines, origin, origins),
+    ...withOrigins(pubLines, origin, origins),
   ].join("\n");
 
   const lispPath = u.lispPath;
   fs.mkdirSync(path.dirname(lispPath), { recursive: true });
   fs.writeFileSync(lispPath, lisp);
   writeOriginMap(lispPath, pkgName, origins);
-  return { lispPath, exportSyms, pubName, emittedTags, usedAdts, origin: resolve };
+  return { lispPath, exportSyms, pubName, emittedTags, usedAdts, origin: (name: string) => origin(name).mapEntry };
 }

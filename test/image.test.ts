@@ -30,6 +30,13 @@ afterAll(() => {
   if (dir) fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("image origins use the source module's manifest id, even for a template instance elsewhere", () => {
+  const b = file("lib/b");
+  expect(requireDef(b, "$has").options).toContainEqual([":from", '"has"', '"lib/b:31"']);
+  expect(requireDef(b, "$list_contains_0").options).toEqual([[":from", '"List.contains"', '"base:1191"']]);
+  expect(requireDef(file("a"), "$out$mv").options).toContainEqual([":twin", "$out", '"record result in values"']);
+});
+
 test("an image is these files and no other", () => {
   const all: string[] = [];
   const walk = (d: string) => {
@@ -92,7 +99,8 @@ test("the passes see the bodies of other modules: a twin is its def's module's, 
 test("an instance of a template is the module's whose defs reach it first", () => {
   const [base, b, c] = [file("base"), file("lib/b"), file("c")];
   expect(requireDef(b, "$list_contains_0").params).toEqual(["_xs_0", "_x_0"]);
-  expect(b.slice(0, requireDef(b, "$list_contains_0").formStart)).toEndWith(", template instance\n");
+  const map = JSON.parse(fs.readFileSync(path.join(dir, "lib/b.map.json"), "utf8"));
+  expect(map.functions.$LIST_CONTAINS_0.variant).toBe("template instance");
   expect(c).toContain("(bend.lib.b::$list_contains_0 ");
   expect(defs(c).some((d) => d.name.startsWith("$list_contains"))).toBe(false);
   expect(hasDef(base, "$list_contains_0")).toBe(false);
@@ -114,6 +122,10 @@ test("a record is filled in place unless a module's defs reach an @unsafe def: B
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain("reuse bump [$forks_bump]: declined: parameter b: a module of the image reaches an @unsafe def, Array.fork, which may use a record twice");
     const forks = fs.readFileSync(path.join(tmp, "forks.lisp"), "utf8");
+    const base = fs.readFileSync(path.join(tmp, "base.lisp"), "utf8");
+    expect(requireDef(base, "$map_bit_go$mv$cur0").options).toContainEqual([
+      ":twin", "$map_bit_go$mv", '"pair result in two values, string taken as a cursor"',
+    ]);
     expect(forks).not.toContain("setf");
     expect(forks).toContain("(v 0 :type bend-nat :read-only t)");
   } finally {

@@ -7,6 +7,7 @@ export function expandDefbend(text: string): string {
   for (const entry of readLisp(text)) {
     const def = defForm(entry.form);
     if (def?.kind !== "defbend") continue;
+    // Only options that affect macro expansion are reflected in the defun.
     const { name, lambdaList, ftype, inline, kept, bodyIndex, typed } = def;
     const originStart = text.lastIndexOf("\n", entry.start - 2) + 1;
     const origin = text.startsWith(";; bend: ", originStart) && text[entry.start - 1] === "\n"

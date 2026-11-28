@@ -136,14 +136,14 @@ function instances(A: HTerm | null, depth: number): void {
   if (depth < INST_MAX_DEPTH) for (const T of doms) instances(T, depth + 1);
 }
 
-/** The twins: defs a pass made, which Bend's book does not hold. */
-export const TWINS = new Set<Name>();
+/** Defs made by passes, keyed by the twin, with its direct parent as the value. */
+export const TWINS = new Map<Name, Name>();
 /** A twin's head, under its Lisp name. */
 export function headTwin(d: Def, fname: string, of: Name): void {
   imageTwin(d.id, of, fname);
   C.UNIT.defs.set(d.id, d);
   DEFS.set(fname, d);
-  TWINS.add(d.id);
+  TWINS.set(d.id, of);
 }
 
 /** The head of the def k, made at the first call. */

@@ -52,6 +52,18 @@ test("scores every module in ORDER and sums each column", () => {
   ].join("\n") });
 });
 
+test("origin options do not count toward the size of the code", () => {
+  const scored = join(dir, "origins");
+  mkdirSync(scored);
+  writeFileSync(join(scored, "ORDER"), "one\n");
+  const file = join(scored, "one.lisp");
+  writeFileSync(file, '(defbend (f :inline) () list nil)\n');
+  const plain = score(scored);
+  expect(plain.code).toBe(0);
+  writeFileSync(file, '(defbend (f :inline :entry (:from "f" "one:2") (:twin $parent "record parameters split")) () list nil)\n');
+  expect(score(scored)).toEqual(plain);
+});
+
 test("counts calls and dispatches when their arguments start on another line", () => {
   const wrapped = join(dir, "wrapped");
   mkdirSync(wrapped);

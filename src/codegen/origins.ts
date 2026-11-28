@@ -3,21 +3,19 @@ import * as path from "node:path";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
 import { C } from "../context.ts";
 import { die, type Name } from "../emit-support.ts";
-import { defsIn } from "./def-text.ts";
+import { rewriteDefbendOptions, type Form } from "./def-text.ts";
+import { fnSym, imageFlat } from "./naming.ts";
+import { clQuoteString } from "../lower/emit.ts";
+import { TWINS } from "../lower/heads.ts";
 import { tld_of } from "../frontend/terms.ts";
 
 // ---- Origins: the Bend def each emitted function comes from ----
-// Every defun emitted from a Bend def has, on the line before it,
-//   ;; bend: <def> <file>:<line>[, <variant>]
-// and an entry under its symbol's name in <stem>.map.json beside the .lisp. <def> is
-// the name as the def's file writes it, <line> the line of its `def` header there,
-// <file> relative to the root file's directory when under it, else absolute. The
-// checker keeps no position for a def, so the line is found by reading the file the
-// def's module was loaded from; a def found there not exactly once stops the emit.
-// The variant names a generated version of the def: one piece per suffix of its
-// symbol ($s.., $mv.., $r, $cur..), "public entry" for a public wrapper. The
-// runtime's functions come from no def and have neither.
+// The header records the source module and line, and the sidecar keeps the
+// file path for backtraces. The checker keeps no position for a def, so the line
+// is found by reading the file the def's module was loaded from; a def found
+// there not exactly once stops the emit. Runtime functions have no origin.
 export type Origin = { def: string; file: string; line: number; variant: string | null };
+type ResolvedOrigin = { mapEntry: Origin; moduleId: string; entry: boolean; twin?: { parent?: string; description: string } };
 
 const ORIGIN_SUFFIXES: [RegExp, string | ((twin: string) => string)][] = [
   [/^t(?:p\d+)*(?:r\d+)*$/, "sum as tag and fields"],
@@ -46,18 +44,25 @@ const ORIGIN_INSTANCE = "template instance";
 
 // For a defun's name, its origin. seen: the files Bend loaded, by real path, with
 // the module each was loaded as; pubs: the public wrappers' names with their defs.
-export function originResolver(seen: Map<string, string | null>, pubs: Map<string, Name>): (name: string) => Origin {
+export function originResolver(seen: Map<string, string | null>, pubs: Map<string, Name>): (name: string) => ResolvedOrigin {
   const nsFile = new Map<string, string>();
   for (const [file, ns] of seen) if (file !== Bend.BASE_BEND && ns !== null) nsFile.set(ns, file);
   const symDef = new Map<string, Name>();
+  const twinParents = new Map<string, Name>();
   for (const [key, id] of C.FL.ids) {
-    if (key.startsWith("$") && tld_of(key.slice(1))?.$ === "Def") symDef.set(id, key.slice(1));
+    if (!key.startsWith("$")) continue;
+    const def = key.slice(1);
+    if (tld_of(def)?.$ === "Def") symDef.set(id, def);
+    const parent = TWINS.get(def);
+    if (parent !== undefined) twinParents.set(id, parent);
   }
+  const stem = (file: string) => path.basename(file, path.extname(file));
+  const inputId = stem(C.ROOT_FILE);
   const rootReal = fs.realpathSync(C.ROOT_DIR);
   // For each file, its lines, and the lines of each def by the name that follows `def`.
   const texts = new Map<string, { lines: string[]; defs: Map<string, number[]> }>();
   const fail = (name: string, why: string): never => die(`no Bend origin for the emitted function ${name}: ${why}`);
-  const ofDef = (name: string, k: Name, variants: string[]): Origin => {
+  const ofDef = (name: string, k: Name, variants: string[], entry = false): ResolvedOrigin => {
     const tilde = k.indexOf("~");
     const src = tilde < 0 ? k : k.slice(0, tilde);
     if (tilde >= 0) variants.unshift(ORIGIN_INSTANCE);
@@ -83,11 +88,13 @@ export function originResolver(seen: Map<string, string | null>, pubs: Map<strin
     if (at.length !== 1) return fail(name, `def ${def} is in ${file} ${at.length} times`);
     const rel = path.relative(rootReal, file);
     const shown = rel.startsWith("..") || path.isAbsolute(rel) ? file : rel;
-    return { def, file: shown, line: at[0], variant: variants.length ? variants.join(", ") : null };
+    const variant = variants.length ? variants.join(", ") : null;
+    const moduleId = C.IMAGE ? (t.b ? "base" : C.IMAGE.mods.get(ns)?.id ?? stem(file)) : inputId;
+    return { mapEntry: { def, file: shown, line: at[0], variant }, moduleId, entry };
   };
   return (name) => {
     const pub = pubs.get(name);
-    if (pub !== undefined) return ofDef(name, pub, [ORIGIN_PUBLIC]);
+    if (pub !== undefined) return ofDef(name, pub, [ORIGIN_PUBLIC], true);
     const cut = name.indexOf("$", 1);
     const k = name.startsWith("$") ? symDef.get(cut < 0 ? name : name.slice(0, cut)) : undefined;
     if (k === undefined) return fail(name, "its name is no def's");
@@ -99,26 +106,29 @@ export function originResolver(seen: Map<string, string | null>, pubs: Map<strin
       if (!v) return fail(name, `unknown suffix $${s}`);
       return typeof v[1] === "string" ? v[1] : v[1](name.slice(0, end));
     });
-    return ofDef(name, k, variants);
+    const origin = ofDef(name, k, variants);
+    if (cut >= 0) {
+      const parent = twinParents.get(name);
+      origin.twin = { parent: parent === undefined ? undefined : fnSym(parent), description: origin.mapEntry.variant! };
+    }
+    return origin;
   };
 }
 
-// texts with the origin line put before each defun; each defun's origin goes into out
-// under the name SBCL prints for its symbol.
-export function originLines(texts: string[], origin: (name: string) => Origin, out: Map<string, Origin>): string[] {
-  return texts.map((text) => {
-    let result = "";
-    let from = 0;
-    for (const { name, formStart } of defsIn(text)) {
-      const o = origin(name);
-      const sym = name.toUpperCase();
-      if (out.has(sym)) die(`two defuns of ${name}`);
-      out.set(sym, o);
-      result += text.slice(from, formStart) + `;; bend: ${o.def} ${o.file}:${o.line}${o.variant ? ", " + o.variant : ""}\n`;
-      from = formStart;
-    }
-    return result + text.slice(from);
-  });
+// Put the options in the header and collect the sidecar under the names SBCL
+// prints for the symbols. The resolver uses flat names in an image.
+export function withOrigins(texts: string[], resolve: (name: string) => ResolvedOrigin, out: Map<string, Origin>): string[] {
+  return texts.map((text) => rewriteDefbendOptions(text, ({ name, options }) => {
+    const { mapEntry, moduleId, entry, twin } = resolve(C.IMAGE ? imageFlat(name) : name);
+    const sym = name.toUpperCase();
+    if (out.has(sym)) die(`two defuns of ${name}`);
+    out.set(sym, mapEntry);
+    const notes: Form[] = [];
+    if (entry) notes.push(":entry");
+    notes.push([":from", clQuoteString(mapEntry.def), clQuoteString(moduleId + ":" + mapEntry.line)]);
+    if (twin) notes.push([":twin", ...(twin.parent === undefined ? [] : [twin.parent]), clQuoteString(twin.description)]);
+    return [...options, ...notes];
+  }));
 }
 
 export function writeOriginMap(lispPath: string, pkg: string, fns: Map<string, Origin>): void {
