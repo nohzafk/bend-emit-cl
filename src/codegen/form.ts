@@ -1,39 +1,17 @@
 import { C } from "../context.ts";
 import type { Node } from "../ir/node.ts";
 import { clTy, readTy } from "../lower/heads.ts";
-import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
-import { CUR_FORMS, P, PAIR_VALUES } from "../lower/to-values.ts";
 import { frameLoopForm } from "./frame-loop-form.ts";
 import { sx_parse, type Sx } from "./lisp-forms.ts";
 import { READS_ANY, clSlotSym, ctorName, fnSym, slotDeclared } from "./naming.ts";
 import { show } from "./print.ts";
+import { CL_OPERATIONS, CL_OPTIMIZED, CUR_FORMS, P, PAIR_VALUES, arrayElemTemplate, spliceForm } from "./templates.ts";
 // ---- The Form of a Node ----
 // The Lisp form the printer writes for a machine-phase node, as a tree and without its
 // declarations, built from the node: what the lowering asks of a body it has just made
 // (is a parameter always evaluated, is a value cheap) it asks of this tree, not of text.
 
 const FORM = new WeakMap<Node, Sx>();
-const TPL = new Map<string, Sx>();
-
-// A template of the printer's tables with the forms xs at its $0 to $9.
-function tpl(t: string, xs: Sx[]): Sx {
-  let tree = TPL.get(t);
-  if (tree === undefined) {
-    const read = sx_parse(t);
-    if (read.length !== 1) throw new Error(`bend-emit-cl: the template ${t} is not one form`);
-    TPL.set(t, (tree = undeclared(read[0]!)));
-  }
-  const fill = (f: Sx): Sx => {
-    if (typeof f !== "string") return f.map(fill);
-    if (/^\$\d$/.test(f)) return xs[Number(f[1])]!;
-    if (/\$\d/.test(f)) throw new Error(`bend-emit-cl: the template ${t} has an argument inside the atom ${f}`);
-    return f;
-  };
-  return fill(tree);
-}
-
-// A template's form less each (declare ...).
-const undeclared = (f: Sx): Sx => (Array.isArray(f) ? f.filter((x) => !(Array.isArray(x) && x[0] === "declare")).map(undeclared) : f);
 
 /** The node's form: what sx_parse reads of its text, less each (declare ...). */
 export function formOf(n: Node): Sx {
@@ -81,11 +59,11 @@ function form(n: Node): Sx {
         case P.aref:
           return [n.op.slice(1), ...xs];
       }
-      if (CUR_FORMS[n.op]) return tpl(CUR_FORMS[n.op]!, xs);
+      if (CUR_FORMS[n.op]) return spliceForm(CUR_FORMS[n.op]!, xs);
       const elem = n.elem;
-      if (n.ty.k === "values" && PAIR_VALUES[n.op]) return tpl(PAIR_VALUES[n.op]!(elem ? (x) => `(the ${elem} ${x})` : (x) => x), xs);
-      if (elem) return tpl(n.op === "array_get" ? `(array-get-as ${elem} $0 $1)` : n.op === "array_swap" ? `(array-swap-as ${elem} $0 $1 $2)` : `(make-tuple $0 (the ${elem} (aref $0 $1)))`, xs);
-      return tpl(CL_OPERATIONS[n.op]!, xs);
+      if (n.ty.k === "values" && PAIR_VALUES[n.op]) return spliceForm(PAIR_VALUES[n.op]!(elem ? (x) => `(the ${elem} ${x})` : (x) => x), xs);
+      if (elem) return spliceForm(arrayElemTemplate(n.op, elem), xs);
+      return spliceForm(CL_OPERATIONS[n.op]!, xs);
     }
     case "Lam":
       return ["lambda", [n.params[0]!.hint], formOf(n.body)];
@@ -96,7 +74,7 @@ function form(n: Node): Sx {
     case "Make": {
       const xs = n.args.map(formOf);
       const native = CL_OPTIMIZED[C.FL.book.ctrs[n.ctor]!.f];
-      if (native) return tpl(native[n.ctor]!.intr, xs);
+      if (native) return spliceForm(native[n.ctor]!.intr, xs);
       return xs.length === 0 ? ctorName(n.ctor, (s) => `+${s}+`) : [ctorName(n.ctor, (s) => `make-${s}`), ...xs];
     }
     case "Fill": {
@@ -138,7 +116,7 @@ function form(n: Node): Sx {
       const native = CL_OPTIMIZED[C.FL.book.ctrs[n.ctor]!.f];
       if (native) {
         const elim = native[n.ctor]!.elim![n.index]!;
-        return typed(tpl(elim, [formOf(n.of)]), READS_ANY.test(elim));
+        return typed(spliceForm(elim, [formOf(n.of)]), READS_ANY.test(elim));
       }
       const field = C.UNIT.ctors.get(n.ctor)!.fields[n.index]!;
       const slotTy = clTy(field.ty);
@@ -150,7 +128,7 @@ function form(n: Node): Sx {
       if (last === 0) return formOf(n.arms[0]!.body);
       const test = (k: string): Sx => {
         const native = CL_OPTIMIZED[C.FL.book.ctrs[k]!.f];
-        return native ? tpl(native[k]!.cond ?? "t", [s]) : [ctorName(k, (c) => `${c}-p`), s];
+        return native ? spliceForm(native[k]!.cond ?? "t", [s]) : [ctorName(k, (c) => `${c}-p`), s];
       };
       const lit = (bits: number, value: number): Sx => (bits >= 32 ? ["=", s, String(value)] : ["=", ["logand", s, String(2 ** bits - 1)], String(value)]);
       return ["cond", ...n.arms.map((a, i): Sx => [i === last || a.pat.k === "default" ? "t" : a.pat.k === "lit" ? lit(a.pat.bits!, a.pat.value) : test(a.pat.ctor), formOf(a.body)])];
