@@ -38,7 +38,9 @@ function syntax(form: Form, prefix: number, splitOnBlock: boolean, header = pref
 
 function bindingList(form: Form[], parts: Layout[], splitMany: boolean): Layout {
   const hasBlock = parts.some(part => part.hasBlock);
-  return { ...list(form, parts, 0, hasBlock || (splitMany && parts.length > 1), hasBlock), opensInline: true };
+  // Bindings stand two columns further in than the body they are bound for.
+  const { write, ...rest } = list(form, parts, 0, hasBlock || (splitMany && parts.length > 1), hasBlock);
+  return { ...rest, write: write && (indent => write(indent + 2)), opensInline: true };
 }
 
 function expr(form: Form, isResume = false): Layout {

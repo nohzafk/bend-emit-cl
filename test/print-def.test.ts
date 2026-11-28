@@ -59,8 +59,8 @@ test("lays out nested bindings and clauses without re-spelling reader tokens", (
   const expected = `(defbend (Example :inline) ((x t)) *
     (if (test x) x (let* ((a ${name}) (b (combine x ${quoted}))) (use a b ${quoted}))))`;
   expect([...readLisp(text)].map(({ form }) => form)).toEqual([...readLisp(expected)].map(({ form }) => form));
-  expect(text).toContain("  (if (test x)\n    x\n    (let* (\n      (a ");
-  expect(text).toContain("      (b (combine ");
+  expect(text).toContain("  (if (test x)\n    x\n    (let* (\n        (a ");
+  expect(text).toContain("        (b (combine ");
 });
 
 test("layout keeps the entire signature on one line", () => {
@@ -94,14 +94,14 @@ test("only multiple bindings force a block with no nested block to break", () =>
     const body = "(" + op + " ((v (make " + arg + "))) (use v))";
     expect(layBody(body)).toEqual(["  " + (op === "let*" ? body.replace("(let* ", "(let ") : body) + ")"]);
     expect(layBody("(" + op + " ((v (make " + arg + ")) (w 0)) (use v) (use w))")).toEqual([
-      "  (" + op + " (", "    (v (make " + arg + "))", "    (w 0))", "    (use v)", "    (use w)))",
+      "  (" + op + " (", "      (v (make " + arg + "))", "      (w 0))", "    (use v)", "    (use w)))",
     ]);
   }
   for (const op of ["multiple-value-bind", "cl:multiple-value-bind"]) {
     const body = "(" + op + " (v) (produce " + arg + ") (use v))";
     expect(layBody(body)).toEqual(["  " + body + ")"]);
     expect(layBody("(" + op + " (a b) (produce " + arg + ") (use a b))")).toEqual([
-      "  (" + op + " (", "    a", "    b)", "    (produce " + arg + ")", "    (use a b)))",
+      "  (" + op + " (", "      a", "      b)", "    (produce " + arg + ")", "    (use a b)))",
     ]);
   }
   const local = "(flet ((a () a) (b () b)) (use a b))";
@@ -135,11 +135,11 @@ test("layout recognizes every block family", () => {
 test("a broken block splits every argument of enclosing calls and initializers", () => {
   const inner = "(first (let ((a 1) (b 2)) (pair a b)) last)";
   expect(layBody("(the t " + inner + ")")).toEqual([
-    "  (the", "    t", "    (first", "      (let (", "        (a 1)", "        (b 2))", "        (pair a b))", "      last)))",
+    "  (the", "    t", "    (first", "      (let (", "          (a 1)", "          (b 2))", "        (pair a b))", "      last)))",
   ]);
   expect(layBody("(let ((v " + inner + ")) (use v))")).toEqual([
-    "  (let (", "    (v", "      (first", "        (let (", "          (a 1)", "          (b 2))",
-    "          (pair a b))", "        last)))", "    (use v)))",
+    "  (let (", "      (v", "        (first", "          (let (", "              (a 1)", "              (b 2))",
+    "            (pair a b))", "          last)))", "    (use v)))",
   ]);
 });
 
@@ -187,12 +187,12 @@ test("layout fixes the image multiple-value-bind pattern verbatim", () => {
   expect([...readLisp(text)].map(({ form }) => form)).toEqual([expected]);
   expect(text.split("\n").slice(3, 10)).toEqual([
     "    (multiple-value-bind (",
-    "      _t_0",
-    "      _t_1",
-    "      _t_2",
-    "      _t_3",
-    "      _t_4",
-    "      _t_5",
+    "        _t_0",
+    "        _t_1",
+    "        _t_2",
+    "        _t_3",
+    "        _t_4",
+    "        _t_5",
   ]);
   expect(text).toContain('      ($val_take$mv _st_0 (make-vstr (bstr-store "")))');
   expect(text).toContain("      ($bare_hold$s0 _t_0 _t_1 _t_2 _t_3 _t_4 _t_5 _t_6 _t_7 _t_8 _t_9 _t_10 _t_11 _t_12 _t_13 _t_14 _cc_0 t)");
