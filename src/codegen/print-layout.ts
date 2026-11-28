@@ -88,9 +88,10 @@ function expr(form: Form, isResume = false): Layout {
       break;
     case "if": header = 2; break;
     case "progn": case "tagbody": break;
-    case "cond": operand = condClause; break;
+    case "cond": operand = condClause; splitMany = form.length > 3; break;
     case "case": case "ecase": case "ccase": case "typecase": case "etypecase": case "ctypecase":
       header = 2;
+      splitMany = form.length > 4;
       operand = (item, i) => i === 1 ? expr(item) : caseClause(item);
       break;
     case "quote": case "declare": case "go": case "save": return flat(form);
@@ -105,7 +106,8 @@ function expr(form: Form, isResume = false): Layout {
     : i === 1 && group ? bindingList(group, entries, false) : operand(item, i));
   const nested = parts.some(part => part.hasBlock);
   const many = entries.length > 1;
-  const breaks = (block && (nested || (splitMany && many))) || parts.some(part => part.write);
+  // Several bindings, or more than two clauses, are one to a line.
+  const breaks = (block && (nested || (splitMany && (many || !bindingEntry)))) || parts.some(part => part.write);
   if (breaks && many && group) parts[1] = bindingList(group, entries, true);
   return list(form, parts, header, breaks, block || nested);
 }
