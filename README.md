@@ -284,8 +284,7 @@ function, or of the case alone:
 A limit is the `Nat` cap, the control stack, the heap (an `Array` too large to allocate with
 it) or the case's time. A Lisp timeout where the reference has a value is a failure unless
 one evidence-backed retry agrees with the reference. Reuse the witness's runtime, or ask
-for the native case alone through the same reservation. If the run gave a value, count its
-runtime without the build; if it actually timed out, use the single-case limit. A failed, unmeasured or
+for the native case alone through the same reservation. If the run gave a value, count the processor time it used, without the build (its wall time on a busy machine is mostly waiting for a turn); if it actually timed out, use the single-case limit. A failed, unmeasured or
 unasked run does not justify a retry. Retry only if eight times that runtime exceeds both
 the ordinary Lisp case limit and two seconds; use eight times the runtime, capped at 60
 seconds and not rounded to whole seconds.

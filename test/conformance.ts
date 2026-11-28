@@ -1216,9 +1216,11 @@ async function run(cmd: string[], cwd: string, timeout: number, name: WaitName, 
   running.delete(p);
   since.delete(p);
   const ms = Math.round(performance.now() - t0);
+  // the processor time the child used: on a busy machine the wall time of a run is mostly waiting for a turn
+  const cpuMs = Math.round(Number(p.resourceUsage()?.cpuTime.total ?? 0n) / 1000);
   const timedOut = hitLimit && p.signalCode === "SIGTERM";
   if (timedOut) recordWait(ms / 1000, name);
-  return { out, err, code, ms, timedOut };
+  return { out, err, code, ms, cpuMs, timedOut };
 }
 
 // Split bend's printed value at its top level: "[a, b]" -> ["a", "b"].
@@ -1303,7 +1305,7 @@ async function nativeDriver(sel: Sel, functionRetry: boolean, d: Driver): Promis
   if (r.timedOut) r.err += "timed out";
   const vals = ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null;
   const caseMs = sel.length === 1 && sel[0].js.length === 1
-    ? (r.timedOut ? CASE_TIMEOUT : vals?.[0]?.[0] ? r.ms : undefined) : undefined;
+    ? (r.timedOut ? CASE_TIMEOUT : vals?.[0]?.[0] ? r.cpuMs : undefined) : undefined;
   return { ...r, ms: c.ms + r.ms, caseMs, vals };
 }
 const rowsOf = (r: Lane, s: Sel) => r.vals ?? r.rows ?? s.map(() => null);

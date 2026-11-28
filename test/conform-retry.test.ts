@@ -6,7 +6,7 @@ import * as path from "node:path";
 const ROOT = path.resolve(import.meta.dir, "..");
 const VARIANTS = path.join(ROOT, ".variants");
 
-async function compare(build: string, scriptedLisp: "values" | "timeout", flags: string[] = []) {
+async function compare(build: string, scriptedLisp: "values" | "timeout", flags: string[] = [], nativeCaseSecs = "0.4", limit = 2_800) {
   fs.mkdirSync(VARIANTS, { recursive: true });
   const dir = fs.mkdtempSync(path.join(VARIANTS, "retry-"));
   try {
@@ -36,8 +36,8 @@ console.log(limit > 0.5 ? "Out{[7]}" : process.env.SCRIPTED_LISP === "timeout"
     const p = Bun.spawn([process.execPath, path.join(ROOT, "test/conformance.ts"), core,
       "--no-record", "--cases", "6", ...flags], {
       env: { ...process.env, BEND: bend, SBCL: sbcl, CASE_LOG: log, SCRIPTED_LISP: scriptedLisp,
-        CONFORM_NATIVE_CASE_SECS: "0.4", CONFORM_LISP_CASE_SECS: "0.5" },
-      stdout: "pipe", stderr: "pipe", timeout: 2_800,
+        CONFORM_NATIVE_CASE_SECS: nativeCaseSecs, CONFORM_LISP_CASE_SECS: "0.5" },
+      stdout: "pipe", stderr: "pipe", timeout: limit,
     });
     const [code, out, err] = await Promise.all([p.exited, new Response(p.stdout).text(), new Response(p.stderr).text()]);
     if (err || code === 143 || !fs.existsSync(log)) throw new Error(`exit ${code}\n${err}\n${out}`);
@@ -56,12 +56,23 @@ test("a successful arity split part still differs after the wait cap", async () 
   const r = await compare(`
 if (ids.length === 6) { console.error("an arity over 247"); process.exit(1); }
 executable(ids.join(",") === "0,1,2" ? "echo 'Out{[7, 99, 7]}'" : "exec sleep 12");
-`, "values", ["--fn-timeout", "0.3", "--case-jobs", "1"]);
+`, "values", ["--fn-timeout", "1", "--case-jobs", "1"], "0.4", 5_600);
   expect(r.code).toBe(1);
   expect(r.builds).toEqual([whole, "0,1,2", "3,4,5", "3"]);
   expect(nativeWaits(r.out)).toHaveLength(2);
   expect(r.out).toContain("native: 99");
   expect(r.out).toMatch(/6 cases, 2 equal, 1 differ, 3 not run, 0 limit/);
+}, 6_000);
+
+test("a witness that waited without working is not evidence for a Lisp retry", async () => {
+  // 0.4 s of wall time and none of the processor: eight times the wall time would pass the retry's floor
+  const r = await compare(`
+executable(ids.length === 1 ? "sleep 0.4; echo 'Out{[7]}'" : "echo 'Out{[7, 7, 7, 7, 7, 7]}'");
+`, "timeout", [], "2");
+  expect(r.builds).toEqual([whole, "0"]);
+  expect(r.retries).toEqual([]);
+  expect(r.out).toContain("LIMIT WHERE BEND'S NATIVE BUILD ANSWERS f");
+  expect(r.code).toBe(1);
 }, 3_000);
 
 test("retry timing reuses the witness and cannot race two outstanding native waits", async () => {
