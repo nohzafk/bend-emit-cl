@@ -21,7 +21,7 @@
 //
 // A def that is not inline can still be expanded in a loop that calls it in every round: see
 // "A Call In Every Round" below.
-import { children, readsVar } from "../ir/node.ts";
+import { callTargets, children, readsVar } from "../ir/node.ts";
 import type { DefId, InlineDecisions, Node, Pat, Unit, Var } from "../ir/node.ts";
 
 const fieldsOf = (p: Pat): readonly Var[] => (p.k === "default" ? [] : (p.fields ?? []));
@@ -64,12 +64,6 @@ export function size(n: Node): number {
   }
 }
 
-function callsOf(n: Node, out: DefId[] = []): DefId[] {
-  if (n.$ === "Call") out.push(n.def);
-  for (const c of children(n)) callsOf(c, out);
-  return out;
-}
-
 /** refs: how often the unit refers to the def. caller: a def that refers to it. forward: a def given before it, or it itself, refers to it. */
 export interface InlineIn {
   id: DefId;
@@ -97,7 +91,7 @@ export function inlineCl(u: Unit, ...args: Parameters<typeof decide>): InlineDec
 export function decide(defs: readonly InlineIn[], manyDefs: boolean | ((d: DefId) => boolean), limits: Limits = LIMITS, ops: InlineOps = { pick: () => false }): InlineDecisions {
   const many = typeof manyDefs === "function" ? manyDefs : () => manyDefs;
   const sizes = new Map(defs.map((d) => [d.id, size(d.body)]));
-  const calls = new Map(defs.map((d) => [d.id, callsOf(d.body)]));
+  const calls = new Map(defs.map((d) => [d.id, callTargets(d.body)]));
   const by = new Map(defs.map((d) => [d.id, d]));
   const single = new Set(defs.filter((d) => d.refs < 2 && many(d.id)).map((d) => d.id));
   const freed = new Set<DefId>(); // left single: expanded in several places with its caller

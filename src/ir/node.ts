@@ -270,6 +270,13 @@ export function hasJump(n: Node): boolean {
   return find(n, (c) => c.$ === "Jump");
 }
 
+/** The targets of the tree’s calls in preorder, including repeated calls. */
+export function callTargets(n: Node, out: DefId[] = []): DefId[] {
+  if (n.$ === "Call") out.push(n.def);
+  for (const c of children(n)) callTargets(c, out);
+  return out;
+}
+
 /** How many times the tree calls the def, including at its root. */
 export function callsOf(n: Node, id: DefId): number {
   let k = n.$ === "Call" && n.def === id ? 1 : 0;

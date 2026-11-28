@@ -5,29 +5,40 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { C } from "../src/context.ts";
 import { emitCl } from "../src/emit-cl.ts";
-import { inlineCallsIn, lateInlineCallsIn } from "../src/lower/arena.ts";
+import { barredCallsIn } from "../src/codegen/print-def.ts";
+import type { Node, Of } from "../src/ir/node.ts";
+import { U32 } from "../src/ir/types.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURE = path.join(import.meta.dir, "fixtures", "rounds.bend");
 
-test("the scans for calls of inline defs read past a string and a character, and find the calls after them", () => {
+test("notinline selects real calls in IR order, including loop pieces and frame holes", () => {
   const prev = { fns: C.INLINE_FNS, all: C.INLINE_ALL, image: C.IMAGE };
   C.IMAGE = null;
-  C.INLINE_ALL = new Set(["$a", "$b", "$c", "$d"]);
+  C.INLINE_ALL = new Set(["$a", "$b", "$late", "$self", "$saved"]);
   C.INLINE_FNS = new Set(["$a", "$b"]);
-  const body = '(list #\\" ($a 1) "($b 2) \\" ($c 3)" #\\( ($d 4) ($b 5))';
+  const saved = { id: 0, hint: "$saved", ty: U32 };
+  const r = { id: 1, hint: "$r", ty: U32 };
+  const arg: Node = { $: "Var", v: saved, ty: U32 };
+  const call = (def: string, ...args: Node[]): Node => ({ $: "Call", def, args, ty: U32 });
+  const jump: Of<"Jump"> = { $: "Jump", to: 0, args: [call("a", call("ordinary"))], ty: U32 };
+  const loop: Of<"Loop"> = { $: "Loop", entry: 0, inits: [arg], arms: [{ params: [{ v: saved }], body: jump }], ty: U32 };
+  const framed: Node = {
+    ...loop,
+    arms: [{ ...loop.arms[0]!, body: { ...jump, frame: 0 } }],
+    frames: { r, sites: [{ saved: [saved], hole: call("self", call("b", call("a", arg))) }] },
+  };
+  const buffered: Node = {
+    ...loop,
+    arms: [{ ...loop.arms[0]!, body: { ...jump, pieces: [{ char: true, e: call("late", { $: "Lam", params: [saved], body: call("b"), ty: U32 }) }] } }],
+    buffer: true,
+  };
   try {
-    expect(inlineCallsIn(body)).toEqual(["$a", "$b"]);
-    expect(lateInlineCallsIn(body)).toEqual(["$d"]);
-    C.INLINE_FNS.add("$fb").add("$head").add("$cell").add("$0");
-    expect(inlineCallsIn('(buffer-loop ($0) (put-char ($a 1)))')).toEqual(["$fb", "$a"]);
-    expect(inlineCallsIn('(collect-loop ($0) (list ($a 1) "(collect bogus)" (collect ($b 2))))'))
-      .toEqual(["$head", "$a", "$cell", "$b"]);
-    C.INLINE_FNS.add("$k").add("$ra").add("$rb").add("$saved");
-    const frame = '(frame-loop ($0) ($ra $rb) (cl:progn (save ($saved)) (again ($a 1))) (resume ($saved) (yield-values ($d $saved))))';
-    expect(inlineCallsIn(frame)).toEqual(["$k", "$ra", "$rb", "$a", "$saved"]);
-    expect(lateInlineCallsIn(frame)).toEqual(["$d"]);
-    expect(inlineCallsIn('(f "($a 1)" #\\( "($b 2)")')).toEqual([]);
+    expect(barredCallsIn(framed, false)).toEqual(["$self"]);
+    expect(barredCallsIn(framed, true)).toEqual(["$a", "$self", "$b"]);
+    expect(barredCallsIn(buffered, false)).toEqual(["$late"]);
+    expect(barredCallsIn(buffered, true)).toEqual(["$late", "$b", "$a"]);
+    expect(barredCallsIn({ ...loop, arms: [{ ...loop.arms[0]!, body: { ...jump, args: [arg] } }] }, true)).toEqual([]);
   } finally {
     C.INLINE_FNS = prev.fns;
     C.INLINE_ALL = prev.all;

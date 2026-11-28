@@ -1,7 +1,4 @@
-import { frameLoopForm } from "../codegen/frame-loop-form.ts";
-import { sx_parse, type Sx } from "../codegen/lisp-forms.ts";
 import { C } from "../context.ts";
-import { imageFlat } from "../codegen/naming.ts";
 import type { HTerm } from "../emit-cl.ts";
 import { ctr_live, tld_of, ty_adt, ty_erased_wnf } from "../frontend/terms.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
@@ -69,42 +66,6 @@ export function arenaBar(A: HTerm | null, param: boolean, seen = new Set<string>
     }
   }
   return null;
-}
-
-// A call is found in the body's code: what a string or a character of it spells is no call.
-function codeOf(body: string): string {
-  const code = body.replace(/#\\.|"(?:[^"\\]|\\.)*"/g, '""');
-  // Keep the same declaration decisions: the scans see the expansion's $-headed
-  // bindings as well as its calls, but not the macro's list of slots.
-  if (code.startsWith("(collect-loop "))
-    return code.replace(/^\(collect-loop \([^()]*\)/, '(($head nil) ($last nil) ($r nil))').replace(/\(collect(?=\s)/g, '($cell');
-  if (code.startsWith("(buffer-loop "))
-    return code.replace(/^\(buffer-loop \([^()]*\)/, '(($fb "") ($fp 0))');
-  if (code.startsWith("(frame-loop ")) {
-    const text = (f: Sx): string => Array.isArray(f) ? `(${f.map(text).join(" ")})` : f;
-    return sx_parse(code).map((f) => text(Array.isArray(f) && f[0] === "frame-loop" ? frameLoopForm(f) : f)).join(" ");
-  }
-  return code;
-}
-
-/** The defs declared inline that the body's text calls, each once, in the order it names them. */
-export function inlineCallsIn(body: string): string[] {
-  const callees = new Set<string>();
-  body = codeOf(body);
-  // in an image a call is written with the def's name in its module, and with the package from another module
-  for (const m of body.matchAll(/\(((?:[a-z0-9._-]+::)?\$[a-z0-9_$]+)(?=[\s)])/g)) if (C.INLINE_FNS.has(C.IMAGE ? imageFlat(m[1]!) : m[1]!)) callees.add(m[1]!);
-  return [...callees];
-}
-
-/** The defs the body's text calls that are declared inline only further down: SBCL has to be told that these calls are not inlined. */
-export function lateInlineCallsIn(body: string): string[] {
-  const callees = new Set<string>();
-  body = codeOf(body);
-  for (const m of body.matchAll(/\(((?:[a-z0-9._-]+::)?\$[a-z0-9_$]+)(?=[\s)])/g)) {
-    const flat = C.IMAGE ? imageFlat(m[1]!) : m[1]!;
-    if (C.INLINE_ALL.has(flat) && !C.INLINE_FNS.has(flat)) callees.add(m[1]!);
-  }
-  return [...callees];
 }
 
 export function clSlotDefault(ty: string): string {

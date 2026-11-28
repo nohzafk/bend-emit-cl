@@ -1,12 +1,11 @@
 import { loopSlots } from "./loop-slots.ts";
 import { C } from "../context.ts";
-import { hasJump, readsVar, ref } from "../ir/node.ts";
-import type { Def, Unit } from "../ir/node.ts";
-import { inlineCallsIn, lateInlineCallsIn } from "../lower/arena.ts";
+import { callTargets, readsVar, ref } from "../ir/node.ts";
+import type { Def, Node, Unit } from "../ir/node.ts";
 import { clQuoteString, identSet } from "../lower/emit.ts";
 import { defClTypes } from "../lower/heads.ts";
 import { LIMITS } from "../pass/inline.ts";
-import { fnSym, hugeDecl } from "./naming.ts";
+import { fnSym, hugeDecl, name_id } from "./naming.ts";
 import { showBufferLoop, showCellLoop, showFrameLoop } from "./print-frames.ts";
 import { layoutDef } from "./print-layout.ts";
 import { show, showLoop } from "./print.ts";
@@ -14,6 +13,14 @@ import { show, showLoop } from "./print.ts";
 /** The shared writer for compiled defs and public entries. */
 export function showDefbend(name: string, params: string[], types: string[], result: string, ...body: string[]): string {
   return layoutDef(`(defbend ${name} (${params.map((p, i) => `(${p} ${types[i]})`).join(" ")}) ${result} ${body.join(" ")})`);
+}
+
+/** Bar later inline defs, and earlier ones when the caller is over budget. */
+export function barredCallsIn(body: Node, over: boolean): string[] {
+  return [...new Set(callTargets(body))].filter((k) => {
+    const flat = name_id("$", k);
+    return C.INLINE_FNS.has(flat) ? over : C.INLINE_ALL.has(flat);
+  }).map(fnSym);
 }
 
 /** The Lisp text of a machine-phase def, including its declarations. */
@@ -34,9 +41,8 @@ export function showDef(u: Unit, d: Def): string {
   const loop = node.$ === "Loop" ? node : null;
   const slots = loop && loopSlots(loop);
   const body = loop && slots ? (loop.buffer ? showBufferLoop(loop, slots) : loop.cells ? showCellLoop(loop, slots) : loop.frames ? showFrameLoop(loop, slots) : showLoop(loop, slots)) : show(node);
-  const callees = inlineCallsIn(body);
   const over = (u.inline.exp.get(d.id) ?? 0) > LIMITS.caller;
-  const barred = [...(over ? callees : []), ...lateInlineCallsIn(body)];
+  const barred = barredCallsIn(node, over);
   const noInlineDecl = barred.length > 0 ? `(declare (notinline ${barred.join(" ")}))` : "";
   // the kept defs every round of this loop calls, expanded here and in the inline defs it calls
   const takes = over ? [] : (u.inline.takes.get(d.id) ?? []).map((k) => fnSym(k));

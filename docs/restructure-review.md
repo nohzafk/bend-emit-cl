@@ -234,3 +234,12 @@ declaration of its own; `src/codegen/expand-defbend.ts` gives the old text back 
 `macroexpand-1`. `src/codegen/def-text.ts` is the one reader of a def's text (the origin map, the score
 scripts, the tests). On host-app's image the Lisp text went from 19.0 MB to 14.5 MB and the fasls from
 61.5 MB to 60.7 MB; compile time, compiler notes and the per-def and per-pass tables are the same.
+
+Steps 5 to 7 are done as well.
+
+- Step 5: a loop is one of four runtime forms, `tail-loop`, `collect-loop`, `buffer-loop` and `frame-loop`; inside them `again`, `done`, `collect`, `put-char`, `put-string`, `save`, `resume`, `yield` and `yield-values` are local macros on the symbols the form itself spells, found in operator position. A one-arm loop's slots are its parameters under their source names; it keeps numbered slots when a closure reads a parameter, a binding has a parameter's name, or a call site saves one (`src/codegen/loop-slots.ts`). `defbend` declares every parameter's type; a loop of several arms is marked `:shared-slots`.
+- Step 6: `src/codegen/print-layout.ts` is the one place that decides layout, by structure and without a line width; `src/codegen/tidy.ts` writes a two-clause `cond` as `if`, merges nested `let*` and writes a single binding as `let`. A def's origin is in its head, `(:from "<Bend name>" "<module id>:<line>")`, with `:entry` and `(:twin ...)`; no comment line and no absolute path is written. The rules are in AGENTS.md, "Code style".
+- Step 7: the operation templates and their two splicers are `src/codegen/templates.ts`.
+- After step 7: the `notinline` declarations of a def are computed from the calls in its IR (`barredCallsIn` in `src/codegen/print-def.ts`), not from its printed text.
+
+The three questions of section 4 were decided: runtime macros; the structure first; parameters under their source names in the `_k_0` spelling the bodies already use.
