@@ -1,0 +1,11 @@
+{
+  "runtime": "bend.runtime",
+  "base": { "package": "bend.base", "file": "base.lisp", "prune": true },
+  "modules": [
+    { "id": "foreign", "package": "bend.foreign", "source": "foreign.bend" },
+    { "id": "tail", "package": "bend.tail", "source": "tail.bend" },
+    { "id": "collect", "package": "bend.collect", "source": "collect.bend" },
+    { "id": "save", "package": "bend.save", "source": "save.bend" },
+    { "id": "yield", "package": "bend.yield", "source": "yield.bend" }
+  ]
+}

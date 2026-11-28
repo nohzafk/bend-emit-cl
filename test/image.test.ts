@@ -1,5 +1,5 @@
 import { defBody, defs, defText, flatBody, hasDef, requireDef } from "./def-text.ts";
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -171,6 +171,43 @@ test.each([
     fs.rmSync(path.join(dir, module + ".fasl"), { force: true });
   }
 }, 30_000);
+
+describe("loop macros ignore foreign type names", () => {
+  let localDir = "";
+  beforeAll(() => {
+    localDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bend-image-local-names-")));
+    const im = run("--image", path.join(FIX, "local-names/image.json"), localDir);
+    if (im.code !== 0) throw new Error(im.err);
+  });
+  afterAll(() => {
+    if (localDir) fs.rmSync(localDir, { recursive: true, force: true });
+  });
+
+  test.each([
+    ["tail", "tail", "again", "11"],
+    ["collect", "collect", "collect", "(8 3)"],
+    ["save", "frame", "save", "11"],
+    ["yield", "frame", "yield", "11"],
+  ])("%s module compiles cleanly and computes its result", async (module, kind, name, expected) => {
+    const source = fs.readFileSync(path.join(localDir, module + ".lisp"), "utf8");
+    const loop = flatBody(source, "$walk");
+    const type = `bend.foreign::${name}`;
+    expect(loop).toContain(`(${kind}-loop `);
+    const typeAt = loop.indexOf(`(the ${type} `);
+    expect(typeAt).toBeGreaterThan(-1);
+    expect(loop.indexOf(`(${name} `)).toBeGreaterThan(typeAt);
+    if (name === "yield") {
+      // The unwinder reads a saved foreign value under its type before calling the hole.
+      expect(loop).toMatch(/\(resume \(\([^ ]+ bend\.foreign::yield\)\) \(yield /);
+    }
+
+    const { out, err, code } = await evalImage(localDir, ["foreign", module],
+      `(format t "~%RESULT ~s~%" (bend.${module}:start 3))`, ["foreign", module]);
+    expect(code, err).toBe(0);
+    expect(err).not.toMatch(/warning/i);
+    expect(out.split("\n").find((l) => l.startsWith("RESULT"))).toBe(`RESULT ${expected}`);
+  }, 30_000);
+});
 
 test("the image loads in SBCL in the manifest's order and computes what the modules define", async () => {
   const forms = [
