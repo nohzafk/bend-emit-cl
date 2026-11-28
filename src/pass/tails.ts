@@ -10,7 +10,7 @@ import { C } from "../context.ts";
 import { IF_THE_ENDS, children, endRange, ends, find, withChildren } from "../ir/node.ts";
 import type { Def, DefId, EndThrough, Node } from "../ir/node.ts";
 import { defClTypes, headOf } from "../lower/heads.ts";
-import { P } from "../lower/to-values.ts";
+import { P } from "../codegen/templates.ts";
 
 export const DECLARATION_ENDS: EndThrough = {
   ...IF_THE_ENDS, and: true, or: true, emptyMatchIsEnd: true, Loop: (n) => !n.frames && !n.buffer && !n.cells, skipJump: true,

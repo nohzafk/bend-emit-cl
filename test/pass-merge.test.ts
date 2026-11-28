@@ -9,7 +9,7 @@ import { nodeShow } from "../src/ir/dump.ts";
 import { fresh, ref, unitNew } from "../src/ir/node.ts";
 import type { Node, Unit, Var } from "../src/ir/node.ts";
 import { U32 } from "../src/ir/types.ts";
-import { P } from "../src/lower/to-values.ts";
+import { P } from "../src/codegen/templates.ts";
 import { mergeLoop, mostReads, MOST } from "../src/pass/merge.ts";
 import type { MergeIn } from "../src/pass/merge.ts";
 

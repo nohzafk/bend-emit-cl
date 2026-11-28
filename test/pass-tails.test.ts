@@ -6,7 +6,7 @@ import { ends, fresh, ref, unitNew } from "../src/ir/node.ts";
 import type { Def, Node, Var } from "../src/ir/node.ts";
 import { U32 } from "../src/ir/types.ts";
 import type { Ty } from "../src/ir/types.ts";
-import { P } from "../src/lower/to-values.ts";
+import { P } from "../src/codegen/templates.ts";
 import { DECLARATION_ENDS, tailsCl } from "../src/pass/tails.ts";
 import { file_new } from "../src/report.ts";
 

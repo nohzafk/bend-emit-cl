@@ -1,14 +1,12 @@
 import { loopSlots } from "./loop-slots.ts";
 import { C } from "../context.ts";
-import { tpl } from "../emit-support.ts";
 import { hasJump } from "../ir/node.ts";
 import type { LoopArm, Node } from "../ir/node.ts";
 import { clF32, clQuoteString, identSet, ignorableBinds } from "../lower/emit.ts";
-import { CL_OPERATIONS, CL_OPTIMIZED } from "../lower/intrinsics.ts";
 import { cl_lits_cond } from "../lower/match.ts";
 import { clTy, readTy } from "../lower/heads.ts";
-import { CUR_FORMS, P, PAIR_VALUES } from "../lower/to-values.ts";
 import { READS_ANY, clSlotSym, ctorName, fnSym, slotDeclared } from "./naming.ts";
+import { CL_OPERATIONS, CL_OPTIMIZED, CUR_FORMS, P, PAIR_VALUES, arrayElemTemplate, spliceText } from "./templates.ts";
 // ---- The Printer ----
 // A machine-phase node as Lisp text. It decides nothing: each node has one form.
 
@@ -131,12 +129,12 @@ function print(n: Node, sub: (n: Node) => string = show): string {
         case P.aref:
           return `(${n.op.slice(1)} ${xs.join(" ")})`;
       }
-      if (CUR_FORMS[n.op]) return tpl(CUR_FORMS[n.op]!, xs);
+      if (CUR_FORMS[n.op]) return spliceText(CUR_FORMS[n.op]!, xs);
       const elem = n.elem;
       // an operation that makes a pair, giving its two parts as values
-      if (n.ty.k === "values" && PAIR_VALUES[n.op]) return tpl(PAIR_VALUES[n.op]!(elem ? (x) => `(the ${elem} ${x})` : (x) => x), xs);
-      if (elem) return tpl(n.op === "array_get" ? `(array-get-as ${elem} $0 $1)` : n.op === "array_swap" ? `(array-swap-as ${elem} $0 $1 $2)` : `(make-tuple $0 (the ${elem} (aref $0 $1)))`, xs);
-      return tpl(CL_OPERATIONS[n.op]!, xs);
+      if (n.ty.k === "values" && PAIR_VALUES[n.op]) return spliceText(PAIR_VALUES[n.op]!(elem ? (x) => `(the ${elem} ${x})` : (x) => x), xs);
+      if (elem) return spliceText(arrayElemTemplate(n.op, elem), xs);
+      return spliceText(CL_OPERATIONS[n.op]!, xs);
     }
     case "Lam": {
       const arg = n.params[0]!.hint;
@@ -152,7 +150,7 @@ function print(n: Node, sub: (n: Node) => string = show): string {
     case "Make": {
       const xs = n.args.map(show);
       const native = CL_OPTIMIZED[C.FL.book.ctrs[n.ctor]!.f];
-      if (native) return tpl(native[n.ctor]!.intr, xs);
+      if (native) return spliceText(native[n.ctor]!.intr, xs);
       return xs.length === 0 ? ctorName(n.ctor, (s) => `+${s}+`) : `(${ctorName(n.ctor, (s) => `make-${s}`)} ${xs.join(" ")})`;
     }
     case "Fill": {
@@ -201,7 +199,7 @@ function print(n: Node, sub: (n: Node) => string = show): string {
       const native = CL_OPTIMIZED[C.FL.book.ctrs[n.ctor]!.f];
       if (native) {
         const elim = native[n.ctor]!.elim![n.index]!;
-        return typed(tpl(elim, [show(n.of)]), READS_ANY.test(elim));
+        return typed(spliceText(elim, [show(n.of)]), READS_ANY.test(elim));
       }
       const field = C.UNIT.ctors.get(n.ctor)!.fields[n.index]!;
       const slotTy = clTy(field.ty);
@@ -213,7 +211,7 @@ function print(n: Node, sub: (n: Node) => string = show): string {
       if (last === 0) return sub(n.arms[0]!.body);
       const test = (k: string): string => {
         const native = CL_OPTIMIZED[C.FL.book.ctrs[k]!.f];
-        return native ? tpl(native[k]!.cond ?? "t", [s]) : `(${ctorName(k, (c) => `${c}-p`)} ${s})`;
+        return native ? spliceText(native[k]!.cond ?? "t", [s]) : `(${ctorName(k, (c) => `${c}-p`)} ${s})`;
       };
       const clauses = n.arms.map((a, i) => `    (${i === last || a.pat.k === "default" ? "t" : a.pat.k === "lit" ? cl_lits_cond(s, a.pat.bits!, a.pat.value) : test(a.pat.ctor)}\n     ${sub(a.body)})`);
       return `(cond\n${clauses.join("\n")})`;
@@ -222,4 +220,3 @@ function print(n: Node, sub: (n: Node) => string = show): string {
       throw new Error(`bend-emit-cl: the printer has no form for ${n.$}`);
   }
 }
-

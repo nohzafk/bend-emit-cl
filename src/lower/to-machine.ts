@@ -6,9 +6,9 @@ import { fresh, readsVar, ref } from "../ir/node.ts";
 import type { Def, Node, Var } from "../ir/node.ts";
 import { tyFits } from "../ir/types.ts";
 import { STRICT_OPS } from "../pass/strict-ops.ts";
-import { CL_OPTIMIZED } from "./intrinsics.ts";
+import { CL_OPTIMIZED, P } from "../codegen/templates.ts";
 import { LITS_TABLE_MIN, lits_const, lits_spare, lits_table } from "./match.ts";
-import { P, bare, unsupported } from "./to-values.ts";
+import { bare, unsupported } from "./to-values.ts";
 // ---- Lowering: the Value Phase to the Machine Phase ----
 // Calls and jumps take values. A value used twice in a scope is bound once (hold): two
 // values are the same when they print the same, so this lowering prints as it goes, and a

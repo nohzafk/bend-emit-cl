@@ -60,7 +60,3 @@ export function memo<K, V>(
   }
   return v;
 }
-
-export function tpl(t: string, xs: string[]): string {
-  return t.replace(/\$(\d)/g, (_, i) => xs[Number(i)]);
-}

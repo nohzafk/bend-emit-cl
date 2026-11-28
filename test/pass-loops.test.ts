@@ -7,7 +7,7 @@ import type { Def, Node, Unit, Var } from "../src/ir/node.ts";
 import { ANY, BOOL, U32 } from "../src/ir/types.ts";
 import type { Ty } from "../src/ir/types.ts";
 import { validate } from "../src/ir/validate.ts";
-import { P } from "../src/lower/to-values.ts";
+import { P } from "../src/codegen/templates.ts";
 import { toBuilder, toLoop } from "../src/pass/loops.ts";
 import type { Ops } from "../src/pass/loops.ts";
 

@@ -6,7 +6,7 @@ import type { Node, Of, Var } from "../ir/node.ts";
 import type { Ty } from "../ir/types.ts";
 import { tld_of } from "../frontend/terms.ts";
 import { headOf, headTwin, unitCheck } from "../lower/heads.ts";
-import { P } from "../lower/to-values.ts";
+import { P } from "../codegen/templates.ts";
 import { report, reportDefSyms, reportParam, reportRef } from "../report.ts";
 
 // The caller gives up a linear record. A consumer reads its fields before

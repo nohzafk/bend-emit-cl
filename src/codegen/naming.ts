@@ -6,7 +6,8 @@ import { die, memo } from "../emit-support.ts";
 import type { Name, Scope } from "../emit-cl.ts";
 import { ctr_live, tld_of } from "../frontend/terms.ts";
 import { CL_LOCKED_SYMBOLS } from "./locked-symbols.ts";
-import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "../lower/intrinsics.ts";
+import { CL_OPTIMIZED } from "./templates.ts";
+import { RUNTIME_BUILTINS, WORDS } from "../lower/intrinsics.ts";
 import { CL_FWD_RUNTIME, FWD_RUNTIME_SYMBOLS } from "./forward-string-runtime.ts";
 import { CL_RUNTIME } from "../runtime/runtime.ts";
 // ---- Naming Helpers (Case-Insensitive Safe for Common Lisp) ----

@@ -6,7 +6,7 @@ import type { Def, Node, Var } from "../src/ir/node.ts";
 import { BOOL, U32 } from "../src/ir/types.ts";
 import type { Ty } from "../src/ir/types.ts";
 import { headTwin, TWINS, unitReset } from "../src/lower/heads.ts";
-import { P } from "../src/lower/to-values.ts";
+import { P } from "../src/codegen/templates.ts";
 import { LIMITS } from "../src/pass/inline.ts";
 import { reuseBody, reuseCells } from "../src/pass/reuse.ts";
 import { file_new, reportRef } from "../src/report.ts";

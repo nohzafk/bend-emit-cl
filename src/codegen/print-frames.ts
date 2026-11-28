@@ -2,7 +2,7 @@ import { loopSlots } from "./loop-slots.ts";
 import { children, hasJump, readsVar } from "../ir/node.ts";
 import type { Node, Var } from "../ir/node.ts";
 import { readTy } from "../lower/heads.ts";
-import { P } from "../lower/to-values.ts";
+import { P } from "./templates.ts";
 import { show, showArm, showSub } from "./print.ts";
 
 // ---- The Printer: a Loop with Frames ----

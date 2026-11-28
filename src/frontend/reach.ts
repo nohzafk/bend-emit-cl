@@ -2,7 +2,8 @@ import { C } from "../context.ts";
 import { CLO_APPLY, die, memo } from "../emit-support.ts";
 import type { Name } from "../emit-cl.ts";
 import { fun_of, fun_runs, intr_of, op_name, term_any, term_spine, tld_of } from "./terms.ts";
-import { CL_OPTIMIZED, OWNED, WORDS } from "../lower/intrinsics.ts";
+import { CL_OPTIMIZED } from "../codegen/templates.ts";
+import { OWNED, WORDS } from "../lower/intrinsics.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
 // ---- Reachability & Tail-Loop Analysis ----
 

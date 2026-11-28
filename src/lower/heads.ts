@@ -9,7 +9,8 @@ import type { CtorD, Def, TypeD } from "../ir/node.ts";
 import { ANY, tyShow } from "../ir/types.ts";
 import { validate } from "../ir/validate.ts";
 import type { Ty } from "../ir/types.ts";
-import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "./intrinsics.ts";
+import { CL_OPTIMIZED } from "../codegen/templates.ts";
+import { RUNTIME_BUILTINS, WORDS } from "./intrinsics.ts";
 // ---- Heads ----
 // The unit's type table and the head of each def, lowered from the Bend book (docs/ir-rfc.md,
 // section 3.1), and what the passes over the emitted text ask of them: they find a def's head

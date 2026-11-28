@@ -4,7 +4,8 @@ import { ctr_live, tld_of } from "../frontend/terms.ts";
 import { clSlotDefault } from "../lower/arena.ts";
 import { clTypeOf } from "../lower/emit.ts";
 import { headOf, reachTy } from "../lower/heads.ts";
-import { CL_OPTIMIZED, RUNTIME_BUILTINS, WORDS } from "../lower/intrinsics.ts";
+import { CL_OPTIMIZED } from "./templates.ts";
+import { RUNTIME_BUILTINS, WORDS } from "../lower/intrinsics.ts";
 import { clSlotSym, ctorName, isBuiltinCtr, slotDeclared, typeName } from "./naming.ts";
 
 export function typeForms(

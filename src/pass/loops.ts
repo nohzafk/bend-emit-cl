@@ -41,7 +41,8 @@ import { binds } from "../ir/node.ts";
 import type { Def, Frames, LoopArm, Node, Piece, Unit, Var } from "../ir/node.ts";
 import { BSTR, IDX } from "../ir/types.ts";
 import { headOf, readTy, unitCheck } from "../lower/heads.ts";
-import { P, bare } from "../lower/to-values.ts";
+import { P } from "../codegen/templates.ts";
+import { bare } from "../lower/to-values.ts";
 import { report, reportDefSyms, reportLocal, reportParam } from "../report.ts";
 
 type Loop = Extract<Node, { $: "Loop" }>;
