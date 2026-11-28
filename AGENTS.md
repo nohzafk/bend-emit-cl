@@ -60,3 +60,50 @@ Wall time on the development machine (Apple M3 Max), idle.
 9. **Time measured on a busy machine is not a measurement.** Read `uptime` first; with a
    load above the cores the run uses, run the checks that compare values and leave the
    ones that compare times.
+
+## Code style
+
+The code here, emitted or written, is read and changed mostly by agents: they find a thing
+with a search, read the lines the search gave, and change them. The style serves that
+reader. A rule that only pleases the eye at 80 columns is not kept.
+
+### The principle
+
+1. **One search finds one whole thing.** What a reader searches for (a definition's name, a
+   call, a message) is on one line with what belongs to it: a definition with its whole
+   signature, a call with all its arguments, a message with all its words.
+2. **A line breaks for structure, never for width.** There is no line length limit. A line
+   ends where a binding, a branch, a clause or a statement ends.
+3. **Indentation is fixed.** A nested line is two columns in from the line that opens it.
+   No column depends on the length of a name or an argument: aligned text costs tokens and
+   makes one edit touch its neighbours.
+4. **A line stays under 2,000 bytes.** The tools that read a file show no more of one line.
+   A line that would be longer is a sign of a list that wants one item per line.
+5. **No path of one machine** in anything written out: a module's id or a path relative to
+   the repository.
+6. **A message is never split.** The text of an error, a report line or a log line is one
+   string literal on one line, so the text a user pastes is found by searching for it.
+
+### The emitted Lisp
+
+The layout is made in one place, `src/codegen/print-layout.ts`, after the rewrites of
+`src/codegen/tidy.ts`; nothing else decides where a line of a def ends.
+
+- A def is one `defbend` form. Its header is one line: the name with its options, every
+  parameter with its type, the result type.
+- The header says where the def is from: `(:from "<bend name>" "<module id>:<line>")`,
+  `:entry` on a public entry, and on a def a pass made
+  `(:twin <the def it was made from> "<what was done>")`. There is no comment line before
+  a def.
+- A form with no block form in it (`let`, `if`, `cond`, `case`, `lambda`,
+  `multiple-value-bind`, `progn`, a loop form) is one line, however long. A call is
+  never broken inside.
+- A block form is one line when no part of it holds a block form and it has at most one
+  binding and at most two clauses. Otherwise it has one binding, one branch, one clause and
+  one body form per line.
+- Bindings stand four columns in from their `let`, the body two.
+- No closing parenthesis is on a line of its own. One blank line is between two defs.
+- A loop is one of `tail-loop`, `collect-loop`, `buffer-loop`, `frame-loop`; a
+  two-way choice is `if`, not `cond`; one binding is `let`, not `let*`.
+- A tool that reads emitted text reads forms (`src/codegen/def-text.ts`), not lines: it
+  does not depend on where a line ends.
