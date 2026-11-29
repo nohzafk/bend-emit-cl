@@ -1,6 +1,6 @@
 import { C } from "../context.ts";
 import type { Node } from "../ir/node.ts";
-import { clTy, readTy } from "../lower/heads.ts";
+import { clTy, directMaybeElem, isBaseSome, maybeElemTy, readTy } from "../lower/heads.ts";
 import { frameLoopForm } from "./frame-loop-form.ts";
 import { sx_parse, type Sx } from "./lisp-forms.ts";
 import { READS_ANY, clSlotSym, ctorName, fnSym, slotDeclared } from "./naming.ts";
@@ -73,6 +73,7 @@ function form(n: Node): Sx {
       return ["funcall", formOf(n.f), ...n.args.map(formOf)];
     case "Make": {
       const xs = n.args.map(formOf);
+      if (isBaseSome(n.ctor) && (directMaybeElem(n.args[0]!.ty) || directMaybeElem(maybeElemTy(n.ty)))) return xs[0]!;
       const native = CL_OPTIMIZED[C.FL.book.ctrs[n.ctor]!.f];
       if (native) return spliceForm(native[n.ctor]!.intr, xs);
       return xs.length === 0 ? ctorName(n.ctor, (s) => `+${s}+`) : [ctorName(n.ctor, (s) => `make-${s}`), ...xs];
@@ -113,6 +114,10 @@ function form(n: Node): Sx {
     case "Field": {
       const ty = readTy(n.ty);
       const typed = (read: Sx, any: boolean): Sx => (any && ty !== null ? ["the", ty, read] : read);
+      if (isBaseSome(n.ctor)) {
+        const direct = directMaybeElem(n.ty) || directMaybeElem(maybeElemTy(n.of.ty));
+        return typed(direct ? formOf(n.of) : [ctorName(n.ctor, (s) => `${s}-value`), formOf(n.of)], true);
+      }
       const native = CL_OPTIMIZED[C.FL.book.ctrs[n.ctor]!.f];
       if (native) {
         const elim = native[n.ctor]!.elim![n.index]!;

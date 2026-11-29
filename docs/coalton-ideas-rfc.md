@@ -1,6 +1,6 @@
 # RFC — Optimization ideas borrowed from Coalton
 
-- **Status:** Draft (Step 0 census complete — see §8; nothing in `src/` is built yet)
+- **Status:** In Progress (Step 0 census complete — §8; Step 1 Candidate 2a `Maybe<T>` niche representation complete & measured — §9)
 - **Author:** Randall, with Antigravity
 - **Decider:** Randall (open for per-candidate Step 1 scoreboard runs in §6)
 - **Code baseline:** `bend-emit-cl` `52282f1` ([`src/emit-cl.ts`](../src/emit-cl.ts), [`src/pipeline.ts`](../src/pipeline.ts), [`src/ir/`](../src/ir), [`src/lower/`](../src/lower), [`src/pass/`](../src/pass), [`src/codegen/`](../src/codegen)) and `host-app`'s whole-image scoreboard ([`refactor-summary.md`](refactor-summary.md))
@@ -295,3 +295,53 @@ Measured across `image` (81 modules), the 6 benchmark cores, and all **158 pure 
 2. **Second:** **Candidate 1 (`mono.ts`)**, targeting remaining HOF calls (`Apply`/`Lam`/`Ref`: 342 HOF / 1,197 `Apply` in BendHub) and polymorphic value helpers (`choose`, `Pair.fst`/`snd`, `List.replicate`, `List.set`, `Maybe.pure`, `Maybe.default`, `bind_pair`, `branch`, `wf.then`).
 3. **Third (low-risk / broad polish):** **Candidate 2c (`:enum` for non-exported fieldless sums)** (396 matches in `bendhub-lib`, 165 in `image`) and **Candidate 4 (`sb-ext:freeze-type` outside `--debug` + `define-load-time-global`)**, measured strictly against FASL size, compile time, and `speed 3` compiler notes.
 4. **Deferred / Workload-specific:** **Candidate 3 (parameterized `defstruct` layouts)** only for ML/tensor workloads (`stelliferous` / `bendtorch`, 0–17 Makes in `host-app` and text/regex/crypto benchmarks); **Candidate 2b (`:transparent`)** and **`<= 62b` packing** deferred unless a specific workload bottleneck appears.
+
+---
+
+## 9) Step 1 — Candidate 2a (`Maybe<T>` Universal Niche Representation) Results
+
+### 9.1 Representation & Static Erasure (Option `2a-ii`)
+
+Auditing all 85 hand-written Lisp files in `host-app/harness/` alongside [`test/conformance.ts`](../test/conformance.ts) and `--arena` (`arena-out` in [`src/runtime/runtime.ts`](../src/runtime/runtime.ts)) confirmed that every host caller interacts with `Base`'s `Maybe` exclusively through `+none+`, `make-bend-some`, `bend-some-p`, `bend-some-value`, and `(typep x 'bend-some)` / `(typep x 'maybe)`, and never passes `+none+` as a non-`Maybe` payload.
+
+Option `2a-ii` (universal niche representation) was implemented in [`src/lower/heads.ts`](../src/lower/heads.ts), [`src/codegen/types.ts`](../src/codegen/types.ts), [`src/codegen/print.ts`](../src/codegen/print.ts), [`src/codegen/form.ts`](../src/codegen/form.ts), [`src/lower/to-machine.ts`](../src/lower/to-machine.ts), and [`src/pass/loops.ts`](../src/pass/loops.ts):
+
+- **Exact bijection across arbitrary nesting and `any`:** Lisp values partition into `none` (`defstruct` singleton `+none+`), internal `$some-box` (`defstruct` wrapping `none` or nested `$some-box`), and all other Lisp values. `make-bend-some` wraps `v` in `$some-box` iff `(or (none-p v) ($some-box-p v))` and returns `v` directly otherwise; `bend-some-p` is `(not (none-p x))`; `bend-some-value` unboxes `$some-box` or returns `x`; `(deftype bend-some () '(not none))` keeps `(typep x 'bend-some)` exact while `(deftype maybe () '(or none bend-some))` simplifies to `T` in SBCL (eliminating 2-struct entry checks on `maybe` parameters at `safety 1`).
+- **Zero-cost static fast path (`directMaybeElem`):** Whenever static IR type `T` cannot inhabit `none` or `$some-box` (any known scalar, `String`, `List`, `Array`, `Sigma`, `fn`, or inhabited non-`Maybe` `adt`), `Make("Some", [x])` emits `x` directly (`0` bytes allocated, no helper call) and `Field("Some", 0, m)` emits `(the <readTy> m)` or `m` directly. Polymorphic (`any`) and nested `Maybe<Maybe<...>>` sites fall back to inline `make-bend-some` / `bend-some-value`.
+
+### 9.2 Scoreboard & Verification Gates
+
+**Whole-image compiler & static scoreboard (`host-app`, 81 modules + runtime + Base vs `52282f1`):**
+
+| Metric | Baseline (`52282f1`) | Candidate 2a (`niche`) | Delta |
+|---|---:|---:|---:|
+| Emitted Lisp code bytes (81 modules + runtime + Base) | `6,754,503` | `6,710,708` | **`-43,795 B` (`-43.8 KB`)** |
+| Emitted Lisp code bytes (`--whole` `regex`) | `1,921,532` | `1,917,869` | **`-3,663 B` (`-3.7 KB`)** |
+| FASL bytes (`file` policy, `score-notes.sh`) | `30,441,750` | `30,082,567` | **`-359,183 B` (`-359.2 KB`, `-1.18%`)** |
+| FASL bytes (`speed3` policy, `score-notes.sh`) | `30,428,462` | `30,069,271` | **`-359,191 B` (`-359.2 KB`, `-1.18%`)** |
+| FASL bytes (`--whole` `regex`) | `4,996,309` | `4,915,736` | **`-80,573 B` (`-80.6 KB`, `-1.61%`)** |
+| SBCL compile time (`file` / `speed3`) | `25.46 s` / `25.51 s` | `24.94 s` / `24.85 s` | **`-0.52 s` / `-0.66 s`** |
+| SBCL compiler notes (`speed 3`) / warnings | `384` / `0` | `384` / `0` | **`0` / `0`** |
+| `defs-keep.tsv` (`score-defs.ts --check`) | PASS | PASS | **0 regressions** |
+
+**`image-bench` 2x alternating runtime & allocation (`5` runs/workload x `2` alternating rounds, Apple M3 Max idle, best ms across rounds, all answers identical across all 6 lanes):**
+
+| Workload | `base` (`file`) ms | `niche` (`file`) ms | `file` ratio | `whole-base` ms | `whole-niche` ms | `whole` ratio | `base` MB | `niche` MB | MB delta |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `regex 20000 short cases` | `280.82` | `259.93` | **`0.93x` (`-7.4%`)** | `286.55` | `269.66` | **`0.94x` (`-5.9%`)** | `1253.348` | `1070.659` | **`-182.689 MB` (`-14.6%`)** |
+| `regex 5000 medium cases` | `140.56` | `131.40` | **`0.93x` (`-6.5%`)** | `140.65` | `132.41` | **`0.94x` (`-5.9%`)** | `668.235` | `571.678` | **`-96.557 MB` (`-14.4%`)** |
+| `regex find \p{Lu}{4}\d{4} @text` | `7.24` | `6.73` | **`0.93x` (`-7.0%`)** | `7.03` | `7.20` | `1.02x` | `13.917` | `11.768` | **`-2.149 MB` (`-15.4%`)** |
+| `regex find (?i)\w+@\w+\.zz @text` | `9.41` | `9.02` | **`0.96x` (`-4.1%`)** | `9.65` | `9.68` | `1.00x` | `8.598` | `7.337` | **`-1.261 MB` (`-14.7%`)** |
+| `regex find [A-Z]{3}\d{5}[a-z]{4} @text` | `5.30` | `5.28` | `1.00x` | `5.31` | `5.51` | `1.04x` | `2.358` | `2.097` | **`-0.261 MB` (`-11.1%`)** |
+| `regex is_match [A-Z]{3}\d{5}[a-z]{4} @text` | `11.76` | `10.91` | **`0.93x` (`-7.2%`)** | `11.30` | `10.89` | **`0.96x` (`-3.6%`)** | `0.000` | `0.000` | `0.000 MB` |
+| `regex find zqxjv_nomatch @text` (compile) | `3.99` | `4.31` | `1.08x` | `4.27` | `4.13` | `0.97x` | `0.026` | `0.013` | **`-0.013 MB` (`-50.0%`)** |
+| `toml parse 300 models, 99367 chars` | `8.10` | `8.11` | `1.00x` | `-` | `-` | `-` | `43.666` | `43.666` | `0.000 MB` |
+| `hash xxh64 4194301 bytes` | `11.23` | `11.36` | `1.01x` | `-` | `-` | `-` | `8.389` | `8.389` | `0.000 MB` |
+| `wire chat stream, 9212 events` | `0.54` | `0.55` | `1.02x` | `-` | `-` | `-` | `0.878` | `0.878` | `0.000 MB` |
+
+*(Candidate 2a eliminated **`182.69 MB`** of the predicted `183 MB` `bend-some` allocation on `regex 20000 short cases` and **`96.56 MB`** on `regex 5000 medium cases`, cutting wall time by **6.5%–7.4%** on `file` and **5.9%** on `--whole`, while reducing whole-image FASL size by **359.2 KB** with zero new compiler notes.)*
+
+**Correctness gates passed:**
+- `./test.sh`: `970` functions (`849` compared, `12,534` equal, `0` differ, `0 s` waited) + new unit test verifying `0` bytes allocated over `100,000` `Maybe<U32>` iterations, depth-2/depth-3 nested `Maybe`, polymorphic `Maybe.pure` / `Maybe.default`, `frame-loop`, and host `typep` / `bend-some-p` / `bend-some-value`.
+- `host-app` host cores against Bend: **`74 / 74` cores equal (`0` differ)**.
+- BendHub compile sweep (`bench/hub-sweep.py`): **`550 SBCL_CLEAN`**, `1` pre-existing `SBCL_STYLE_WARN` (`bend-ml-bpe-tokenizer`), **`0 SBCL_WARN`**, **`0 SBCL_ERROR`**, **`0 EMIT_CL_FAIL`** across `194,406` defuns.

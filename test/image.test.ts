@@ -448,7 +448,7 @@ test("--prune-base emits only reachable Base defs and ADTs, matches base.prune, 
     expect(baseCli).not.toContain("(defstruct (mtip ");
     expect(baseCli).not.toContain("(defstruct (pix ");
     expect(baseCli).not.toContain("(defstruct (fail ");
-    expect(baseCli).toContain("(defstruct (bend-some ");
+    expect(baseCli).toContain("(deftype bend-some () '(not none))");
     expect(baseCli).toContain("(defstruct (none ");
     expect(baseCli).toContain("(deftype maybe () '(or none bend-some))");
     expect(hasDef(baseCli, "$list_any_if")).toBe(true);

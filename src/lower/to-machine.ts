@@ -48,7 +48,7 @@ function scoped(sc: MScope, fn: (inner: MScope) => Node): Node {
 // at a type it does not have, so only a variable whose type fits is taken.
 function hold(sc: MScope, val: Node, k: string, data: boolean, named: boolean): Var {
   const text = show(val);
-  const prior = sc.binds.find((b) => b.text === text && tyFits(b.v.ty, val.ty));
+  const prior = sc.binds.find((b) => b.text === text && (val.ty.k !== "any" || b.v.ty.k === "any") && tyFits(b.v.ty, val.ty));
   if (prior && (/^[^()\s]+$/.test(text) || data)) return prior.v;
   const name = name_local(sc.names, k);
   if (!named) C.FL.held.add(name);

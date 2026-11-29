@@ -3,7 +3,7 @@ import { die, type Name } from "../emit-support.ts";
 import { ctr_live, tld_of } from "../frontend/terms.ts";
 import { clSlotDefault } from "../lower/arena.ts";
 import { clTypeOf } from "../lower/emit.ts";
-import { headOf, reachTy } from "../lower/heads.ts";
+import { headOf, isBaseMaybe, reachTy } from "../lower/heads.ts";
 import { CL_OPTIMIZED } from "./templates.ts";
 import { RUNTIME_BUILTINS, WORDS } from "../lower/intrinsics.ts";
 import { clSlotSym, ctorName, isBuiltinCtr, slotDeclared, typeName } from "./naming.ts";
@@ -47,6 +47,35 @@ export function typeForms(
 
   for (const ck of ctrs) {
     if (isBuiltinCtr(ck) || emittedTags.has(ck)) continue;
+    if ((ck === "None" || ck === "Some") && isBaseMaybe(C.FL.book.ctrs[ck]?.f ?? "")) {
+      emittedTags.add("None");
+      emittedTags.add("Some");
+      const noneSym = ctorName("None");
+      const someSym = ctorName("Some");
+      structLines.push(
+        `(defstruct (${noneSym} (:constructor make-${noneSym} ()) (:copier nil)))`,
+        `(declaim (type ${noneSym} +${noneSym}+))`,
+        `(defparameter +${noneSym}+ (make-${noneSym}))`,
+        `(declaim (inline $make-some-box make-${someSym} ${someSym}-p ${someSym}-value))`,
+        `(defstruct ($some-box (:constructor $make-some-box (value)) (:copier nil))\n  (value nil :read-only t))`,
+        `(deftype ${someSym} () '(not ${noneSym}))`,
+        `(declaim (ftype (function (t) (values ${someSym} &optional)) make-${someSym}))`,
+        `(declaim (ftype (function (t) (values boolean &optional)) ${someSym}-p))`,
+        `(declaim (ftype (function (t) (values t &optional)) ${someSym}-value))`,
+        `(defun make-${someSym} (value) (if (or (${noneSym}-p value) ($some-box-p value)) ($make-some-box value) value))`,
+        `(defun ${someSym}-p (x) (not (${noneSym}-p x)))`,
+        `(defun ${someSym}-value (x) (if ($some-box-p x) ($some-box-value x) x))`,
+      );
+      registerSym(noneSym);
+      registerFun(`make-${noneSym}`);
+      registerFun(`${noneSym}-p`);
+      registerSym(`+${noneSym}+`);
+      registerSym(someSym);
+      registerFun(`make-${someSym}`);
+      registerFun(`${someSym}-p`);
+      registerFun(`${someSym}-value`);
+      continue;
+    }
     emittedTags.add(ck);
 
     const ctr = C.FL.book.ctrs[ck];

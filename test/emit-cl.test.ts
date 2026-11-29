@@ -2288,6 +2288,108 @@ def answer(xs: List<&2, U32>) -> U32:
     expect(ir).toMatch(/\(let \(_x_0#\d+ nat\) \(field Con 0 /);
     expect(ir).toMatch(/\(let \(_rest_0#\d+ \(list nat\)\) \(field Con 1 /);
   });
+
+  test("maybe: concrete Some allocates zero bytes while nested Maybe and host helpers stay exact", async () => {
+    const src = [
+      "import Base",
+      "",
+      "type Node is Data:",
+      "  Leaf{}",
+      "  Branch{val: Maybe<&2, U32>, next: Node}",
+      "",
+      "def step_odd(+i: U32, b: U32) -> Maybe<&2, U32>:",
+      "  match b:",
+      "    case 0: Some{(i + 1 : U32)}",
+      "    case _: None{}",
+      "",
+      "def step(+i: U32) -> Maybe<&2, U32>:",
+      "  step_odd(i, U32.and(i, 1))",
+      "",
+      "def add_maybe(m: Maybe<&2, U32>, acc: U32) -> U32:",
+      "  match m:",
+      "    case None{}: acc",
+      "    case Some{v}: (acc + v : U32)",
+      "",
+      "def sum_maybe(+n: Nat, +acc: U32) -> U32:",
+      "  match n:",
+      "    case 0n: acc",
+      "    case 1n+p: sum_maybe(p, add_maybe(step(U32.from_nat(p)), acc))",
+      "",
+      "def depth2(m: Maybe<&2, Maybe<&2, Nat>>) -> Nat:",
+      "  match m:",
+      "    case None{}: 10n",
+      "    case Some{inner}:",
+      "      match inner:",
+      "        case None{}: 20n",
+      "        case Some{x}: (100n + x : Nat)",
+      "",
+      "def depth3(m: Maybe<&2, Maybe<&2, Maybe<&2, Nat>>>) -> Nat:",
+      "  match m:",
+      "    case None{}: 1n",
+      "    case Some{a}:",
+      "      match a:",
+      "        case None{}: 2n",
+      "        case Some{b}:",
+      "          match b:",
+      "            case None{}: 3n",
+      "            case Some{x}: (10n + x : Nat)",
+      "",
+      "def poly_nested() -> List<&2, Nat>:",
+      "  +a = Maybe.pure(&2, Maybe<&2, Nat>, None{})",
+      "  b = Maybe.pure(&2, Maybe<&2, Nat>, Some{7n})",
+      "  c = Maybe.default(&2, Maybe<&2, Nat>, a, Some{9n})",
+      "  [depth2(None{}), depth2(a), depth2(b), depth2(Some{c}), depth3(None{}), depth3(Some{None{}}), depth3(Some{Some{None{}}}), depth3(Some{Some{Some{5n}}})]",
+      "",
+      "def build_chain(+n: Nat) -> Node:",
+      "  match n:",
+      "    case 0n: Leaf{}",
+      "    case 1n+p: Branch{Some{U32.from_nat(n)}, build_chain(p)}",
+      "",
+      "def node_val(nd: Node) -> U32:",
+      "  match nd:",
+      "    case Leaf{}: 0",
+      "    case Branch{m, _}:",
+      "      match m:",
+      "        case None{}: 0",
+      "        case Some{v}: v",
+      "",
+      "def chain_top(n: Nat) -> U32:",
+      "  node_val(build_chain(n))",
+      "",
+    ].join("\n");
+    const dir = path.join(tmpDir, "niche_maybe");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "niche_maybe.bend"), src);
+    const res = await emitCl(path.join(dir, "niche_maybe.bend"), dir);
+    const lisp = fs.readFileSync(res.lispPath, "utf8");
+    const stepBody = defBody(lisp, "$step_odd");
+    const sumBody = defBody(lisp, "$add_maybe");
+    const chainBody = defBody(lisp, "$build_chain");
+    expect(stepBody).not.toContain("make-bend-some");
+    expect(sumBody).not.toContain("bend-some-value");
+    expect(chainBody).toContain("(frame-loop");
+    const script = [
+      "(assert (equal (poly-nested) '(10 20 107 20 1 2 3 15)))",
+      "(assert (= (chain-top 2000) 2000))",
+      "(sum-maybe 10 0)",
+      "(let* ((b0 (sb-ext:get-bytes-consed)) (ans (sum-maybe 100000 0)) (b1 (sb-ext:get-bytes-consed)))",
+      "  (assert (= ans 2500000000))",
+      "  (assert (= (- b1 b0) 0) () \"allocated ~d bytes\" (- b1 b0)))",
+      "(dolist (v (list 0 nil +none+ (make-bend-some +none+)))",
+      "  (let ((w (make-bend-some v)))",
+      "    (assert (bend-some-p w))",
+      "    (assert (typep w 'bend-some))",
+      "    (assert (typep w 'maybe))",
+      "    (assert (not (none-p w)))",
+      "    (assert (eql (bend-some-value w) v))))",
+      "(assert (not (typep +none+ 'bend-some)))",
+      "(assert (typep +none+ 'maybe))",
+      '(write-line "NICHE_MAYBE_OK")',
+    ].join("\n");
+    const r = await sbclEvalForms([`(load (compile-file ${JSON.stringify(res.lispPath)} :verbose nil :print nil))`, "(in-package :bend.niche_maybe)", `(progn ${script})`]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("NICHE_MAYBE_OK");
+  });
 });
 
 // F32 edge inputs and the bits native bend gives (see the test of F32 operations on edge inputs).

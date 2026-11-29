@@ -4,7 +4,7 @@ import { hasJump } from "../ir/node.ts";
 import type { LoopArm, Node } from "../ir/node.ts";
 import { clF32, clQuoteString, identSet, ignorableBinds } from "../lower/emit.ts";
 import { cl_lits_cond } from "../lower/match.ts";
-import { clTy, readTy } from "../lower/heads.ts";
+import { clTy, directMaybeElem, isBaseSome, maybeElemTy, readTy } from "../lower/heads.ts";
 import { READS_ANY, clSlotSym, ctorName, fnSym, slotDeclared } from "./naming.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED, CUR_FORMS, P, PAIR_VALUES, arrayElemTemplate, spliceText } from "./templates.ts";
 // ---- The Printer ----
@@ -149,6 +149,7 @@ function print(n: Node, sub: (n: Node) => string = show): string {
       return `(funcall ${show(n.f)} ${n.args.map(show).join(" ")})`;
     case "Make": {
       const xs = n.args.map(show);
+      if (isBaseSome(n.ctor) && (directMaybeElem(n.args[0]!.ty) || directMaybeElem(maybeElemTy(n.ty)))) return xs[0]!;
       const native = CL_OPTIMIZED[C.FL.book.ctrs[n.ctor]!.f];
       if (native) return spliceText(native[n.ctor]!.intr, xs);
       return xs.length === 0 ? ctorName(n.ctor, (s) => `+${s}+`) : `(${ctorName(n.ctor, (s) => `make-${s}`)} ${xs.join(" ")})`;
@@ -196,6 +197,10 @@ function print(n: Node, sub: (n: Node) => string = show): string {
       // A read from a cell, a pair, or a slot that is not declared says the field's type: SBCL has none for it.
       const ty = readTy(n.ty);
       const typed = (read: string, any: boolean): string => (any && ty !== null ? `(the ${ty} ${read})` : read);
+      if (isBaseSome(n.ctor)) {
+        const direct = directMaybeElem(n.ty) || directMaybeElem(maybeElemTy(n.of.ty));
+        return typed(direct ? show(n.of) : `(${ctorName(n.ctor, (s) => `${s}-value`)} ${show(n.of)})`, true);
+      }
       const native = CL_OPTIMIZED[C.FL.book.ctrs[n.ctor]!.f];
       if (native) {
         const elim = native[n.ctor]!.elim![n.index]!;

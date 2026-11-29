@@ -256,3 +256,25 @@ export function readTy(ty: Ty): string | null {
   const t = clTy(ty);
   return t === "t" ? null : t;
 }
+
+/** True when the type or constructor is Base's Maybe / Some. */
+export function isBaseMaybe(id: Name): boolean {
+  const t = C.FL.book.tlds[id];
+  return id === "Maybe" && t?.$ === "ADT" && t.b === true;
+}
+
+export function isBaseSome(ctor: Name): boolean {
+  return ctor === "Some" && isBaseMaybe(C.FL.book.ctrs[ctor]?.f ?? "");
+}
+
+/** The element type of a Maybe<q, T>, or ANY. */
+export function maybeElemTy(ty: Ty): Ty {
+  return ty.k === "adt" && isBaseMaybe(ty.id) && ty.args.length >= 2 ? ty.args[ty.args.length - 1]! : ANY;
+}
+
+/** True when no value of ty can be Base's none or $some-box, so Some(x) is x itself. */
+export function directMaybeElem(ty: Ty): boolean {
+  if (ty.k === "any" || ty.k === "values") return false;
+  if (ty.k === "adt") return !isBaseMaybe(ty.id) && (C.UNIT.types.get(ty.id)?.ctors.length ?? 0) > 0;
+  return true;
+}

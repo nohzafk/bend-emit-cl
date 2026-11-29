@@ -80,6 +80,7 @@ export function evaluatesAll(n: Node): boolean {
   const whole = formOf(n);
   const f = typeof whole !== "string" && whole.length === 2 && whole[0] === "nat-chk" ? whole[1]! : whole;
   const kids = children(n);
+  if (kids.length === 1 && whole === formOf(kids[0]!)) return true;
   return typeof f !== "string" && sx_call_head(f[0]!) && f.length - 1 === kids.length && kids.every((k, i) => f[i + 1] === formOf(k));
 }
 
@@ -316,7 +317,7 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
     }
     return null;
   };
-  const bare = (h: Node): boolean => (h.$ === "Var" && h.v === r) || (h.$ === "Prim" && h.op === P.the && bare(h.args[1]!));
+  const bare = (h: Node): boolean => (h.$ === "Var" && h.v === r) || (h.$ === "Prim" && h.op === P.the && bare(h.args[1]!)) || (h.$ === "Make" && h.args.length === 1 && formOf(h) === formOf(h.args[0]!) && bare(h.args[0]!));
   const site = (e: Node): Node => {
     const h = hole(e);
     if (!h) {
