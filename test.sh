@@ -20,6 +20,9 @@ case $JOBS in
   '' | *[!0-9]* | 0) echo "JOBS must be a positive whole number, not '$JOBS'"; exit 1 ;;
 esac
 
+echo "==> style"
+bun tools/check-style.ts
+
 echo "==> typecheck"
 bun tools/typecheck.ts
 

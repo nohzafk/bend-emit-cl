@@ -13,6 +13,7 @@ Wall time on the development machine (Apple M3 Max), idle.
 | Check | Command | Budget |
 |---|---|---:|
 | One edit to a pass | `tools/check-pass.sh <pass> [<fixture> ...]` | 15 s |
+| Style of the TypeScript | `bun tools/check-style.ts` | 1 s |
 | Unit tests | `bun test/unit.ts` | 45 s |
 | Unit tests and fixtures against Bend | `./test.sh` | 10 min |
 | The host's cores against Bend | `bun harness/gen/run-all.ts` in host-app | 2 min |
@@ -107,3 +108,14 @@ The layout is made in one place, `src/codegen/print-layout.ts`, after the rewrit
   two-way choice is `if`, not `cond`; one binding is `let`, not `let*`.
 - A tool that reads emitted text reads forms (`src/codegen/def-text.ts`), not lines: it
   does not depend on where a line ends.
+
+### The TypeScript
+
+The formatter settles indentation and where a statement breaks (`biome.json`: two columns, double quotes, semicolons, a line width of 320, the largest it takes; its linter and its import sorter are off). `bun tools/check-style.ts` runs it and then checks what it does not hold; `--write` rewrites the files first. `./test.sh` runs the check before anything else.
+
+- A definition's head is one line: `function`, or `const name = (...) =>`, with every parameter and the result type. A function that returns a function is a `function` whose body returns the arrow: the formatter breaks the head of `(a) => (b) => {`.
+- An `import` and an `export ... from` is one line.
+- The text of an error, a report line or a log line is one string or one template literal, not put together with `+` across lines. The check does not see this one.
+- A table of names that reads several to a line keeps that under `// biome-ignore format: <why>`. Nothing else is exempt from the formatter.
+
+The commit that gave every file this layout is named in `.git-blame-ignore-revs`. A branch from before it runs `bun tools/check-style.ts --write` on its own files, as a commit of its own, and is merged after.
