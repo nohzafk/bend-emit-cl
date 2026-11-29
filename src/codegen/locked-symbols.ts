@@ -1,4 +1,5 @@
 // ANSI Common Lisp external symbols (package-locked in SBCL)
+// biome-ignore format: a table of names, several to a line
 export const CL_LOCKED_SYMBOLS = new Set([
   "abort", "abs", "acons", "acos", "acosh", "add-method", "adjoin", "adjust-array",
   "adjustable-array-p", "allocate-instance", "alpha-char-p", "alphanumericp", "and",

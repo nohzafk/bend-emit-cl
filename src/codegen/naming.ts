@@ -179,6 +179,7 @@ export type ProdKind = { type: string; make: string; acc: string[]; leaf: string
 export type PairPart = { t: string; sub: PairParts };
 export type PairParts = { k: ProdKind; parts: PairPart[] } | null;
 const BUILTIN_CTRS = new Set(["Tuple", "LT", "EQ", "GT", "WNil", "WCon"]);
+// biome-ignore format: a table of names, several to a line
 export const CL_RUNTIME_SYMBOLS = new Set([
   "defbend",
   "tail-loop", "collect-loop", "buffer-loop", "frame-loop",

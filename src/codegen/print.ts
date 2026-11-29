@@ -70,11 +70,13 @@ export function showLoop(loop: Extract<Node, { $: "Loop" }>, { named, names } = 
   const n = loop.arms.length;
   // The arms of several defs share the slots, so a slot has no type of its own: each arm's read of a slot says
   // the type of the parameter it is there.
-  const typed = (a: LoopArm) => (j: number): string => {
-    const q = a.params[j]!;
-    const ty = readTy(q.v.ty);
-    return ty === null ? `$${j}` : `(the ${ty} $${j})`;
-  };
+  function typed(a: LoopArm): (j: number) => string {
+    return (j) => {
+      const q = a.params[j]!;
+      const ty = readTy(q.v.ty);
+      return ty === null ? `$${j}` : `(the ${ty} $${j})`;
+    };
+  }
   const forms = loop.arms.map((a) => showArm(named ? [] : a.params.map((q) => q.v.hint), a.body, n, undefined, n > 1 ? typed(a) : undefined));
   if (n === 1) {
     const ps = loop.arms[0]!.params;

@@ -165,18 +165,20 @@ export function reuseCells(keys: Name[], reachable: Name[] = keys): Map<Name, Na
     }
   }
   const syms = C.REPORTING ? reportDefSyms() : new Map();
-  const request = (forType: ReuseType, handed?: Set<string>) => (id: Name): Name | undefined => {
-    const f = byId.get(id);
-    if (f?.ret !== forType || !makers.has(id)) return undefined;
-    const name = f.fn + "$r";
-    handed?.add(name);
-    if (!twins.has(id)) {
-      twins.set(id, id + "$r");
-      C.FL.ids.set("$" + id + "$r", name);
-      C.FL.taken.add(name);
-    }
-    return twins.get(id)!;
-  };
+  function request(forType: ReuseType, handed?: Set<string>): (id: Name) => Name | undefined {
+    return (id) => {
+      const f = byId.get(id);
+      if (f?.ret !== forType || !makers.has(id)) return undefined;
+      const name = f.fn + "$r";
+      handed?.add(name);
+      if (!twins.has(id)) {
+        twins.set(id, id + "$r");
+        C.FL.ids.set("$" + id + "$r", name);
+        C.FL.taken.add(name);
+      }
+      return twins.get(id)!;
+    };
+  }
   for (const { d, fn, body, ret } of defs) {
     if (!body || body.$ === "Loop") continue;
     const builds = C.REPORTING && ret && find(body, (n) => isMake(n, ret.ctor) || (n.$ === "Call" && byId.get(n.def)?.ret === ret));

@@ -5,6 +5,7 @@
   "license": "MIT",
   "description": "Generate standalone, statically typed Common Lisp modules from pure Bend 2 cores.",
   "devDependencies": {
+    "@biomejs/biome": "2.5.15",
     "@types/bun": "^1.2.0",
     "typescript": "^7.0.2"
   },

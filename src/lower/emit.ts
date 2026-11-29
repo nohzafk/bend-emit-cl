@@ -131,6 +131,7 @@ export function arrayElemType(all: HTerm[] | undefined, live: boolean[] | undefi
 // division, no F32 work (a comparison with a NaN signals), no string work.
 // budget.n is the forms the caller allows; pass/strict.ts asks this of an
 // operation or constructor alone and counts what it takes.
+// biome-ignore format: a table of names, several to a line
 const CHEAP_OPS = new Set([
   "+", "-", "*", "logand", "logior", "logxor", "lognot", "ash", "<", "<=", ">", ">=", "=", "/=",
   "eql", "eq", "not", "null", "and", "or", "if", "when", "unless", "cond", "progn", "values",
