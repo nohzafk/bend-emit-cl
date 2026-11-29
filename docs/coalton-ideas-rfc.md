@@ -207,7 +207,7 @@ Using Bend 2's built-in `~` binders (`for ~T`) in user code avoids emitter chang
 - **Code size & SBCL compile-time budget (Candidate 1 & 3):** Monomorphization trades code space for speed ("Speed at the cost of space", Coalton Slide 3). Whole-image compilation on `host-app` currently produces `30.3 MB` of FASLs in `24.6 s` ([`refactor-summary.md`](refactor-summary.md#L24-L30)). We need a variant cap and body-weight budget that keep FASL growth and compile time within bounds.
 - **Q1 (Host ABI scope):** Step 0 (§8.2) located `28` `bend-some-p`, `30` `bend-some-value`, `22` `make-bend-some`, and `31` `+none+` sites in `host-app/harness/`, plus `2,465` public `image` exports mentioning `Maybe`. Before choosing Option `2a-ii` over Option `2a-i`, inspect those ~30 sites (plus package-qualified wrapper/enum references) to confirm whether any host code relies on `(typep x 'bend-some)` or distinct struct identity for non-`Maybe` values.
 - **Q2 (Container vs signature specialization — resolved by §8):** `regex`'s `TNode` (`183 MB`) and `markdown`'s `Ref`/`Lt` are monomorphic structs, so Option `2a-i` already reaches them; polymorphic `List<Maybe<T>>` callers (`List.replicate`, `List.set`) are handled by Candidate 1 or Option `2a-ii`.
-- **Q3 (Polymorphic recursion & HOF closure capture):** Step 0 (§8.2) identified the concrete targets (`choose`, `Pair.fst`/`snd`, `List.replicate`, `List.set`, `Maybe.pure`, `Maybe.default`, `bind_pair`, `branch`, `wf.then`). Remaining open design detail for `mono.ts`: how to bound polymorphic recursion cycles and lift closures capturing linear `is Type` values safely.
+- **Q3 (Polymorphic recursion & HOF closure capture — open; Candidate 1 is not built, §11):** Step 0 (§8.2) identified the concrete targets (`choose`, `Pair.fst`/`snd`, `List.replicate`, `List.set`, `Maybe.pure`, `Maybe.default`, `bind_pair`, `branch`, `wf.then`). Remaining open design detail for `mono.ts`: how to bound polymorphic recursion cycles and lift closures capturing linear `is Type` values safely.
 - **Q4 (Sealing vs live reload — resolved in §10.1: on everywhere, `--debug` included, no flag):** Should `sb-ext:freeze-type` be default-on outside `--debug`, or opt-in via an explicit image/release flag so interactive SLY development (`demos/`) never hits frozen-struct redefinition errors?
 
 ---
@@ -390,3 +390,16 @@ Workloads, best of the two rounds, `file` policy:
 - host-app's cores against Bend: `74` of `74` equal.
 - BendHub compile sweep: `584` units of `157` packages: `559 SBCL_CLEAN`, `1 SBCL_STYLE_WARN` (`bend-ml-bpe-tokenizer`, the same on `52282f1`), `0 SBCL_WARN`, `0 SBCL_ERROR`, `0 EMIT_CL_FAIL`; `21 UPSTREAM_BEND_FAIL` and `3 EMIT_CL_REFUSED` are not the emitter's output.
 - Not run: host-app's harness (`./check.sh`) on this emitter. Its hand-written Lisp is where the consequence in §10.1 would show, and that is checked when the pin moves.
+
+---
+
+## 11) Candidate 1 (`mono.ts`) — Not Built, Recorded in the Backlog
+
+Decided after the census was run again on `1cd4930` (`bun bench/coalton-step0.ts`), before any code: no timed workload can show the pass's gain, so by the gate of §6 it would not be merged. The entry is in [`ir-pass-backlog.md`](ir-pass-backlog.md), "Monomorphization and specialization on a function argument (measured, not done)".
+
+- **The function-argument half:** the first targets in `image` are `toolscript/sched:seq` (14 calls) and the toml package's `wf.then` (10). Both are emitted as `:inline` defs whose body is one `funcall` of the parameter, and a call that passes a `lambda` written there is SBCL's to open. That SBCL opens them was read from the emitted Lisp and is not confirmed by a disassembly. The other calls pass a variable, which no specialization reaches.
+- **The type half:** `List.replicate` (14 calls in `image`, 8 in `regex`) builds tables once. `Maybe.default` and `Maybe.pure` no longer make a `Some` after §9; what their calls still cost was not read. What is left in `image` is about 13 calls of `Int.ext`, `Int.shl`, `Int.shr` and `Word.or` with `W64` arguments.
+- **The benchmarks:** `regex`, `json`, `csv`, `hash` and `crypto` have `0` live calls that pass a function; `markdown` has `5`.
+- **Where the targets are:** BendHub packages (§8.2 item 2: `choose` 188 calls, `Pair.fst`/`Pair.snd` 151, `bind_pair` 49), none of which has a workload that runs. A workload over one of them is the first step of taking this up again.
+
+Q3 stays open with it.

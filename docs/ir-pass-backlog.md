@@ -323,3 +323,25 @@ Lambdas: one def applies a lambda written at the same place (`plan`'s `schedule`
 applications, and `applied` in `pass/sink.ts` does not look through the Let the first leaves
 around the Lam). 9 more are passed to a callee sink would expand but for its limit of 16
 expansions in one def (`wf.go` 8, `render.late` 1).
+
+## Monomorphization and specialization on a function argument (measured, not done)
+
+Not done: no workload that is timed can show a gain. The design is Candidate 1 of
+[`coalton-ideas-rfc.md`](coalton-ideas-rfc.md), and what was counted is its §11.
+
+Counted on `1cd4930` with `bun bench/coalton-step0.ts`, on the value IR after the passes:
+
+- `image`: 43 calls pass a function, 84 calls of a polymorphic def have concrete type arguments.
+  The calls that pass a function are of `:inline` defs (`seq` in `toolscript/sched` 14, `wf.then`
+  of the toml package 10, `render.rest` 6): SBCL has the lambda and the `funcall` in one function.
+  This was read from the emitted Lisp, not from a disassembly. The lambdas sink does not reach are
+  in the section above.
+- The calls with concrete types: `List.replicate` 14 (tables built once), `Maybe.default` 4,
+  `List.set` 3, and `Int.ext`, `Int.shl`, `Int.shr` and `Word.or` with `W64` arguments, 13 together.
+- `regex`, `json`, `csv`, `hash`, `crypto`: no call passes a function. `markdown`: 5 (`when`).
+- BendHub's libraries: 342 calls pass a function and 691 have concrete type arguments, most in
+  `gralha-text-scan` (`choose`, `branch`) and `stelliferous` (`bind_pair`), and in `Pair.fst`
+  and `Pair.snd`. None of these packages has a workload under `bench/` or `tools/image-bench/`.
+
+To take it up: first a workload over one of those packages, timed and with its bytes allocated;
+then the pass, if the calls above are where its time goes.
