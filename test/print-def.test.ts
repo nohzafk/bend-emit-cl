@@ -33,7 +33,7 @@ function def(u: Unit, id: string, params: Param[], ret: Ty, body: Node, loop: st
 
 test("prints the cell's type first in a $r twin's ftype", () => {
   const previousUnit = C.UNIT;
-  const u = C.UNIT = unitNew();
+  const u = (C.UNIT = unitNew());
   try {
     const record: Ty = { k: "adt", id: "Record", args: [] };
     u.types.set("Record", { id: "Record", module: "", kind: "type", params: 0, ctors: ["RecordCell"] });
@@ -68,7 +68,10 @@ test("layout keeps the entire signature on one line", () => {
   expect(layoutDef(header + " (values 1 2))")).toBe(header + "\n  (values 1 2))\n");
 });
 
-const layBody = (body: string) => layoutDef("(defbend f () * " + body + ")").split("\n").slice(1, -1);
+const layBody = (body: string) =>
+  layoutDef("(defbend f () * " + body + ")")
+    .split("\n")
+    .slice(1, -1);
 
 test("width never breaks an atom, a call, or a call containing only a flat block", () => {
   const arg = '"' + "x".repeat(2200) + '"';
@@ -77,15 +80,9 @@ test("width never breaks an atom, a call, or a call containing only a flat block
 });
 
 test("a block breaks for a nested block, even through a flat call", () => {
-  expect(layBody("(if p (call (if q a b)) c)")).toEqual([
-    "  (if p", "    (call (if q a b))", "    c))",
-  ]);
-  expect(layBody("(cond ((test x) (if p a b) x) (t (otherwise x)))")).toEqual([
-    "  (cond", "    ((test x)", "      (if p a b)", "      x)", "    (t (otherwise x))))",
-  ]);
-  expect(layBody("(cl:ecase x ((1 2) (if p a b) x) (3 a))")).toEqual([
-    "  (cl:ecase x", "    ((1 2)", "      (if p a b)", "      x)", "    (3 a)))",
-  ]);
+  expect(layBody("(if p (call (if q a b)) c)")).toEqual(["  (if p", "    (call (if q a b))", "    c))"]);
+  expect(layBody("(cond ((test x) (if p a b) x) (t (otherwise x)))")).toEqual(["  (cond", "    ((test x)", "      (if p a b)", "      x)", "    (t (otherwise x))))"]);
+  expect(layBody("(cl:ecase x ((1 2) (if p a b) x) (3 a))")).toEqual(["  (cl:ecase x", "    ((1 2)", "      (if p a b)", "      x)", "    (3 a)))"]);
 });
 
 test("only multiple bindings force a block with no nested block to break", () => {
@@ -93,16 +90,12 @@ test("only multiple bindings force a block with no nested block to break", () =>
   for (const op of ["let", "let*", "cl:let"]) {
     const body = "(" + op + " ((v (make " + arg + "))) (use v))";
     expect(layBody(body)).toEqual(["  " + (op === "let*" ? body.replace("(let* ", "(let ") : body) + ")"]);
-    expect(layBody("(" + op + " ((v (make " + arg + ")) (w 0)) (use v) (use w))")).toEqual([
-      "  (" + op + " (", "      (v (make " + arg + "))", "      (w 0))", "    (use v)", "    (use w)))",
-    ]);
+    expect(layBody("(" + op + " ((v (make " + arg + ")) (w 0)) (use v) (use w))")).toEqual(["  (" + op + " (", "      (v (make " + arg + "))", "      (w 0))", "    (use v)", "    (use w)))"]);
   }
   for (const op of ["multiple-value-bind", "cl:multiple-value-bind"]) {
     const body = "(" + op + " (v) (produce " + arg + ") (use v))";
     expect(layBody(body)).toEqual(["  " + body + ")"]);
-    expect(layBody("(" + op + " (a b) (produce " + arg + ") (use a b))")).toEqual([
-      "  (" + op + " (", "      a", "      b)", "    (produce " + arg + ")", "    (use a b)))",
-    ]);
+    expect(layBody("(" + op + " (a b) (produce " + arg + ") (use a b))")).toEqual(["  (" + op + " (", "      a", "      b)", "    (produce " + arg + ")", "    (use a b)))"]);
   }
   const local = "(flet ((a () a) (b () b)) (use a b))";
   expect(layBody(local)).toEqual(["  " + local + ")"]);
@@ -110,44 +103,45 @@ test("only multiple bindings force a block with no nested block to break", () =>
 
 test("layout recognizes every block family", () => {
   for (const body of [
-    "(let ((v 0)) (if p v 0))", "(let* ((v 0)) (if p v 0))",
-    "(if p (if q a b) c)", "(cond (p (if q a b)) (q c))",
-    "(cl:case p (1 (if q a b)) (2 c))", "(cl:ecase p (1 (if q a b)) (2 c))",
-    "(multiple-value-bind (v) (produce) (if p v 0))", "(lambda (x) (if p x 0))",
-    "(flet ((f (x) (if p x 0))) (f a))", "(labels ((f (x) (if p x 0))) (f a))",
-    "(macrolet ((f (x) (if p x 0))) (f a))", "(cl:progn a (if p x 0))", "(progn a (if p x 0))",
-    "(cl:prog ((v 0)) tag (if p v 0))", "(tagbody tag (if p a b))",
-    "(tail-loop (x) (if p (again x) (done x)))", "(collect-loop (x) (if p (collect x) (done x)))",
+    "(let ((v 0)) (if p v 0))",
+    "(let* ((v 0)) (if p v 0))",
+    "(if p (if q a b) c)",
+    "(cond (p (if q a b)) (q c))",
+    "(cl:case p (1 (if q a b)) (2 c))",
+    "(cl:ecase p (1 (if q a b)) (2 c))",
+    "(multiple-value-bind (v) (produce) (if p v 0))",
+    "(lambda (x) (if p x 0))",
+    "(flet ((f (x) (if p x 0))) (f a))",
+    "(labels ((f (x) (if p x 0))) (f a))",
+    "(macrolet ((f (x) (if p x 0))) (f a))",
+    "(cl:progn a (if p x 0))",
+    "(progn a (if p x 0))",
+    "(cl:prog ((v 0)) tag (if p v 0))",
+    "(tagbody tag (if p a b))",
+    "(tail-loop (x) (if p (again x) (done x)))",
+    "(collect-loop (x) (if p (collect x) (done x)))",
     "(buffer-loop (x) (if p (again x) (done x)))",
     "(frame-loop (x) * (yield x) (resume (x) (done x)))",
   ]) {
     expect(layBody(body).length, body).toBeGreaterThan(1);
   }
   const frame = "(frame-loop (x) * (yield x) (resume (x) (if p (done x) (again x))))";
-  expect(layBody(frame)).toEqual([
-    "  (frame-loop (x) *", "    (yield x)", "    (resume (x)", "      (if p (done x) (again x)))))",
-  ]);
-  expect(layBody("(if p (call '(let ((a 1) (b 2)) a)) (call b))")).toEqual([
-    "  (if p (call '(let ((a 1) (b 2)) a)) (call b)))",
-  ]);
+  expect(layBody(frame)).toEqual(["  (frame-loop (x) *", "    (yield x)", "    (resume (x)", "      (if p (done x) (again x)))))"]);
+  expect(layBody("(if p (call '(let ((a 1) (b 2)) a)) (call b))")).toEqual(["  (if p (call '(let ((a 1) (b 2)) a)) (call b)))"]);
 });
 
 test("a broken block splits every argument of enclosing calls and initializers", () => {
   const inner = "(first (let ((a 1) (b 2)) (pair a b)) last)";
-  expect(layBody("(the t " + inner + ")")).toEqual([
-    "  (the", "    t", "    (first", "      (let (", "          (a 1)", "          (b 2))", "        (pair a b))", "      last)))",
-  ]);
-  expect(layBody("(let ((v " + inner + ")) (use v))")).toEqual([
-    "  (let (", "      (v", "        (first", "          (let (", "              (a 1)", "              (b 2))",
-    "            (pair a b))", "          last)))", "    (use v)))",
-  ]);
+  expect(layBody("(the t " + inner + ")")).toEqual(["  (the", "    t", "    (first", "      (let (", "          (a 1)", "          (b 2))", "        (pair a b))", "      last)))"]);
+  expect(layBody("(let ((v " + inner + ")) (use v))")).toEqual(["  (let (", "      (v", "        (first", "          (let (", "              (a 1)", "              (b 2))", "            (pair a b))", "          last)))", "    (use v)))"]);
 });
 
 test("renaming a call or a binding never moves its continuation", () => {
   const make = (op: string, v: string) => layBody("(" + op + " first (let ((" + v + " 1) (b 2)) (pair " + v + " b)) last)");
   const before = make("short-call", "old-variable");
-  const longCall = "f".repeat(150), longVar = "v".repeat(150);
-  expect(make(longCall, longVar)).toEqual(before.map(line => line.replace("short-call", longCall).replace("old-variable", longVar)));
+  const longCall = "f".repeat(150),
+    longVar = "v".repeat(150);
+  expect(make(longCall, longVar)).toEqual(before.map((line) => line.replace("short-call", longCall).replace("old-variable", longVar)));
 });
 
 test("layout fixes the image multiple-value-bind pattern verbatim", () => {
@@ -185,15 +179,7 @@ test("layout fixes the image multiple-value-bind pattern verbatim", () => {
   const [, yes, no] = expected[4] as Form[][];
   expected[4] = ["if", yes![0]!, yes![1]!, no![1]!];
   expect([...readLisp(text)].map(({ form }) => form)).toEqual([expected]);
-  expect(text.split("\n").slice(3, 10)).toEqual([
-    "    (multiple-value-bind (",
-    "        _t_0",
-    "        _t_1",
-    "        _t_2",
-    "        _t_3",
-    "        _t_4",
-    "        _t_5",
-  ]);
+  expect(text.split("\n").slice(3, 10)).toEqual(["    (multiple-value-bind (", "        _t_0", "        _t_1", "        _t_2", "        _t_3", "        _t_4", "        _t_5"]);
   expect(text).toContain('      ($val_take$mv _st_0 (make-vstr (bstr-store "")))');
   expect(text).toContain("      ($bare_hold$s0 _t_0 _t_1 _t_2 _t_3 _t_4 _t_5 _t_6 _t_7 _t_8 _t_9 _t_10 _t_11 _t_12 _t_13 _t_14 _cc_0 t)");
 });
@@ -210,7 +196,14 @@ test("prints a plain def", () => {
 test("prints each result type of a multiple-value def", () => {
   const u = unitNew();
   const ret: Ty = { k: "values", of: [U32, NAT] };
-  const d = def(u, "print_values", [], ret, { $: "Values", vals: [{ $: "Lit", value: 3, ty: U32 }, { $: "Lit", value: 5, ty: NAT }], ty: ret });
+  const d = def(u, "print_values", [], ret, {
+    $: "Values",
+    vals: [
+      { $: "Lit", value: 3, ty: U32 },
+      { $: "Lit", value: 5, ty: NAT },
+    ],
+    ty: ret,
+  });
   expect(showDef(u, d)).toBe(`(defbend $print_values () (values bend-u32 bend-nat)
   (values 3 5))
 `);
@@ -220,8 +213,7 @@ test("prints a single-arm loop with slot parameters and its ftype", () => {
   const u = unitNew();
   const x = fresh(u, "_x_0", U32);
   const a = fresh(u, "_x_0", U32);
-  const d = def(u, "print_loop", [{ v: x }], U32,
-    { $: "Loop", arms: [{ params: [{ v: a }], body: ref(a) }], entry: 0, inits: [ref(x)], ty: U32 }, ["print_loop"]);
+  const d = def(u, "print_loop", [{ v: x }], U32, { $: "Loop", arms: [{ params: [{ v: a }], body: ref(a) }], entry: 0, inits: [ref(x)], ty: U32 }, ["print_loop"]);
   expect(showDef(u, d)).toBe(`(defbend $print_loop ((_x_0 bend-u32)) bend-u32
   (tail-loop (_x_0) (done _x_0)))
 `);
@@ -231,11 +223,20 @@ test("prints a single-arm loop's parameter types in the head, not in the body", 
   const u = unitNew();
   const [x, a] = [fresh(u, "x", U32), fresh(u, "a", U32)];
   const [y, b] = [fresh(u, "y", NAT), fresh(u, "b", NAT)];
-  const d = def(u, "print_typed_loop", [{ v: x }, { v: y }], U32, {
-    $: "Loop", entry: 0, ty: U32,
-    inits: [ref(x), ref(y)],
-    arms: [{ params: [{ v: a }, { v: b }], body: { $: "Jump", to: 0, args: [ref(a), ref(b)], ty: U32 } }],
-  }, ["print_typed_loop"]);
+  const d = def(
+    u,
+    "print_typed_loop",
+    [{ v: x }, { v: y }],
+    U32,
+    {
+      $: "Loop",
+      entry: 0,
+      ty: U32,
+      inits: [ref(x), ref(y)],
+      arms: [{ params: [{ v: a }, { v: b }], body: { $: "Jump", to: 0, args: [ref(a), ref(b)], ty: U32 } }],
+    },
+    ["print_typed_loop"],
+  );
   const text = showDef(u, d);
   expect(text.split("\n")[0]).toBe("(defbend $print_typed_loop ((a bend-u32) (b bend-nat)) bend-u32");
   expect(text).not.toContain("(declare (type");
@@ -245,26 +246,34 @@ test("keeps a plain def's ignorable parameters under slot names in a frame loop"
   const u = unitNew();
   const [x, y, a, b, r] = ["x", "y", "a", "b", "$r"].map((hint) => fresh(u, hint, U32));
   const d = def(u, "print_frame_loop", [{ v: x! }, { v: y! }], U32, {
-    $: "Loop", entry: 0, ty: U32, inits: [ref(x!), ref(y!)],
+    $: "Loop",
+    entry: 0,
+    ty: U32,
+    inits: [ref(x!), ref(y!)],
     frames: { r: r!, sites: [{ saved: [a!], hole: ref(a!) }] },
-    arms: [{ params: [{ v: a! }, { v: b! }], body: {
-      $: "Jump", to: 0, frame: 0, args: [1, 2].map((value): Node => ({ $: "Lit", value, ty: U32 })), ty: U32,
-    } }],
+    arms: [
+      {
+        params: [{ v: a! }, { v: b! }],
+        body: {
+          $: "Jump",
+          to: 0,
+          frame: 0,
+          args: [1, 2].map((value): Node => ({ $: "Lit", value, ty: U32 })),
+          ty: U32,
+        },
+      },
+    ],
   });
   expect(positionalSlotReasons(d.body as Extract<Node, { $: "Loop" }>)).toEqual({ captured: false, rebound: true, conflicting: false, positional: false });
   const text = showDef(u, d);
-  expect(text.split("\n").slice(0, 2)).toEqual([
-    "(defbend $print_frame_loop (($0 bend-u32) ($1 bend-u32)) bend-u32",
-    "  (declare (ignorable $1))",
-  ]);
+  expect(text.split("\n").slice(0, 2)).toEqual(["(defbend $print_frame_loop (($0 bend-u32) ($1 bend-u32)) bend-u32", "  (declare (ignorable $1))"]);
   expect(text).not.toContain("(declare (type");
   expect(text).toContain("(cl:progn (save (a)) (again 1 2))");
   expect(text).toContain("(resume ((a bend-u32)) (yield a))");
 });
 
 type Loop = Extract<Node, { $: "Loop" }>;
-const singleLoop = (params: Param[], body: Node): Loop =>
-  ({ $: "Loop", entry: 0, ty: body.ty, inits: params.map(({ v }) => ref(v)), arms: [{ params, body }] });
+const singleLoop = (params: Param[], body: Node): Loop => ({ $: "Loop", entry: 0, ty: body.ty, inits: params.map(({ v }) => ref(v)), arms: [{ params, body }] });
 
 test("a lambda that reads an arm parameter keeps fresh per-round aliases", () => {
   const u = unitNew();
@@ -322,8 +331,7 @@ test("prints a loop shared by several defs: its ftype, and each arm's reads of t
     { params: [{ v: a }], body: { $: "Jump", to: 1, args: [ref(a)], ty: U32 } },
     { params: [{ v: b }], body: ref(b) },
   ] satisfies Extract<Node, { $: "Loop" }>["arms"];
-  const d = def(u, "print_mutual", [{ v: x }], U32,
-    { $: "Loop", arms, entry: 0, inits: [ref(x)], ty: U32 }, ["print_mutual", "print_other"]);
+  const d = def(u, "print_mutual", [{ v: x }], U32, { $: "Loop", arms, entry: 0, inits: [ref(x)], ty: U32 }, ["print_mutual", "print_other"]);
   const [actual] = readLisp(showDef(u, d));
   const [expected] = readLisp(`(defbend ($print_mutual :shared-slots) (($0 bend-u32)) bend-u32
   (let (($pc 0))
@@ -346,29 +354,56 @@ test("prints an ends frame as a round, and a value frame as a round that ends in
   const zero: Node = { $: "Lit", value: 0, ty: U32 };
   const jump: Extract<Node, { $: "Jump" }> = { $: "Jump", to: 0, args: [ref(n)], ty: U32 };
   const choose = (on: Node, ifZero: Node, other: Node): Node => ({
-    $: "Match", on, arms: [{ pat: { k: "lit", value: 0, bits: 32 }, body: ifZero }, { pat: { k: "default" }, body: other }], ty: U32,
+    $: "Match",
+    on,
+    arms: [
+      { pat: { k: "lit", value: 0, bits: 32 }, body: ifZero },
+      { pat: { k: "default" }, body: other },
+    ],
+    ty: U32,
   });
   const hole: Node = { $: "Let", v, val: ref(r), body: choose(ref(v), jump, ref(v)), ty: U32 };
   const site = { ends: true as const, saved: [n], hole };
   const arm = { params: [{ v: n }], body: { ...jump, frame: 0 } };
   const loop: Extract<Node, { $: "Loop" }> = {
-    $: "Loop", arms: [arm], entry: 0, inits: [zero], ty: U32, frames: { r, sites: [site] },
+    $: "Loop",
+    arms: [arm],
+    entry: 0,
+    inits: [zero],
+    ty: U32,
+    frames: { r, sites: [site] },
   };
   const [prog] = sx_parse(showFrameLoop(loop));
   if (!Array.isArray(prog)) throw new Error("expected a frame-loop form");
   expect(prog.slice(0, 3)).toEqual(["frame-loop", ["$0"], "$r"]);
-  expect(prog.slice(4)).toEqual([["resume", [["n", "bend-u32"]],
-    ["let*", [["v", "$r"]], ["cond", [["=", "v", "0"], ["again", "n"]], ["t", ["yield", "v"]]]]]]);
+  expect(prog.slice(4)).toEqual([
+    [
+      "resume",
+      [["n", "bend-u32"]],
+      [
+        "let*",
+        [["v", "$r"]],
+        [
+          "cond",
+          [
+            ["=", "v", "0"],
+            ["again", "n"],
+          ],
+          ["t", ["yield", "v"]],
+        ],
+      ],
+    ],
+  ]);
 
   const mixed: typeof loop = {
-    ...loop, arms: [{ ...arm, body: choose(ref(n), { ...jump, frame: 1 }, arm.body) }],
+    ...loop,
+    arms: [{ ...arm, body: choose(ref(n), { ...jump, frame: 1 }, arm.body) }],
     frames: { r, sites: [site, { saved: [], hole: ref(r) }] },
   };
   const both = sx_parse(showFrameLoop(mixed))[0]!;
   if (!Array.isArray(both)) throw new Error("expected a frame-loop form");
   // Each resume ends on its own, including the value frame with a typed read of $r.
-  expect(both.slice(4)).toEqual([prog[4],
-    ["resume", [], ["yield", ["cl:let", [["$r", ["the", "bend-u32", "$r"]]], "$r"]]]]);
+  expect(both.slice(4)).toEqual([prog[4], ["resume", [], ["yield", ["cl:let", [["$r", ["the", "bend-u32", "$r"]]], "$r"]]]]);
   expect(JSON.stringify(both[3])).toContain(JSON.stringify(["save", "1", []]));
   expect(JSON.stringify(both[3])).toContain(JSON.stringify(["save", "0", ["n"]]));
 });
@@ -389,10 +424,20 @@ test("SBCL and expandDefbend agree on top-level forms and declaration order", ()
 
   const a = fresh(u, "a", U32);
   const n = fresh(u, "n", U32);
-  const loop = def(u, "expand_loop", [{ v: n }], U32, {
-    $: "Loop", entry: 0, ty: U32, inits: [ref(n)],
-    arms: [{ params: [{ v: a }], body: { $: "Jump", to: 0, args: [ref(a)], ty: U32 } }],
-  }, ["expand_loop"]);
+  const loop = def(
+    u,
+    "expand_loop",
+    [{ v: n }],
+    U32,
+    {
+      $: "Loop",
+      entry: 0,
+      ty: U32,
+      inits: [ref(n)],
+      arms: [{ params: [{ v: a }], body: { $: "Jump", to: 0, args: [ref(a)], ty: U32 } }],
+    },
+    ["expand_loop"],
+  );
   const loopText = showDef(u, loop);
   expect(loopText).toStartWith("(defbend $expand_loop ((a bend-u32)) bend-u32");
   expect(loopText).not.toContain("(declare (type");
@@ -410,20 +455,16 @@ test("SBCL and expandDefbend agree on top-level forms and declaration order", ()
   expect(stubText).not.toContain("(declare (type");
   const shared = "(defbend ($expand_shared :shared-slots) (($0 bend-u32)) bend-u32 $0)";
   const annotated = kept.replace(":kept)", ':kept :entry (:from "expand_plain" "fixture:1") (:twin $expand_parent "record parameters split"))');
-  const samples = [kept, annotated, plain, inline, loopText, shared, stubText,
-    "(defbend $multi () (values bend-u32 bend-nat) (values 3 5))",
-    ";; bend: expand_plain /fixture.bend:1, public entry\n(defbend expand-plain ((a0 t)) t ($expand_plain a0))",
-  ];
+  const samples = [kept, annotated, plain, inline, loopText, shared, stubText, "(defbend $multi () (values bend-u32 bend-nat) (values 3 5))", ";; bend: expand_plain /fixture.bend:1, public entry\n(defbend expand-plain ((a0 t)) t ($expand_plain a0))"];
   // SBCL in CL-USER omits inherited CL qualifiers and prints () as NIL.
-  const sbclSpelling = (form: Form): Form => typeof form === "string" ? form.replace(/^cl:/, "") :
-    Array.isArray(form) ? (form.length ? form.map(sbclSpelling) : "nil") : form;
-  const script = runtimeForm("cl:defmacro", "defbend") + `\n
+  const sbclSpelling = (form: Form): Form => (typeof form === "string" ? form.replace(/^cl:/, "") : Array.isArray(form) ? (form.length ? form.map(sbclSpelling) : "nil") : form);
+  const script =
+    runtimeForm("cl:defmacro", "defbend") +
+    `\n
     (let ((*print-pretty* nil) (*print-case* :downcase))
       ${samples.map((sample) => `(write (macroexpand-1 '${printForm([...readLisp(sample)][0]!.form)})) (terpri)`).join("\n")})`;
   const actual = [...readLisp(sbclScript(script), true)].map(({ form }) => form);
-  const expected = samples.map((sample) => ["progn",
-    ...[...readLisp(expandDefbend(sample), true)].map(({ form }) => sbclSpelling(form)),
-  ]);
+  const expected = samples.map((sample) => ["progn", ...[...readLisp(expandDefbend(sample), true)].map(({ form }) => sbclSpelling(form))]);
   expect(actual).toEqual(expected);
   expect(actual[1]).toEqual(actual[0]);
   expect(expandDefbend(annotated)).toBe(expandDefbend(kept));
@@ -445,15 +486,13 @@ test("SBCL and expandDefbend agree on top-level forms and declaration order", ()
 });
 
 function runtimeForm(op: string, name: string): string {
-  const entry = [...readLisp(CL_RUNTIME)].find(({ form }) =>
-    Array.isArray(form) && form[0] === op && form[1] === name);
+  const entry = [...readLisp(CL_RUNTIME)].find(({ form }) => Array.isArray(form) && form[0] === op && form[1] === name);
   if (!entry) throw new Error(`missing ${op} ${name} in runtime`);
   return CL_RUNTIME.slice(entry.start, entry.end);
 }
 
 function sbclScript(script: string): string {
-  const run = Bun.spawnSync([process.env.SBCL || "sbcl", "--script", "/dev/stdin"],
-    { stdin: Buffer.from(script), stdout: "pipe", stderr: "pipe", timeout: 10_000 });
+  const run = Bun.spawnSync([process.env.SBCL || "sbcl", "--script", "/dev/stdin"], { stdin: Buffer.from(script), stdout: "pipe", stderr: "pipe", timeout: 10_000 });
   if (run.exitCode !== 0) throw new Error(run.stderr.toString());
   return run.stdout.toString();
 }

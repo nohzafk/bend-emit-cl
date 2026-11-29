@@ -91,13 +91,7 @@ export function preparePipeline(pruneBase: boolean): PipelineState {
   };
   // When Base is pruned in an image, its reachable non-template defs were discovered from modules
   // rather than seeded ahead of them: visit them first so any template instance Base calls stays in Base.
-  const topoSeeds =
-    C.IMAGE && pruneBase
-      ? [
-          ...[...C.FL.srcs].filter((k) => !k.includes(":") && !k.includes("~")),
-          ...[...C.FL.srcs].filter((k) => k.includes(":") || k.includes("~")),
-        ]
-      : C.FL.srcs;
+  const topoSeeds = C.IMAGE && pruneBase ? [...[...C.FL.srcs].filter((k) => !k.includes(":") && !k.includes("~")), ...[...C.FL.srcs].filter((k) => k.includes(":") || k.includes("~"))] : C.FL.srcs;
   for (const k of topoSeeds) {
     seed = k;
     visitTopo(k);
@@ -118,9 +112,7 @@ export function preparePipeline(pruneBase: boolean): PipelineState {
     for (const k of topoOrder) if (fun_runs(tld_of(k))) imageDef(k, modOf(k));
   }
 
-  const reachableDefs = topoOrder
-    .map((k) => [k, tld_of(k)] as [Name, Bend.Def])
-    .filter(([, d]) => fun_runs(d));
+  const reachableDefs = topoOrder.map((k) => [k, tld_of(k)] as [Name, Bend.Def]).filter(([, d]) => fun_runs(d));
 
   // An @unsafe def that may use a non-Data value twice is refused; one of Base's
   // is emitted as a function that signals, so Base still builds.
@@ -130,8 +122,7 @@ export function preparePipeline(pruneBase: boolean): PipelineState {
   // listed in UNSAFE_TEMPLATES with why that template uses no non-Data value twice.
   for (const k of Object.keys(C.FL.book.tlds)) {
     const t = C.FL.book.tlds[k];
-    if (t?.$ === "Def" && t.u === true && intr_of(k) && !UNSAFE_TEMPLATES.has(Bend.name_key(k)))
-      die(`@unsafe def ${Bend.name_key(k)} has a template, and nothing says that the template uses no non-Data value twice (UNSAFE_TEMPLATES)`);
+    if (t?.$ === "Def" && t.u === true && intr_of(k) && !UNSAFE_TEMPLATES.has(Bend.name_key(k))) die(`@unsafe def ${Bend.name_key(k)} has a template, and nothing says that the template uses no non-Data value twice (UNSAFE_TEMPLATES)`);
   }
   for (const [k, d] of reachableDefs) {
     if (d.u !== true || intr_of(k)) continue;
@@ -149,9 +140,19 @@ export function preparePipeline(pruneBase: boolean): PipelineState {
   C.PICK_SEEN = new Map();
   C.PASS_NOTES = new Map();
   return {
-    unit: C.UNIT, reachableDefs, defPos, f32Defs, maxRounds: 0,
-    ins: [], twinIns: [], rootOf: new Map(), twinsOf: new Map(),
-    rawDefKeys: [], reuseTwins: new Map(), rawDefTexts: [], textMods: [],
+    unit: C.UNIT,
+    reachableDefs,
+    defPos,
+    f32Defs,
+    maxRounds: 0,
+    ins: [],
+    twinIns: [],
+    rootOf: new Map(),
+    twinsOf: new Map(),
+    rawDefKeys: [],
+    reuseTwins: new Map(),
+    rawDefTexts: [],
+    textMods: [],
   };
 }
 
@@ -161,10 +162,22 @@ function registerTwin(s: PipelineState, t: Twin, fname: string, variant: string,
   const h = headOf(t.of);
   C.FL.ids.set("$" + t.id, fname);
   C.FL.taken.add(fname);
-  headTwin({
-    id: t.id, module: h.module, params: t.params.map((v) => ({ v })), ret: t.ret,
-    body: null, values: t.body, loop, inline: "no", ...extra, origin: { ...h.origin, variant },
-  }, fname, t.of);
+  headTwin(
+    {
+      id: t.id,
+      module: h.module,
+      params: t.params.map((v) => ({ v })),
+      ret: t.ret,
+      body: null,
+      values: t.body,
+      loop,
+      inline: "no",
+      ...extra,
+      origin: { ...h.origin, variant },
+    },
+    fname,
+    t.of,
+  );
   const root = s.rootOf.get(t.of) ?? t.of;
   (s.twinsOf.get(root) ?? s.twinsOf.set(root, []).get(root)!).push(t.id);
   s.rootOf.set(t.id, root);
@@ -321,14 +334,19 @@ function splitProducts(s: PipelineState): void {
 
 function peelCursors(s: PipelineState): void {
   const { ins, twinIns, unit } = s;
-  const cr = cursors(
-    unit,
-    [
-      ...ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop })),
-      ...twinIns.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop })),
-    ],
-    { span: P.curSpan, end: P.idxEnd, head: P.curHead, next: P.idxNext, slice: P.curSlice, len: "string_length", curLen: P.curLen, pick: P.if, fn: (d, sig) => name_id("$", d) + (sig ? suffix(sig) : ""), local: (v) => reportLocal(v.hint), ...(process.env.BEND_EMIT_CUR_LOG ? { log: (l: string) => appendFileSync(process.env.BEND_EMIT_CUR_LOG!, l + "\n") } : {}) },
-  );
+  const cr = cursors(unit, [...ins.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop })), ...twinIns.map((d) => ({ id: d.id, params: d.params, ret: headOf(d.id).ret, body: d.body, loop: d.loop }))], {
+    span: P.curSpan,
+    end: P.idxEnd,
+    head: P.curHead,
+    next: P.idxNext,
+    slice: P.curSlice,
+    len: "string_length",
+    curLen: P.curLen,
+    pick: P.if,
+    fn: (d, sig) => name_id("$", d) + (sig ? suffix(sig) : ""),
+    local: (v) => reportLocal(v.hint),
+    ...(process.env.BEND_EMIT_CUR_LOG ? { log: (l: string) => appendFileSync(process.env.BEND_EMIT_CUR_LOG!, l + "\n") } : {}),
+  });
   if (C.REPORTING) for (const x of cr.notes) report("peel", name_id("$", x.def), x.text);
   const twinInOf = new Map(twinIns.map((t) => [t.id, t]));
   // Capture the loop before clearing the entry head: it moves to the cursor twin.
@@ -435,18 +453,19 @@ function decideInline(s: PipelineState): void {
   // which defs are declared inline, on the same bodies
   const inline = inlineCl(
     unit,
-    [...ins.map((d): InlineIn => ({ id: d.id, body: d.body, loop: d.loop, refs: refCount.get(d.id) ?? 0, forward: headOf(d.id).noInline === true, ...(lastCaller.has(d.id) ? { caller: lastCaller.get(d.id)! } : {}) })), ...twinInline].sort(
-      (a, b) => (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0),
-    ),
+    [...ins.map((d): InlineIn => ({ id: d.id, body: d.body, loop: d.loop, refs: refCount.get(d.id) ?? 0, forward: headOf(d.id).noInline === true, ...(lastCaller.has(d.id) ? { caller: lastCaller.get(d.id)! } : {}) })), ...twinInline].sort((a, b) => (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0)),
     // a module of an image is counted as the unit it is when it is emitted alone
     C.IMAGE ? (d: Name) => (C.IMAGE!.mods.get(C.IMAGE!.owner.get(d) ?? "")?.defs ?? 0) > HUGE_UNIT_DEFS : reachableDefs.length > HUGE_UNIT_DEFS,
     LIMITS,
     { pick: (n) => n.$ === "Prim" && n.op === P.if, first: (n) => n.$ === "Prim" && (n.op === P.and || n.op === P.or) },
   );
-  if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, twinInline.map((d) => [name_id("$", d.id), inline.size.get(d.id), inline.exp.get(d.id), inline.inline.has(d.id), inline.single.has(d.id), d.forward, d.loop.length, d.refs, inline.kept.has(d.id) ? "kept" : "", (inline.takes.get(d.id) ?? []).map((k) => name_id("$", k)).join(",")].join("\t") + "\n").join(""));
-  if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, [...inline.full].map(([k, w]) => `full\t${name_id("$", k)}\t${w}\t${inline.takes.get(k)!.length}\n`).join(""));
   if (process.env.BEND_EMIT_INLINE_LOG)
-    appendFileSync(process.env.BEND_EMIT_INLINE_LOG, ins.map((d) => [name_id("$", d.id), inline.size.get(d.id), inline.exp.get(d.id), inline.inline.has(d.id), inline.single.has(d.id), headOf(d.id).noInline === true, d.loop.length].join("\t") + "\n").join(""));
+    appendFileSync(
+      process.env.BEND_EMIT_INLINE_LOG,
+      twinInline.map((d) => [name_id("$", d.id), inline.size.get(d.id), inline.exp.get(d.id), inline.inline.has(d.id), inline.single.has(d.id), d.forward, d.loop.length, d.refs, inline.kept.has(d.id) ? "kept" : "", (inline.takes.get(d.id) ?? []).map((k) => name_id("$", k)).join(",")].join("\t") + "\n").join(""),
+    );
+  if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, [...inline.full].map(([k, w]) => `full\t${name_id("$", k)}\t${w}\t${inline.takes.get(k)!.length}\n`).join(""));
+  if (process.env.BEND_EMIT_INLINE_LOG) appendFileSync(process.env.BEND_EMIT_INLINE_LOG, ins.map((d) => [name_id("$", d.id), inline.size.get(d.id), inline.exp.get(d.id), inline.inline.has(d.id), inline.single.has(d.id), headOf(d.id).noInline === true, d.loop.length].join("\t") + "\n").join(""));
 }
 
 function lowerMachine(s: PipelineState): void {
@@ -492,7 +511,10 @@ function reuseRecords(s: PipelineState): void {
     };
     for (const k of C.FL.srcs) if (k.includes(":")) reach(k);
   }
-  s.reuseTwins = reuseCells(rawDefKeys, reachableDefs.map(([k]) => k).filter((k) => !C.IMAGE || reached.has(k)));
+  s.reuseTwins = reuseCells(
+    rawDefKeys,
+    reachableDefs.map(([k]) => k).filter((k) => !C.IMAGE || reached.has(k)),
+  );
 }
 
 function markTails(s: PipelineState): void {

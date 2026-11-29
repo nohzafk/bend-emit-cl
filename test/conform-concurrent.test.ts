@@ -37,7 +37,9 @@ test("witnesses report by case index rather than completion", async () => {
   // Script the reference, using a real core and Lisp lane. The native build of the whole
   // file (here one function) builds and fails when run, so each case is left to its witness;
   // the witness of case 0 is the slower. bend asked without -o is logged: it must not be.
-  fs.writeFileSync(bend, String.raw`#!${process.execPath}
+  fs.writeFileSync(
+    bend,
+    String.raw`#!${process.execPath}
 import * as fs from "node:fs";
 const [, , file, flag, bin] = process.argv;
 const log = (s) => fs.appendFileSync(process.env.CASE_LOG, s + "\n");
@@ -57,13 +59,17 @@ if (j < 0) throw new Error("unexpected case in " + file);
 log("build " + j + " " + bin);
 fs.writeFileSync(bin, "#!/bin/sh\n" + (j === 0 ? "sleep 0.4\n" : "") +
   "echo witness-" + j + " >> \"$CASE_LOG\"\nprintf '%s\\n' 'Out{[7]}'\n", { mode: 0o755 });
-`, { mode: 0o755 });
+`,
+    { mode: 0o755 },
+  );
 
   const run = async (jobs: number) => {
     const log = path.join(retryDir, "cases-" + jobs);
-    const p = Bun.spawn([process.execPath, path.join(ROOT, "test/conformance.ts"), file,
-      "--no-record", "--cases", "2", "--timeout", "5", "--case-jobs", String(jobs)], {
-      env: { ...process.env, BEND: bend, CASE_LOG: log }, stdout: "pipe", stderr: "pipe", timeout: 15_000,
+    const p = Bun.spawn([process.execPath, path.join(ROOT, "test/conformance.ts"), file, "--no-record", "--cases", "2", "--timeout", "5", "--case-jobs", String(jobs)], {
+      env: { ...process.env, BEND: bend, CASE_LOG: log },
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 15_000,
     });
     const [code, out, err] = await Promise.all([p.exited, new Response(p.stdout).text(), new Response(p.stderr).text()]);
     expect(err).toBe("");

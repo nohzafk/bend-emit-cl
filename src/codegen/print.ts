@@ -187,14 +187,13 @@ function print(n: Node, sub: (n: Node) => string = show): string {
     }
     case "Values":
       return `(values ${n.vals.map(show).join(" ")})`;
-    case "BindValues":
-      {
-        // a value no path of the body reads: SBCL would say the variable is never used
-        const body = sub(n.body);
-        const seen = identSet(body);
-        const unused = n.vars.map((v) => v.hint).filter((v) => !seen.has(v));
-        return `(multiple-value-bind (${n.vars.map((v) => v.hint).join(" ")}) ${show(n.val)} ${unused.length > 0 ? `(declare (ignorable ${unused.join(" ")})) ` : ""}${body})`;
-      }
+    case "BindValues": {
+      // a value no path of the body reads: SBCL would say the variable is never used
+      const body = sub(n.body);
+      const seen = identSet(body);
+      const unused = n.vars.map((v) => v.hint).filter((v) => !seen.has(v));
+      return `(multiple-value-bind (${n.vars.map((v) => v.hint).join(" ")}) ${show(n.val)} ${unused.length > 0 ? `(declare (ignorable ${unused.join(" ")})) ` : ""}${body})`;
+    }
     case "Fail":
       return `(error "bend: runtime fail-stop")`;
     case "Field": {

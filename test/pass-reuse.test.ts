@@ -28,9 +28,20 @@ test("reuse: a match and a late field read qualify; a same slot and its unused b
   const x = fresh(u, "x", U32);
   const made = letIn(x, field(p), make(ref(x), field(p, 1)));
   const result = rewrite(pick(flag, ref(p), match(p, made)), p);
-  expect(result).toEqual({ body: pick(flag, ref(p), match(p, {
-    $: "Fill", into: ref(p), ctor: "R", args: [field(p), field(p, 1)], same: [true, false], ty: R,
-  })) });
+  expect(result).toEqual({
+    body: pick(
+      flag,
+      ref(p),
+      match(p, {
+        $: "Fill",
+        into: ref(p),
+        ctor: "R",
+        args: [field(p), field(p, 1)],
+        same: [true, false],
+        ty: R,
+      }),
+    ),
+  });
 });
 
 test("reuse: declines whole, passed, stored and delayed uses, and needs a read and a changed end", () => {
@@ -83,9 +94,17 @@ test("reuse: only the first parameter is filled, through a twin calling another 
     u.phase = "machine";
     C.FL.book.ctrs.R = { k: "R", f: "R", n: 2, T: { $: "Ref", k: "R" } };
     u.types.set("R", { id: "R", module: "", kind: "type", params: 0, ctors: ["R"] });
-    u.ctors.set("R", { id: "R", type: "R", rep: "struct", fields: [{ name: "a", ty: U32 }, { name: "b", ty: U32 }] });
+    u.ctors.set("R", {
+      id: "R",
+      type: "R",
+      rep: "struct",
+      fields: [
+        { name: "a", ty: U32 },
+        { name: "b", ty: U32 },
+      ],
+    });
     const def = (id: string, body: Node, ...params: Var[]): Def => {
-      const d: Def = { id, module: "", params: params.map(v => ({ v })), ret: R, body, loop: [], inline: "no", origin: { def: id, file: "m.bend", line: 1, variant: null } };
+      const d: Def = { id, module: "", params: params.map((v) => ({ v })), ret: R, body, loop: [], inline: "no", origin: { def: id, file: "m.bend", line: 1, variant: null } };
       headTwin(d, "$" + id, id);
       return d;
     };
@@ -101,11 +120,19 @@ test("reuse: only the first parameter is filled, through a twin calling another 
     const unused = def("unused", make(one, one));
     TWINS.clear(); // the four heads above stand for original defs
     const ds = [consumer, via, m, unused];
-    const twins = reuseCells(ds.map(d => d.id));
-    expect(twins).toEqual(new Map([["via", "via$r"], ["maker", "maker$r"]]));
+    const twins = reuseCells(ds.map((d) => d.id));
+    expect(twins).toEqual(
+      new Map([
+        ["via", "via$r"],
+        ["maker", "maker$r"],
+      ]),
+    );
     expect(consumer.body).toEqual(call("via$r", ref(p), field(p), field(q)));
     expect(showDef(u, consumer)).toContain("($via$r p (r-a p) (r-a q))");
-    expect([...TWINS]).toEqual([["via$r", "via"], ["maker$r", "maker"]]);
+    expect([...TWINS]).toEqual([
+      ["via$r", "via"],
+      ["maker$r", "maker"],
+    ]);
     const vr = u.defs.get("via$r")!;
     const mr = u.defs.get("maker$r")!;
     expect(vr.body).toEqual(call("maker$r", ...vr.params.map(({ v }) => ref(v))));

@@ -19,25 +19,17 @@ export function op_name(k: Name): string {
 
 export function intr_of(k: Name): string | undefined {
   const tld = tld_of(k);
-  const it =
-    tld?.$ === "Def" &&
-    tld.i === undefined &&
-    tld.b &&
-    CL_OPERATIONS[op_name(k)];
+  const it = tld?.$ === "Def" && tld.i === undefined && tld.b && CL_OPERATIONS[op_name(k)];
   return it || undefined;
 }
 
 function lit_call(s: Of<"Lit">): HTerm | null {
-  return s.k === "Nat" && s.v > Bend.NAT_LITERAL_MAX
-    ? Bend.App(Bend.Ref("U32.to_nat"), Bend.Lit("U32", s.v))
-    : null;
+  return s.k === "Nat" && s.v > Bend.NAT_LITERAL_MAX ? Bend.App(Bend.Ref("U32.to_nat"), Bend.Lit("U32", s.v)) : null;
 }
 
 export function term_force(t: HTerm): HTerm {
   const s = Bend.term_force(t);
-  return s.$ !== "Lit"
-    ? s
-    : memo(C.FL.steps, s.k + s.v, () => lit_call(s) ?? Bend.lit_step(s));
+  return s.$ !== "Lit" ? s : memo(C.FL.steps, s.k + s.v, () => lit_call(s) ?? Bend.lit_step(s));
 }
 
 export function term_strip(t: HTerm): HTerm {
@@ -107,11 +99,7 @@ export function adt_of(A: HTerm | null): Of<"ADT"> {
 }
 
 function ctr_tail(ctr: Bend.Ctr, xs?: HTerm[]): Dom[] {
-  const doms = (
-    xs
-      ? Bend.tele_unbind(C.FL.book, tele_fill(ctr.T, xs))
-      : tele_unbind(ctr.T)
-  ).doms;
+  const doms = (xs ? Bend.tele_unbind(C.FL.book, tele_fill(ctr.T, xs)) : tele_unbind(ctr.T)).doms;
   return doms.slice(doms.length - ctr.n);
 }
 
@@ -132,10 +120,7 @@ export function ctr_adt(x: Of<"Ctr">, ty: HTerm | null): [Of<"ADT">, number | nu
   const f = C.FL.book.ctrs[x.k].f;
   if (!ty && tld_of(f).n) die("a constructor outside a datatype");
   const adt = adt_of(ty ?? Bend.ADT(f, []));
-  return [
-    adt,
-    adt.k === "U32" || adt.k === "F32" ? Bend.u32_from_term(x, adt.k) : null,
-  ];
+  return [adt, adt.k === "U32" || adt.k === "F32" ? Bend.u32_from_term(x, adt.k) : null];
 }
 
 export function nat_peel(t: HTerm): [HTerm | null, number] {
@@ -144,18 +129,12 @@ export function nat_peel(t: HTerm): [HTerm | null, number] {
   for (; s.$ === "Ctr" && s.k === "Succ"; n++) {
     s = Bend.term_strip(s.x.at(-1)!);
   }
-  return s.$ === "Lit"
-    ? [null, n + Number(s.v)]
-    : s.$ === "Ctr"
-      ? [null, n]
-      : [s, n];
+  return s.$ === "Lit" ? [null, n + Number(s.v)] : s.$ === "Ctr" ? [null, n] : [s, n];
 }
 
 export function term_const(t: HTerm): boolean {
   const s = Bend.term_strip(t);
-  return s.$ === "Lit"
-    ? lit_call(s) === null
-    : s.$ === "Ctr" && memo(C.FL.ground, s, () => s.x.every(term_const));
+  return s.$ === "Lit" ? lit_call(s) === null : s.$ === "Ctr" && memo(C.FL.ground, s, () => s.x.every(term_const));
 }
 
 function term_kids(t: HTerm): HTerm[] {
@@ -167,39 +146,16 @@ function term_kids(t: HTerm): HTerm[] {
     const m = term_spine(t);
     return [m.h, ...m.args];
   }
-  return t.$ === "Ann"
-    ? [t.x]
-    : t.$ === "Lam"
-      ? [term_open(t).b]
-      : t.$ === "Ctr" && !term_const(t)
-        ? ctr_flds(t)
-        : t.$ === "Mat"
-          ? [t.h, t.m]
-          : t.$ === "Rwt"
-            ? [t.f]
-            : [];
+  return t.$ === "Ann" ? [t.x] : t.$ === "Lam" ? [term_open(t).b] : t.$ === "Ctr" && !term_const(t) ? ctr_flds(t) : t.$ === "Mat" ? [t.h, t.m] : t.$ === "Rwt" ? [t.f] : [];
 }
 
-export function term_any(
-  t: HTerm,
-  p: (s: HTerm, tail: boolean) => boolean,
-  tail = true,
-): boolean {
+export function term_any(t: HTerm, p: (s: HTerm, tail: boolean) => boolean, tail = true): boolean {
   const s = term_force(t);
   if (p(s, tail)) {
     return true;
   }
   const kids = term_kids(s);
-  return kids.some((x, i) =>
-    term_any(
-      x,
-      p,
-      tail &&
-        (s.$ === "Let"
-          ? i === kids.length - 1
-          : "Ann Lam Mat Rwt".includes(s.$)),
-    ),
-  );
+  return kids.some((x, i) => term_any(x, p, tail && (s.$ === "Let" ? i === kids.length - 1 : "Ann Lam Mat Rwt".includes(s.$))));
 }
 
 export function term_uses(tm: HTerm): Set<number> {
@@ -267,10 +223,7 @@ function def_raise(t: HTerm, left: number): number {
     return left > 0 ? def_raise(b, left - 1) : 1 + def_raise(b, 0);
   }
   if (s.$ === "Mat") {
-    return Math.min(
-      def_raise(s.h, left - 1 + C.FL.book.ctrs[s.k].n),
-      def_raise(s.m, left),
-    );
+    return Math.min(def_raise(s.h, left - 1 + C.FL.book.ctrs[s.k].n), def_raise(s.m, left));
   }
   return s.$ === "Efq" ? Infinity : 0;
 }
@@ -283,9 +236,7 @@ export function fun_of(k: Name): Fun {
     }
     const doms = tele_unbind(tld.T).doms;
     const h = tld.e ? Bend.term_higher(tld.e) : null;
-    const n =
-      tld.n +
-      (h === null ? 0 : Math.min(def_raise(h, tld.n), doms.length - tld.n));
+    const n = tld.n + (h === null ? 0 : Math.min(def_raise(h, tld.n), doms.length - tld.n));
     const live = doms.slice(0, n).filter(dom_live);
     const ret = tele_fill(tld.T, Array(n).fill(DUMMY));
     return { n, h, live, ret };
@@ -314,11 +265,7 @@ export function term_spine(tm: HTerm): Spine {
     const need = def === null ? 0 : fun_of(def).live.length;
     const m: Spine = { h, t: c, all, args, live, tld, k: null, xs: args };
     const a = apps[live.lastIndexOf(true)];
-    return def !== null && args.length === need
-      ? { ...m, k: def, b: (c as Of<"Ref">).b }
-      : args.length > need && (def !== null || c.$ !== "Ref")
-        ? { ...m, k: CLO_APPLY, xs: [a.f, a.x] }
-        : m;
+    return def !== null && args.length === need ? { ...m, k: def, b: (c as Of<"Ref">).b } : args.length > need && (def !== null || c.$ !== "Ref") ? { ...m, k: CLO_APPLY, xs: [a.f, a.x] } : m;
   });
 }
 
@@ -326,9 +273,7 @@ export function term_eta(t: HTerm, T: HTerm, n: number): HTerm {
   return n === 0
     ? t
     : Bend.Ann(
-        Bend.Lam("x", 0, (y: HTerm) =>
-          term_eta(Bend.App(t, y), ty_all(T).B(y), n - 1),
-        ),
+        Bend.Lam("x", 0, (y: HTerm) => term_eta(Bend.App(t, y), ty_all(T).B(y), n - 1)),
         T,
       );
 }
@@ -336,8 +281,5 @@ export function term_eta(t: HTerm, T: HTerm, n: number): HTerm {
 export function call_eta(t: HTerm): HTerm | null {
   const m = term_spine(t);
   const f = m.t.$ === "Ref" && fun_of(m.t.k);
-  return !f || m.args.length >= f.live.length
-    ? null
-    : term_eta(t, tele_fill(m.tld!.T, m.all), f.n - m.all.length);
+  return !f || m.args.length >= f.live.length ? null : term_eta(t, tele_fill(m.tld!.T, m.all), f.n - m.all.length);
 }
-

@@ -36,9 +36,7 @@ test("an applied line whose detail says declined stays applied", () => {
 });
 
 test("the names in a condition are replaced", () => {
-  expect(reasonOf("parameter r is held as one that may hold a thunk: the analysis met a thunk for it at a call in Nat.divmod.go before it settled")).toBe(
-    "parameter _ is held as one that may hold a thunk: the analysis met a thunk for it at a call in Nat.divmod.go before it settled",
-  );
+  expect(reasonOf("parameter r is held as one that may hold a thunk: the analysis met a thunk for it at a call in Nat.divmod.go before it settled")).toBe("parameter _ is held as one that may hold a thunk: the analysis met a thunk for it at a call in Nat.divmod.go before it settled");
   expect(reasonOf("parameter h: it is used whole, passed to encode_asst")).toBe("parameter _: it is used whole, passed to _");
   const plain = "the string it steps through is not a parameter of its loop that never holds a thunk";
   expect(reasonOf(plain)).toBe(plain);

@@ -66,7 +66,8 @@ test("cell and buffer loops count the same as their expansions", () => {
 
 test("frame loops count the same as their expansion, including an empty save and site tags", () => {
   const frame = "(defun $go ($0) (frame-loop ($0) $r (if $0 (cl:progn (save 0 ($0)) (again nil)) (cl:progn (save 1 ()) (yield $0))) (resume ($0) (yield ($go $0))) (resume () (yield $r))))";
-  const old = "(defun $go ($0) (cl:prog (($k nil) ($r nil)) :loop (if $0 (cl:progn (cl:push $0 $k) (cl:push 0 $k) (cl:psetq $0 nil) (cl:go :loop)) (cl:progn (cl:push 1 $k) (cl:setq $r $0) (cl:go :unwind))) :unwind (cl:when (cl:null $k) (cl:return $r)) (cl:case (cl:pop $k) (0 (let* (($0 (cl:pop $k))) (cl:progn (cl:setq $r ($go $0)) (cl:go :unwind)))) (cl:t (cl:progn (cl:setq $r $r) (cl:go :unwind))))))";
+  const old =
+    "(defun $go ($0) (cl:prog (($k nil) ($r nil)) :loop (if $0 (cl:progn (cl:push $0 $k) (cl:push 0 $k) (cl:psetq $0 nil) (cl:go :loop)) (cl:progn (cl:push 1 $k) (cl:setq $r $0) (cl:go :unwind))) :unwind (cl:when (cl:null $k) (cl:return $r)) (cl:case (cl:pop $k) (0 (let* (($0 (cl:pop $k))) (cl:progn (cl:setq $r ($go $0)) (cl:go :unwind)))) (cl:t (cl:progn (cl:setq $r $r) (cl:go :unwind))))))";
   const empty = "(defun $go () (frame-loop () $r (cl:progn (save ()) (yield nil)) (resume () (yield $r))))";
   expect(defunsOf("m", frame)).toEqual(defunsOf("m", old));
   expect(defunsOf("m", empty)[0]?.counts.cons).toBe(1);
@@ -75,7 +76,10 @@ test("frame loops count the same as their expansion, including an empty save and
 test("only the defuns named $..., a def's variants with it", () => {
   const ds = defunsOf("kit/a", LOOP);
   expect(ds.map((d) => d.defun)).toEqual(["$walk", "$walk$s1", "$walker"]);
-  expect([...byDef(ds)].map(([k, v]) => [k, v.length])).toEqual([["kit/a\t$walk", 2], ["kit/a\t$walker", 1]]);
+  expect([...byDef(ds)].map(([k, v]) => [k, v.length])).toEqual([
+    ["kit/a\t$walk", 2],
+    ["kit/a\t$walker", 1],
+  ]);
   // $walker calls $walk, another def, and itself under a closure
   expect(ds[2]!.counts).toMatchObject({ self: 0, lazyself: 1, lambda: 1, slice: 1 });
 });
@@ -97,16 +101,8 @@ test("the tables", () => {
 test("--check: every variant, or some: one of them", () => {
   const ds = readGen(dir);
   expect(check(ds, "# kept\n\nkit/a\t$walk\tsome:loop=1 some:span>=1 self<=1 slice=0\nb\t$walk\tloop=0\n")).toEqual([]);
-  expect(check(ds, "kit/a\t$walk\tloop=1 some:tail>=2\n")).toEqual([
-    "line 1: kit/a $walk: loop=1 fails: $walk$s1 has loop=0",
-    "line 1: kit/a $walk: some:tail>=2 fails: $walk has tail=0, $walk$s1 has tail=1",
-  ]);
-  expect(check(ds, "kit/a\t$gone\tloop=1\nkit/a\t$walk\tloops=1 loop<1\nkit/a $walk\n")).toEqual([
-    "line 1: kit/a $gone: no such def",
-    "line 2: kit/a $walk: not a condition: loops=1",
-    "line 2: kit/a $walk: not a condition: loop<1",
-    "line 3: not module, def, conditions: kit/a $walk",
-  ]);
+  expect(check(ds, "kit/a\t$walk\tloop=1 some:tail>=2\n")).toEqual(["line 1: kit/a $walk: loop=1 fails: $walk$s1 has loop=0", "line 1: kit/a $walk: some:tail>=2 fails: $walk has tail=0, $walk$s1 has tail=1"]);
+  expect(check(ds, "kit/a\t$gone\tloop=1\nkit/a\t$walk\tloops=1 loop<1\nkit/a $walk\n")).toEqual(["line 1: kit/a $gone: no such def", "line 2: kit/a $walk: not a condition: loops=1", "line 2: kit/a $walk: not a condition: loop<1", "line 3: not module, def, conditions: kit/a $walk"]);
   const keep = join(dir, "keep.tsv");
   writeFileSync(keep, "kit/a\t$walk\tsome:span>=1\n");
   expect(run(dir, "--check", keep)).toEqual({ code: 0, out: "", err: "" });
@@ -135,11 +131,7 @@ test("--check: cur: is every variant that walks by a cursor, and there has to be
   expect(check(sliced, line)).toEqual(["line 1: m $go: cur:tail=0 fails: $go$s1$cur0 has tail=1"]);
   // what loop: and some: do not tell apart: the entry is a loop too, and another variant makes no slice
   expect(check(sliced, "m\t$go\tsome:tail=0 tail<=1 self<=1\n")).toEqual([]);
-  expect(check([kept[0]!, kept[1]!], line)).toEqual([
-    "line 1: m $go: cur:loop=1 fails: no variant walks by a cursor",
-    "line 1: m $go: cur:tail=0 fails: no variant walks by a cursor",
-    "line 1: m $go: cur:self=0 fails: no variant walks by a cursor",
-  ]);
+  expect(check([kept[0]!, kept[1]!], line)).toEqual(["line 1: m $go: cur:loop=1 fails: no variant walks by a cursor", "line 1: m $go: cur:tail=0 fails: no variant walks by a cursor", "line 1: m $go: cur:self=0 fails: no variant walks by a cursor"]);
 });
 
 test("scores equivalent defun and defbend bodies as the same def row", () => {

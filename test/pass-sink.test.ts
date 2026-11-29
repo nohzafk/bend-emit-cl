@@ -12,8 +12,13 @@ const lit = (value: number): Node => ({ $: "Lit", value, ty: U32 });
 const add = (...args: Node[]): Node => ({ $: "Prim", op: "+", args, ty: U32 });
 const jump = (to: number, ...args: Node[]): Node => ({ $: "Jump", to, args, ty: U32 });
 const match = (on: Var, zero: Node, other: Node): Extract<Node, { $: "Match" }> => ({
-  $: "Match", on: ref(on), ty: zero.ty,
-  arms: [{ pat: { k: "lit", value: 0 }, body: zero }, { pat: { k: "default" }, body: other }],
+  $: "Match",
+  on: ref(on),
+  ty: zero.ty,
+  arms: [
+    { pat: { k: "lit", value: 0 }, body: zero },
+    { pat: { k: "default" }, body: other },
+  ],
 });
 const letIn = (v: Var, val: Node, body: Node): Extract<Node, { $: "Let" }> => ({ $: "Let", v, val, body, ty: body.ty });
 const def = (id: DefId, params: Var[], body: Node, loop: DefId[] = []): SinkIn => ({ id, params, body, loop });
@@ -36,8 +41,7 @@ test("sink: substitute a variable by name and put the computed lazy argument onl
   const u = unitNew();
   const x = fresh(u, "x", U32);
   const { helper } = choice(u);
-  expect(rewrite(u, call(helper.id, ref(x), computed), [helper, [false, true]]))
-    .toEqual({ body: match(x, lit(0), computed), took: [helper.id] });
+  expect(rewrite(u, call(helper.id, ref(x), computed), [helper, [false, true]])).toEqual({ body: match(x, lit(0), computed), took: [helper.id] });
 });
 
 test("sink: duplicate a constant at each read while sinking a computed lazy argument", () => {
@@ -47,8 +51,7 @@ test("sink: duplicate a constant at each read while sinking a computed lazy argu
   const p = fresh(u, "p", U32);
   const helper = def("choice", [x, k, p], match(x, ref(k), add(ref(k), ref(k), ref(p))));
   const constant = lit(7);
-  expect(rewrite(u, call(helper.id, ref(x), constant, computed), [helper, [false, false, true]])?.body)
-    .toEqual(match(x, constant, add(constant, constant, computed)));
+  expect(rewrite(u, call(helper.id, ref(x), constant, computed), [helper, [false, false, true]])?.body).toEqual(match(x, constant, add(constant, constant, computed)));
 });
 
 test("sink: a call needs a computed lazy argument, not a variable, constant or only a computed strict argument", () => {
@@ -107,8 +110,7 @@ test("sink: the seventeenth call stays even when all sixteen earlier calls were 
   const original = call(helper.id, ref(x), computed);
   const replaced = match(x, lit(0), computed);
   expect(SINK.most).toBe(16);
-  expect(rewrite(u, add(...Array.from({ length: 17 }, () => original)), [helper, [false, true]]))
-    .toEqual({ body: add(...Array.from({ length: 16 }, () => replaced), original), took: [helper.id] });
+  expect(rewrite(u, add(...Array.from({ length: 17 }, () => original)), [helper, [false, true]])).toEqual({ body: add(...Array.from({ length: 16 }, () => replaced), original), took: [helper.id] });
 });
 
 test("sinkable: a body at the size limit can be sunk; a heavier body stays", () => {
@@ -155,8 +157,7 @@ test("sink: took lists each callee once in encounter order", () => {
   const { helper } = choice(u);
   const second = { ...choice(u).helper, id: "another" };
   const calls = [helper, second, helper].map((d) => call(d.id, lit(1), computed));
-  expect(rewrite(u, add(...calls), [second, [false, true]], [helper, [false, true]])?.took)
-    .toEqual([helper.id, second.id]);
+  expect(rewrite(u, add(...calls), [second, [false, true]], [helper, [false, true]])?.took).toEqual([helper.id, second.id]);
 });
 
 test("sink: no replacement returns null", () => {

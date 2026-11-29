@@ -196,9 +196,16 @@ export interface Unit {
 
 export function unitNew(): Unit {
   return {
-    phase: "values", modules: new Map(), types: new Map(), ctors: new Map(), insts: new Map(), defs: new Map(),
+    phase: "values",
+    modules: new Map(),
+    types: new Map(),
+    ctors: new Map(),
+    insts: new Map(),
+    defs: new Map(),
     inline: { size: new Map(), exp: new Map(), inline: new Set(), single: new Set(), kept: new Set(), takes: new Map(), full: new Map() },
-    litsTables: new Map(), fwdUsed: false, nextVar: 0,
+    litsTables: new Map(),
+    fwdUsed: false,
+    nextVar: 0,
   };
 }
 
@@ -320,10 +327,14 @@ export const IF_THE_ENDS: EndThrough = { ...BINDING_MATCH_ENDS, choice: (n) => n
 /** The half-open child index range in tail position, in children() order. */
 export function endRange(n: Node, through: EndThrough): readonly [number, number] | undefined {
   switch (n.$) {
-    case "Let": return through.Let ? [1, 2] : undefined;
-    case "BindValues": return through.BindValues ? [1, 2] : undefined;
-    case "Match": return through.Match ? [1, 1 + n.arms.length] : undefined;
-    case "Loop": return through.Loop?.(n) ? [n.inits.length, n.inits.length + n.arms.length] : undefined;
+    case "Let":
+      return through.Let ? [1, 2] : undefined;
+    case "BindValues":
+      return through.BindValues ? [1, 2] : undefined;
+    case "Match":
+      return through.Match ? [1, 1 + n.arms.length] : undefined;
+    case "Loop":
+      return through.Loop?.(n) ? [n.inits.length, n.inits.length + n.arms.length] : undefined;
     case "Prim":
       if (through.choice?.(n)) return [1, n.args.length];
       if ((n.op === ":the" && through.the?.(n)) || (n.op === ":and" && through.and) || (n.op === ":or" && through.or)) return [1, Math.min(2, n.args.length)];
@@ -361,7 +372,7 @@ export function mapEnds(n: Node, f: (n: Node) => Node, through: EndThrough): Nod
   if (!range || (range[0] >= range[1] && (n.$ !== "Match" || through.emptyMatchIsEnd))) return f(n);
   const [start, stop] = range;
   const kids = children(n);
-  const next = kids.map((k, i) => i >= start && i < stop ? mapEnds(k, f, through) : k);
+  const next = kids.map((k, i) => (i >= start && i < stop ? mapEnds(k, f, through) : k));
   const out = next.every((k, i) => k === kids[i]) ? n : withChildren(n, next);
   return through.resultType ? { ...out, ty: through.resultType } : out;
 }

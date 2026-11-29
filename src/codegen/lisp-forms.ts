@@ -11,12 +11,26 @@ export function sx_parse(src: string, checked = false): Sx[] | null {
   let i = 0;
   while (i < src.length) {
     const c = src[i];
-    if (c === " " || c === "\n" || c === "\t" || c === "\r") { i++; continue; }
-    if (c === ";") { while (i < src.length && src[i] !== "\n") i++; continue; }
-    if (c === "(") { const l: Sx[] = []; stack.at(-1)!.push(l); stack.push(l); i++; continue; }
+    if (c === " " || c === "\n" || c === "\t" || c === "\r") {
+      i++;
+      continue;
+    }
+    if (c === ";") {
+      while (i < src.length && src[i] !== "\n") i++;
+      continue;
+    }
+    if (c === "(") {
+      const l: Sx[] = [];
+      stack.at(-1)!.push(l);
+      stack.push(l);
+      i++;
+      continue;
+    }
     if (c === ")") {
       if (checked && stack.length === 1) return null;
-      stack.pop(); i++; continue;
+      stack.pop();
+      i++;
+      continue;
     }
     if (c === '"') {
       let j = i + 1;
@@ -29,13 +43,12 @@ export function sx_parse(src: string, checked = false): Sx[] | null {
     let j = i;
     const char = src.startsWith("#\\", j);
     if (char) j += 3;
-    while (j < src.length && !" \n\t\r()\";".includes(src[j])) j++;
+    while (j < src.length && !' \n\t\r()";'.includes(src[j])) j++;
     const atom = src.slice(i, Math.max(j, i + 1));
     // Checked readback accepts the emitter's atoms, not reader abbreviations,
     // dotted lists or dispatch macros other than characters and hex integers.
     if (checked) {
-      if (char ? j > src.length || /['`,\f]/.test(atom.slice(3)) :
-        atom === "." || /['`,\f]/.test(atom) || (atom.startsWith("#") && !/^#x[+-]?[\da-f]+$/i.test(atom))) return null;
+      if (char ? j > src.length || /['`,\f]/.test(atom.slice(3)) : atom === "." || /['`,\f]/.test(atom) || (atom.startsWith("#") && !/^#x[+-]?[\da-f]+$/i.test(atom))) return null;
     }
     stack.at(-1)!.push(atom);
     i = Math.max(j, i + 1);
@@ -54,8 +67,14 @@ export function sx_unreadable(src: string): boolean {
   let i = 0;
   while (i < src.length) {
     const c = src[i];
-    if (c === " " || c === "\n" || c === "\t" || c === "\r" || c === "(" || c === ")") { i++; continue; }
-    if (c === ";") { while (i < src.length && src[i] !== "\n") i++; continue; }
+    if (c === " " || c === "\n" || c === "\t" || c === "\r" || c === "(" || c === ")") {
+      i++;
+      continue;
+    }
+    if (c === ";") {
+      while (i < src.length && src[i] !== "\n") i++;
+      continue;
+    }
     if (c === '"') {
       let j = i + 1;
       while (j < src.length && src[j] !== '"') j += src[j] === "\\" ? 2 : 1;
@@ -64,7 +83,7 @@ export function sx_unreadable(src: string): boolean {
     }
     let j = i;
     if (src.startsWith("#\\", j)) j += 3;
-    for (; j < src.length && !" \n\t\r()\";".includes(src[j]); j++) if (src[j] === "|" || src[j] === "\\") return true;
+    for (; j < src.length && !' \n\t\r()";'.includes(src[j]); j++) if (src[j] === "|" || src[j] === "\\") return true;
     i = Math.max(j, i + 1);
   }
   return false;

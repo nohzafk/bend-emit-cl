@@ -38,14 +38,22 @@ function chain() {
   };
   /** A framed Loop of its own, whose one Jump leaves its frame 0. */
   const nested = (): Node => {
-    const p = fresh(u, "p", U32), r = fresh(u, "$r", U32);
+    const p = fresh(u, "p", U32),
+      r = fresh(u, "$r", U32);
     return { $: "Loop", entry: 0, inits: [lit], ty: U32, arms: [{ params: [{ v: p }], body: { $: "Jump", to: 0, args: [ref(p)], ty: U32, frame: 0 } }], frames: { r, sites: [{ saved: [], hole: ref(r) }] } };
   };
   return { u, loop, both, nested };
 }
 
 test("copy: the sites of a chain of three frames in any order", () => {
-  for (const ix of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+  for (const ix of [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+  ]) {
     const { loop, both } = chain();
     const renumber = (n: Node): Node => {
       const x = withChildren(n, children(n).map(renumber));

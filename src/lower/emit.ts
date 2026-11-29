@@ -67,20 +67,12 @@ export function ty_data(A: HTerm | "data" | null): boolean {
 }
 
 function char_new_str(c: number): string {
-  return c >= 0 && c <= 0x10ffff && (c < 0xd800 || c > 0xdfff)
-    ? String.fromCodePoint(c)
-    : "\uFFFD";
+  return c >= 0 && c <= 0x10ffff && (c < 0xd800 || c > 0xdfff) ? String.fromCodePoint(c) : "\uFFFD";
 }
 
 export function js_text(t: HTerm): string {
   const s = Bend.term_strip(t);
-  return s.$ === "Lit"
-    ? String(s.v)
-    : s.$ !== "Ctr" || s.k === "SNil"
-      ? ""
-      : s.k === "Chr"
-        ? char_new_str(Bend.u32_from_term(s.x[0])!)
-        : js_text(s.x[0]) + js_text(s.x[1]);
+  return s.$ === "Lit" ? String(s.v) : s.$ !== "Ctr" || s.k === "SNil" ? "" : s.k === "Chr" ? char_new_str(Bend.u32_from_term(s.x[0])!) : js_text(s.x[0]) + js_text(s.x[1]);
 }
 
 export function clQuoteString(s: string): string {
@@ -98,11 +90,7 @@ export function clQuoteString(s: string): string {
 export function clF32(v: number): string {
   if (Object.is(v, -0)) return "-0.0f0";
   const str = String(v);
-  return str.includes("e") || str.includes("E")
-    ? str.replace(/[eE]/, "f")
-    : str.includes(".")
-      ? str + "f0"
-      : str + ".0f0";
+  return str.includes("e") || str.includes("E") ? str.replace(/[eE]/, "f") : str.includes(".") ? str + "f0" : str + ".0f0";
 }
 
 // The Lisp type every element of an Array<T> holds, where T is the type
@@ -149,7 +137,11 @@ function accessorSyms(): Set<string> {
   for (const ck of Object.keys(C.FL.book.ctrs)) {
     if (isBuiltinCtr(ck)) continue;
     let sym: string;
-    try { sym = ctorName(ck); } catch { continue; }
+    try {
+      sym = ctorName(ck);
+    } catch {
+      continue;
+    }
     set.add(`${sym}-p`);
     for (const [, f] of ctr_live(C.FL.book.ctrs[ck])) set.add(`${sym}-${clSlotSym(f)}`);
   }
@@ -170,11 +162,14 @@ export function cheapSx(e: Sx, budget: CheapBudget): boolean {
   if (typeof h0 !== "string") return cheapNo(budget, "it calls a function it computes");
   const h = h0.startsWith("cl:") ? h0.slice(3) : h0;
   switch (h) {
-    case "lambda": case "function": case "quote":
+    case "lambda":
+    case "function":
+    case "quote":
       return true;
     case "the":
       return cheapSx(xs[1] ?? "nil", budget);
-    case "let": case "let*": {
+    case "let":
+    case "let*": {
       const binds = (xs[0] as Sx[]) ?? [];
       if (!Array.isArray(binds)) return false;
       for (const b of binds) {
@@ -249,4 +244,3 @@ export function clTypeOf(A: HTerm | null, publicBoundary: boolean): string {
   if (wnf?.$ === "All") return "function";
   return "t";
 }
-

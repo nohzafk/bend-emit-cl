@@ -16,16 +16,23 @@ async function drawn(core: string) {
     const bend = path.join(dir, "scripted-bend");
     const log = path.join(dir, "drivers");
     fs.writeFileSync(file, `import Base\n\n${core}`);
-    fs.writeFileSync(bend, `#!${process.execPath}\n` + String.raw`
+    fs.writeFileSync(
+      bend,
+      `#!${process.execPath}\n` +
+        String.raw`
 import * as fs from "node:fs";
 const [, , file, flag, bin] = process.argv;
 if (flag !== "-o") process.exit(1);
 fs.appendFileSync(process.env.CASE_LOG, fs.readFileSync(file, "utf8"));
 fs.writeFileSync(bin, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-`, { mode: 0o755 });
+`,
+      { mode: 0o755 },
+    );
     const p = Bun.spawn([process.execPath, path.join(ROOT, "test/conformance.ts"), file, "--no-record", "--cases", "60"], {
       env: { ...process.env, BEND: bend, CASE_LOG: log, CONFORM_NATIVE_CASE_SECS: "0.5", CONFORM_LISP_CASE_SECS: "0.5" },
-      stdout: "pipe", stderr: "pipe", timeout: 20_000,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 20_000,
     });
     const [, out, err] = await Promise.all([p.exited, new Response(p.stdout).text(), new Response(p.stderr).text()]);
     if (!fs.existsSync(log)) throw new Error(`no driver\n${err}\n${out}`);

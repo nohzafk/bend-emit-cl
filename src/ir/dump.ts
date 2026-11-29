@@ -55,7 +55,7 @@ export function nodeShow(n: Node): string {
     case "Field":
       return list("field", n.ctor, String(n.index), nodeShow(n.of));
     case "Fill":
-      return list("fill", nodeShow(n.into), n.ctor, ...n.args.map((a, i) => n.same?.[i] ? list("same", nodeShow(a)) : nodeShow(a)));
+      return list("fill", nodeShow(n.into), n.ctor, ...n.args.map((a, i) => (n.same?.[i] ? list("same", nodeShow(a)) : nodeShow(a))));
     case "Values":
       return list("values", ...all(n.vals));
     case "BindValues":

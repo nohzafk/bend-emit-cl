@@ -102,12 +102,19 @@ function collect(form: Form, facts: Fact[]): void {
     case "defmethod":
       add("fun", name, print(tail.find((item) => Array.isArray(item) || item === "nil")));
       break;
-    case "defmacro": case "define-compiler-macro":
+    case "defmacro":
+    case "define-compiler-macro":
       add("macro", name, print(tail[0]));
       break;
-    case "defparameter": case "defvar": case "defconstant":
-    case "defglobal": case "sb-ext:defglobal": case "sb-ext::defglobal":
-    case "define-load-time-global": case "sb-ext:define-load-time-global": case "sb-ext::define-load-time-global":
+    case "defparameter":
+    case "defvar":
+    case "defconstant":
+    case "defglobal":
+    case "sb-ext:defglobal":
+    case "sb-ext::defglobal":
+    case "define-load-time-global":
+    case "sb-ext:define-load-time-global":
+    case "sb-ext::define-load-time-global":
       add("var", name, op);
       break;
     case "deftype":
@@ -122,10 +129,13 @@ function collect(form: Form, facts: Fact[]): void {
       break;
     case "in-package":
       break;
-    case "progn": case "locally":
+    case "progn":
+    case "locally":
       for (const child of form.slice(1)) collect(child, facts);
       break;
-    case "eval-when": case "macrolet": case "let":
+    case "eval-when":
+    case "macrolet":
+    case "let":
       for (const child of tail) collect(child, facts);
       break;
     default:
@@ -145,7 +155,9 @@ const field = (text: string) => text.replace(/\t/g, "\\t").replace(/\r/g, "\\r")
 
 function listing(dir: string): [id: string, lines: string[]][] {
   statSync(dir);
-  const order = readFileSync(join(dir, "ORDER"), "utf8").split(/\r?\n/).filter((id) => id !== "");
+  const order = readFileSync(join(dir, "ORDER"), "utf8")
+    .split(/\r?\n/)
+    .filter((id) => id !== "");
   return order.map((id, index) => {
     const facts: Fact[] = [["order", id, String(index + 1)]];
     const text = readFileSync(join(dir, id + ".lisp"), "utf8");

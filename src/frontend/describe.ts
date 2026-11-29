@@ -219,7 +219,10 @@ function count_facts(k: Name): Facts {
   if (h === null) return facts;
   const doms = tele_unbind(tld_of(k).T).doms.slice(0, n);
   let live = 0;
-  func(h, doms.map((d): Arg => (dom_live(d) ? { live: true, v: { i: String(live++), pred: false } } : { live: false, v: null })));
+  func(
+    h,
+    doms.map((d): Arg => (dom_live(d) ? { live: true, v: { i: String(live++), pred: false } } : { live: false, v: null })),
+  );
   return facts;
 }
 
@@ -239,14 +242,18 @@ function count_rounds(book: Bend.Book): { rounds: Map<Name, Set<string>>; sizes:
   // def of the call: the marks of g under that argument, moved under e.i
   const byDef = (...sets: Set<string>[]) => {
     const m = new Map<Name, string[]>();
-    for (const set of sets) for (const key of set) {
-      const [k, t] = key.split("\0");
-      m.set(k, [...(m.get(k) ?? []), t]);
-    }
+    for (const set of sets)
+      for (const key of set) {
+        const [k, t] = key.split("\0");
+        m.set(k, [...(m.get(k) ?? []), t]);
+      }
     return m;
   };
   const carried = (e: { i: string; g: Name; j: number }, marks: Map<Name, string[]>) =>
-    (marks.get(e.g) ?? []).filter((t) => t.startsWith(e.j + SEP)).map((t) => e.i + t.slice(String(e.j).length)).filter((s) => steps(s) <= MAX_STEPS);
+    (marks.get(e.g) ?? [])
+      .filter((t) => t.startsWith(e.j + SEP))
+      .map((t) => e.i + t.slice(String(e.j).length))
+      .filter((s) => steps(s) <= MAX_STEPS);
   const counts = new Set<string>();
   // handed: the params that count because they are handed on as they are to one that counts. It only
   // grows, from nothing (a def that hands its param to itself counts nothing), and each time it has
@@ -274,7 +281,7 @@ function count_rounds(book: Bend.Book): { rounds: Map<Name, Set<string>>; sizes:
       for (const [k, f] of facts) {
         for (const e of f.hands) {
           const to = keys(e.g, e.j);
-          const slots = [...((counts.has(to) || handed.has(to)) ? [e.i] : []), ...carried(e, marks)];
+          const slots = [...(counts.has(to) || handed.has(to) ? [e.i] : []), ...carried(e, marks)];
           for (const s of slots) {
             if (counts.has(keys(k, s)) || handed.has(keys(k, s))) continue;
             handed.add(keys(k, s));
@@ -322,10 +329,12 @@ function count_rounds(book: Bend.Book): { rounds: Map<Name, Set<string>>; sizes:
 
 // The marked fields under parameter i of def k.
 function marksOf(k: Name, i: number, marked: Map<Name, Set<string>>, kind: Mark["kind"]): Mark[] {
-  return [...(marked.get(k) ?? [])].filter((s) => s.startsWith(i + SEP)).map((s) => {
-    const p = s.split(SEP).slice(1);
-    return { kind, path: Array.from({ length: p.length / 2 }, (_, n) => ({ c: p[2 * n]!, f: Number(p[2 * n + 1]) })) };
-  });
+  return [...(marked.get(k) ?? [])]
+    .filter((s) => s.startsWith(i + SEP))
+    .map((s) => {
+      const p = s.split(SEP).slice(1);
+      return { kind, path: Array.from({ length: p.length / 2 }, (_, n) => ({ c: p[2 * n]!, f: Number(p[2 * n + 1]) })) };
+    });
 }
 
 export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Record<string, AdtD> }> {
@@ -356,12 +365,18 @@ export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Re
       else xs.push(x);
     });
     switch (adt.k) {
-      case "Nat": return { k: "nat" };
-      case "U32": return { k: "u32" };
-      case "Char": return { k: "char" };
-      case "Bool": return { k: "bool" };
-      case "String": return { k: "string" };
-      case "Cmp": return { k: "cmp" };
+      case "Nat":
+        return { k: "nat" };
+      case "U32":
+        return { k: "u32" };
+      case "Char":
+        return { k: "char" };
+      case "Bool":
+        return { k: "bool" };
+      case "String":
+        return { k: "string" };
+      case "Cmp":
+        return { k: "cmp" };
       case "List": {
         const qty = quantities[0]?.value;
         return { k: "list", e: tyOf(xs.at(-1) ?? null, depth + 1), ...(qty !== undefined ? { qty } : {}) };
@@ -424,4 +439,3 @@ export async function describe(corePath: string): Promise<{ fns: FnD[]; adts: Re
   }
   return { fns, adts };
 }
-

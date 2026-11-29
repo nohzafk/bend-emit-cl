@@ -46,7 +46,10 @@ export function manifestRead(file: string): Manifest {
   if (!BASE_FILE.test(m.base.file)) fail(`base.file ${m.base.file}: a file name under the output directory that ends in .lisp`);
   const dir = path.dirname(path.resolve(file));
   // The files of an image, as a file system that ignores case sees them: the runtime's, Base's, each module's.
-  const files = new Map<string, string>([["runtime.lisp", "the runtime"], [m.base.file.toLowerCase(), "Base"]]);
+  const files = new Map<string, string>([
+    ["runtime.lisp", "the runtime"],
+    [m.base.file.toLowerCase(), "Base"],
+  ]);
   if (files.size < 2) fail(`base.file ${m.base.file} is the runtime's file`);
   const ids = new Set<string>();
   const pkgs = new Set<string>([m.runtime, m.base.package]);

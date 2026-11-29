@@ -1,8 +1,12 @@
 import { expect, test } from "bun:test";
 import { compareAnswer, decideAnswer, NOT_ASKED } from "./conformance-answer";
 
-const noRetry = async () => { throw new Error("unexpected retry"); };
-const noWitness = async () => { throw new Error("unexpected witness"); };
+const noRetry = async () => {
+  throw new Error("unexpected retry");
+};
+const noWitness = async () => {
+  throw new Error("unexpected witness");
+};
 const missingWitness = async () => ({ answer: null, why: "no output" });
 
 const nonScalar = "('\\u{110000}', 7)";
@@ -46,7 +50,10 @@ test("D1 each string hole consumes exactly one character or escape", () => {
 
 test("D2 the reference has a value: a Lisp limit fails, after one retry of a timeout", async () => {
   const calls: string[] = [];
-  const retry = (answer: string) => async () => { calls.push("retry"); return answer; };
+  const retry = (answer: string) => async () => {
+    calls.push("retry");
+    return answer;
+  };
   expect((await decideAnswer("7n", timeout, retry("7n"), noWitness)).kind).toBe("equal");
   expect(calls).toEqual(["retry"]);
   const lost = await decideAnswer("7n", timeout, retry(timeout), noWitness);

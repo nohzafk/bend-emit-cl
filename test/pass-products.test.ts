@@ -18,11 +18,35 @@ function unit(): Unit {
   const u = unitNew();
   u.modules.set("m", { id: "m", pkg: "bend.m", file: "m.bend" });
   u.types.set("Sigma", { id: "Sigma", module: "m", kind: "data", params: 2, ctors: ["Tuple"] });
-  u.ctors.set("Tuple", { id: "Tuple", type: "Sigma", rep: "native", fields: [{ name: "fst", ty: { k: "any" } }, { name: "snd", ty: { k: "any" } }] });
+  u.ctors.set("Tuple", {
+    id: "Tuple",
+    type: "Sigma",
+    rep: "native",
+    fields: [
+      { name: "fst", ty: { k: "any" } },
+      { name: "snd", ty: { k: "any" } },
+    ],
+  });
   u.types.set("W", { id: "W", module: "m", kind: "data", params: 0, ctors: ["W"] });
-  u.ctors.set("W", { id: "W", type: "W", rep: "struct", fields: [{ name: "hi", ty: U32 }, { name: "lo", ty: U32 }] });
+  u.ctors.set("W", {
+    id: "W",
+    type: "W",
+    rep: "struct",
+    fields: [
+      { name: "hi", ty: U32 },
+      { name: "lo", ty: U32 },
+    ],
+  });
   u.types.set("V", { id: "V", module: "m", kind: "data", params: 0, ctors: ["V"] });
-  u.ctors.set("V", { id: "V", type: "V", rep: "struct", fields: [{ name: "a", ty: W }, { name: "b", ty: W }] });
+  u.ctors.set("V", {
+    id: "V",
+    type: "V",
+    rep: "struct",
+    fields: [
+      { name: "a", ty: W },
+      { name: "b", ty: W },
+    ],
+  });
   return u;
 }
 const lit = (value: number): Node => ({ $: "Lit", value, ty: U32 });
@@ -33,7 +57,17 @@ const match = (on: Var, arms: Arm[]): Node => ({ $: "Match", on: ref(on), arms, 
 const call = (def: string, ty: Ty, ...args: Node[]): Node => ({ $: "Call", def, args, ty });
 const jump = (ty: Ty, ...args: Node[]): Node => ({ $: "Jump", to: 0, args, ty });
 const let_ = (v: Var, val: Node, body: Node): Node => ({ $: "Let", v, val, body, ty: body.ty });
-const zero = (on: Var, then: Node, pred: Var, other: Node): Node => ({ $: "Match", on: ref(on), num: "U32", arms: [{ pat: { k: "lit", value: 0 }, body: then }, { pat: { k: "default" }, body: let_(pred, prim("-", ref(on), lit(1)), other) }], ty: then.ty }) as Node;
+const zero = (on: Var, then: Node, pred: Var, other: Node): Node =>
+  ({
+    $: "Match",
+    on: ref(on),
+    num: "U32",
+    arms: [
+      { pat: { k: "lit", value: 0 }, body: then },
+      { pat: { k: "default" }, body: let_(pred, prim("-", ref(on), lit(1)), other) },
+    ],
+    ty: then.ty,
+  }) as Node;
 
 type In = { id: string; params: Var[]; ret: Ty; body: Node; loop?: boolean; with?: string[] };
 // The pass over the defs; its bodies and twins as defs of the unit, validated. What each def and twin became, and the notes.
@@ -194,9 +228,11 @@ test("products: a loop twin does not hop if that would drop an existing split", 
   const [a, b, seed] = ["a", "b", "seed"].map((hint) => fresh(u, hint, PP));
   const out = run(u, [
     {
-      id: "walk", params: [n, a, b], ret: U32, loop: true,
-      body: zero(n, match(a, [arm("Tuple", [a0, a1], match(b, [arm("Tuple", [b0, b1], prim("+", ref(a0), ref(a1), ref(b0), ref(b1)))]))]), pred,
-        jump(U32, ref(pred), { $: "Prim", op: "opaque-pair", args: [ref(pred)], ty: PP }, make("Tuple", PP, ref(pred), lit(1)))),
+      id: "walk",
+      params: [n, a, b],
+      ret: U32,
+      loop: true,
+      body: zero(n, match(a, [arm("Tuple", [a0, a1], match(b, [arm("Tuple", [b0, b1], prim("+", ref(a0), ref(a1), ref(b0), ref(b1)))]))]), pred, jump(U32, ref(pred), { $: "Prim", op: "opaque-pair", args: [ref(pred)], ty: PP }, make("Tuple", PP, ref(pred), lit(1)))),
     },
     { id: "use", params: [seed], ret: U32, body: call("walk", U32, lit(2), make("Tuple", PP, lit(3), lit(4)), ref(seed)) },
   ]);

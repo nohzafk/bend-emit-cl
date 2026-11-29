@@ -19,19 +19,14 @@ export function loop_of(k: Name): Name[] {
         if (cal !== null && cal !== CLO_APPLY) {
           const at = stack.indexOf(cal);
           self ||= cal === d;
-          low = Math.min(
-            low,
-            at >= 0 ? at : C.FL.loops.has(cal) ? low : visit(cal),
-          );
+          low = Math.min(low, at >= 0 ? at : C.FL.loops.has(cal) ? low : visit(cal));
         }
         return false;
       });
     }
     if (low === id) {
       const all = stack.splice(id);
-      all.forEach((fn) =>
-        C.FL.loops.set(fn, all.length > 1 || self ? all : []),
-      );
+      all.forEach((fn) => C.FL.loops.set(fn, all.length > 1 || self ? all : []));
     }
     return low;
   };
@@ -41,9 +36,7 @@ export function loop_of(k: Name): Name[] {
 export function file_book(roots: Name[]): void {
   for (const k of OWNED) {
     if (tld_of(k) && !tld_of(k).b) {
-      die(
-        `${Bend.name_key(k)} is a name the compiler encodes itself: name yours apart`,
-      );
+      die(`${Bend.name_key(k)} is a name the compiler encodes itself: name yours apart`);
     }
   }
   roots.forEach((r) => C.FL.srcs.add(r));
@@ -77,4 +70,3 @@ export function file_book(roots: Name[]): void {
     });
   }
 }
-

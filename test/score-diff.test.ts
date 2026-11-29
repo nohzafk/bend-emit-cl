@@ -72,14 +72,7 @@ test("two directories: the tables of the same name, meta.txt first, raw tables l
     "static.tsv": tsv(["module", "bytes", "bforce"], ["base", "10", "1"], ["TOTAL", "10", "1"]),
     "notes.raw.tsv": tsv(["module", "where", "note"], ["base", "g", "y"]),
   });
-  expect(diffPaths(a, b, 0.05)).toEqual([
-    "meta.txt\temitter\tvalue\taaa\tbbb\t-\t-",
-    "meta.txt: 1 of 2 rows differ",
-    `old.tsv: only in ${a}`,
-    "static.tsv\tbase\tbforce\t4\t1\t-3\t0.25",
-    "static.tsv\tTOTAL\tbforce\t4\t1\t-3\t0.25",
-    "static.tsv: 2 of 2 rows differ",
-  ]);
+  expect(diffPaths(a, b, 0.05)).toEqual(["meta.txt\temitter\tvalue\taaa\tbbb\t-\t-", "meta.txt: 1 of 2 rows differ", `old.tsv: only in ${a}`, "static.tsv\tbase\tbforce\t4\t1\t-3\t0.25", "static.tsv\tTOTAL\tbforce\t4\t1\t-3\t0.25", "static.tsv: 2 of 2 rows differ"]);
   expect(diffPaths(path.join(a, "static.tsv"), path.join(a, "static.tsv"), 0.05)).toEqual(["static.tsv: 0 of 2 rows differ"]);
 });
 

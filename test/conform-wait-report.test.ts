@@ -17,16 +17,27 @@ async function compare(core: string, build: string, lisp: string, replay = false
     const log = path.join(dir, "lisp-runs");
     fs.writeFileSync(file, `import Base\n\n${core}`);
     fs.writeFileSync(bend, `#!/bin/sh\nprintf '%s\n' '#!/bin/sh' "${build}" > "$3"\nchmod +x "$3"\n`, { mode: 0o755 });
-    fs.writeFileSync(sbcl, '#!/bin/sh\n' + lisp, { mode: 0o755 });
-    if (replay) fs.writeFileSync(path.join(dir, "record.json"), JSON.stringify({
-      core: "core.bend", selfContained: true, modules: null, function: "f", kind: "diff",
-      seed: 1, cases: 1, input: { shrunk: { values: [{ t: "num", v: 1 }] } },
-    }));
+    fs.writeFileSync(sbcl, "#!/bin/sh\n" + lisp, { mode: 0o755 });
+    if (replay)
+      fs.writeFileSync(
+        path.join(dir, "record.json"),
+        JSON.stringify({
+          core: "core.bend",
+          selfContained: true,
+          modules: null,
+          function: "f",
+          kind: "diff",
+          seed: 1,
+          cases: 1,
+          input: { shrunk: { values: [{ t: "num", v: 1 }] } },
+        }),
+      );
     const args = replay ? ["--repro", dir, "--fn-timeout", "0.5"] : [file, "--no-record", "--cases", "3"];
     const p = Bun.spawn([process.execPath, path.join(root, "test/conformance.ts"), ...args], {
-      env: { ...process.env, BEND: bend, SBCL: sbcl, REAL_SBCL: process.env.SBCL ?? "sbcl", CASE_LOG: log,
-        CONFORM_NATIVE_CASE_SECS: "0.5", CONFORM_LISP_CASE_SECS: "0.2" },
-      stdout: "pipe", stderr: "pipe", timeout: 2_800,
+      env: { ...process.env, BEND: bend, SBCL: sbcl, REAL_SBCL: process.env.SBCL ?? "sbcl", CASE_LOG: log, CONFORM_NATIVE_CASE_SECS: "0.5", CONFORM_LISP_CASE_SECS: "0.2" },
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 2_800,
     });
     const [code, out, err] = await Promise.all([p.exited, new Response(p.stdout).text(), new Response(p.stderr).text()]);
     if (err || code === 143) throw new Error(`exit ${code}\n${err}\n${out}`);
@@ -38,13 +49,16 @@ async function compare(core: string, build: string, lisp: string, replay = false
 
 // Let real SBCL wait in f, then force the whole driver to exit before g answers.
 test("a failed Lisp driver spends its waits before the fallback", async () => {
-  const r = await compare(`@unsafe
+  const r = await compare(
+    `@unsafe
 def f(n: U32) -> U32:
   f(n)
 
 def g(n: U32) -> U32:
   7
-`, "echo 'Out{[7, 7, 7], [7, 7, 7]}'", String.raw`
+`,
+    "echo 'Out{[7, 7, 7], [7, 7, 7]}'",
+    String.raw`
 for file; do :; done
 rows=$(grep -Fc 'format t "[~{' "$file")
 if [ "$rows" -eq 2 ]; then
@@ -57,7 +71,8 @@ else
   echo g >> "$CASE_LOG"
 fi
 exec "$REAL_SBCL" "$@"
-`);
+`,
+  );
   expect(r.out).toContain("LISP LANE FAILED on the whole file");
   expect(r.lispRuns).toEqual(["full", "g"]);
   expect(r.out.match(/^WAITED 0\.2 s: the Lisp, f\(/gm)).toHaveLength(2);

@@ -23,10 +23,14 @@ try {
   for (const id of order.split(/\r?\n/)) {
     if (id === "") continue;
     const text = readFileSync(join(genDir, id + ".lisp"), "utf8");
-    const code = rewriteDefbendOptions(text.replace(/^;; bend: .*\n/gm, ""), ({ options }) =>
-      options.some(isOriginOption) ? options.filter((option) => !isOriginOption(option)) : undefined);
+    const code = rewriteDefbendOptions(text.replace(/^;; bend: .*\n/gm, ""), ({ options }) => (options.some(isOriginOption) ? options.filter((option) => !isOriginOption(option)) : undefined));
     const bytes = Buffer.byteLength(code);
-    let defs = 0, forces = 0, thunks = 0, pc = 0, calls = 0, baseCalls = 0;
+    let defs = 0,
+      forces = 0,
+      thunks = 0,
+      pc = 0,
+      calls = 0,
+      baseCalls = 0;
     for (const _ of readLisp(text, false, {
       onList(form, start) {
         // Count column-zero defs, including the runtime's feature-guarded defs.
@@ -42,9 +46,13 @@ try {
           if (call[1] === basePackage) baseCalls++;
         }
       },
-    })) { /* consume */ }
+    })) {
+      /* consume */
+    }
     const counts = [bytes, defs, forces, thunks, pc, calls, baseCalls];
-    counts.forEach((count, i) => { totals[i] += count; });
+    counts.forEach((count, i) => {
+      totals[i] += count;
+    });
     rows.push([id, ...counts].join("\t"));
   }
 } catch (error) {

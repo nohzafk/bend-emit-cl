@@ -29,12 +29,23 @@ test("size: operations, calls and arms weigh; variables, constants, bindings and
   const match: Extract<Node, { $: "Match" }> = {
     $: "Match",
     on: ref(p),
-    arms: [{ pat: { k: "ctor", ctor: "Nil", fields: [] }, body: lit(0) }, { pat: { k: "ctor", ctor: "Cons", fields: [h, tl] }, body: ref(h) }],
+    arms: [
+      { pat: { k: "ctor", ctor: "Nil", fields: [] }, body: lit(0) },
+      { pat: { k: "ctor", ctor: "Cons", fields: [h, tl] }, body: ref(h) },
+    ],
     ty: U32,
   };
   expect(size(match)).toBe(2);
   // Two non-bare arms, two operations, one read field.
-  expect(size({ ...match, arms: [{ ...match.arms[0]!, body: prim("add", ref(p), lit(1)) }, { ...match.arms[1]!, body: prim("add", ref(h), lit(1)) }] })).toBe(5);
+  expect(
+    size({
+      ...match,
+      arms: [
+        { ...match.arms[0]!, body: prim("add", ref(p), lit(1)) },
+        { ...match.arms[1]!, body: prim("add", ref(h), lit(1)) },
+      ],
+    }),
+  ).toBe(5);
   const row = (value: number): { pat: { k: "lit"; value: number }; body: Node } => ({ pat: { k: "lit", value }, body: lit(value * 7) });
   expect(size({ $: "Match", on: ref(p), arms: [row(0), row(1), row(2), row(3)], ty: U32 })).toBe(1);
 });
@@ -90,8 +101,13 @@ test("decide: in a unit of very many defs a def referred to once is held back, u
 
 const jump = (...args: Node[]): Node => ({ $: "Jump", to: 0, args, ty: U32 });
 const match = (zero: Node, other: Node): Node => ({
-  $: "Match", on: ref(p), ty: U32,
-  arms: [{ pat: { k: "lit", value: 0 }, body: zero }, { pat: { k: "default" }, body: other }],
+  $: "Match",
+  on: ref(p),
+  ty: U32,
+  arms: [
+    { pat: { k: "lit", value: 0 }, body: zero },
+    { pat: { k: "default" }, body: other },
+  ],
 });
 const loop = (body: Node, rest: Partial<InlineIn> = {}): InlineIn => def("loop", body, { loop: ["loop"], ...rest });
 const heavy = def("heavy", ops(5));
@@ -116,7 +132,10 @@ test("round inline: calling only on a returning Match arm does not count", () =>
 });
 
 const stateMatch = (...bodies: Node[]): Extract<Node, { $: "Match" }> => ({
-  $: "Match", on: ref(p), num: "U32", ty: U32,
+  $: "Match",
+  on: ref(p),
+  num: "U32",
+  ty: U32,
   arms: bodies.map((body, i) => ({ pat: i === bodies.length - 1 ? { k: "default" } : { k: "lit", value: i }, body })),
 });
 const states = [def("a", ops(5)), def("b", ops(5)), def("c", ops(5))];
@@ -137,7 +156,9 @@ test("round inline: a two-arm U32 state match still intersects the arms", () => 
 test("round inline: a three-arm constructor state match still intersects the arms", () => {
   const state = fresh(u, "state", { k: "adt", id: "State", args: [] });
   const body: Node = {
-    $: "Match", on: ref(state), ty: U32,
+    $: "Match",
+    on: ref(state),
+    ty: U32,
     arms: ["A", "B", "C"].map((ctor, i) => ({ pat: { k: "ctor", ctor, fields: [] }, body: stateJumps[i]! })),
   };
   expectRounds(decide([...states, loop(body)], false, stateLimits), [], []);
@@ -203,7 +224,14 @@ test("round inline: the round limit uses expansion weight, not body weight", () 
 test("round inline: only the kept loop itself is named by the outer loop", () => {
   const inner = def("inner", jump(prim("add", ops(5), call("heavy"))), { loop: ["inner"] });
   const r = decide([heavy, inner, loop(jump(call("inner")))], false, limits);
-  expectRounds(r, [["inner", ["heavy"]], ["loop", ["inner"]]], ["heavy", "inner"]);
+  expectRounds(
+    r,
+    [
+      ["inner", ["heavy"]],
+      ["loop", ["inner"]],
+    ],
+    ["heavy", "inner"],
+  );
 });
 
 test("round inline: a named loop contributes its own full weight", () => {
@@ -221,7 +249,14 @@ test("round inline: what the outer loop names counts inside a named loop too", (
   const inner = def("inner", match(call("heavy"), jump(call("tick"))), { loop: ["inner"] });
   const run = (caller: number) => decide([heavy, tick, inner, loop(jump(call("heavy"), call("inner")))], false, { ...limits, caller });
   const under = run(29);
-  expectRounds(under, [["inner", ["tick"]], ["loop", ["heavy", "inner"]]], ["heavy", "inner", "tick"]);
+  expectRounds(
+    under,
+    [
+      ["inner", ["tick"]],
+      ["loop", ["heavy", "inner"]],
+    ],
+    ["heavy", "inner", "tick"],
+  );
   // Inner alone: match 2 + call 2 + jump 2 + call 2 + tick 5.
   expect(under.full.get("inner")).toBe(13);
   // Outer: jump 2 + call 2 + heavy 5 + call 2 + inner (8 + heavy 5 + tick 5).
@@ -257,7 +292,14 @@ test("round inline: loops name the same shared helper in either order", () => {
   const ab = decide([heavy, small, a, b], false, limits);
   const ba = decide([heavy, small, b, a], false, limits);
   expect(ab.takes).toEqual(ba.takes);
-  expectRounds(ab, [["loop", ["heavy"]], ["other", ["heavy"]]], ["heavy"]);
+  expectRounds(
+    ab,
+    [
+      ["loop", ["heavy"]],
+      ["other", ["heavy"]],
+    ],
+    ["heavy"],
+  );
 });
 
 test("round inline: a size-inline def called in every round is not kept", () => {

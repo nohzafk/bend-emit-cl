@@ -41,13 +41,7 @@ export function configure(o: { names?: string }): void {
   if (o.names) namesLoad(o.names);
 }
 
-
-export async function emitCl(
-  corePath: string,
-  outDir: string,
-  pkgOverride?: string,
-  opts?: { arena?: boolean; report?: readonly string[]; debug?: boolean; image?: Manifest; pruneBase?: boolean },
-): Promise<{ lispPath: string; exports: string[]; pub: Record<Name, string>; report: string[] }> {
+export async function emitCl(corePath: string, outDir: string, pkgOverride?: string, opts?: { arena?: boolean; report?: readonly string[]; debug?: boolean; image?: Manifest; pruneBase?: boolean }): Promise<{ lispPath: string; exports: string[]; pub: Record<Name, string>; report: string[] }> {
   C.ARENA = Boolean(opts?.arena);
   C.DEBUG = Boolean(opts?.debug);
   C.ARENA_REPORT = [];

@@ -60,8 +60,14 @@ export function reportLocal(v: string): string {
   if (k !== undefined) return k;
   const cut = v.indexOf("$");
   if (cut > 0 && C.FL.locals.has(v.slice(0, cut))) {
-    const parts = v.slice(cut + 1).split("$").map((s) => (s === "f" ? "first" : "second"));
-    return `the ${parts.reverse().map((p) => `${p} component`).join(" of the ")} of ${C.FL.locals.get(v.slice(0, cut))}`;
+    const parts = v
+      .slice(cut + 1)
+      .split("$")
+      .map((s) => (s === "f" ? "first" : "second"));
+    return `the ${parts
+      .reverse()
+      .map((p) => `${p} component`)
+      .join(" of the ")} of ${C.FL.locals.get(v.slice(0, cut))}`;
   }
   return v;
 }
@@ -76,23 +82,7 @@ export function file_new(book: Bend.Book) {
     teles: new Map<HTerm, { doms: Dom[]; ret: HTerm }>(),
     keys: new WeakMap<HTerm, string>(),
     ids: new Map<string, string>(),
-    taken: new Set(
-      [
-        "$pc",
-        "t",
-        "nil",
-        "cond",
-        "let",
-        "let*",
-        "prog",
-        "go",
-        "return",
-        "psetq",
-        "defun",
-        "lambda",
-        "funcall",
-      ].map((s) => s.toLowerCase()),
-    ),
+    taken: new Set(["$pc", "t", "nil", "cond", "let", "let*", "prog", "go", "return", "psetq", "defun", "lambda", "funcall"].map((s) => s.toLowerCase())),
     locals: new Map<string, Name>(),
     // the locals hold made for a value the Bend source did not name (the report says so)
     held: new Set<string>(),
@@ -108,4 +98,3 @@ export function file_new(book: Bend.Book) {
     usedAdts: new Set<Name>(),
   };
 }
-

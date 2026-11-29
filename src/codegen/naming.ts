@@ -96,11 +96,8 @@ export function isBaseData(k: Name, kind: "ctor" | "type"): boolean {
   const adt = kind === "ctor" ? C.FL.book.ctrs[k]?.f : k;
   if (adt === undefined) return false;
   const t = C.FL.book.tlds[adt];
-  return Boolean(
-    t?.$ === "ADT" && t.b && !CL_OPTIMIZED[adt] && !WORDS[adt] && !["Sigma", "String", "Word.Nil", "Word.Con", "IO.OP", "Cmp"].includes(adt),
-  );
+  return Boolean(t?.$ === "ADT" && t.b && !CL_OPTIMIZED[adt] && !WORDS[adt] && !["Sigma", "String", "Word.Nil", "Word.Con", "IO.OP", "Cmp"].includes(adt));
 }
-
 
 export const POLICY = "(declaim (optimize (speed 3) (safety 1) (debug 0)))";
 export const POLICY_DEBUG = "(declaim (optimize (speed 1) (safety 3) (debug 2)))";
@@ -108,17 +105,10 @@ export const POLICY_DEBUG = "(declaim (optimize (speed 1) (safety 3) (debug 2)))
 export const DEBUG_MARK = "*debug-runtime*";
 const policy = (): string => (C.DEBUG ? POLICY_DEBUG : POLICY);
 // the declare of a body too big for the file's policy
-export const hugeDecl = (): string =>
-  C.DEBUG
-    ? "(declare (optimize (speed 1) (safety 3) (debug 2) (compilation-speed 2)))\n  "
-    : "(declare (optimize (speed 1) (safety 1) (debug 0) (compilation-speed 2)))\n  ";
+export const hugeDecl = (): string => (C.DEBUG ? "(declare (optimize (speed 1) (safety 3) (debug 2) (compilation-speed 2)))\n  " : "(declare (optimize (speed 1) (safety 1) (debug 0) (compilation-speed 2)))\n  ");
 const RUNTIME_FREEZE = "#+sbcl (declaim (sb-ext:freeze-type tuple lt eq-cmp gt wnil wcon bthunk bstr-slice bstr-cat))";
 // CL_RUNTIME with the policy of this run
-export const clRuntime = (): string =>
-  CL_RUNTIME.replace(POLICY, policy()).replace(
-    "(deftype bend-string-val () '(or bend-str bstr-slice bstr-cat))",
-    `(deftype bend-string-val () '(or bend-str bstr-slice bstr-cat))\n${RUNTIME_FREEZE}`,
-  );
+export const clRuntime = (): string => CL_RUNTIME.replace(POLICY, policy()).replace("(deftype bend-string-val () '(or bend-str bstr-slice bstr-cat))", `(deftype bend-string-val () '(or bend-str bstr-slice bstr-cat))\n${RUNTIME_FREEZE}`);
 
 // The runtime as a file of its own. It exports every name it defines (a
 // function, a macro, a variable, a type), found by asking the image and not
@@ -216,7 +206,10 @@ export function symtab() {
   const stemOf = (k: Name) => {
     const i = k.indexOf(":");
     if (i < 0) return null;
-    const parts = k.slice(0, i).split("/").filter((p) => p && p !== "." && p !== "..");
+    const parts = k
+      .slice(0, i)
+      .split("/")
+      .filter((p) => p && p !== "." && p !== "..");
     const last = parts.at(-1) === "core" ? parts.at(-2) : parts.at(-1);
     return clCtorSym(last ?? "mod");
   };
@@ -247,12 +240,7 @@ function symtabOf(keys: Name[], stemOf: (k: Name) => string | null): Symtab {
     const ctr = C.FL.book.ctrs[k];
     const slots = ctr_live(ctr).map(([, f]) => clSlotSym(f));
     const nullary = slots.length === 0;
-    const okCtr = (s: string) =>
-      free(s) &&
-      free(`make-${s}`) &&
-      free(`${s}-p`) &&
-      (!nullary || free(`+${s}+`)) &&
-      slots.every((sl) => free(`${s}-${sl}`));
+    const okCtr = (s: string) => free(s) && free(`make-${s}`) && free(`${s}-p`) && (!nullary || free(`+${s}+`)) && slots.every((sl) => free(`${s}-${sl}`));
     const sym = pickWith(clCtorSym(js_tag(k)), stemOf(k), okCtr);
     used.add(sym);
     used.add(`make-${sym}`);
@@ -403,7 +391,6 @@ export function clPublicSym(name: string): string {
 export function clExactSym(name: string): string {
   return name.replace(/\./g, "-").toLowerCase();
 }
-
 
 /** A struct slot is declared with its Lisp type when its default value is of that type: the scalars, the strings, a list, or t. */
 export function slotDeclared(ty: string): boolean {

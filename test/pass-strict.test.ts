@@ -93,7 +93,11 @@ const def = (id: string, params: Var[], body: Node, rest: Partial<DefIn> = {}): 
 
 test("unreadOnSomePath: a callee may leave a parameter unread while its caller demands another", () => {
   const x = v("x");
-  const unread = unreadOnSomePath(defs(() => [def("g", [x], call("f", ref(x), prim("add", ref(x), lit(1))))]), ops, 10);
+  const unread = unreadOnSomePath(
+    defs(() => [def("g", [x], call("f", ref(x), prim("add", ref(x), lit(1))))]),
+    ops,
+    10,
+  );
   expect(unread.get("f")).toEqual([false, true]);
   expect(unread.get("g")).toEqual([false]);
 });

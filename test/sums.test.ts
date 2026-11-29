@@ -88,7 +88,6 @@ const MAIN = 1863688;
 // A million rounds of case b: the loop is a loop, not a recursion that exhausts the default control stack.
 const MILLION: Row = ["case_b", [1, 4000000000, 1000000], 1786157696];
 
-
 function sbclArgs() {
   const sbcl = Bun.spawnSync(["sh", path.join(ROOT, "tools/check-sbcl.sh")]);
   expect(sbcl.exitCode, sbcl.stderr.toString()).toBe(0);
@@ -102,8 +101,7 @@ const caseOf = (letter: string) => ROWS.filter(([fn]) => fn.startsWith("case_" +
 // The text of a limit: the Nat cap, and an Array too large to allocate.
 const CAP = "bend: a Nat past the largest immediate 2^48-1";
 const ALLOC = "more than this Lisp can allocate";
-const signals = (form: string, text: string) =>
-  `(assert (search ${JSON.stringify(text)} (handler-case (progn ${form} "no signal") (error (e) (princ-to-string e)))) () "expected ${text} from ~a" ${JSON.stringify(form)})`;
+const signals = (form: string, text: string) => `(assert (search ${JSON.stringify(text)} (handler-case (progn ${form} "no signal") (error (e) (princ-to-string e)))) () "expected ${text} from ~a" ${JSON.stringify(form)})`;
 
 describe("sums fixture", () => {
   let tmp = "";

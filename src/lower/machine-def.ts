@@ -29,7 +29,12 @@ function loopArmValuesOnDemand(k: Name): Node {
 function bodyOf(k: Name, names: Scope, values: Node, head: Def = headOf(k)): Node {
   try {
     const own = headOf(k);
-    const machine = bodyMachine(head, values, own.params.map((p) => p.v), names);
+    const machine = bodyMachine(
+      head,
+      values,
+      own.params.map((p) => p.v),
+      names,
+    );
     // BEND_EMIT_IR_DUMP=<file>: each body in both phases, appended each time it is lowered; before that, once, the
     // value-phase body as it was before the passes, where they changed it
     if (process.env.BEND_EMIT_IR_DUMP) appendFileSync(process.env.BEND_EMIT_IR_DUMP, `(body ${JSON.stringify(Bend.name_key(k))}\n  (:params${head.params.map((p) => ` (${varShow(p.v)} ${tyShow(p.v.ty)})`).join("")})\n  (:values ${nodeShow(values)})\n  (:machine ${nodeShow(machine)}))\n`);

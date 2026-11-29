@@ -32,11 +32,15 @@ export function lowerDefValues(k: Name): Def {
 export function rebuildDefValues(head: Def): Node {
   const lowered = valuesOf(head);
   const notes: PassNote[] = [];
-  head.values = rebuild({
-    u: C.UNIT,
-    say: (text) => notes.push({ pass: "rebuild", text }),
-    name: (v) => reportLocal(v.hint),
-  }, head, lowered);
+  head.values = rebuild(
+    {
+      u: C.UNIT,
+      say: (text) => notes.push({ pass: "rebuild", text }),
+      name: (v) => reportLocal(v.hint),
+    },
+    head,
+    lowered,
+  );
   if (notes.length > 0) C.PASS_NOTES.set(head.id, notes);
   if (process.env.BEND_EMIT_IR_DUMP && head.values !== lowered) appendFileSync(process.env.BEND_EMIT_IR_DUMP, `(lowered ${JSON.stringify(Bend.name_key(head.id))} ${nodeShow(lowered)})\n`);
   return head.values;

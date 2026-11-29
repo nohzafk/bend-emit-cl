@@ -84,7 +84,6 @@ function kindAt(k: Name, xs: HTerm[]): TypeD["kind"] {
   }
 }
 
-
 /** The unit must be well formed, or the emit stops. */
 export function unitCheck(): void {
   const errs = validate(C.UNIT);
@@ -244,7 +243,6 @@ export function defClTypes(d: Def): { params: string[]; results: string[] } {
   const results = d.ret.k === "values" ? d.ret.of.map(clTy) : [clTy(d.ret)];
   return { params, results };
 }
-
 
 /**
  * The Lisp type a read from untyped storage is told, or null. A type that is one of several structs is not told:

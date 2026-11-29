@@ -195,7 +195,7 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
           });
         }
         case "Prim":
-          if (ops.pick(n)) return (go(n.args[0]!, n, VAL), go(n.args[1]!, n, w), go(n.args[2]!, n, w));
+          if (ops.pick(n)) return go(n.args[0]!, n, VAL), go(n.args[1]!, n, w), go(n.args[2]!, n, w);
       }
       children(n).forEach((c) => go(c, n, VAL));
     };
@@ -215,7 +215,7 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
       d.params.forEach((p, i) => {
         if (!isProd(cur[i]!)) return;
         const r = useOf(d.body, p, cur[i]!, cx, retT.get(d.id)!, (why) => say(d.id, `declined: ${param(d, i)}: ${why}`));
-        if (!repEq(r, cur[i]!)) ((cur[i] = r), (changed = true));
+        if (!repEq(r, cur[i]!)) (cur[i] = r), (changed = true);
       });
     }
   }
@@ -243,16 +243,15 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
           }
           return;
         }
-        if (ops.pick(n) && n.$ === "Prim") return (ends(n.args[1]!, env), ends(n.args[2]!, env));
+        if (ops.pick(n) && n.$ === "Prim") return ends(n.args[1]!, env), ends(n.args[2]!, env);
         if (n.$ === "Jump" || n.$ === "Fail") return;
         r = join(r, given(n, env));
       };
       ends(d.body, new Map(d.params.map((p, i) => [p, S.get(d.id)![i]!])));
       r = meet(r, retT.get(d.id)!);
-      if (!repEq(r, R.get(d.id) ?? VAL)) (R.set(d.id, r), (changed = true));
+      if (!repEq(r, R.get(d.id) ?? VAL)) R.set(d.id, r), (changed = true);
     }
   }
-
 
   if (process.env.BEND_EMIT_P_TABLES) for (const d of defs) say(d.id, `S ${JSON.stringify(S.get(d.id))} R ${JSON.stringify(R.get(d.id) ?? null)}`);
   // ---- twins, as calls ask for them ----
@@ -286,7 +285,7 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
     if (id === g || twins.has(id)) return id;
     const d = by.get(g);
     if (!d || multi(d) || failed.has(id)) return null;
-    if ((count.get(g) ?? 0) >= VARIANTS) return (say(g, `declined: twin ${ops.fn(g, sig)}: ${VARIANTS} twins already made for this def`), null);
+    if ((count.get(g) ?? 0) >= VARIANTS) return say(g, `declined: twin ${ops.fn(g, sig)}: ${VARIANTS} twins already made for this def`), null;
     const retTy = isProd(sig.ret) ? leafTys(u, d.ret, sig.ret) : null;
     if (isProd(sig.ret) && !retTy) return null;
     count.set(g, (count.get(g) ?? 0) + 1);
@@ -313,11 +312,11 @@ export function products(u: Unit, defs: readonly ProdDef[], ops: ProdOps): Produ
           // a choice gives one value: it is read apart whole, which a Jump in it does not allow
           let jumps = false;
           if (ops.pick(x)) eachJump(x, () => (jumps = true));
-          if (jumps) return ((why ??= "an end of its body is a choice that holds a Jump"), x);
+          if (jumps) return (why ??= "an end of its body is a choice that holds a Jump"), x;
           const direct = x.$ === "Call" || x.$ === "Prim" ? give(x, rep) : null;
           if (direct) return direct;
           const f = flatArgs(flatCx, [x], [rep], () => "an end of the body");
-          if (typeof f === "string") return ((why ??= f), x);
+          if (typeof f === "string") return (why ??= f), x;
           return f.wrap({ $: "Values", vals: f.args, ty });
         },
         {

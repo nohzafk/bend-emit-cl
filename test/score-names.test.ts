@@ -105,8 +105,11 @@ test("omits in-package and declarations other than ftype", () => {
 });
 
 test.each([
-  ["eval-when", "(:load-toplevel)"], ["progn", ""], ["macrolet", "((not-a-body () nil))"],
-  ["let", "((not-a-body nil))"], ["locally", ""],
+  ["eval-when", "(:load-toplevel)"],
+  ["progn", ""],
+  ["macrolet", "((not-a-body () nil))"],
+  ["let", "((not-a-body nil))"],
+  ["locally", ""],
 ])("reads the body of %s as top-level forms", (operator, args) => {
   const dir = fixture(operator, { [a]: `(${operator} ${args} (defun Nested (x) x))` }, [a]);
   expect(score(dir)).toEqual({ code: 0, out: output(row("fun", "nested", "(x)"), row("order", a, "1")), err: "" });
@@ -127,20 +130,12 @@ test("reads conditionals, characters, quoted symbols and quote syntax", () => {
 #+another (defun unknown ())
 #-second (defvar negative 1)`;
   const dir = fixture("syntax", { [a]: text }, [a]);
-  expect(score(dir)).toEqual({ code: 0, err: "", out: output(
-    row("fun", "|odd;name|", String.raw`(&optional (x #\)) (y #\;) (s "(text)"))`),
-    row("order", a, "1"),
-    row("other", "#+another", "(defun unknown ())"),
-    row("other", "#+second", "(defvar negative 1)"),
-  ) });
+  expect(score(dir)).toEqual({ code: 0, err: "", out: output(row("fun", "|odd;name|", String.raw`(&optional (x #\)) (y #\;) (s "(text)"))`), row("order", a, "1"), row("other", "#+another", "(defun unknown ())"), row("other", "#+second", "(defvar negative 1)")) });
 });
 
 test("sorts by kind, name and detail in each module, preserving module order", () => {
   const dir = fixture("sort", { [a]: "(defun z ()) (defmethod x ((y z))) (defgeneric x (y))", [b]: "" });
-  expect(score(dir)).toEqual({ code: 0, err: "", out: output(
-    row("fun", "x", "((y z))"), row("fun", "x", "(y)"), row("fun", "z", "()"),
-    row("order", a, "1"), row("order", b, "2", b),
-  ) });
+  expect(score(dir)).toEqual({ code: 0, err: "", out: output(row("fun", "x", "((y z))"), row("fun", "x", "(y)"), row("fun", "z", "()"), row("order", a, "1"), row("order", b, "2", b)) });
 });
 
 test("compares equal directories without writing a diff", () => {
@@ -149,10 +144,7 @@ test("compares equal directories without writing a diff", () => {
 
 test("reports only the changed parameter list", () => {
   const changed = image("parameters", source.replace("(n 3)", "(n 4)"));
-  expect(score(gen, "--against", changed)).toEqual({ code: 1, err: "", out: output(
-    "- " + row("fun", "public", "(thing &optional (n 3))"),
-    "+ " + row("fun", "public", "(thing &optional (n 4))"),
-  ) });
+  expect(score(gen, "--against", changed)).toEqual({ code: 1, err: "", out: output("- " + row("fun", "public", "(thing &optional (n 3))"), "+ " + row("fun", "public", "(thing &optional (n 4))")) });
 });
 
 test("reports only the removed export", () => {
@@ -162,31 +154,24 @@ test("reports only the removed export", () => {
 
 test("reports only the renamed struct slot", () => {
   const changed = image("slot", source.replace("(right nil)", "(other nil)"));
-  expect(score(gen, "--against", changed)).toEqual({ code: 1, err: "", out: output(
-    "- " + row("struct", "pair", "make-pair left right"),
-    "+ " + row("struct", "pair", "make-pair left other"),
-  ) });
+  expect(score(gen, "--against", changed)).toEqual({ code: 1, err: "", out: output("- " + row("struct", "pair", "make-pair left right"), "+ " + row("struct", "pair", "make-pair left other")) });
 });
 
 test("reports swapped ORDER positions in the first directory's order", () => {
   const changed = image("swapped", source, [b, a]);
-  expect(score(gen, "--against", changed)).toEqual({ code: 1, err: "", out: output(
-    "- " + row("order", a, "1"), "+ " + row("order", a, "2"),
-    "- " + row("order", b, "2", b), "+ " + row("order", b, "1", b),
-  ) });
+  expect(score(gen, "--against", changed)).toEqual({ code: 1, err: "", out: output("- " + row("order", a, "1"), "+ " + row("order", a, "2"), "- " + row("order", b, "2", b), "+ " + row("order", b, "1", b)) });
 });
 
 test("groups extra modules after the first directory's modules", () => {
   const dir = fixture("extra", { [b]: "(defun extra () nil)", third: "" }, ["third", b]);
   const base = fixture("fewer", { [b]: "(defun extra () nil)" }, [b]);
-  expect(score(base, "--against", dir)).toEqual({ code: 1, err: "", out: output(
-    "- " + row("order", b, "1", b), "+ " + row("order", b, "2", b),
-    "+ " + row("order", "third", "1", "third"),
-  ) });
+  expect(score(base, "--against", dir)).toEqual({ code: 1, err: "", out: output("- " + row("order", b, "1", b), "+ " + row("order", b, "2", b), "+ " + row("order", "third", "1", "third")) });
 });
 
 test.each([
-  ["directory", "no-dir", ""], ["ORDER", "no-order", "ORDER"], ["module", "no-module", "z-first.lisp"],
+  ["directory", "no-dir", ""],
+  ["ORDER", "no-order", "ORDER"],
+  ["module", "no-module", "z-first.lisp"],
 ])("exits 2 on a missing %s", (kind, path, missing) => {
   const dir = join(tmp, path);
   if (kind === "ORDER") mkdirSync(dir);
@@ -194,29 +179,38 @@ test.each([
   expect(score(dir)).toEqual({ code: 2, out: "", err: `Missing path: ${join(dir, missing)}\n` });
 });
 
-test.each([[], ["dir", "--against"], ["a", "--other", "b"], ["a", "--against", "b", "extra"]])(
-  "exits 2 with usage for bad arguments %j", (...args) => {
-    expect(score(...args)).toEqual({ code: 2, out: "", err: "Usage: bun bench/score-names.ts <gen-dir> [--against <gen-dir>]\n" });
-  },
-);
+test.each([[], ["dir", "--against"], ["a", "--other", "b"], ["a", "--against", "b", "extra"]])("exits 2 with usage for bad arguments %j", (...args) => {
+  expect(score(...args)).toEqual({ code: 2, out: "", err: "Usage: bun bench/score-names.ts <gen-dir> [--against <gen-dir>]\n" });
+});
 
 test("lists equivalent public defun and defbend names and ftypes", () => {
-  const old = fixture("old-def", { [a]: `
+  const old = fixture(
+    "old-def",
+    {
+      [a]: `
 (declaim (ftype (function (list) (values list &optional)) elevate))
 (defun elevate (x) x)
 (declaim (ftype (function (t) *) call-it))
 (defun call-it (f) (funcall f))
 (declaim (ftype (function (t) (values a b &optional)) split))
-(defun split (x) (values x x))` }, [a]);
-  const bend = fixture("new-def", { [a]: `
+(defun split (x) (values x x))`,
+    },
+    [a],
+  );
+  const bend = fixture(
+    "new-def",
+    {
+      [a]: `
 (bend.rt:defbend (elevate :inline :kept) ((x list)) list x)
 (defbend call-it ((f t)) * (funcall f))
-(defbend split ((x t)) (values a b) (values x x))` }, [a]);
-  expect(score(old)).toEqual({ code: 0, err: "", out: output(
-    row("ftype", "call-it", "(function (t) *)"),
-    row("ftype", "elevate", "(function (list) (values list &optional))"),
-    row("ftype", "split", "(function (t) (values a b &optional))"),
-    row("fun", "call-it", "(f)"), row("fun", "elevate", "(x)"), row("fun", "split", "(x)"), row("order", a, "1"),
-  ) });
+(defbend split ((x t)) (values a b) (values x x))`,
+    },
+    [a],
+  );
+  expect(score(old)).toEqual({
+    code: 0,
+    err: "",
+    out: output(row("ftype", "call-it", "(function (t) *)"), row("ftype", "elevate", "(function (list) (values list &optional))"), row("ftype", "split", "(function (t) (values a b &optional))"), row("fun", "call-it", "(f)"), row("fun", "elevate", "(x)"), row("fun", "split", "(x)"), row("order", a, "1")),
+  });
   expect(score(bend)).toEqual(score(old));
 });

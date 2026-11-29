@@ -14,38 +14,71 @@ const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURE = path.join(import.meta.dir, "fixtures", "bounded.bend");
 const CLI = path.join(ROOT, "src", "emit-cl.ts");
 const MODES = ["on", "off"] as const;
-type Mode = typeof MODES[number];
+type Mode = (typeof MODES)[number];
 type Arg = number | boolean;
 type Row = [args: Arg[], expected: number];
 
 // A Bend driver calls each case with these inputs and returns its results, including both pair components.
 // The driver is built with `bend driver.bend -o driver`: Bend's interpreter can run out of stack at depth 256.
 const ROWS: Record<string, Row[]> = {
-  a: [[[2], 227], [[4294967295], 4294967280]],
-  b: [[[3, 0], 3], [[3, 5], 940]],
-  c: [[[4, false], 260], [[4, true], 261]],
-  d: [[[5, false], 13], [[5, true], 12]],
-  e: [[[0], 31], [[6], 223]],
-  f: [[[0, 7], 17], [[6, 7], 21]],
-  h: [[[11, 2, false], 126], [[3, 0, true], 14]],
-  i: [[[false, 8], 2870404916], [[true, 8], 1160168967]],
+  a: [
+    [[2], 227],
+    [[4294967295], 4294967280],
+  ],
+  b: [
+    [[3, 0], 3],
+    [[3, 5], 940],
+  ],
+  c: [
+    [[4, false], 260],
+    [[4, true], 261],
+  ],
+  d: [
+    [[5, false], 13],
+    [[5, true], 12],
+  ],
+  e: [
+    [[0], 31],
+    [[6], 223],
+  ],
+  f: [
+    [[0, 7], 17],
+    [[6, 7], 21],
+  ],
+  h: [
+    [[11, 2, false], 126],
+    [[3, 0, true], 14],
+  ],
+  i: [
+    [[false, 8], 2870404916],
+    [[true, 8], 1160168967],
+  ],
   j: [[[], 128000]],
-  k: [[[3], 13], [[7], 17]],
-  l: [[[3], 14], [[7], 18]],
+  k: [
+    [[3], 13],
+    [[7], 17],
+  ],
+  l: [
+    [[3], 14],
+    [[7], 18],
+  ],
   m: [[[], 19]],
-  n: [[[3], 24], [[7], 56]],
+  n: [
+    [[3], 24],
+    [[7], 56],
+  ],
   o: [[[], 128756]],
 };
-const PAIRS = [[0, 35, 24], [9, 116, 267]] as const;
+const PAIRS = [
+  [0, 35, 24],
+  [9, 116, 267],
+] as const;
 const MAIN = 2870663931;
 const CAP = "bend: a Nat past the largest immediate 2^48-1";
 const ALLOC = "more than this Lisp can allocate";
 
-const call = (fn: string, args: readonly Arg[]) =>
-  `(bend.bounded:${fn}${args.map((x) => x === true ? " t" : x === false ? " nil" : " " + x).join("")})`;
-const signals = (form: string, text: string) =>
-  `(assert (search ${JSON.stringify(text)} (handler-case (progn ${form} "no signal") (error (e) (princ-to-string e)))) () "expected ${text} from ~a" ${JSON.stringify(form)})`;
-
+const call = (fn: string, args: readonly Arg[]) => `(bend.bounded:${fn}${args.map((x) => (x === true ? " t" : x === false ? " nil" : " " + x)).join("")})`;
+const signals = (form: string, text: string) => `(assert (search ${JSON.stringify(text)} (handler-case (progn ${form} "no signal") (error (e) (princ-to-string e)))) () "expected ${text} from ~a" ${JSON.stringify(form)})`;
 
 describe("bounded recursion", () => {
   let tmp = "";
@@ -80,8 +113,7 @@ describe("bounded recursion", () => {
 
   const body = (mode: Mode, name: string) => defBody(variants[mode].lisp, name);
   const caller = (mode: Mode, letter: string) => body(mode, "$case_" + letter);
-  const noTwin = (mode: Mode, name: string) =>
-    expect(hasDef(variants[mode].lisp, name + "$st"), `${mode}: ${name}$st`).toBe(false);
+  const noTwin = (mode: Mode, name: string) => expect(hasDef(variants[mode].lisp, name + "$st"), `${mode}: ${name}$st`).toBe(false);
   const frameLoop = (mode: Mode, name: string) => expect(body(mode, name)).toContain("(frame-loop (");
   const calls = (code: string, name: string) => code.split("(" + name + " ").length - 1;
   function twin(name: string, selfCalls: number): string {
@@ -99,9 +131,14 @@ describe("bounded recursion", () => {
     expect(r.exitCode, r.stdout.toString() + r.stderr.toString()).toBe(0);
   }
 
-  const values = (mode: Mode, letter: string) => run(mode, ROWS[letter].map(([args, expected]) =>
-    `(assert (= ${call("case-" + letter, args)} ${expected}))`));
-  const compare = (letter: string) => { for (const mode of MODES) values(mode, letter); };
+  const values = (mode: Mode, letter: string) =>
+    run(
+      mode,
+      ROWS[letter].map(([args, expected]) => `(assert (= ${call("case-" + letter, args)} ${expected}))`),
+    );
+  const compare = (letter: string) => {
+    for (const mode of MODES) values(mode, letter);
+  };
 
   test("a: literal fuel calls a tree-building twin with two recursive calls", () => {
     twin("$tree_grow", 2);
@@ -162,10 +199,10 @@ describe("bounded recursion", () => {
     for (const mode of MODES) {
       noTwin(mode, "$pair_go");
       expect(caller(mode, "g")).toContain("($pair_go 5 ");
-      run(mode, PAIRS.flatMap(([x, lo, hi]) => [
-        `(assert (equal (multiple-value-list (bend.bounded::$case_g$mv ${x})) '(${lo} ${hi})))`,
-        `(let ((p ${call("case-g", [x])})) (assert (= (bend.bounded::tuple-fst p) ${lo})) (assert (= (bend.bounded::tuple-snd p) ${hi})))`,
-      ]));
+      run(
+        mode,
+        PAIRS.flatMap(([x, lo, hi]) => [`(assert (equal (multiple-value-list (bend.bounded::$case_g$mv ${x})) '(${lo} ${hi})))`, `(let ((p ${call("case-g", [x])})) (assert (= (bend.bounded::tuple-fst p) ${lo})) (assert (= (bend.bounded::tuple-snd p) ${hi})))`]),
+      );
     }
   });
 
@@ -259,7 +296,10 @@ describe("bounded recursion", () => {
   test("--report frames: only eligible literal calls count toward the bounded specialization", () => {
     const stack = "applied, 1 call that names its depth: a twin that calls itself on the machine stack";
     const lines = (mode: Mode, def: string) => variants[mode].report.split("\n").filter((l) => l.startsWith("frames " + def + " "));
-    for (const [name, symbol] of [["tree.grow", "$tree_grow"], ["edge.go", "$edge_go"]]) {
+    for (const [name, symbol] of [
+      ["tree.grow", "$tree_grow"],
+      ["edge.go", "$edge_go"],
+    ]) {
       const report = `frames ${name} [${symbol}]: ${stack}`;
       expect(lines("on", name).filter((l) => l.includes("machine stack"))).toEqual([report]);
       expect(lines("off", name)).toEqual(lines("on", name).filter((l) => l !== report));
@@ -275,20 +315,29 @@ describe("bounded recursion", () => {
 const natLit = (value: number): Node => ({ $: "Lit", value, ty: NAT });
 const natCall = (def: string, ...args: Node[]): Node => ({ $: "Call", def, args, ty: NAT });
 function counter(wrongFuel = false, u = unitNew(), id = "counter") {
-  const fuel = fresh(u, "fuel", NAT), other = fresh(u, "other", NAT), pred = fresh(u, "pred", NAT);
+  const fuel = fresh(u, "fuel", NAT),
+    other = fresh(u, "other", NAT),
+    pred = fresh(u, "pred", NAT);
   const d: BoundedDef = {
-    id, params: [fuel, other], ret: NAT, loop: [id],
-    body: { $: "Match", num: "Nat", on: ref(fuel), ty: NAT, arms: [
-      { pat: { k: "lit", value: 0 }, body: ref(other) },
-      { pat: { k: "lit", value: 1, fields: [pred] },
-        body: { $: "Prim", op: "nat_add", ty: NAT, args: [natCall(id, ref(wrongFuel ? other : pred), ref(other)), natLit(1)] } },
-    ] },
+    id,
+    params: [fuel, other],
+    ret: NAT,
+    loop: [id],
+    body: {
+      $: "Match",
+      num: "Nat",
+      on: ref(fuel),
+      ty: NAT,
+      arms: [
+        { pat: { k: "lit", value: 0 }, body: ref(other) },
+        { pat: { k: "lit", value: 1, fields: [pred] }, body: { $: "Prim", op: "nat_add", ty: NAT, args: [natCall(id, ref(wrongFuel ? other : pred), ref(other)), natLit(1)] } },
+      ],
+    },
   };
   return { u, d, other, pred };
 }
 
-const literalCaller = (id: string, target: string, fuel: number): BoundedDef =>
-  ({ id, params: [], ret: NAT, loop: [], body: natCall(target, natLit(fuel), natLit(0)) });
+const literalCaller = (id: string, target: string, fuel: number): BoundedDef => ({ id, params: [], ret: NAT, loop: [], body: natCall(target, natLit(fuel), natLit(0)) });
 
 test("bounded IR: 257 as a Nat Lit is rejected even though 256 is accepted", () => {
   const { u, d } = counter();
@@ -301,7 +350,6 @@ test("bounded IR: 257 as a Nat Lit is rejected even though 256 is accepted", () 
 test("bounded IR: another Nat variable is not the predecessor", () => {
   expect(fuelOf(counter(true).d)).toBe(-1);
 });
-
 
 test("bounded IR: a body fits at the width limit, but not one node past it", () => {
   const { u, d } = counter();
@@ -370,7 +418,8 @@ test("bounded IR: a jump to another def of a loop is followed as a call is", () 
   const m = d.body;
   if (m.$ !== "Match") throw new Error("expected a Nat match");
   m.arms[0] = { ...m.arms[0]!, body: natCall("ping", ref(other)) };
-  const n = fresh(u, "n", NAT), k = fresh(u, "k", NAT);
+  const n = fresh(u, "n", NAT),
+    k = fresh(u, "k", NAT);
   // ping jumps to pong, and only pong calls the fuel def again
   const ping: BoundedDef = { id: "ping", params: [n], ret: NAT, loop: ["ping", "pong"], body: { $: "Jump", to: 1, args: [ref(n)], ty: NAT } };
   const pong: BoundedDef = { id: "pong", params: [k], ret: NAT, loop: ["ping", "pong"], body: natCall(d.id, ref(k), natLit(0)) };

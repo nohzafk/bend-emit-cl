@@ -15,7 +15,16 @@ function unit(): Unit {
   const u = unitNew();
   u.modules.set("m", { id: "m", pkg: "bend.m", file: "m.bend" });
   u.types.set("T", { id: "T", module: "m", kind: "data", params: 0, ctors: ["X", "Y", "Z"] });
-  for (const k of ["X", "Y"]) u.ctors.set(k, { id: k, type: "T", rep: "struct", fields: [{ name: "a", ty: U32 }, { name: "b", ty: U32 }] });
+  for (const k of ["X", "Y"])
+    u.ctors.set(k, {
+      id: k,
+      type: "T",
+      rep: "struct",
+      fields: [
+        { name: "a", ty: U32 },
+        { name: "b", ty: U32 },
+      ],
+    });
   u.ctors.set("Z", { id: "Z", type: "T", rep: "struct", fields: ["a", "b", "c"].map((name) => ({ name, ty: U32 })) });
   return u;
 }

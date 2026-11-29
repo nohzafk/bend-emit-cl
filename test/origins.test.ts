@@ -12,7 +12,11 @@ import { emitCl, type Origin } from "../src/emit-cl.ts";
 const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURES = path.join(ROOT, "test/fixtures");
 // a conformance run's bend driver (_conform_*.bend) is no fixture: test.sh runs those beside these tests
-const NAMES = fs.readdirSync(FIXTURES).filter((f) => f.endsWith(".bend") && !f.startsWith("_conform")).map((f) => f.slice(0, -5)).sort();
+const NAMES = fs
+  .readdirSync(FIXTURES)
+  .filter((f) => f.endsWith(".bend") && !f.startsWith("_conform"))
+  .map((f) => f.slice(0, -5))
+  .sort();
 const ARENA = new Set(["arena"]);
 
 type Emitted = { lisp: string; map: { package: string; functions: Record<string, Origin> } };
@@ -42,11 +46,17 @@ test("origins: each compiled def has header metadata and a matching source map e
     const cut = lisp.indexOf("; ---- Compiled Definitions ----");
     expect(cut, name).toBeGreaterThan(0);
     expect(lisp, name).not.toContain(";; bend:");
-    expect(defs(lisp.slice(0, cut)).every((d) => d.options.length === 0), name).toBe(true);
+    expect(
+      defs(lisp.slice(0, cut)).every((d) => d.options.length === 0),
+      name,
+    ).toBe(true);
     const compiled = defs(lisp.slice(cut));
     expect(compiled.length, name).toBeGreaterThan(0);
     expect(map.package, name).toBe(`bend.${name}`);
-    expect(compiled.map((d) => d.name.toUpperCase()), name).toEqual(Object.keys(map.functions));
+    expect(
+      compiled.map((d) => d.name.toUpperCase()),
+      name,
+    ).toEqual(Object.keys(map.functions));
     for (const { name: sym, options } of compiled) {
       const { def, line, variant } = map.functions[sym.toUpperCase()]!;
       const from = [":from", JSON.stringify(def), JSON.stringify(name + ":" + line)];
@@ -59,7 +69,10 @@ test("origins: each compiled def has header metadata and a matching source map e
       }
       const expected = [...(entry ? [":entry"] : []), from, ...(twin ? [twin] : [])];
       expect(options.slice(-expected.length), sym).toEqual(expected);
-      expect(options.slice(0, -expected.length).every((x) => typeof x === "string" && [":inline", ":kept", ":shared-slots"].includes(x)), sym).toBe(true);
+      expect(
+        options.slice(0, -expected.length).every((x) => typeof x === "string" && [":inline", ":kept", ":shared-slots"].includes(x)),
+        sym,
+      ).toBe(true);
     }
   }
 });

@@ -89,7 +89,7 @@ export function originResolver(seen: Map<string, string | null>, pubs: Map<strin
     const rel = path.relative(rootReal, file);
     const shown = rel.startsWith("..") || path.isAbsolute(rel) ? file : rel;
     const variant = variants.length ? variants.join(", ") : null;
-    const moduleId = C.IMAGE ? (t.b ? "base" : C.IMAGE.mods.get(ns)?.id ?? stem(file)) : inputId;
+    const moduleId = C.IMAGE ? (t.b ? "base" : (C.IMAGE.mods.get(ns)?.id ?? stem(file))) : inputId;
     return { mapEntry: { def, file: shown, line: at[0], variant }, moduleId, entry };
   };
   return (name) => {
@@ -118,17 +118,19 @@ export function originResolver(seen: Map<string, string | null>, pubs: Map<strin
 // Put the options in the header and collect the sidecar under the names SBCL
 // prints for the symbols. The resolver uses flat names in an image.
 export function withOrigins(texts: string[], resolve: (name: string) => ResolvedOrigin, out: Map<string, Origin>): string[] {
-  return texts.map((text) => rewriteDefbendOptions(text, ({ name, options }) => {
-    const { mapEntry, moduleId, entry, twin } = resolve(C.IMAGE ? imageFlat(name) : name);
-    const sym = name.toUpperCase();
-    if (out.has(sym)) die(`two defuns of ${name}`);
-    out.set(sym, mapEntry);
-    const notes: Form[] = [];
-    if (entry) notes.push(":entry");
-    notes.push([":from", clQuoteString(mapEntry.def), clQuoteString(moduleId + ":" + mapEntry.line)]);
-    if (twin) notes.push([":twin", ...(twin.parent === undefined ? [] : [twin.parent]), clQuoteString(twin.description)]);
-    return [...options, ...notes];
-  }));
+  return texts.map((text) =>
+    rewriteDefbendOptions(text, ({ name, options }) => {
+      const { mapEntry, moduleId, entry, twin } = resolve(C.IMAGE ? imageFlat(name) : name);
+      const sym = name.toUpperCase();
+      if (out.has(sym)) die(`two defuns of ${name}`);
+      out.set(sym, mapEntry);
+      const notes: Form[] = [];
+      if (entry) notes.push(":entry");
+      notes.push([":from", clQuoteString(mapEntry.def), clQuoteString(moduleId + ":" + mapEntry.line)]);
+      if (twin) notes.push([":twin", ...(twin.parent === undefined ? [] : [twin.parent]), clQuoteString(twin.description)]);
+      return [...options, ...notes];
+    }),
+  );
 }
 
 export function writeOriginMap(lispPath: string, pkg: string, fns: Map<string, Origin>): void {

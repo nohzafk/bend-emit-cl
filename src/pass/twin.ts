@@ -179,7 +179,7 @@ export function splitTwin(u: Unit, d: TwinIn, reps: readonly Rep[], cx: Partial<
     (x) => {
       if (x.$ !== "Jump") return x;
       const f = flatArgs(fcx, x.args, reps, (i) => `the argument for parameter ${i + 1} at a call of itself`);
-      if (typeof f === "string") return ((why ??= f), x);
+      if (typeof f === "string") return (why ??= f), x;
       return f.wrap({ ...x, args: f.args });
     },
     { ...BINDING_MATCH_ENDS, choice: cx.pick },

@@ -47,23 +47,16 @@ test("an image is these files and no other", () => {
   };
   walk(dir);
   // report.txt is this file's; a .fasl is of a test that loaded the image
-  expect(all.filter((f) => f !== "report.txt" && !f.endsWith(".fasl")).sort()).toEqual([
-    "NAMES.json",
-    "a.lisp",
-    "a.map.json",
-    "base.lisp",
-    "base.map.json",
-    "c.lisp",
-    "c.map.json",
-    "lib/b.lisp",
-    "lib/b.map.json",
-    "runtime.lisp",
-    "runtime.map.json",
-  ]);
+  expect(all.filter((f) => f !== "report.txt" && !f.endsWith(".fasl")).sort()).toEqual(["NAMES.json", "a.lisp", "a.map.json", "base.lisp", "base.map.json", "c.lisp", "c.map.json", "lib/b.lisp", "lib/b.map.json", "runtime.lisp", "runtime.map.json"]);
 });
 
 test("an image has a file and a package for Base and for each module, under the module's id", () => {
-  for (const [m, pkg] of [["base", "bend.base"], ["a", "bend.a"], ["lib/b", "bend.lib.b"], ["c", "bend.c"]] as const) {
+  for (const [m, pkg] of [
+    ["base", "bend.base"],
+    ["a", "bend.a"],
+    ["lib/b", "bend.lib.b"],
+    ["c", "bend.c"],
+  ] as const) {
     expect(file(m)).toContain(`(defpackage #:${pkg}\n  (:use #:cl #:bend.runtime)`);
     expect(JSON.parse(fs.readFileSync(path.join(dir, m + ".map.json"), "utf8")).package).toBe(pkg);
   }
@@ -123,9 +116,7 @@ test("a record is filled in place unless a module's defs reach an @unsafe def: B
     expect(r.out).toContain("reuse bump [$forks_bump]: declined: parameter b: a module of the image reaches an @unsafe def, Array.fork, which may use a record twice");
     const forks = fs.readFileSync(path.join(tmp, "forks.lisp"), "utf8");
     const base = fs.readFileSync(path.join(tmp, "base.lisp"), "utf8");
-    expect(requireDef(base, "$map_bit_go$mv$cur0").options).toContainEqual([
-      ":twin", "$map_bit_go$mv", '"pair result in two values, string taken as a cursor"',
-    ]);
+    expect(requireDef(base, "$map_bit_go$mv$cur0").options).toContainEqual([":twin", "$map_bit_go$mv", '"pair result in two values, string taken as a cursor"']);
     expect(forks).not.toContain("setf");
     expect(forks).toContain("(v 0 :type bend-nat :read-only t)");
   } finally {
@@ -135,16 +126,19 @@ test("a record is filled in place unless a module's defs reach an @unsafe def: B
 
 async function evalImage(dir: string, modules: string[], form: string, clean: string[] = []) {
   const script = path.join(dir, "run.lisp");
-  fs.writeFileSync(script, [
-    ...["runtime", "base", ...modules].map((m) => {
-      const source = JSON.stringify(path.join(dir, m + ".lisp"));
-      if (!clean.includes(m)) return `(load (compile-file ${source}))`;
-      return `(multiple-value-bind (fasl warnings-p failure-p) (compile-file ${source})
+  fs.writeFileSync(
+    script,
+    [
+      ...["runtime", "base", ...modules].map((m) => {
+        const source = JSON.stringify(path.join(dir, m + ".lisp"));
+        if (!clean.includes(m)) return `(load (compile-file ${source}))`;
+        return `(multiple-value-bind (fasl warnings-p failure-p) (compile-file ${source})
                   (when (or warnings-p failure-p) (error "Compilation was not clean: ~a" ${source}))
                   (load fasl))`;
-    }),
-    form,
-  ].join("\n"));
+      }),
+      form,
+    ].join("\n"),
+  );
   const proc = Bun.spawn([SBCL, "--script", script], { stdout: "pipe", stderr: "pipe", timeout: 120_000 });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { out, err, code };
@@ -155,34 +149,37 @@ test.each([
   ["collect", "nil", "(3 3 3)"],
   ["buffer", '""', '"xxx!"'],
   ["frame", "0", "7"],
-])("%s-loop inlines across image packages", async (kind, seed, expected) => {
-  const a = file("a");
-  const c = file("c");
-  const callee = `$loop_${kind}`;
-  const caller = `$run_${kind}`;
-  const entry = `run-${kind}`;
-  const def = requireDef(a, callee);
-  expect(def.inline).toBe(true);
-  const loop = def.body.at(-1);
-  expect(Array.isArray(loop) && loop[0]).toBe(`${kind}-loop`);
-  expect(defBody(c, caller)).toContain(`(declare (inline bend.a::${callee}))`);
-  expect(defBody(c, caller)).toContain(`(bend.a::${callee} `);
+])(
+  "%s-loop inlines across image packages",
+  async (kind, seed, expected) => {
+    const a = file("a");
+    const c = file("c");
+    const callee = `$loop_${kind}`;
+    const caller = `$run_${kind}`;
+    const entry = `run-${kind}`;
+    const def = requireDef(a, callee);
+    expect(def.inline).toBe(true);
+    const loop = def.body.at(-1);
+    expect(Array.isArray(loop) && loop[0]).toBe(`${kind}-loop`);
+    expect(defBody(c, caller)).toContain(`(declare (inline bend.a::${callee}))`);
+    expect(defBody(c, caller)).toContain(`(bend.a::${callee} `);
 
-  // Compile just this caller in c's package so an error in another caller cannot mask its result.
-  const module = `c-${kind}`;
-  const source = path.join(dir, module + ".lisp");
-  const header = c.slice(0, defs(c)[0]!.start);
-  fs.writeFileSync(source, [header, defText(c, caller), defText(c, entry)].join("\n"));
-  try {
-    const { out, err, code } = await evalImage(dir, ["a", module],
-      `(format t "~%RESULT ~s~%" (bend.c:${entry} 1 3 ${seed}))`, ["a", module]);
-    expect(code, err).toBe(0);
-    expect(out.split("\n").find((l) => l.startsWith("RESULT"))).toBe(`RESULT ${expected}`);
-  } finally {
-    fs.rmSync(source, { force: true });
-    fs.rmSync(path.join(dir, module + ".fasl"), { force: true });
-  }
-}, 30_000);
+    // Compile just this caller in c's package so an error in another caller cannot mask its result.
+    const module = `c-${kind}`;
+    const source = path.join(dir, module + ".lisp");
+    const header = c.slice(0, defs(c)[0]!.start);
+    fs.writeFileSync(source, [header, defText(c, caller), defText(c, entry)].join("\n"));
+    try {
+      const { out, err, code } = await evalImage(dir, ["a", module], `(format t "~%RESULT ~s~%" (bend.c:${entry} 1 3 ${seed}))`, ["a", module]);
+      expect(code, err).toBe(0);
+      expect(out.split("\n").find((l) => l.startsWith("RESULT"))).toBe(`RESULT ${expected}`);
+    } finally {
+      fs.rmSync(source, { force: true });
+      fs.rmSync(path.join(dir, module + ".fasl"), { force: true });
+    }
+  },
+  30_000,
+);
 
 describe("loop macros ignore foreign type names", () => {
   let localDir = "";
@@ -200,25 +197,28 @@ describe("loop macros ignore foreign type names", () => {
     ["collect", "collect", "collect", "(8 3)"],
     ["save", "frame", "save", "11"],
     ["yield", "frame", "yield", "11"],
-  ])("%s module compiles cleanly and computes its result", async (module, kind, name, expected) => {
-    const source = fs.readFileSync(path.join(localDir, module + ".lisp"), "utf8");
-    const loop = flatBody(source, "$walk");
-    const type = `bend.foreign::${name}`;
-    expect(loop).toContain(`(${kind}-loop `);
-    const typeAt = loop.indexOf(`(the ${type} `);
-    expect(typeAt).toBeGreaterThan(-1);
-    expect(loop.indexOf(`(${name} `)).toBeGreaterThan(typeAt);
-    if (name === "yield") {
-      // The unwinder reads a saved foreign value under its type before calling the hole.
-      expect(loop).toMatch(/\(resume \(\([^ ]+ bend\.foreign::yield\)\) \(yield /);
-    }
+  ])(
+    "%s module compiles cleanly and computes its result",
+    async (module, kind, name, expected) => {
+      const source = fs.readFileSync(path.join(localDir, module + ".lisp"), "utf8");
+      const loop = flatBody(source, "$walk");
+      const type = `bend.foreign::${name}`;
+      expect(loop).toContain(`(${kind}-loop `);
+      const typeAt = loop.indexOf(`(the ${type} `);
+      expect(typeAt).toBeGreaterThan(-1);
+      expect(loop.indexOf(`(${name} `)).toBeGreaterThan(typeAt);
+      if (name === "yield") {
+        // The unwinder reads a saved foreign value under its type before calling the hole.
+        expect(loop).toMatch(/\(resume \(\([^ ]+ bend\.foreign::yield\)\) \(yield /);
+      }
 
-    const { out, err, code } = await evalImage(localDir, ["foreign", module],
-      `(format t "~%RESULT ~s~%" (bend.${module}:start 3))`, ["foreign", module]);
-    expect(code, err).toBe(0);
-    expect(err).not.toMatch(/warning/i);
-    expect(out.split("\n").find((l) => l.startsWith("RESULT"))).toBe(`RESULT ${expected}`);
-  }, 30_000);
+      const { out, err, code } = await evalImage(localDir, ["foreign", module], `(format t "~%RESULT ~s~%" (bend.${module}:start 3))`, ["foreign", module]);
+      expect(code, err).toBe(0);
+      expect(err).not.toMatch(/warning/i);
+      expect(out.split("\n").find((l) => l.startsWith("RESULT"))).toBe(`RESULT ${expected}`);
+    },
+    30_000,
+  );
 });
 
 test("the image loads in SBCL in the manifest's order and computes what the modules define", async () => {
@@ -235,7 +235,10 @@ test("the image loads in SBCL in the manifest's order and computes what the modu
     "(bend.a:box-v (bend.a:bump (bend.a:make-box 1 2)))",
   ];
   const { out, err, code } = await evalImage(dir, ["a", "lib/b", "c"], `(format t "~%RESULT ~s~%" (list ${forms.join(" ")}))`);
-  expect(out.split("\n").find((l) => l.startsWith("RESULT")), err + out.slice(-2000)).toBe("RESULT (24 7 5 25 T NIL 6 7 NIL 2)");
+  expect(
+    out.split("\n").find((l) => l.startsWith("RESULT")),
+    err + out.slice(-2000),
+  ).toBe("RESULT (24 7 5 25 T NIL 6 7 NIL 2)");
   expect(code).toBe(0);
 }, 120_000);
 
@@ -250,15 +253,18 @@ test("an image resolves a hash import from BendHub's cache to the manifest's mod
     fs.writeFileSync(path.join(cached, "m.bend"), ["import Base", "import ./half.bend as H", "", "def twice(+n: U32) -> U32:", "  (H.half(n) + (n * 2 : U32) : U32)", ""].join("\n"));
     fs.writeFileSync(path.join(tmp, "core.bend"), ["import Base", `import ${hash}/m.bend as M`, "", "def run(+n: U32) -> U32:", "  (M.twice(n) + 1 : U32)", ""].join("\n"));
     const manifest = path.join(tmp, "image.json");
-    fs.writeFileSync(manifest, JSON.stringify({
-      runtime: "bend.runtime",
-      base: { package: "bend.base", file: "base.lisp" },
-      modules: [
-        { id: "half", package: "hub.half", source: path.join(cached, "half.bend") },
-        { id: "m", package: "hub.m", source: path.join(cached, "m.bend") },
-        { id: "core", package: "hub.core", source: "core.bend" },
-      ],
-    }));
+    fs.writeFileSync(
+      manifest,
+      JSON.stringify({
+        runtime: "bend.runtime",
+        base: { package: "bend.base", file: "base.lisp" },
+        modules: [
+          { id: "half", package: "hub.half", source: path.join(cached, "half.bend") },
+          { id: "m", package: "hub.m", source: path.join(cached, "m.bend") },
+          { id: "core", package: "hub.core", source: "core.bend" },
+        ],
+      }),
+    );
     const out = path.join(tmp, "out");
     const image = Bun.spawnSync([process.execPath, CLI, "--image", manifest, out], { env: { ...process.env, BEND_LIB: lib } });
     expect(image.exitCode, image.stderr.toString()).toBe(0);
@@ -275,7 +281,7 @@ test("an image resolves a hash import from BendHub's cache to the manifest's mod
 
 test("Base of an image builds, and Array.fork signals when it uses its array twice", async () => {
   // Array.join is @unsafe and uses each array once: it is emitted as any def.
-  expect(requireDef(file("base"), "$array_join").params).toEqual(["_a_0","_b_0"]);
+  expect(requireDef(file("base"), "$array_join").params).toEqual(["_a_0", "_b_0"]);
   const result = await evalImage(dir, [], '(handler-case (progn (bend.base::$array_fork (vector 1 2)) (write-line "NO ERROR")) (error (e) (format t "ERR: ~a~%" e)))');
   expect(result.code, result.err + "\n" + result.out).toBe(0);
   expect(result.out).toContain("ERR: bend: @unsafe def Array.fork uses a (Array<T>) more than once: duplicating a non-Data value is not supported");
@@ -320,15 +326,47 @@ test("a manifest that lists a module before a module it imports is refused: the 
 });
 
 test("a manifest whose module would be written over another file of the image is refused", () => {
-  expect(refused((m) => { m.modules[0]!.id = "base"; })).toBe("manifest: module base is written to base.lisp, which is the file of Base");
-  expect(refused((m) => { m.modules[0]!.id = "Runtime"; })).toBe("manifest: module Runtime is written to Runtime.lisp, which is the file of the runtime");
-  expect(refused((m) => { m.modules[2]!.id = "A"; })).toBe("manifest: module A is written to A.lisp, which is the file of module a");
+  expect(
+    refused((m) => {
+      m.modules[0]!.id = "base";
+    }),
+  ).toBe("manifest: module base is written to base.lisp, which is the file of Base");
+  expect(
+    refused((m) => {
+      m.modules[0]!.id = "Runtime";
+    }),
+  ).toBe("manifest: module Runtime is written to Runtime.lisp, which is the file of the runtime");
+  expect(
+    refused((m) => {
+      m.modules[2]!.id = "A";
+    }),
+  ).toBe("manifest: module A is written to A.lisp, which is the file of module a");
   // a file of the image as a directory of another
-  expect(refused((m) => { m.modules[2]!.id = "a.lisp/c"; })).toBe("manifest: the file of module a.lisp/c is under a.lisp, which is a file of module a");
-  expect(refused((m) => { m.modules[2]!.id = "A.map.json/c"; })).toBe("manifest: the file of module A.map.json/c is under a.map.json, which is a file of module a");
-  expect(refused((m) => { m.modules[0]!.id = "runtime.lisp/a"; })).toBe("manifest: the file of module runtime.lisp/a is under runtime.lisp, which is a file of the runtime");
-  expect(refused((m) => { m.base.file = "c.lisp/base.lisp"; })).toBe("manifest: the file of Base is under c.lisp, which is a file of module c");
-  expect(refused((m) => { m.base.file = "../base.lisp"; })).toBe("manifest: base.file ../base.lisp: a file name under the output directory that ends in .lisp");
+  expect(
+    refused((m) => {
+      m.modules[2]!.id = "a.lisp/c";
+    }),
+  ).toBe("manifest: the file of module a.lisp/c is under a.lisp, which is a file of module a");
+  expect(
+    refused((m) => {
+      m.modules[2]!.id = "A.map.json/c";
+    }),
+  ).toBe("manifest: the file of module A.map.json/c is under a.map.json, which is a file of module a");
+  expect(
+    refused((m) => {
+      m.modules[0]!.id = "runtime.lisp/a";
+    }),
+  ).toBe("manifest: the file of module runtime.lisp/a is under runtime.lisp, which is a file of the runtime");
+  expect(
+    refused((m) => {
+      m.base.file = "c.lisp/base.lisp";
+    }),
+  ).toBe("manifest: the file of Base is under c.lisp, which is a file of module c");
+  expect(
+    refused((m) => {
+      m.base.file = "../base.lisp";
+    }),
+  ).toBe("manifest: base.file ../base.lisp: a file name under the output directory that ends in .lisp");
 });
 
 test("--image does not take --package", () => {
@@ -374,7 +412,6 @@ test("the conformance harness compiles a module again when its compiled file is 
   expect(r.exitCode).toBe(0);
 }, 120_000);
 
-
 test("the conformance harness names a module's own constructor as the image does, where the module alone would name it otherwise", () => {
   // Base's Some is bend-some in Lisp; alone, a module's own Bend_some would give way to it
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bend-image-own-")));
@@ -411,7 +448,17 @@ test("an @unsafe def of a module that uses another module's record twice is refu
     for (const [core, lib, body] of cores) {
       fs.writeFileSync(path.join(tmp, `${core}.bend`), ["import Base", `import ./${lib}.bend as S`, "", ...body].join("\n"));
       const manifest = path.join(tmp, `${core}.json`);
-      fs.writeFileSync(manifest, JSON.stringify({ runtime: "bend.runtime", base: { package: "bend.base", file: "base.lisp" }, modules: [{ id: lib, package: `unsafe.${lib}`, source: `${lib}.bend` }, { id: core, package: `unsafe.${core}`, source: `${core}.bend` }] }));
+      fs.writeFileSync(
+        manifest,
+        JSON.stringify({
+          runtime: "bend.runtime",
+          base: { package: "bend.base", file: "base.lisp" },
+          modules: [
+            { id: lib, package: `unsafe.${lib}`, source: `${lib}.bend` },
+            { id: core, package: `unsafe.${core}`, source: `${core}.bend` },
+          ],
+        }),
+      );
       const r = run("--image", manifest, path.join(tmp, `out-${core}`));
       expect(r.code, core).toBe(1);
       expect(r.err, core).toMatch(/@unsafe def \S*during uses o \(S\.R\) more than once: duplicating a non-Data value is not supported/);
@@ -476,7 +523,10 @@ test("--prune-base emits only reachable Base defs and ADTs, matches base.prune, 
       "(bend.a:box-v (bend.a:bump (bend.a:make-box 1 2)))",
     ];
     const { out, err, code } = await evalImage(outCli, ["a", "lib/b", "c"], `(format t "~%RESULT ~s~%" (list ${forms.join(" ")}))`);
-    expect(out.split("\n").find((l) => l.startsWith("RESULT")), err + out.slice(-2000)).toBe("RESULT (24 7 5 25 T NIL 6 7 NIL 2)");
+    expect(
+      out.split("\n").find((l) => l.startsWith("RESULT")),
+      err + out.slice(-2000),
+    ).toBe("RESULT (24 7 5 25 T NIL 6 7 NIL 2)");
     expect(code).toBe(0);
 
     // Conformance against Bend passes on pruned image
@@ -538,8 +588,8 @@ test("--prune-base keeps Base ADTs reached only through public signatures, modul
       outDir,
       ["sig"],
       [
-        '(let* ((n (bend.sig:count-results (list (bend.base:make-done 7) (bend.base:make-fail 1))))',
-        '       (c (bend.sig:make-carrier bend.base:+bend-close+))',
+        "(let* ((n (bend.sig:count-results (list (bend.base:make-done 7) (bend.base:make-fail 1))))",
+        "       (c (bend.sig:make-carrier bend.base:+bend-close+))",
         '       (f (bend.sig:parse-f32 "1.5")))',
         '  (format t "~%OUT ~a ~a ~a ~a~%" n (bend.base:bend-close-p (bend.sig:carrier-ev c)) (bend.base:tool-mouse-p bend.base:+tool-mouse+) (bend.base:bend-some-value f)))',
       ].join("\n"),
@@ -554,10 +604,7 @@ test("--prune-base keeps Base ADTs reached only through public signatures, modul
 test("--prune-base with zero Base defs and zero Base ADTs emits a warning-free empty base.lisp", async () => {
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bend-image-prune-empty-")));
   try {
-    fs.writeFileSync(
-      path.join(tmp, "bare.bend"),
-      ["import Base", "", "def inc(+n: U32) -> U32:", "  (n + 1 : U32)", ""].join("\n"),
-    );
+    fs.writeFileSync(path.join(tmp, "bare.bend"), ["import Base", "", "def inc(+n: U32) -> U32:", "  (n + 1 : U32)", ""].join("\n"));
     const manifest = path.join(tmp, "image.json");
     fs.writeFileSync(
       manifest,
@@ -585,13 +632,9 @@ test("--prune-base with zero Base defs and zero Base ADTs emits a warning-free e
     const script = path.join(outDir, "check.lisp");
     fs.writeFileSync(
       script,
-      [
-        ...["runtime", "base", "bare"].map(
-          (m) =>
-            `(multiple-value-bind (fasl warn fail) (compile-file ${JSON.stringify(path.join(outDir, m + ".lisp"))}) (when (or warn fail) (error "compile-file ~a warn=~a fail=~a" ${JSON.stringify(m)} warn fail)) (load fasl))`,
-        ),
-        '(format t "~%INC=~a~%" (bend.bare:inc 41))',
-      ].join("\n"),
+      [...["runtime", "base", "bare"].map((m) => `(multiple-value-bind (fasl warn fail) (compile-file ${JSON.stringify(path.join(outDir, m + ".lisp"))}) (when (or warn fail) (error "compile-file ~a warn=~a fail=~a" ${JSON.stringify(m)} warn fail)) (load fasl))`), '(format t "~%INC=~a~%" (bend.bare:inc 41))'].join(
+        "\n",
+      ),
     );
     const proc = Bun.spawn([SBCL, "--script", script], { stdout: "pipe", stderr: "pipe", timeout: 120_000 });
     const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
@@ -621,5 +664,9 @@ test("--prune-base without --image and non-boolean base.prune are refused", () =
   expect(r.code).toBe(1);
   expect(r.err).toContain("--prune-base is only for --image");
 
-  expect(refused((m) => { (m.base as Record<string, unknown>).prune = "yes"; })).toBe("manifest: base.prune is a boolean");
+  expect(
+    refused((m) => {
+      (m.base as Record<string, unknown>).prune = "yes";
+    }),
+  ).toBe("manifest: base.prune is a boolean");
 });

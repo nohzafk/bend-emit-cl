@@ -49,7 +49,11 @@ export function readReports(dir: string): Line[] {
   walk(dir);
   const lines: Line[] = [];
   for (const file of files.sort()) {
-    const module = path.relative(dir, file).replace(/\.report$/, "").split(path.sep).join("/");
+    const module = path
+      .relative(dir, file)
+      .replace(/\.report$/, "")
+      .split(path.sep)
+      .join("/");
     fs.readFileSync(file, "utf8")
       .split("\n")
       .forEach((text, i) => {
@@ -119,11 +123,6 @@ if (import.meta.main) {
     console.error((e as Error).message);
     process.exit(1);
   }
-  const [head, rows] =
-    flag === "--by-module"
-      ? [["module", "pass", "applied", "declined"], byModule(lines)]
-      : flag === "--reasons"
-        ? [["pass", "count", "reason"], byReason(lines)]
-        : [["pass", "applied", "declined"], byPass(lines)];
+  const [head, rows] = flag === "--by-module" ? [["module", "pass", "applied", "declined"], byModule(lines)] : flag === "--reasons" ? [["pass", "count", "reason"], byReason(lines)] : [["pass", "applied", "declined"], byPass(lines)];
   console.log([head, ...rows].map((r) => r.join("\t")).join("\n"));
 }

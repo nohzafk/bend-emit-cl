@@ -17,10 +17,12 @@ export function showDefbend(name: string, params: string[], types: string[], res
 
 /** Bar later inline defs, and earlier ones when the caller is over budget. */
 export function barredCallsIn(body: Node, over: boolean): string[] {
-  return [...new Set(callTargets(body))].filter((k) => {
-    const flat = name_id("$", k);
-    return C.INLINE_FNS.has(flat) ? over : C.INLINE_ALL.has(flat);
-  }).map(fnSym);
+  return [...new Set(callTargets(body))]
+    .filter((k) => {
+      const flat = name_id("$", k);
+      return C.INLINE_FNS.has(flat) ? over : C.INLINE_ALL.has(flat);
+    })
+    .map(fnSym);
 }
 
 /** The Lisp text of a machine-phase def, including its declarations. */

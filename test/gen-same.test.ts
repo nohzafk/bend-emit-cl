@@ -7,7 +7,7 @@ import { compare, sameFile } from "../bench/gen-same.ts";
 const buf = (s: string) => Buffer.from(s);
 
 test("a .lisp file is the same when only blanks, line breaks and comments differ", () => {
-  expect(sameFile("a.lisp", buf("(defun f (x)\n  ;; note\n  (g x \"a  b\"))\n"), buf("(defun f (x) (g x \"a  b\"))"))).toBeNull();
+  expect(sameFile("a.lisp", buf('(defun f (x)\n  ;; note\n  (g x "a  b"))\n'), buf('(defun f (x) (g x "a  b"))'))).toBeNull();
 });
 
 test("a .lisp file differs when a form does, and the line says where", () => {
@@ -34,11 +34,7 @@ test("two trees: a file in one only and a file that differs each get a line", ()
   put("b", "only-b.lisp", "");
   const { files, lines } = compare(path.join(root, "a"), path.join(root, "b"));
   expect(files).toBe(3);
-  expect(lines).toEqual([
-    "k/y.lisp: at 0.1: 1 | 2",
-    `only-a.lisp: only in ${path.join(root, "a")}`,
-    `only-b.lisp: only in ${path.join(root, "b")}`,
-  ]);
+  expect(lines).toEqual(["k/y.lisp: at 0.1: 1 | 2", `only-a.lisp: only in ${path.join(root, "a")}`, `only-b.lisp: only in ${path.join(root, "b")}`]);
   fs.rmSync(root, { recursive: true });
 });
 

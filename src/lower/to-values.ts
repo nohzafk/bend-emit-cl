@@ -23,8 +23,7 @@ export const unsupported = (why: string): never => {
 };
 
 // A constant: a literal, or a constructor or one of the operations a constant is written with, over constants.
-const ground = (n: Node): boolean =>
-  n.$ === "Lit" || ((n.$ === "Make" || (n.$ === "Prim" && (n.op === P.nil || n.op === P.store || n.op === P.f32Bits || n.op === P.natAdd))) && n.args.every(ground));
+const ground = (n: Node): boolean => n.$ === "Lit" || ((n.$ === "Make" || (n.$ === "Prim" && (n.op === P.nil || n.op === P.store || n.op === P.f32Bits || n.op === P.natAdd))) && n.args.every(ground));
 /** The node is a variable or a constant: an argument that is one is evaluated nowhere. */
 export const bare = (n: Node): boolean => n.$ === "Var" || ground(n);
 
@@ -42,7 +41,12 @@ export function bodyValues(k: Name, head: Def): Node {
   LOOP = head.loop;
   SELF = k;
   IN_LAM = 0;
-  return func(h!, tld_of(k).T, head.params.map((p) => p.v), new Map());
+  return func(
+    h!,
+    tld_of(k).T,
+    head.params.map((p) => p.v),
+    new Map(),
+  );
 }
 
 // The defs of the loop the def being lowered is in: a call of one of them where the def ends is the loop's next round.
@@ -228,20 +232,7 @@ function call(k: Name, args: HTerm[], all: HTerm[] | undefined, live: boolean[] 
   const op = intr ? op_name(k) : "";
   if (op === "bool_and" || op === "bool_or") return { $: "Prim", op: op === "bool_and" ? P.and : P.or, args: [expr(args[0]!, null, env), expr(args[1]!, null, env)], ty: { k: "bool" } };
   if (k === "Bool.pick") {
-    if (C.REPORTING)
-      pickSeen(
-        SELF,
-        args[0] ?? args,
-        args.length !== 3
-          ? `it has ${args.length} arguments, not a test and two values`
-          : tld?.$ !== "Def"
-            ? "Bool.pick is not a def here"
-            : def_foreign(tld)
-              ? "Bool.pick is a foreign Bend def"
-              : !fun_runs(tld)
-                ? "Bool.pick has no body here to run"
-                : null,
-      );
+    if (C.REPORTING) pickSeen(SELF, args[0] ?? args, args.length !== 3 ? `it has ${args.length} arguments, not a test and two values` : tld?.$ !== "Def" ? "Bool.pick is not a def here" : def_foreign(tld) ? "Bool.pick is a foreign Bend def" : !fun_runs(tld) ? "Bool.pick has no body here to run" : null);
     if (args.length === 3 && tld?.$ === "Def" && !def_foreign(tld) && fun_runs(tld)) return poly({ $: "Prim", op: P.if, args: args.map((a) => expr(a, null, env)), ty: ANY }, k, all);
   }
   if (k === CLO_APPLY) return { $: "Apply", f: expr(args[0]!, null, env), args: [expr(args[1]!, null, env)], ty: ANY };

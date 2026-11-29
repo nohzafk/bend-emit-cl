@@ -88,12 +88,13 @@ async function run(cmd: string[], cwd: string, deadline: number) {
   const timeout = deadline - Date.now();
   if (timeout <= 0) throw new Error(`Deadline expired before running ${cmd.join(" ")}`);
   const proc = Bun.spawn(cmd, {
-    cwd, stdout: "pipe", stderr: "pipe", timeout,
+    cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout,
     env: { ...process.env, BEND_NO_TELEMETRY: "1" },
   });
-  const [out, err, code] = await Promise.all([
-    new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
-  ]);
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { out, err, code };
 }
 
@@ -106,49 +107,50 @@ function outcome(result: Awaited<ReturnType<typeof run>>, lane: keyof typeof ALL
   throw new Error(`${lane}: unexpected exit ${result.code} from ${call}:\n${diagnostic}`);
 }
 
-test.skipIf(!bend || !sbcl)("boundary: Lisp does not hit the Nat cap where native Bend answers", async () => {
-  const tmp = fs.mkdtempSync(path.join(ROOT, ".boundary-native-"));
-  try {
-    const fixture = path.join(tmp, "boundary.bend");
-    fs.copyFileSync(path.join(ROOT, "test/fixtures/boundary.bend"), fixture);
-    const { lispPath } = await emitCl(fixture, tmp);
-    const fasl = lispPath.replace(/\.lisp$/, ".fasl");
-    const lispCmd = [sbcl!, "--control-stack-size", "512MB", "--dynamic-space-size", "2048", "--noinform", "--non-interactive"];
-    const compile = await run([...lispCmd, "--eval", `(compile-file ${JSON.stringify(lispPath)} :verbose nil :print nil)`], tmp, Date.now() + ROW_TIMEOUT);
-    expect(compile.code, compile.out + compile.err).toBe(0);
+test.skipIf(!bend || !sbcl)(
+  "boundary: Lisp does not hit the Nat cap where native Bend answers",
+  async () => {
+    const tmp = fs.mkdtempSync(path.join(ROOT, ".boundary-native-"));
+    try {
+      const fixture = path.join(tmp, "boundary.bend");
+      fs.copyFileSync(path.join(ROOT, "test/fixtures/boundary.bend"), fixture);
+      const { lispPath } = await emitCl(fixture, tmp);
+      const fasl = lispPath.replace(/\.lisp$/, ".fasl");
+      const lispCmd = [sbcl!, "--control-stack-size", "512MB", "--dynamic-space-size", "2048", "--noinform", "--non-interactive"];
+      const compile = await run([...lispCmd, "--eval", `(compile-file ${JSON.stringify(lispPath)} :verbose nil :print nil)`], tmp, Date.now() + ROW_TIMEOUT);
+      expect(compile.code, compile.out + compile.err).toBe(0);
 
-    const observed: { call: string; lisp: Outcome; native: Outcome }[] = [];
-    for (const [def, args] of rows) {
-      const deadline = Date.now() + ROW_TIMEOUT;
-      const bendArgs = args.map(a => typeof a === "number" ? `${a}n` : a ? "True{}" : "False{}").join(", ");
-      const call = `${def}(${bendArgs})`;
-      fs.writeFileSync(path.join(tmp, "call.bend"), [
-        "import Base", "import ./boundary.bend as K", "", "def main() -> IO(Unit):",
-        `  IO.print(Nat.show(K.${call}))`, "",
-      ].join("\n"));
-      const build = await run([bend!, "call.bend", "-o", "call"], tmp, deadline);
-      expect(build.code, `build ${call}:\n${build.out}${build.err}`).toBe(0);
-      const native = outcome(await run(["./call"], tmp, deadline), "native", call);
+      const observed: { call: string; lisp: Outcome; native: Outcome }[] = [];
+      for (const [def, args] of rows) {
+        const deadline = Date.now() + ROW_TIMEOUT;
+        const bendArgs = args.map((a) => (typeof a === "number" ? `${a}n` : a ? "True{}" : "False{}")).join(", ");
+        const call = `${def}(${bendArgs})`;
+        fs.writeFileSync(path.join(tmp, "call.bend"), ["import Base", "import ./boundary.bend as K", "", "def main() -> IO(Unit):", `  IO.print(Nat.show(K.${call}))`, ""].join("\n"));
+        const build = await run([bend!, "call.bend", "-o", "call"], tmp, deadline);
+        expect(build.code, `build ${call}:\n${build.out}${build.err}`).toBe(0);
+        const native = outcome(await run(["./call"], tmp, deadline), "native", call);
 
-      const lispDef = def.replace(/[_.]/g, "-");
-      const lispArgs = args.map(a => typeof a === "number" ? a : a ? "t" : "nil").join(" ");
-      const evalForm = `(handler-case (format t "~D~%" (bend.boundary:${lispDef} ${lispArgs}))
+        const lispDef = def.replace(/[_.]/g, "-");
+        const lispArgs = args.map((a) => (typeof a === "number" ? a : a ? "t" : "nil")).join(" ");
+        const evalForm = `(handler-case (format t "~D~%" (bend.boundary:${lispDef} ${lispArgs}))
         (error (e) (format *error-output* "~A~%" e) (sb-ext:exit :code 1)))`;
-      const lisp = outcome(await run([...lispCmd, "--load", fasl, "--eval", evalForm], tmp, deadline), "lisp", call);
-      observed.push({ call, lisp, native });
-    }
-
-    const reversed = observed.filter(({ lisp, native }) => lisp === "CAP" && typeof native === "number");
-    expect(reversed, "calls that hit the Lisp Nat cap but returned a native value").toEqual([]);
-    for (const [i, { call, lisp, native }] of observed.entries()) {
-      const [, , expectedLisp, expectedNative] = rows[i]!;
-      expect(lisp, `Lisp: ${call}`).toBe(expectedLisp);
-      expect(native, `native: ${call}`).toBe(expectedNative);
-      if (lisp !== native) {
-        expect(typeof lisp === "number" && native === "CAP", `unexpected difference: ${call} (Lisp ${lisp}, native ${native})`).toBe(true);
+        const lisp = outcome(await run([...lispCmd, "--load", fasl, "--eval", evalForm], tmp, deadline), "lisp", call);
+        observed.push({ call, lisp, native });
       }
+
+      const reversed = observed.filter(({ lisp, native }) => lisp === "CAP" && typeof native === "number");
+      expect(reversed, "calls that hit the Lisp Nat cap but returned a native value").toEqual([]);
+      for (const [i, { call, lisp, native }] of observed.entries()) {
+        const [, , expectedLisp, expectedNative] = rows[i]!;
+        expect(lisp, `Lisp: ${call}`).toBe(expectedLisp);
+        expect(native, `native: ${call}`).toBe(expectedNative);
+        if (lisp !== native) {
+          expect(typeof lisp === "number" && native === "CAP", `unexpected difference: ${call} (Lisp ${lisp}, native ${native})`).toBe(true);
+        }
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
     }
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
-}, (rows.length + 1) * ROW_TIMEOUT);
+  },
+  (rows.length + 1) * ROW_TIMEOUT,
+);

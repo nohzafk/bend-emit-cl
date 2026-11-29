@@ -22,7 +22,6 @@ import * as Bend from "../../vendor/bend/bend2/bend.ts";
 // datatype, scalars included) or Bend's kinding checks it at Kind(&2) (a type
 // parameter declared Data, a meet, ...); any other type is not.
 
-
 type DupUses = Map<number, number>;
 type DupPos = { id: number; used: boolean };
 type DupArm = { k: Name; scrut: number; n: number; fields: number[] };
@@ -179,4 +178,3 @@ export function dup_check(k: Name): string | null {
   }
   return null;
 }
-

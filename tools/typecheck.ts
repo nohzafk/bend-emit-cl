@@ -11,11 +11,7 @@ const proc = Bun.spawn(["bun", "x", "tsc", "-p", root, "--noEmit", "--pretty", "
   stderr: "pipe",
 });
 
-const [out, err, code] = await Promise.all([
-  new Response(proc.stdout).text(),
-  new Response(proc.stderr).text(),
-  proc.exited,
-]);
+const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
 
 const combined = [out, err].filter(Boolean).join("\n").trim();
 if (code === 0 && !combined) {

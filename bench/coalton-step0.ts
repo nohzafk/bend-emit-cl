@@ -25,7 +25,12 @@ const IMAGE_JSON = path.join(HOST_DIR, "harness/gen/IMAGE.json");
 const NAMES_JSON = path.join(HOST_DIR, "harness/gen/NAMES.json");
 const HARNESS_DIR = path.join(HOST_DIR, "harness");
 
-interface TargetSpec { name: string; rel: string; file: string; isImage: boolean }
+interface TargetSpec {
+  name: string;
+  rel: string;
+  file: string;
+  isImage: boolean;
+}
 
 const TARGETS: TargetSpec[] = [
   { name: "image", rel: "harness/gen/IMAGE.json", file: IMAGE_JSON, isImage: true },
@@ -69,7 +74,12 @@ interface TargetStats {
   paramConcreteMakes: number;
 }
 
-interface TargetResult { stats: TargetStats; wrappersIds: string[]; enumIds: string[]; paramAdtIds: string[] }
+interface TargetResult {
+  stats: TargetStats;
+  wrappersIds: string[];
+  enumIds: string[];
+  paramAdtIds: string[];
+}
 
 function isProductRecord(u: typeof C.UNIT, ty: Ty): boolean {
   if (ty.k === "pair") return true;
@@ -473,8 +483,14 @@ async function analyzeTarget(spec: TargetSpec): Promise<TargetResult> {
     const wrapperTypes = [...wrapperMap.entries()].map(([id, w]) => ({ id, inner: w.inner, liveMakes: w.liveMakes, inContainers: w.inContainers })).sort((a, b) => b.liveMakes - a.liveMakes || b.inContainers - a.inContainers);
     const pack62Types = [...pack62Map.entries()].map(([id, p]) => ({ id, bits: p.bits, liveMakes: p.liveMakes })).sort((a, b) => b.liveMakes - a.liveMakes);
     const paramAdts = [...paramAdtMap.entries()].map(([id, p]) => ({ id, anySlots: p.anySlots, concreteMakes: p.concreteMakes })).sort((a, b) => b.concreteMakes - a.concreteMakes);
-    const topEnums = [...enumCounts.entries()].map(([id, ctors]) => ({ id, ctors, matches: enumMatches.get(id) ?? 0 })).sort((a, b) => b.matches - a.matches || b.ctors - a.ctors).slice(0, 10);
-    const topPolyHof = [...topMap.entries()].map(([id, v]) => ({ id, calls: v.calls, hof: v.hof, concrete: v.concrete, shapes: [...v.shapes].join(",") || "-" })).sort((a, b) => b.calls - a.calls).slice(0, 10);
+    const topEnums = [...enumCounts.entries()]
+      .map(([id, ctors]) => ({ id, ctors, matches: enumMatches.get(id) ?? 0 }))
+      .sort((a, b) => b.matches - a.matches || b.ctors - a.ctors)
+      .slice(0, 10);
+    const topPolyHof = [...topMap.entries()]
+      .map(([id, v]) => ({ id, calls: v.calls, hof: v.hof, concrete: v.concrete, shapes: [...v.shapes].join(",") || "-" }))
+      .sort((a, b) => b.calls - a.calls)
+      .slice(0, 10);
 
     return {
       stats: {
@@ -567,7 +583,9 @@ function scanHostAbi(wrappersIds: string[], enumIds: string[], paramAdtIds: stri
       const m = names.modules.find((x) => x.id === mod);
       if (!m) continue;
       const tSym = m.types[bare];
-      const ctorSyms = Object.entries(m.ctors).filter(([ck]) => ck === bare || ck.startsWith(bare + ".")).map(([, v]) => v);
+      const ctorSyms = Object.entries(m.ctors)
+        .filter(([ck]) => ck === bare || ck.startsWith(bare + "."))
+        .map(([, v]) => v);
       const pats = new Set<string>();
       if (tSym) pats.add(tSym);
       for (const cs of ctorSyms) {
@@ -610,7 +628,27 @@ async function main(): Promise<void> {
   console.log("=== Step 0 Value-IR Census (post-pass live Value IR) ===");
   console.log(["target", "reachDefs", "liveDefs", "preHof", "liveHof", "liveApply", "polyDefs", "polyCalls", "polyConc", "someConc", "someAny", "matConc", "matAny", "wrapMakes", "enumMat", "pack62", "paramMakes"].join("\t"));
   for (const s of all) {
-    console.log([s.name, s.reachableDefs, s.liveDefs, s.preSinkHofCalls, s.liveHofCalls, s.liveApply, s.polyDefs, s.polyCalls, s.polyCallsConcrete, s.someMake["concrete-non-maybe"], s.someMake.any, s.maybeMatch["concrete-non-maybe"], s.maybeMatch.any, s.wrapperLiveMakes, s.enumLiveMatches, s.pack62LiveMakes, s.paramConcreteMakes].join("\t"));
+    console.log(
+      [
+        s.name,
+        s.reachableDefs,
+        s.liveDefs,
+        s.preSinkHofCalls,
+        s.liveHofCalls,
+        s.liveApply,
+        s.polyDefs,
+        s.polyCalls,
+        s.polyCallsConcrete,
+        s.someMake["concrete-non-maybe"],
+        s.someMake.any,
+        s.maybeMatch["concrete-non-maybe"],
+        s.maybeMatch.any,
+        s.wrapperLiveMakes,
+        s.enumLiveMatches,
+        s.pack62LiveMakes,
+        s.paramConcreteMakes,
+      ].join("\t"),
+    );
   }
 
   for (const s of all) {
@@ -618,10 +656,30 @@ async function main(): Promise<void> {
     console.log(`  polyArgShapes: ${JSON.stringify(s.polyArgShapes)}`);
     console.log(`  Some Make: ${JSON.stringify(s.someMake)} | Maybe Match: ${JSON.stringify(s.maybeMatch)} | publicOutsWithMaybe: ${s.maybePublicOuts}`);
     console.log(`  Ctors storing Maybe (${s.maybeFieldCtors.length}): ${s.maybeFieldCtors.slice(0, 15).join(", ")}${s.maybeFieldCtors.length > 15 ? ", ..." : ""}`);
-    console.log(`  1-field Data wrappers (${s.wrapperTypes.length}, liveMakes=${s.wrapperLiveMakes}): ${s.wrapperTypes.slice(0, 8).map((w) => `${w.id}(${w.inner},makes=${w.liveMakes},ctr=${w.inContainers})`).join(", ")}`);
-    console.log(`  Fieldless enums (${s.enumTypes}, >=3:${s.enumTypesGe3}, makes=${s.enumLiveMakes}, matches=${s.enumLiveMatches}): ${s.topEnums.slice(0, 8).map((e) => `${e.id}(k=${e.ctors},m=${e.matches})`).join(", ")}`);
-    console.log(`  <=62-bit multi-field Data (${s.pack62Types.length}, liveMakes=${s.pack62LiveMakes}): ${s.pack62Types.slice(0, 8).map((p) => `${p.id}(${p.bits}b,makes=${p.liveMakes})`).join(", ")}`);
-    console.log(`  Parameterized ADTs w/ any slots (${s.paramAdts.length}, concreteMakes=${s.paramConcreteMakes}): ${s.paramAdts.slice(0, 8).map((p) => `${p.id}(any=${p.anySlots},makes=${p.concreteMakes})`).join(", ")}`);
+    console.log(
+      `  1-field Data wrappers (${s.wrapperTypes.length}, liveMakes=${s.wrapperLiveMakes}): ${s.wrapperTypes
+        .slice(0, 8)
+        .map((w) => `${w.id}(${w.inner},makes=${w.liveMakes},ctr=${w.inContainers})`)
+        .join(", ")}`,
+    );
+    console.log(
+      `  Fieldless enums (${s.enumTypes}, >=3:${s.enumTypesGe3}, makes=${s.enumLiveMakes}, matches=${s.enumLiveMatches}): ${s.topEnums
+        .slice(0, 8)
+        .map((e) => `${e.id}(k=${e.ctors},m=${e.matches})`)
+        .join(", ")}`,
+    );
+    console.log(
+      `  <=62-bit multi-field Data (${s.pack62Types.length}, liveMakes=${s.pack62LiveMakes}): ${s.pack62Types
+        .slice(0, 8)
+        .map((p) => `${p.id}(${p.bits}b,makes=${p.liveMakes})`)
+        .join(", ")}`,
+    );
+    console.log(
+      `  Parameterized ADTs w/ any slots (${s.paramAdts.length}, concreteMakes=${s.paramConcreteMakes}): ${s.paramAdts
+        .slice(0, 8)
+        .map((p) => `${p.id}(any=${p.anySlots},makes=${p.concreteMakes})`)
+        .join(", ")}`,
+    );
     console.log(`  Top poly/HOF targets: ${s.topPolyHof.map((t) => `${t.id}[c=${t.calls},hof=${t.hof},conc=${t.concrete},${t.shapes}]`).join(" | ")}`);
   }
 
@@ -630,9 +688,20 @@ async function main(): Promise<void> {
 
 // ---- BendHub Whole-Ecosystem Distinct Census (--hub / --hub-worker) ----
 
-interface HubUnit { pkg: string; version: string; hash: string; file: string; fullPath?: string; isSpec: boolean }
+interface HubUnit {
+  pkg: string;
+  version: string;
+  hash: string;
+  file: string;
+  fullPath?: string;
+  isSpec: boolean;
+}
 
-interface HubManifest { libDir?: string; packages: Record<string, { name: string; version: string }>; units: HubUnit[] }
+interface HubManifest {
+  libDir?: string;
+  packages: Record<string, { name: string; version: string }>;
+  units: HubUnit[];
+}
 
 interface FileBucket {
   canonFile: string;
@@ -1107,9 +1176,25 @@ function summarizeBuckets(label: string, buckets: FileBucket[], packages: HubMan
   const polyShapes: Record<ArgShape, number> = { product: 0, string: 0, "maybe-concrete": 0, scalar: 0, other: 0 };
   const someMake: Record<MaybeKind, number> = { "concrete-non-maybe": 0, "nested-maybe": 0, any: 0 };
   const maybeMatch: Record<MaybeKind, number> = { "concrete-non-maybe": 0, "nested-maybe": 0, any: 0 };
-  let reachDefs = 0, liveDefs = 0, preHof = 0, liveHof = 0, liveApply = 0, polyDefs = 0, polyCalls = 0, polyConc = 0;
-  let wrapMakes = 0, wrapTypes = 0, enumTypes = 0, enumGe3 = 0, enumMakes = 0, enumMatches = 0, pack62Makes = 0, pack62Types = 0;
-  let paramTypes = 0, paramMakesDef = 0, paramMakesAll = 0;
+  let reachDefs = 0,
+    liveDefs = 0,
+    preHof = 0,
+    liveHof = 0,
+    liveApply = 0,
+    polyDefs = 0,
+    polyCalls = 0,
+    polyConc = 0;
+  let wrapMakes = 0,
+    wrapTypes = 0,
+    enumTypes = 0,
+    enumGe3 = 0,
+    enumMakes = 0,
+    enumMatches = 0,
+    pack62Makes = 0,
+    pack62Types = 0;
+  let paramTypes = 0,
+    paramMakesDef = 0,
+    paramMakesAll = 0;
   const maybeCtors = new Set<string>();
   const wrappers: FileBucket["wrapperTypes"] = [];
   const enums: FileBucket["enumTypes"] = [];
@@ -1169,16 +1254,39 @@ function summarizeBuckets(label: string, buckets: FileBucket[], packages: HubMan
   enums.sort((a, b) => b.liveMatches - a.liveMatches || b.liveMakes - a.liveMakes);
   packs.sort((a, b) => b.liveMakes - a.liveMakes);
   params.sort((a, b) => b.concreteMakes - a.concreteMakes);
-  const topPoly = [...polyMap.entries()].map(([id, v]) => ({ id, calls: v.calls, hof: v.hof, concrete: v.concrete, shapes: [...v.shapes].join(",") || "-" })).sort((a, b) => b.calls - a.calls).slice(0, 15);
+  const topPoly = [...polyMap.entries()]
+    .map(([id, v]) => ({ id, calls: v.calls, hof: v.hof, concrete: v.concrete, shapes: [...v.shapes].join(",") || "-" }))
+    .sort((a, b) => b.calls - a.calls)
+    .slice(0, 15);
 
   console.log(`\n=== ${label} (${buckets.length} distinct source files) ===`);
   console.log([label, reachDefs, liveDefs, preHof, liveHof, liveApply, polyDefs, polyCalls, polyConc, someMake["concrete-non-maybe"], someMake.any, maybeMatch["concrete-non-maybe"], maybeMatch.any, wrapMakes, enumMatches, pack62Makes, paramMakesAll].join("\t"));
   console.log(`  polyArgShapes: ${JSON.stringify(polyShapes)}`);
   console.log(`  Some Make: ${JSON.stringify(someMake)} | Maybe Match: ${JSON.stringify(maybeMatch)} | Ctors storing Maybe: ${maybeCtors.size}`);
-  console.log(`  1-field Data wrappers (${wrapTypes} types, liveMakes=${wrapMakes}): ${wrappers.slice(0, 10).map((w) => `${fmtKey(w.key)}(${w.inner},makes=${w.liveMakes},ctr=${w.inContainers})`).join(", ")}`);
-  console.log(`  Fieldless enums (${enumTypes} types, >=3:${enumGe3}, makes=${enumMakes}, matches=${enumMatches}): ${enums.slice(0, 10).map((e) => `${fmtKey(e.key)}(k=${e.ctors},m=${e.liveMatches})`).join(", ")}`);
-  console.log(`  <=62-bit multi-field Data (${pack62Types} types, liveMakes=${pack62Makes}): ${packs.slice(0, 10).map((p) => `${fmtKey(p.key)}(${p.bits}b,makes=${p.liveMakes})`).join(", ")}`);
-  console.log(`  Parameterized ADTs w/ any slots (${paramTypes} pkg types, pkgMakes=${paramMakesDef}, allInclBaseMakes=${paramMakesAll}): ${params.slice(0, 10).map((p) => `${fmtKey(p.key)}(any=${p.anySlots},makes=${p.concreteMakes})`).join(", ")}`);
+  console.log(
+    `  1-field Data wrappers (${wrapTypes} types, liveMakes=${wrapMakes}): ${wrappers
+      .slice(0, 10)
+      .map((w) => `${fmtKey(w.key)}(${w.inner},makes=${w.liveMakes},ctr=${w.inContainers})`)
+      .join(", ")}`,
+  );
+  console.log(
+    `  Fieldless enums (${enumTypes} types, >=3:${enumGe3}, makes=${enumMakes}, matches=${enumMatches}): ${enums
+      .slice(0, 10)
+      .map((e) => `${fmtKey(e.key)}(k=${e.ctors},m=${e.liveMatches})`)
+      .join(", ")}`,
+  );
+  console.log(
+    `  <=62-bit multi-field Data (${pack62Types} types, liveMakes=${pack62Makes}): ${packs
+      .slice(0, 10)
+      .map((p) => `${fmtKey(p.key)}(${p.bits}b,makes=${p.liveMakes})`)
+      .join(", ")}`,
+  );
+  console.log(
+    `  Parameterized ADTs w/ any slots (${paramTypes} pkg types, pkgMakes=${paramMakesDef}, allInclBaseMakes=${paramMakesAll}): ${params
+      .slice(0, 10)
+      .map((p) => `${fmtKey(p.key)}(any=${p.anySlots},makes=${p.concreteMakes})`)
+      .join(", ")}`,
+  );
   console.log(`  Top poly/HOF targets: ${topPoly.map((t) => `${fmtKey(t.id)}[c=${t.calls},hof=${t.hof},conc=${t.concrete},${t.shapes}]`).join(" | ")}`);
 }
 
@@ -1281,7 +1389,13 @@ async function runHubCoordinator(manifestPath: string): Promise<void> {
   const timedOut = outcomes.filter((o) => o.status === "timeout");
   console.log(`=== BendHub Units (${Object.keys(manifest.packages).length} pure packages, ${total} units) ===`);
   console.log(`  ok=${ok}, bend_fail=${bendFail.length}, emit_refused=${emitRefused.length}, timeout=${timedOut.length}`);
-  if (bendFail.length > 0) console.log(`  bend_fail sample: ${bendFail.slice(0, 6).map((x) => `${x.pkg}:${x.file}`).join(", ")}`);
+  if (bendFail.length > 0)
+    console.log(
+      `  bend_fail sample: ${bendFail
+        .slice(0, 6)
+        .map((x) => `${x.pkg}:${x.file}`)
+        .join(", ")}`,
+    );
   if (emitRefused.length > 0) console.log(`  emit_refused: ${emitRefused.map((x) => `${x.pkg}:${x.file} (${x.err})`).join("; ")}`);
   if (timedOut.length > 0) console.log(`  timeout: ${timedOut.map((x) => `${x.pkg}:${x.file}`).join(", ")}`);
 

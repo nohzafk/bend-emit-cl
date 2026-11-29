@@ -2,9 +2,7 @@ import { expect, test } from "bun:test";
 import { defForm, defsIn, printForm, readLisp } from "../src/codegen/def-text.ts";
 
 test("reads names, arguments, bodies and exact spans of legacy defs", () => {
-  const text = ["(declaim (ftype (function (bend-nat list) (values list &optional)) $without))",
-    "(declaim (inline $without))", ";; bend: without core.bend:163", '(defun $without (x ys) (list #\\) ")" ys))',
-    "(declaim (notinline $without))", "", ";; another def", "(defun f () 42)", ""].join("\n");
+  const text = ["(declaim (ftype (function (bend-nat list) (values list &optional)) $without))", "(declaim (inline $without))", ";; bend: without core.bend:163", '(defun $without (x ys) (list #\\) ")" ys))', "(declaim (notinline $without))", "", ";; another def", "(defun f () 42)", ""].join("\n");
   const [without, f] = defsIn(text);
   expect(without).toMatchObject({ kind: "defun", name: "$without", params: ["x", "ys"], inline: true, kept: true, bodyIndex: 3 });
   expect(printForm(without?.ftype)).toBe("(function (bend-nat list) (values list &optional))");

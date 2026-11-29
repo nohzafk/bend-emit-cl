@@ -16,11 +16,35 @@ function unit(): Unit {
   const u = unitNew();
   u.phase = "machine";
   u.modules.set("m", { id: "m", pkg: "bend.m", file: "m.bend" });
-  u.ctors.set("Cons", { id: "Cons", type: "List", rep: "native", fields: [{ name: "head", ty: U32 }, { name: "tail", ty: LIST }] });
+  u.ctors.set("Cons", {
+    id: "Cons",
+    type: "List",
+    rep: "native",
+    fields: [
+      { name: "head", ty: U32 },
+      { name: "tail", ty: LIST },
+    ],
+  });
   u.ctors.set("Nil", { id: "Nil", type: "List", rep: "native", fields: [] });
-  u.ctors.set("SCon", { id: "SCon", type: "String", rep: "native", fields: [{ name: "head", ty: U32 }, { name: "tail", ty: LIST }] });
+  u.ctors.set("SCon", {
+    id: "SCon",
+    type: "String",
+    rep: "native",
+    fields: [
+      { name: "head", ty: U32 },
+      { name: "tail", ty: LIST },
+    ],
+  });
   u.ctors.set("True", { id: "True", type: "Bool", rep: "native", fields: [] });
-  u.ctors.set("Box", { id: "Box", type: "Box", rep: "struct", fields: [{ name: "head", ty: U32 }, { name: "tail", ty: LIST }] });
+  u.ctors.set("Box", {
+    id: "Box",
+    type: "Box",
+    rep: "struct",
+    fields: [
+      { name: "head", ty: U32 },
+      { name: "tail", ty: LIST },
+    ],
+  });
   return u;
 }
 const prim = (op: string, ty: Ty, ...args: Node[]): Node => ({ $: "Prim", op, args, ty });
@@ -45,7 +69,15 @@ const scon = (c: Node, rest: Node): Node => ({ $: "Make", ctor: "SCon", args: [c
 // def f(xs, k): match xs: Nil: <end>; Cons: x = head, t = tail; <step(x, t, xs, k)>
 function walk(u: Unit, step: (x: Var, t: Var, xs: Var, k: Var) => Node, end: Node = nil, ret: Ty = LIST): { d: Def; run: () => { said: string[]; fwd: string[]; res: ReturnType<typeof toLoop> } } {
   const [xs, k, x, t] = [fresh(u, "xs", LIST), fresh(u, "k", U32), fresh(u, "x", U32), fresh(u, "t", LIST)];
-  const body: Node = { $: "Match", on: ref(xs), arms: [{ pat: { k: "ctor", ctor: "Nil", fields: [] }, body: end }, { pat: { k: "default" }, body: lets(x, field(0, xs), lets(t, field(1, xs), step(x, t, xs, k))) }], ty: ret };
+  const body: Node = {
+    $: "Match",
+    on: ref(xs),
+    arms: [
+      { pat: { k: "ctor", ctor: "Nil", fields: [] }, body: end },
+      { pat: { k: "default" }, body: lets(x, field(0, xs), lets(t, field(1, xs), step(x, t, xs, k))) },
+    ],
+    ty: ret,
+  };
   const d: Def = { id: "f", module: "m", params: [{ v: xs }, { v: k }], ret, body, loop: [], inline: "no", origin: { def: "f", file: "m.bend", line: 1, variant: null } };
   u.defs.set("f", d);
   u.defs.set("g", { ...d, id: "g", body: null, params: [{ v: fresh(u, "a", U32) }, { v: fresh(u, "b", LIST) }] });
@@ -78,16 +110,24 @@ function buildWithCompoundArg(position: "before" | "after") {
   const init: Node = { $: "Lit", value: 65, ty: U32 };
   const loop: Extract<Node, { $: "Loop" }> = {
     $: "Loop",
-    arms: [{
-      params: (position === "before" ? [n, acc] : [acc, n]).map((v) => ({ v })),
-      body: { $: "Jump", to: 0, args: position === "before" ? [next, put] : [put, next], ty: LIST },
-    }],
+    arms: [
+      {
+        params: (position === "before" ? [n, acc] : [acc, n]).map((v) => ({ v })),
+        body: { $: "Jump", to: 0, args: position === "before" ? [next, put] : [put, next], ty: LIST },
+      },
+    ],
     entry: 0,
     inits: position === "before" ? [init, nil] : [nil, init],
     ty: LIST,
   };
   const said: string[] = [];
-  const built = toBuilder(u, loop, (text) => said.push(text), (k, v) => v?.hint ?? String(k), ops);
+  const built = toBuilder(
+    u,
+    loop,
+    (text) => said.push(text),
+    (k, v) => v?.hint ?? String(k),
+    ops,
+  );
   if (built === null) throw new Error(`Expected a builder loop: ${said.join("; ")}`);
   return { body: built.arms[0]!.body, next };
 }
@@ -116,7 +156,13 @@ test("builder: a piece bound to a name whose one read is the Jump's argument goe
     // the second read is in the other argument, as nothing but a piece may be the string's
     const jump: Node = { $: "Jump", to: 0, args: [reads === 2 ? prim("len", U32, ref(v)) : next, ref(v)], ty: LIST };
     const loop: Extract<Node, { $: "Loop" }> = { $: "Loop", arms: [{ params: [n, acc].map((p) => ({ v: p })), body: lets(v, scon(ref(n), ref(acc)), jump) }], entry: 0, inits: [{ $: "Lit", value: 65, ty: U32 }, nil], ty: LIST };
-    return toBuilder(u, loop, () => {}, (k, p) => p?.hint ?? String(k), ops);
+    return toBuilder(
+      u,
+      loop,
+      () => {},
+      (k, p) => p?.hint ?? String(k),
+      ops,
+    );
   };
   const built = build(1);
   if (built === null) throw new Error("Expected a builder loop");
@@ -207,7 +253,16 @@ test("loops: a loop of one def with a call of itself left takes frames; one of s
   const w = walk(v, (x, t, _xs, k) => cons(ref(x), call("f", LIST, ref(t), ref(k))));
   const ps = w.d.params.map((p) => ({ v: fresh(v, p.v.hint, p.v.ty) }));
   const qs = w.d.params.map((p) => ({ v: fresh(v, p.v.hint, p.v.ty) }));
-  w.d.body = { $: "Loop", arms: [{ params: ps, body: clone(v, w.d.body!, new Map(w.d.params.map((p, i) => [p.v, ps[i]!.v]))) }, { params: qs, body: nil }], entry: 0, inits: w.d.params.map((p) => ref(p.v)), ty: LIST };
+  w.d.body = {
+    $: "Loop",
+    arms: [
+      { params: ps, body: clone(v, w.d.body!, new Map(w.d.params.map((p, i) => [p.v, ps[i]!.v]))) },
+      { params: qs, body: nil },
+    ],
+    entry: 0,
+    inits: w.d.params.map((p) => ref(p.v)),
+    ty: LIST,
+  };
   const r = w.run();
   expect(r.res).toBeNull();
   expect(r.said).toEqual(["declined: it is part of a loop that runs several defs"]);
@@ -267,8 +322,7 @@ test("loops: a call bound to a name and read at each end behind pieces: the Let 
   const r = fresh(u, "r", LIST);
   // r = SCon{x + 1, f(t, k + 1)}; pick(x == k, "&" ++ r, SCon{x, r})
   const { run } = walk(u, (x, t, _xs, k) =>
-    lets(r, scon(prim("add", U32, ref(x), { $: "Lit", value: 1, ty: U32 }), call("f", LIST, ref(t), prim("add", U32, ref(k), { $: "Lit", value: 1, ty: U32 }))),
-      prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), prim("append", LIST, { $: "Lit", value: "&", ty: LIST }, ref(r)), scon(ref(x), ref(r)))),
+    lets(r, scon(prim("add", U32, ref(x), { $: "Lit", value: 1, ty: U32 }), call("f", LIST, ref(t), prim("add", U32, ref(k), { $: "Lit", value: 1, ty: U32 }))), prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), prim("append", LIST, { $: "Lit", value: "&", ty: LIST }, ref(r)), scon(ref(x), ref(r)))),
   );
   const { res } = run();
   expect([res!.kind, res!.jumps]).toEqual(["buffer", 2]);
@@ -287,7 +341,19 @@ test("loops: a bound call that an end does not end in, or that is read elsewhere
   const cases: [string, (x: Var, t: Var, k: Var, r: Var) => Node, string | null][] = [
     ["an end without it", (x, _t, k, r) => prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), scon(ref(x), ref(r)), nil), "on some path a value it returns does not end in r, the call of itself bound to it"],
     ["read by a call", (x, _t, _k, r) => scon(ref(x), call("g", LIST, ref(x), ref(r))), null],
-    ["tested", (x, _t, _k, r) => ({ $: "Match", on: ref(r), arms: [{ pat: { k: "ctor", ctor: "Nil", fields: [] }, body: nil }, { pat: { k: "default" }, body: scon(ref(x), ref(r)) }], ty: LIST }), "the result of its call of itself is read other than at the end of a value it returns"],
+    [
+      "tested",
+      (x, _t, _k, r) => ({
+        $: "Match",
+        on: ref(r),
+        arms: [
+          { pat: { k: "ctor", ctor: "Nil", fields: [] }, body: nil },
+          { pat: { k: "default" }, body: scon(ref(x), ref(r)) },
+        ],
+        ty: LIST,
+      }),
+      "the result of its call of itself is read other than at the end of a value it returns",
+    ],
   ];
   for (const [what, step, why] of cases) {
     const u = unit();
@@ -297,7 +363,10 @@ test("loops: a bound call that an end does not end in, or that is read elsewhere
     g.params = g.params.map((p) => ({ v: p.v }));
     const { res, fwd, said } = run();
     expect(res?.kind, what).toBe("frames");
-    expect(res?.loop.frames?.sites.map((site) => site.ends), what).toEqual([true]);
+    expect(
+      res?.loop.frames?.sites.map((site) => site.ends),
+      what,
+    ).toEqual([true]);
     // the buffer is said to be declined where a piece is in front of the call or of the name
     expect(fwd, what).toEqual(why === null ? [] : [`declined: ${why}`]);
     expect(said, what).toEqual([]);
@@ -366,13 +435,28 @@ test("loops: a def that was a loop keeps its own Jump, which writes nothing; a l
   const w = walk(v, (x, t, _xs, k) => scon(ref(x), call("f", LIST, ref(t), ref(k))));
   const ps = w.d.params.map((p) => ({ v: fresh(v, p.v.hint, p.v.ty) }));
   const qs = w.d.params.map((p) => ({ v: fresh(v, p.v.hint, p.v.ty) }));
-  w.d.body = { $: "Loop", arms: [{ params: ps, body: clone(v, w.d.body!, new Map(w.d.params.map((p, i) => [p.v, ps[i]!.v]))) }, { params: qs, body: nil }], entry: 0, inits: w.d.params.map((p) => ref(p.v)), ty: LIST };
+  w.d.body = {
+    $: "Loop",
+    arms: [
+      { params: ps, body: clone(v, w.d.body!, new Map(w.d.params.map((p, i) => [p.v, ps[i]!.v]))) },
+      { params: qs, body: nil },
+    ],
+    entry: 0,
+    inits: w.d.params.map((p) => ref(p.v)),
+    ty: LIST,
+  };
   const r = w.run();
   expect([r.res, r.fwd, r.said]).toEqual([null, ["declined: it is part of a loop that runs several defs"], ["declined: it is part of a loop that runs several defs"]]);
 });
 
 const listMatch = (on: Node, empty: Node, other: Node): Node => ({
-  $: "Match", on, arms: [{ pat: { k: "ctor", ctor: "Nil", fields: [] }, body: empty }, { pat: { k: "default" }, body: other }], ty: other.ty,
+  $: "Match",
+  on,
+  arms: [
+    { pat: { k: "ctor", ctor: "Nil", fields: [] }, body: empty },
+    { pat: { k: "default" }, body: other },
+  ],
+  ty: other.ty,
 });
 const listResult = (r: Var): Node => prim(P.the, LIST, { $: "Lit", value: "list", ty: { k: "any" } }, ref(r));
 
@@ -450,10 +534,15 @@ test("loops: a loop giving several values leaves a Let alone", () => {
   const v = fresh(u, "v", LIST);
   const [a, b] = [fresh(u, "a", LIST), fresh(u, "b", U32)];
   const end: Node = { $: "Values", vals: [nil, { $: "Lit", value: 0, ty: U32 }], ty: vv };
-  const { d, run } = walk(u, (_x, t, _xs, k) => {
-    const val: Node = { $: "BindValues", vars: [a, b], val: call("f", vv, ref(t), ref(k)), body: ref(a), ty: LIST };
-    return lets(v, val, call("f", vv, ref(v), ref(k)));
-  }, end, vv);
+  const { d, run } = walk(
+    u,
+    (_x, t, _xs, k) => {
+      const val: Node = { $: "BindValues", vars: [a, b], val: call("f", vv, ref(t), ref(k)), body: ref(a), ty: LIST };
+      return lets(v, val, call("f", vv, ref(v), ref(k)));
+    },
+    end,
+    vv,
+  );
   const { res } = run();
   expect([res!.jumps, res!.calls]).toEqual([1, 1]);
   expect(res!.loop.frames).toBeUndefined();
@@ -574,10 +663,7 @@ test("cells: a call of itself in the tail of a cons is a Jump with a cell, in a 
 
 test("cells: a declared type around the cell or around the call does not hide it", () => {
   const listTy = (n: Node): Node => prim(P.the, LIST, { $: "Lit", value: "list", ty: { k: "any" } }, n);
-  for (const step of [
-    (x: Var, t: Var, k: Var) => listTy(cons(ref(x), call("f", LIST, ref(t), ref(k)))),
-    (x: Var, t: Var, k: Var) => cons(ref(x), listTy(call("f", LIST, ref(t), ref(k)))),
-  ]) {
+  for (const step of [(x: Var, t: Var, k: Var) => listTy(cons(ref(x), call("f", LIST, ref(t), ref(k)))), (x: Var, t: Var, k: Var) => cons(ref(x), listTy(call("f", LIST, ref(t), ref(k))))]) {
     const u = unit();
     const { run } = walk(u, (x, t, _xs, k) => step(x, t, k));
     const { res } = run();
@@ -605,7 +691,12 @@ test("cells: anything but a cons in front of r at every site with a frame and on
     ["a cons in front of a cons in front of r", (x, t, _xs, k) => cons(ref(x), cons(ref(k), call("f", LIST, ref(t), ref(k))))],
     ["a cons at one site and a bound call (an ends site) at the other", (x, t, _xs, k, u) => ((v) => prim(P.if, LIST, prim("eq", BOOL, ref(x), ref(k)), cons(ref(x), call("f", LIST, ref(t), ref(k))), lets(v, call("f", LIST, ref(t), ref(k)), cons(ref(x), ref(v)))))(fresh(u, "v", LIST))],
     ["a cell's value that calls the def", (x, t, xs, k) => cons(prim("len", U32, call("f", LIST, ref(xs), ref(x))), call("f", LIST, ref(t), ref(k)))],
-    ["several values", (x, t, _xs, k, u) => ((a, b): Node => ({ $: "BindValues", vars: [a, b], val: call("f", vv, ref(t), ref(k)), body: { $: "Values", vals: [cons(ref(x), ref(a)), ref(b)], ty: vv }, ty: vv }))(fresh(u, "a", LIST), fresh(u, "b", U32)), { $: "Values", vals: [nil, { $: "Lit", value: 0, ty: U32 }], ty: vv }, vv],
+    [
+      "several values",
+      (x, t, _xs, k, u) => ((a, b): Node => ({ $: "BindValues", vars: [a, b], val: call("f", vv, ref(t), ref(k)), body: { $: "Values", vals: [cons(ref(x), ref(a)), ref(b)], ty: vv }, ty: vv }))(fresh(u, "a", LIST), fresh(u, "b", U32)),
+      { $: "Values", vals: [nil, { $: "Lit", value: 0, ty: U32 }], ty: vv },
+      vv,
+    ],
   ];
   for (const [what, step, end, ret] of cases) {
     const u = unit();
@@ -676,6 +767,14 @@ test("cells: the builder leaves a loop with cells alone", () => {
   const next = prim("add", U32, ref(n), { $: "Lit", value: 1, ty: U32 });
   const loop: Extract<Node, { $: "Loop" }> = { $: "Loop", arms: [{ params: [n, acc].map((v) => ({ v })), body: { $: "Jump", to: 0, args: [next, scon(ref(n), ref(acc))], ty: LIST, cell: ref(n) } }], entry: 0, inits: [{ $: "Lit", value: 65, ty: U32 }, nil], ty: LIST, cells: true };
   const said: string[] = [];
-  expect(toBuilder(u, loop, (s) => said.push(s), (k, v) => v?.hint ?? String(k), ops)).toBeNull();
+  expect(
+    toBuilder(
+      u,
+      loop,
+      (s) => said.push(s),
+      (k, v) => v?.hint ?? String(k),
+      ops,
+    ),
+  ).toBeNull();
   expect(said).toEqual(["declined: parameter acc: its loop has variables of its own or more than one form: another pass (Heap Frames, Forward String) made it"]);
 });

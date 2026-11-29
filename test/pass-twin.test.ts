@@ -19,9 +19,25 @@ function unit(): Unit {
   const u = unitNew();
   u.modules.set("m", { id: "m", pkg: "bend.m", file: "m.bend" });
   u.types.set("Sigma", { id: "Sigma", module: "m", kind: "data", params: 2, ctors: ["Tuple"] });
-  u.ctors.set("Tuple", { id: "Tuple", type: "Sigma", rep: "native", fields: [{ name: "fst", ty: { k: "any" } }, { name: "snd", ty: { k: "any" } }] });
+  u.ctors.set("Tuple", {
+    id: "Tuple",
+    type: "Sigma",
+    rep: "native",
+    fields: [
+      { name: "fst", ty: { k: "any" } },
+      { name: "snd", ty: { k: "any" } },
+    ],
+  });
   u.types.set("R", { id: "R", module: "m", kind: "data", params: 0, ctors: ["R"] });
-  u.ctors.set("R", { id: "R", type: "R", rep: "struct", fields: [{ name: "hi", ty: U32 }, { name: "lo", ty: U32 }] });
+  u.ctors.set("R", {
+    id: "R",
+    type: "R",
+    rep: "struct",
+    fields: [
+      { name: "hi", ty: U32 },
+      { name: "lo", ty: U32 },
+    ],
+  });
   return u;
 }
 const lit = (value: number): Node => ({ $: "Lit", value, ty: U32 });
@@ -47,9 +63,7 @@ test("twin: a parameter taken apart is its parts, and a Match on it its arm over
   const u = unit();
   const [k, r, a, w] = [fresh(u, "k", U32), fresh(u, "r", PP), fresh(u, "a", U32), fresh(u, "w", U32)];
   // f(k, r): (a, w) = r; (a, w + k)
-  expect(twin(u, "f", [k, r], PP, match(r, [arm("Tuple", [a, w], tup(PP, ref(a), prim("+", ref(w), ref(k))))]), [VAL, pair(VAL, VAL)])).toMatch(
-    /^\(k r\$f r\$s\) \[0 1 1\] \(make Tuple r\$f#\d+ \(prim \+ r\$s#\d+ k#\d+\)\)$/,
-  );
+  expect(twin(u, "f", [k, r], PP, match(r, [arm("Tuple", [a, w], tup(PP, ref(a), prim("+", ref(w), ref(k))))]), [VAL, pair(VAL, VAL)])).toMatch(/^\(k r\$f r\$s\) \[0 1 1\] \(make Tuple r\$f#\d+ \(prim \+ r\$s#\d+ k#\d+\)\)$/);
   // the def's own body is as it was
   expect(nodeShow(u.defs.get("f")!.body!)).toBe("(match r#1 ((Tuple (a#2 u32) (w#3 u32)) (make Tuple a#2 (prim + w#3 k#0))))");
 });
@@ -93,9 +107,7 @@ test("twin: a loop's Jump gives the parts: of a Make, or of a node that can be s
   // go(n, (v, a), x + v)
   expect(go((a, v) => tup(PP, ref(v), ref(a)), ref)).toMatch(/^\(n r\$f r\$s x\) \[0 1 1 2\] \(jump 0 n#\d+ r\$s#\d+ r\$f#\d+ \(prim \+ x#\d+ r\$s#\d+\)\)$/);
   // go(n - 1, get(a), x + v): get as two values; n - 1 is computed before it, so it is bound before it
-  expect(go(get, less)).toMatch(
-    /^\(n r\$f r\$s x\) \[0 1 1 2\] \(let \(#(\d+) u32\) \(prim - n#\d+ 1\) \(bind-values \(\(#(\d+) u32\) \(#(\d+) u32\)\) \(call get\$mv r\$f#\d+\) \(jump 0 #\1 #\2 #\3 \(prim \+ x#\d+ r\$s#\d+\)\)\)\)$/,
-  );
+  expect(go(get, less)).toMatch(/^\(n r\$f r\$s x\) \[0 1 1 2\] \(let \(#(\d+) u32\) \(prim - n#\d+ 1\) \(bind-values \(\(#(\d+) u32\) \(#(\d+) u32\)\) \(call get\$mv r\$f#\d+\) \(jump 0 #\1 #\2 #\3 \(prim \+ x#\d+ r\$s#\d+\)\)\)\)$/);
 });
 
 test("twin: why there is none", () => {

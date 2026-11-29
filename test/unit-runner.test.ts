@@ -32,15 +32,15 @@ test("unit shares discover Bun's files and count the actual footers", async () =
     copyFileSync(join(import.meta.dir, "unit.ts"), join(root, "test", "unit.ts"));
     const run = async (args: string[], fail?: string) => {
       const p = Bun.spawn([process.execPath, ...args], {
-        cwd: root, env: { ...process.env, UNIT_JOBS: "2", FAIL_UNIT_PROBE: fail },
-        stdout: "pipe", stderr: "pipe",
+        cwd: root,
+        env: { ...process.env, UNIT_JOBS: "2", FAIL_UNIT_PROBE: fail },
+        stdout: "pipe",
+        stderr: "pipe",
       });
       const [code, out, err] = await Promise.all([p.exited, new Response(p.stdout).text(), new Response(p.stderr).text()]);
       return { code, text: stripVTControlCharacters(out + err) };
     };
-    const [standard, shared, failed] = await Promise.all([
-      run(["test", "./test"]), run(["test/unit.ts"]), run(["test/unit.ts"], "1"),
-    ]);
+    const [standard, shared, failed] = await Promise.all([run(["test", "./test"]), run(["test/unit.ts"]), run(["test/unit.ts"], "1")]);
     const files = (s: string) => [...s.matchAll(/^test\/(.+):$/gm)].map((m) => m[1]).sort();
     expect(files(standard.text)).toEqual([".dot.test.ts", "nested/mod.test.mts", "nested/mod2_test.tsx", "trivial.test.ts"]);
     expect(files(shared.text)).toEqual(files(standard.text));
@@ -64,7 +64,10 @@ test("unit totals include errors and files that ran zero tests", async () => {
     writeFileSync(join(dir, "error.test.ts"), one + '\nPromise.reject(new Error("unhandled"));');
     copyFileSync(join(import.meta.dir, "unit.ts"), join(dir, "unit.ts"));
     const p = Bun.spawn([process.execPath, "test/unit.ts"], {
-      cwd: root, env: { ...process.env, UNIT_JOBS: "2" }, stdout: "pipe", stderr: "inherit",
+      cwd: root,
+      env: { ...process.env, UNIT_JOBS: "2" },
+      stdout: "pipe",
+      stderr: "inherit",
     });
     const [code, out] = await Promise.all([p.exited, new Response(p.stdout).text()]);
     expect(code).toBe(1);

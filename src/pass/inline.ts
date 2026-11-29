@@ -229,7 +229,10 @@ function taken(defs: readonly InlineIn[], sizes: Map<DefId, number>, calls: Map<
           const rs = n.arms.map((a) => round(a.body, from)).filter((x): x is ReadonlySet<DefId> => x !== null);
           return rs.length === 0 ? null : union(rs);
         }
-        return alts(n.on, n.arms.map((a) => a.body));
+        return alts(
+          n.on,
+          n.arms.map((a) => a.body),
+        );
       }
       default: {
         const kids = children(n);

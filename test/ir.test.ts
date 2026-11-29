@@ -24,7 +24,9 @@ const testEnds = (n: Node, options: Parameters<typeof ends>[1], expected: Node[]
 
 test("tail walk descends only into a named Let body", () => {
   const v = fresh(unitNew(), "x", U32);
-  const val = u32(1), body = u32(2), replacement = u32(3);
+  const val = u32(1),
+    body = u32(2),
+    replacement = u32(3);
   const n: Node = { $: "Let", v, val, body, ty: U32 };
   testEnds(n, { Let: true }, [body]);
   expect(mapEnds(n, () => replacement, { Let: true })).toEqual({ ...n, body: replacement });
@@ -37,8 +39,21 @@ test("tail walk descends only into a named BindValues body", () => {
 });
 
 test("tail walk descends into named Match arms in order", () => {
-  const a = u32(2), b = u32(3);
-  testEnds({ $: "Match", on: u32(1), arms: [{ pat: { k: "lit", value: 0 }, body: a }, { pat: { k: "default" }, body: b }], ty: U32 }, { Match: true }, [a, b]);
+  const a = u32(2),
+    b = u32(3);
+  testEnds(
+    {
+      $: "Match",
+      on: u32(1),
+      arms: [
+        { pat: { k: "lit", value: 0 }, body: a },
+        { pat: { k: "default" }, body: b },
+      ],
+      ty: U32,
+    },
+    { Match: true },
+    [a, b],
+  );
 });
 
 test("declaring a Match as traversable can still treat it as an end when it has no arms", () => {
@@ -48,7 +63,8 @@ test("declaring a Match as traversable can still treat it as an end when it has 
 });
 
 test("tail walk descends into the branches of a selected choice", () => {
-  const a = u32(2), b = u32(3);
+  const a = u32(2),
+    b = u32(3);
   const n = prim(":if", U32, u32(1), a, b);
   testEnds(n, { choice: (x) => x.op === ":if" }, [a, b]);
   expect(ends(n, { choice: () => false })).toEqual([n]);
@@ -73,8 +89,18 @@ test("tail walk descends into only the second operand of a named or", () => {
 });
 
 test("tail walk descends into selected Loop arms, not inits", () => {
-  const a = u32(2), b = u32(3);
-  const n: Node = { $: "Loop", arms: [{ params: [], body: a }, { params: [], body: b }], inits: [u32(1)], entry: 0, ty: U32 };
+  const a = u32(2),
+    b = u32(3);
+  const n: Node = {
+    $: "Loop",
+    arms: [
+      { params: [], body: a },
+      { params: [], body: b },
+    ],
+    inits: [u32(1)],
+    entry: 0,
+    ty: U32,
+  };
   testEnds(n, { Loop: () => true }, [a, b]);
   expect(ends(n, { Loop: () => false })).toEqual([n]);
 });
@@ -94,7 +120,8 @@ test("tail walk never descends into a Lam", () => {
 
 test("look through and rewrap both kinds of binding without visiting their initializers", () => {
   const u = unitNew();
-  const val = u32(1), body = u32(2);
+  const val = u32(1),
+    body = u32(2);
   const many: Node = { $: "Values", vals: [val], ty: { k: "values", of: [U32] } };
   const bind: Node = { $: "BindValues", vars: [fresh(u, "y", U32)], val: many, body, ty: U32 };
   const letIn: Node = { $: "Let", v: fresh(u, "x", U32), val, body: bind, ty: U32, more: true };
@@ -110,7 +137,15 @@ function unit(): Unit {
   const u = unitNew();
   u.modules.set("kit/hash/hash", { id: "kit/hash/hash", pkg: "bend.kit.hash.hash", file: "hash.bend" });
   u.types.set("W64", { id: "W64", module: "kit/hash/hash", kind: "data", params: 0, ctors: ["W64"] });
-  u.ctors.set("W64", { id: "W64", type: "W64", rep: "struct", fields: [{ name: "hi", ty: U32 }, { name: "lo", ty: U32 }] });
+  u.ctors.set("W64", {
+    id: "W64",
+    type: "W64",
+    rep: "struct",
+    fields: [
+      { name: "hi", ty: U32 },
+      { name: "lo", ty: U32 },
+    ],
+  });
   return u;
 }
 function def(u: Unit, id: string, params: Param[], ret: Ty, body: Node | null, more: Partial<Def> = {}): Def {
@@ -135,15 +170,9 @@ test("a def of the value phase is well formed and prints as the RFC shows", () =
   const d = xor(u);
   expect(validate(u)).toEqual([]);
   expect(defShow(d)).toBe(
-    '(def W64.xor (:module "kit/hash/hash") (:bend "W64.xor" "hash.bend" 13) (:params (a#0 (adt W64)) (b#1 (adt W64))) (:ret (adt W64)) (:inline yes)\n' +
-      "  (match a#0 ((W64 (ah#2 u32) (al#3 u32)) (match b#1 ((W64 (bh#4 u32) (bl#5 u32)) (make W64 (prim logxor ah#2 bh#4) (prim logxor al#3 bl#5)))))))",
+    '(def W64.xor (:module "kit/hash/hash") (:bend "W64.xor" "hash.bend" 13) (:params (a#0 (adt W64)) (b#1 (adt W64))) (:ret (adt W64)) (:inline yes)\n' + "  (match a#0 ((W64 (ah#2 u32) (al#3 u32)) (match b#1 ((W64 (bh#4 u32) (bl#5 u32)) (make W64 (prim logxor ah#2 bh#4) (prim logxor al#3 bl#5)))))))",
   );
-  expect(unitShow(u).split("\n").slice(0, 4)).toEqual([
-    "(unit (:phase values))",
-    '(module "kit/hash/hash" "bend.kit.hash.hash" "hash.bend")',
-    '(type W64 (:module "kit/hash/hash") (:kind data)',
-    "  (W64 :struct (hi u32) (lo u32)))",
-  ]);
+  expect(unitShow(u).split("\n").slice(0, 4)).toEqual(["(unit (:phase values))", '(module "kit/hash/hash" "bend.kit.hash.hash" "hash.bend")', '(type W64 (:module "kit/hash/hash") (:kind data)', "  (W64 :struct (hi u32) (lo u32)))"]);
 });
 
 test("uses, freeVars, subst and clone", () => {
@@ -166,14 +195,7 @@ test("both phases: a variable is bound once and read in its scope; a call has th
   def(u, "g", [], U32, call("f", U32, u32(1), u32(2)));
   def(u, "h", [], U32, call("nope", U32));
   def(u, "m", [], W64, { $: "Make", ctor: "W64", args: [u32(1)], ty: W64 }, { module: "elsewhere" });
-  expect(validate(u)).toEqual([
-    "f: x#0 is bound twice",
-    "f: y#1 is read outside its scope",
-    "g: a call of f has 2 arguments for 1 parameters",
-    "h: a call of nope, which is not in the unit",
-    "m: its module elsewhere is not in the unit",
-    "m: Make of W64 has 1 fields for 2",
-  ]);
+  expect(validate(u)).toEqual(["f: x#0 is bound twice", "f: y#1 is read outside its scope", "g: a call of f has 2 arguments for 1 parameters", "h: a call of nope, which is not in the unit", "m: its module elsewhere is not in the unit", "m: Make of W64 has 1 fields for 2"]);
 });
 
 test("several values in value-phase bodies and machine-phase loops", () => {
@@ -242,12 +264,7 @@ test("two variables are two ids; a variable holds one value", () => {
   def(u, "h", [param(y)], U32, ref(y));
   def(u, "i", [], U32, ref(y));
   def(u, "j", [param(y)], U32, u32(1));
-  expect(validate(u)).toEqual([
-    "f: x#0 has the id of x#0",
-    "g: vv#50 holds several values",
-    "i: y#1 is read outside its scope",
-    "j: y#1 is bound twice, also in h",
-  ]);
+  expect(validate(u)).toEqual(["f: x#0 has the id of x#0", "g: vv#50 holds several values", "i: y#1 is read outside its scope", "j: y#1 is bound twice, also in h"]);
 });
 
 /** A unit of the machine phase: sum(n, acc) as a loop. */
@@ -276,39 +293,25 @@ const armOf = (ln: Var, lacc: Var, jump: Node): Node => ({
 });
 
 test("the machine phase: a loop with a value accumulator is well formed and prints", () => {
-  const u = machine((n, acc, ln, lacc) =>
-    loopOf(n, acc, ln, lacc, armOf(ln, lacc, { $: "Jump", to: 0, args: [prim("-", U32, ref(ln), u32(1)), prim("+", U32, ref(lacc), ref(ln))], ty: U32 })),
-  );
+  const u = machine((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, armOf(ln, lacc, { $: "Jump", to: 0, args: [prim("-", U32, ref(ln), u32(1)), prim("+", U32, ref(lacc), ref(ln))], ty: U32 })));
   expect(validate(u)).toEqual([]);
-  expect(nodeShow(u.defs.get("sum")!.body!)).toBe(
-    "(loop (start 0 n#0 acc#1) (((n#2 u32) (acc#3 u32)) (match (prim = n#2 0) (1 acc#3) (_ (jump 0 (prim - n#2 1) (prim + acc#3 n#2))))))",
-  );
+  expect(nodeShow(u.defs.get("sum")!.body!)).toBe("(loop (start 0 n#0 acc#1) (((n#2 u32) (acc#3 u32)) (match (prim = n#2 0) (1 acc#3) (_ (jump 0 (prim - n#2 1) (prim + acc#3 n#2))))))");
 });
 
 test("the machine phase: what a Jump and Loop may not do", () => {
   const bad = (body: (n: Var, acc: Var, ln: Var, lacc: Var) => Node) => validate(machine(body));
   // a Jump outside a loop; one that is not last; one with the wrong count; one to an arm the loop has not
   expect(bad(() => ({ $: "Jump", to: 0, args: [], ty: U32 }))).toEqual(["sum: a Jump outside a Loop"]);
-  expect(bad((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, prim("+", U32, u32(1), { $: "Jump", to: 0, args: [ref(ln), ref(lacc)], ty: U32 })))).toEqual([
-    "sum: a Jump that is not the last thing its Loop's round does",
-  ]);
-  expect(bad((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, { $: "Jump", to: 1, args: [ref(ln)], ty: U32 }))).toEqual([
-    "sum: a Jump to arm 1 of a Loop with 1",
-  ]);
+  expect(bad((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, prim("+", U32, u32(1), { $: "Jump", to: 0, args: [ref(ln), ref(lacc)], ty: U32 })))).toEqual(["sum: a Jump that is not the last thing its Loop's round does"]);
+  expect(bad((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, { $: "Jump", to: 1, args: [ref(ln)], ty: U32 }))).toEqual(["sum: a Jump to arm 1 of a Loop with 1"]);
   expect(bad((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, { $: "Jump", to: 0.5, args: [], ty: U32 }))).toEqual(["sum: a Jump to arm 0.5 of a Loop with 1"]);
   expect(bad((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, { $: "Jump", to: 0, args: [ref(ln)], ty: U32 }))).toEqual(["sum: a Jump to arm 0 has 1 arguments for 2 parameters"]);
-  expect(bad((n, acc, ln, lacc) => ({ $: "Let", v: { id: 98, hint: "r", ty: U32 }, val: loopOf(n, acc, ln, lacc, u32(1)), body: call("sum", U32, u32(1), ref(lacc)), ty: U32 }))).toEqual([
-    "sum: acc#3 is read outside its scope",
-  ]);
+  expect(bad((n, acc, ln, lacc) => ({ $: "Let", v: { id: 98, hint: "r", ty: U32 }, val: loopOf(n, acc, ln, lacc, u32(1)), body: call("sum", U32, u32(1), ref(lacc)), ty: U32 }))).toEqual(["sum: acc#3 is read outside its scope"]);
   // a loop's start: the argument count is that of the arm it starts at
-  expect(bad((n, acc, ln, lacc) => ({ ...loopOf(n, acc, ln, lacc, u32(1)), inits: [ref(acc)], entry: 0 }) as Node)).toEqual([
-    "sum: a Loop's start has 1 arguments for 2 parameters",
-  ]);
+  expect(bad((n, acc, ln, lacc) => ({ ...loopOf(n, acc, ln, lacc, u32(1)), inits: [ref(acc)], entry: 0 }) as Node)).toEqual(["sum: a Loop's start has 1 arguments for 2 parameters"]);
   expect(bad((n, acc, ln, lacc) => ({ ...loopOf(n, acc, ln, lacc, u32(1)), entry: 1 }) as Node)).toEqual(["sum: a Loop that starts at arm 1 of 1"]);
   // a Jump inside a function value does not go round the loop outside it
-  expect(bad((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, { $: "Lam", params: [], body: { $: "Jump", to: 0, args: [ref(ln), u32(0)], ty: U32 }, ty: { k: "fn", params: [], ret: U32 } }))).toEqual([
-    "sum: a Jump outside a Loop",
-  ]);
+  expect(bad((n, acc, ln, lacc) => loopOf(n, acc, ln, lacc, { $: "Lam", params: [], body: { $: "Jump", to: 0, args: [ref(ln), u32(0)], ty: U32 }, ty: { k: "fn", params: [], ret: U32 } }))).toEqual(["sum: a Jump outside a Loop"]);
 });
 
 test("the machine phase: several values only where they are expected; an arm binds no field", () => {
@@ -334,7 +337,16 @@ test("the machine phase: several values only where they are expected; an arm bin
   def(u, "bad7", [param(z)], U32, call("split", U32, ref(z)));
   // a def of two values, one end of which gives one; a Fail stands for any count
   const k = fresh(u, "k", U32);
-  def(u, "bad8", [param(k)], VV, { $: "Match", on: ref(k), arms: [{ pat: { k: "lit", value: 0 }, body: u32(1) }, { pat: { k: "lit", value: 1 }, body: { $: "Fail", ty: U32 } }, { pat: { k: "default" }, body: { $: "Values", vals: [u32(1), u32(2)], ty: VV } }], ty: VV });
+  def(u, "bad8", [param(k)], VV, {
+    $: "Match",
+    on: ref(k),
+    arms: [
+      { pat: { k: "lit", value: 0 }, body: u32(1) },
+      { pat: { k: "lit", value: 1 }, body: { $: "Fail", ty: U32 } },
+      { pat: { k: "default" }, body: { $: "Values", vals: [u32(1), u32(2)], ty: VV } },
+    ],
+    ty: VV,
+  });
   const [m, ok] = [fresh(u, "m", { k: "f32" }), fresh(u, "ok", BOOL)];
   def(u, "prim2", [], BOOL, { $: "BindValues", vars: [m!, ok!], val: prim("f32-read-raw", { k: "values", of: [{ k: "f32" }, BOOL] }), body: ref(ok!), ty: BOOL });
   const [s, t] = [fresh(u, "s", U32), fresh(u, "t", U32)];
@@ -388,7 +400,16 @@ test("the value phase: an arm binds fields of its constructor, each once; a row 
   expect(validate(u)).toEqual(["f: an arm for W64, which has 2 fields, binds 1 at 2"]);
   // a Nat's predecessor
   const n = fresh(u, "n", NAT);
-  const g = def(u, "g", [param(n)], NAT, { $: "Match", on: ref(n), arms: [{ pat: { k: "lit", value: 0 }, body: ref(n) }, { pat: { k: "lit", value: 1, fields: [p] }, body: ref(p) }], ty: NAT, num: "Nat" });
+  const g = def(u, "g", [param(n)], NAT, {
+    $: "Match",
+    on: ref(n),
+    arms: [
+      { pat: { k: "lit", value: 0 }, body: ref(n) },
+      { pat: { k: "lit", value: 1, fields: [p] }, body: ref(p) },
+    ],
+    ty: NAT,
+    num: "Nat",
+  });
   d.body = u32(0);
   expect(validate(u)).toEqual([]);
   // a copy binds its own, and keeps what the node says beside its parts
@@ -547,7 +568,10 @@ test("the validator accepts two field reads before a final Fill", () => {
   const lo = fresh(u, "lo", U32);
   fill.args = [ref(lo), ref(hi)];
   d.body = {
-    $: "Let", v: hi, val: { $: "Field", of: ref(c), ctor: "W64", index: 0, ty: U32 }, ty: W64,
+    $: "Let",
+    v: hi,
+    val: { $: "Field", of: ref(c), ctor: "W64", index: 0, ty: U32 },
+    ty: W64,
     body: { $: "Let", v: lo, val: { $: "Field", of: ref(c), ctor: "W64", index: 1, ty: U32 }, body: fill, ty: W64 },
   };
   expect(validate(u)).toEqual([]);
@@ -560,11 +584,16 @@ test("the validator accepts matching, filling, returning or handing on a record 
   def(u, "identity", [param(x)], W64, ref(x));
   u.types.get("W64")!.ctors.push("OtherW64");
   u.ctors.set("OtherW64", { id: "OtherW64", type: "W64", rep: "struct", fields: [] });
-  d.body = { $: "Match", on: ref(c), ty: W64, arms: [
-    { pat: { k: "ctor", ctor: "W64", fields: [] }, body: fill },
-    { pat: { k: "ctor", ctor: "OtherW64", fields: [] }, body: ref(c) },
-    { pat: { k: "default" }, body: call("identity", W64, ref(c)) },
-  ] };
+  d.body = {
+    $: "Match",
+    on: ref(c),
+    ty: W64,
+    arms: [
+      { pat: { k: "ctor", ctor: "W64", fields: [] }, body: fill },
+      { pat: { k: "ctor", ctor: "OtherW64", fields: [] }, body: ref(c) },
+      { pat: { k: "default" }, body: call("identity", W64, ref(c)) },
+    ],
+  };
   expect(validate(u)).toEqual([]);
 });
 
@@ -661,8 +690,12 @@ test("the machine phase: an ends frame is a round with its own scope", () => {
   const jump = (arg: Node, ty: Ty = U32): Extract<Node, { $: "Jump" }> => ({ $: "Jump", to: 0, args: [arg], ty });
   const site = { ends: true as const, saved: [], hole: jump(ref(r)) };
   const loop: Extract<Node, { $: "Loop" }> = {
-    $: "Loop", arms: [{ params: [param(n)], body: { ...jump(ref(n)), frame: 0 } }], entry: 0,
-    inits: [u32(1)], ty: U32, frames: { r, sites: [site] },
+    $: "Loop",
+    arms: [{ params: [param(n)], body: { ...jump(ref(n)), frame: 0 } }],
+    entry: 0,
+    inits: [u32(1)],
+    ty: U32,
+    frames: { r, sites: [site] },
   };
   const d = def(u, "round", [], U32, loop);
   expect(validate(u)).toEqual([]);
@@ -670,16 +703,25 @@ test("the machine phase: an ends frame is a round with its own scope", () => {
   d.body = { ...loop, frames: { r, sites: [{ saved: [], hole: site.hole }] } };
   expect(validate(u)).toEqual(["round: a Jump outside a Loop"]);
 
-  d.body = { ...loop, frames: { r, sites: [{ ...site, hole: { ...site.hole, frame: 1 } }, { saved: [stray], hole: ref(stray) }] } };
-  expect(validate(u)).toEqual([
-    "round: a Jump that saves " + varShow(stray) + ", which is not in scope there",
-  ]);
+  d.body = {
+    ...loop,
+    frames: {
+      r,
+      sites: [
+        { ...site, hole: { ...site.hole, frame: 1 } },
+        { saved: [stray], hole: ref(stray) },
+      ],
+    },
+  };
+  expect(validate(u)).toEqual(["round: a Jump that saves " + varShow(stray) + ", which is not in scope there"]);
 
   const vv: Ty = { k: "values", of: [U32, U32] };
   const rs = [fresh(u, "$ra", U32), fresh(u, "$rb", U32)];
   d.ret = vv;
   d.body = {
-    ...loop, ty: vv, arms: [{ params: [param(n)], body: { ...jump(ref(n), vv), frame: 0 } }],
+    ...loop,
+    ty: vv,
+    arms: [{ params: [param(n)], body: { ...jump(ref(n), vv), frame: 0 } }],
     frames: { r, rs, sites: [{ ...site, hole: jump(ref(r), vv) }] },
   };
   expect(validate(u)).toEqual(["round: a site that is the rest of a round in a Loop that gives several values"]);

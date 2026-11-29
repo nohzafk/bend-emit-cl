@@ -55,8 +55,7 @@ function byPackage(maps: OriginMap[]): Map<string, Map<string, Origin>> {
 export function translate(text: string, maps: OriginMap[]): string {
   const pkgs = byPackage(maps);
   const bare = new Map<string, Origin | null>();
-  for (const fns of pkgs.values())
-    for (const [sym, o] of fns) if (sym.startsWith("$")) bare.set(sym, bare.has(sym) ? null : o);
+  for (const fns of pkgs.values()) for (const [sym, o] of fns) if (sym.startsWith("$")) bare.set(sym, bare.has(sym) ? null : o);
   return text.replace(SYMBOL, (m, pkg: string | undefined, _colons: string | undefined, name: string) => {
     const o = pkg !== undefined ? pkgs.get(pkg)?.get(name) : bare.get(name);
     return o ? `${m} ${originText(o)}` : m;

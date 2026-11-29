@@ -49,11 +49,7 @@ export function die(m: string): never {
   throw new Error("bend-emit-cl: " + m);
 }
 
-export function memo<K, V>(
-  m: { get(k: K): V | undefined; set(k: K, v: V): void },
-  k: K,
-  f: (k: K) => V,
-): V {
+export function memo<K, V>(m: { get(k: K): V | undefined; set(k: K, v: V): void }, k: K, f: (k: K) => V): V {
   let v = m.get(k);
   if (v === undefined) {
     m.set(k, (v = f(k)));

@@ -28,7 +28,13 @@ const pick = (c: Node, yes: Node, no: Node): Node => ({ $: "Prim", op: P.if, arg
 const add = (a: Node, b: Node): Node => ({ $: "Prim", op: P.natAdd, args: [a, b], ty: U32 });
 const letIn = (v: Var, val: Node, body: Node): Node => ({ $: "Let", v, val, body, ty: body.ty });
 const def = (id: string, params: Var[], ret: Ty, body: Node): Def => ({
-  id, module: "", params: params.map((v) => ({ v })), ret, body, loop: [], inline: "no",
+  id,
+  module: "",
+  params: params.map((v) => ({ v })),
+  ret,
+  body,
+  loop: [],
+  inline: "no",
   origin: { def: id, file: "t.bend", line: 1, variant: null },
 });
 const open = (ds: Def[]): string[] => ds.filter((d) => d.anyResult).map((d) => d.id);

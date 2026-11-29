@@ -116,7 +116,10 @@ function matchNumber(sc: MScope, n: Extract<Node, { $: "Match" }>, s: Var, env: 
   const last = arms.length - 1;
   const spare =
     kind !== "Nat" && bare(last)
-      ? lits_spare(rows.map((r) => [null as never, r.bits!, r.value, 0]), (i) => bare(i) && text(i) === text(last))
+      ? lits_spare(
+          rows.map((r) => [null as never, r.bits!, r.value, 0]),
+          (i) => bare(i) && text(i) === text(last),
+        )
       : new Set<number>();
   const kept = arms.map((_, i) => i).filter((i) => i !== last && !spare.has(i));
   if (kind === "U32" && sc.loopArms === 0 && kept.length >= LITS_TABLE_MIN && bare(last) && kept.every((i) => rows[i]!.bits! >= 32 && bare(i) && lits_const(text(i)))) {
@@ -195,7 +198,7 @@ function expr(sc: MScope, n: Node, env: Env): Node {
     case "Call": {
       const out: Node = { ...n, args: n.args.map(go) };
       // the def's Lisp name is taken here, after its arguments' names, not where the printer comes to it
-      return (name_id("$", n.def), typed(n, out));
+      return name_id("$", n.def), typed(n, out);
     }
     case "Jump":
       return { ...n, args: n.args.map(go) };

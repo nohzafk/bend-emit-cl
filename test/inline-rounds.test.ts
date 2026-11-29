@@ -104,30 +104,30 @@ describe("rounds fixture", () => {
     expect(sbcl.exitCode, sbcl.stderr.toString()).toBe(0);
     const args = [sbcl.stdout.toString().trim(), "--noinform", "--non-interactive"];
     const fasl = path.join(tmp, "rounds.fasl");
-    const compiled = Bun.spawnSync([
-      ...args, "--eval", '(multiple-value-bind (fasl warnings failure) (compile-file ' +
-        JSON.stringify(lispPath) + ' :output-file ' + JSON.stringify(fasl) + ')' +
-        ' (declare (ignore fasl)) (when (or warnings failure) (sb-ext:exit :code 1)))',
-    ], { timeout: 30_000 });
+    const compiled = Bun.spawnSync([...args, "--eval", "(multiple-value-bind (fasl warnings failure) (compile-file " + JSON.stringify(lispPath) + " :output-file " + JSON.stringify(fasl) + ")" + " (declare (ignore fasl)) (when (or warnings failure) (sb-ext:exit :code 1)))"], { timeout: 30_000 });
     expect(compiled.exitCode, compiled.stderr.toString()).toBe(0);
     expect(compiled.stderr.toString()).not.toMatch(/\b(?:STYLE-)?WARNING\b/);
 
     // Compile-file installs macros; load in a fresh image to avoid redefining them.
-    const r = Bun.spawnSync([
-      ...args, "--load", fasl, "--eval", '(progn (format t "~&RESULT ~D ~D ~D ~D ~D~%"' +
-        ' (bend.rounds:every-step 8) (bend.rounds:sometimes-step 8)' +
-        ' (bend.rounds:every-go 3 8) (bend.rounds:sometimes-go 3 0 8) (bend.rounds:gathered 8))' +
-        ' (format t "~&STATES ~D ~D ~D ~D ~D ~D ~D ~D~%"' +
-        ' (bend.rounds:sum-run 1 8) (bend.rounds:sum-run 2 8) (bend.rounds:sum-run 3 8)' +
-        ' (bend.rounds:word-go 1 0 8) (bend.rounds:word-go 1 1 8) (bend.rounds:word-go 1 2 8)' +
-        ' (bend.rounds:word-go 1 3 8) (bend.rounds:word-go 4 0 8)))',
-    ], { timeout: 30_000 });
+    const r = Bun.spawnSync(
+      [
+        ...args,
+        "--load",
+        fasl,
+        "--eval",
+        '(progn (format t "~&RESULT ~D ~D ~D ~D ~D~%"' +
+          " (bend.rounds:every-step 8) (bend.rounds:sometimes-step 8)" +
+          " (bend.rounds:every-go 3 8) (bend.rounds:sometimes-go 3 0 8) (bend.rounds:gathered 8))" +
+          ' (format t "~&STATES ~D ~D ~D ~D ~D ~D ~D ~D~%"' +
+          " (bend.rounds:sum-run 1 8) (bend.rounds:sum-run 2 8) (bend.rounds:sum-run 3 8)" +
+          " (bend.rounds:word-go 1 0 8) (bend.rounds:word-go 1 1 8) (bend.rounds:word-go 1 2 8)" +
+          " (bend.rounds:word-go 1 3 8) (bend.rounds:word-go 4 0 8)))",
+      ],
+      { timeout: 30_000 },
+    );
     expect(r.exitCode, r.stderr.toString()).toBe(0);
     expect(r.stderr.toString()).not.toMatch(/\b(?:STYLE-)?WARNING\b/);
     // Bend outputs for the same calls, in order.
-    expect(r.stdout.toString().trim().split("\n").slice(-2)).toEqual([
-      "RESULT 61820205 61865468 31098253 2648217091 17",
-      "STATES 61820205 1193464937 33244494 61820208 61820209 61820210 61820211 1817733610",
-    ]);
+    expect(r.stdout.toString().trim().split("\n").slice(-2)).toEqual(["RESULT 61820205 61865468 31098253 2648217091 17", "STATES 61820205 1193464937 33244494 61820208 61820209 61820210 61820211 1817733610"]);
   }, 30_000);
 });

@@ -18,14 +18,16 @@ type ReuseType = { ctor: string; sym: string; bend: string };
 // are then found only for the report).
 function reuseTypes(defs: Name[]): { types: Map<string, ReuseType>; off: string | null } {
   const out = new Map<string, ReuseType>();
-  const unsafe = defs.find((k) => { const t = tld_of(k); return t?.$ === "Def" && t.u === true; });
-  const off =
-    C.ARENA
-      ? "with --arena the pass is off: a cell on the heap must not come to point into an arena"
-      : unsafe !== undefined
-        ? // an @unsafe def may use a Type value twice
-          `${C.IMAGE ? "a module of the image reaches" : "the core has"} an @unsafe def, ${C.REPORTING ? reportRef(name_id("$", unsafe)) : unsafe}, which may use a record twice`
-        : null;
+  const unsafe = defs.find((k) => {
+    const t = tld_of(k);
+    return t?.$ === "Def" && t.u === true;
+  });
+  const off = C.ARENA
+    ? "with --arena the pass is off: a cell on the heap must not come to point into an arena"
+    : unsafe !== undefined
+      ? // an @unsafe def may use a Type value twice
+        `${C.IMAGE ? "a module of the image reaches" : "the core has"} an @unsafe def, ${C.REPORTING ? reportRef(name_id("$", unsafe)) : unsafe}, which may use a record twice`
+      : null;
   if (off && !C.REPORTING) return { types: out, off };
   for (const t of C.UNIT.types.values()) {
     if (t.params !== 0 || t.ctors.length !== 1 || t.kind !== "type") continue;
@@ -38,18 +40,30 @@ function reuseTypes(defs: Name[]): { types: Map<string, ReuseType>; off: string 
 
 function useAt(n: Node | null): string {
   switch (n?.$) {
-    case "Call": return "passed to " + reportRef(name_id("$", n.def));
-    case "Make": return C.UNIT.ctors.get(n.ctor)?.rep === "native" && js_tag(n.ctor) === "Tuple" ? "put into a pair" : "stored in a record";
-    case "Values": return "in the Lisp form values";
-    case "Lam": return "inside a closure";
-    case "Apply": return "passed to a closure";
-    case "BindValues": return "in the Lisp form multiple-value-bind";
-    case "Match": return "in the Lisp form cond";
-    case "Fill": return "in the Lisp form setf";
-    case "Loop": return "in the Lisp form cl:prog";
-    case "Jump": return "in the Lisp form go";
-    case "Prim": return "in the Lisp form " + n.op.replace(/^:/, "");
-    default: return "used whole";
+    case "Call":
+      return "passed to " + reportRef(name_id("$", n.def));
+    case "Make":
+      return C.UNIT.ctors.get(n.ctor)?.rep === "native" && js_tag(n.ctor) === "Tuple" ? "put into a pair" : "stored in a record";
+    case "Values":
+      return "in the Lisp form values";
+    case "Lam":
+      return "inside a closure";
+    case "Apply":
+      return "passed to a closure";
+    case "BindValues":
+      return "in the Lisp form multiple-value-bind";
+    case "Match":
+      return "in the Lisp form cond";
+    case "Fill":
+      return "in the Lisp form setf";
+    case "Loop":
+      return "in the Lisp form cl:prog";
+    case "Jump":
+      return "in the Lisp form go";
+    case "Prim":
+      return "in the Lisp form " + n.op.replace(/^:/, "");
+    default:
+      return "used whole";
   }
 }
 
@@ -78,7 +92,7 @@ function inspect(body: Node, p: Var, ctor: string): { why: string | null; known:
       return;
     }
     // Not mapEnds: inspect non-tail reads too, tracking their parent and whether they are delayed.
-    const [start, stop] = tail ? endRange(n, IF_THE_ENDS) ?? [0, 0] : [0, 0];
+    const [start, stop] = tail ? (endRange(n, IF_THE_ENDS) ?? [0, 0]) : [0, 0];
     const late = n.$ === "Lam" ? n : delayed;
     children(n).forEach((c, i) => {
       // A record match also takes the cell apart. It is not itself a field read.
@@ -96,25 +110,29 @@ function isMake(n: Node, ctor: string): n is Of<"Make"> {
 
 function reuseEnds(body: Node, ctor: string, p: Var, known: ReadonlyMap<Var, Of<"Field">>, twin: (id: Name) => Name | undefined): Node | null {
   let changed = false;
-  const out = mapEnds(body, (n) => {
-    if (isMake(n, ctor)) {
-      changed = true;
-      const fields = n.args.map((a, i) => {
-        const field = a.$ === "Var" ? known.get(a.v) : undefined;
-        return field?.index === i ? field : null;
-      });
-      // A skipped operand denotes the existing field, not the old binding.
-      return { $: "Fill", into: ref(p), ctor, ty: n.ty, args: n.args.map((a, i) => fields[i] ?? a), same: fields.map(Boolean) };
-    }
-    if (n.$ === "Call") {
-      const def = twin(n.def);
-      if (def !== undefined) {
+  const out = mapEnds(
+    body,
+    (n) => {
+      if (isMake(n, ctor)) {
         changed = true;
-        return { ...n, def, args: [ref(p), ...n.args] };
+        const fields = n.args.map((a, i) => {
+          const field = a.$ === "Var" ? known.get(a.v) : undefined;
+          return field?.index === i ? field : null;
+        });
+        // A skipped operand denotes the existing field, not the old binding.
+        return { $: "Fill", into: ref(p), ctor, ty: n.ty, args: n.args.map((a, i) => fields[i] ?? a), same: fields.map(Boolean) };
       }
-    }
-    return n;
-  }, IF_THE_ENDS);
+      if (n.$ === "Call") {
+        const def = twin(n.def);
+        if (def !== undefined) {
+          changed = true;
+          return { ...n, def, args: [ref(p), ...n.args] };
+        }
+      }
+      return n;
+    },
+    IF_THE_ENDS,
+  );
   return changed ? out : null;
 }
 
@@ -126,7 +144,10 @@ function dropFields(n: Node, known: ReadonlyMap<Var, Of<"Field">>): Node {
     }
     return { ...n, val: dropFields(n.val, known), body };
   }
-  return withChildren(n, children(n).map((c) => dropFields(c, known)));
+  return withChildren(
+    n,
+    children(n).map((c) => dropFields(c, known)),
+  );
 }
 
 /** Rewrite one consumer, or give the reason this record cannot be reused. */
@@ -144,26 +165,30 @@ export function reuseCells(keys: Name[], reachable: Name[] = keys): Map<Name, Na
   C.REUSED = new Set();
   const { types, off } = reuseTypes(reachable);
   const twins = new Map<Name, Name>();
-  if (types.size === 0) { unitCheck(); return twins; }
-  const typeOf = (t: Ty): ReuseType | undefined => t.k === "adt" ? types.get(t.id) : undefined;
+  if (types.size === 0) {
+    unitCheck();
+    return twins;
+  }
+  const typeOf = (t: Ty): ReuseType | undefined => (t.k === "adt" ? types.get(t.id) : undefined);
   const defs = keys.map((key) => {
     const d = headOf(key);
     return { d, fn: name_id("$", key), body: d.body, ret: typeOf(d.ret) };
   });
   const byId = new Map(defs.map((f) => [f.d.id, f]));
   const makers = new Set<Name>();
-  if (!off) for (let changed = true; changed;) {
-    changed = false;
-    for (const { d, body, ret } of defs) {
-      if (!ret || !body || body.$ === "Loop" || makers.has(d.id)) continue;
-      for (const n of ends(body, IF_THE_ENDS)) {
-        if (isMake(n, ret.ctor) || (n.$ === "Call" && byId.get(n.def)?.ret === ret && makers.has(n.def))) {
-          makers.add(d.id);
-          changed = true;
+  if (!off)
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (const { d, body, ret } of defs) {
+        if (!ret || !body || body.$ === "Loop" || makers.has(d.id)) continue;
+        for (const n of ends(body, IF_THE_ENDS)) {
+          if (isMake(n, ret.ctor) || (n.$ === "Call" && byId.get(n.def)?.ret === ret && makers.has(n.def))) {
+            makers.add(d.id);
+            changed = true;
+          }
         }
       }
     }
-  }
   const syms = C.REPORTING ? reportDefSyms() : new Map();
   function request(forType: ReuseType, handed?: Set<string>): (id: Name) => Name | undefined {
     return (id) => {
@@ -188,7 +213,9 @@ export function reuseCells(keys: Name[], reachable: Name[] = keys): Map<Name, Na
       if (!t) return;
       const candidate = builds && ret === t && find(body, (n) => n.$ === "Field" && n.ctor === t.ctor && reads(n.of) === v);
       const pname = (j: number): string => reportParam(syms, fn, j, d.params[j]!.v.hint);
-      const no = (why: string): void => { if (candidate) report("reuse", fn, "declined: parameter " + pname(i) + ": " + why); };
+      const no = (why: string): void => {
+        if (candidate) report("reuse", fn, "declined: parameter " + pname(i) + ": " + why);
+      };
       if (off) return no(off);
       if (makers.size === 0) return no("no def of this core that is not a loop returns a " + t.bend + " it makes");
       if (filled !== null) return no("the def already fills in " + pname(filled));

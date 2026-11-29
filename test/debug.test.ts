@@ -13,7 +13,11 @@ import { BASE_BEND } from "../vendor/bend/bend2/bend.ts";
 const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURES = path.join(ROOT, "test/fixtures");
 // a conformance run's bend driver (_conform_*.bend) is no fixture: test.sh runs those beside these tests
-const NAMES = fs.readdirSync(FIXTURES).filter((f) => f.endsWith(".bend") && !f.startsWith("_conform")).map((f) => f.slice(0, -5)).sort();
+const NAMES = fs
+  .readdirSync(FIXTURES)
+  .filter((f) => f.endsWith(".bend") && !f.startsWith("_conform"))
+  .map((f) => f.slice(0, -5))
+  .sort();
 const SBCL = process.env.SBCL && fs.existsSync(process.env.SBCL) ? process.env.SBCL : (Bun.which("sbcl") ?? "sbcl");
 const POLICY = "(declaim (optimize (speed 3) (safety 1) (debug 0)))";
 const POLICY_DEBUG = "(declaim (optimize (speed 1) (safety 3) (debug 2)))";
@@ -35,8 +39,7 @@ async function sbcl(forms: string[]): Promise<{ out: string; err: string; code: 
 }
 const load = (lisp: string) => `(handler-bind ((warning #'muffle-warning)) (load (compile-file ${JSON.stringify(lisp)} :verbose nil :print nil)))`;
 // the call's error and the backtrace where it was signalled, on the output
-const traced = (form: string) =>
-  `(block nil (handler-bind ((error (lambda (e) (format t "~a~%" e) (sb-debug:print-backtrace :count 30 :stream *standard-output*) (return)))) ${form}))`;
+const traced = (form: string) => `(block nil (handler-bind ((error (lambda (e) (format t "~a~%" e) (sb-debug:print-backtrace :count 30 :stream *standard-output*) (return)))) ${form}))`;
 
 test("--debug changes the policy lines and nothing else, for every fixture", async () => {
   for (const name of NAMES) {
@@ -82,11 +85,14 @@ test("a Nat overflow in basic.bend's sum_list.go: --debug keeps its frame and th
 test("--image --debug: a debug module loads with a debug runtime and stops on a plain runtime", async () => {
   const cli = path.join(ROOT, "src/emit-cl.ts");
   const manifest = path.join(tmp, "image.json");
-  fs.writeFileSync(manifest, JSON.stringify({
-    runtime: "bend.rt",
-    base: { package: "bend.base", file: "base.lisp" },
-    modules: [{ id: "basic", package: "bend.basic", source: path.join(FIXTURES, "basic.bend") }],
-  }));
+  fs.writeFileSync(
+    manifest,
+    JSON.stringify({
+      runtime: "bend.rt",
+      base: { package: "bend.base", file: "base.lisp" },
+      modules: [{ id: "basic", package: "bend.basic", source: path.join(FIXTURES, "basic.bend") }],
+    }),
+  );
   const emit = async (args: string[]) => {
     const p = Bun.spawn(["bun", cli, ...args], { stdout: "pipe", stderr: "pipe" });
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
@@ -158,7 +164,11 @@ test("conformance --debug: a case the Lisp cannot answer is shown with its backt
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
     return { out: out + err, code };
   };
-  const forkLine = fs.readFileSync(BASE_BEND, "utf8").split("\n").findIndex((l) => l.startsWith("def Array.fork(")) + 1;
+  const forkLine =
+    fs
+      .readFileSync(BASE_BEND, "utf8")
+      .split("\n")
+      .findIndex((l) => l.startsWith("def Array.fork(")) + 1;
   expect(forkLine).toBeGreaterThan(0);
   const debug = await run(true);
   expect(debug.code, debug.out).toBe(1);

@@ -30,12 +30,7 @@ test("threads that read one unflattened concatenation at once all read its strin
 test("threads that force one thunk at once all get one value, and its function runs once, also when it signals", async () => {
   const proc = Bun.spawn([SBCL, "--script", path.join(ROOT, "test/fixtures/thunk-race.lisp"), path.join(tmpDir, "runtime.lisp")], { stdout: "pipe", stderr: "pipe", timeout: 120_000 });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  expect(out.trim().split("\n").slice(-4), err + out).toEqual([
-    "rounds 2000 threads 12 thunks 16 errors 0 wrong 0 apart 0 again 0",
-    "failing thunks 3200 forces 41600 signalled 41600 again 0",
-    "own signalled",
-    "marker INTERNAL",
-  ]);
+  expect(out.trim().split("\n").slice(-4), err + out).toEqual(["rounds 2000 threads 12 thunks 16 errors 0 wrong 0 apart 0 again 0", "failing thunks 3200 forces 41600 signalled 41600 again 0", "own signalled", "marker INTERNAL"]);
   expect(code).toBe(0);
 }, 120_000);
 
@@ -58,9 +53,6 @@ test("closures that share one computed value, each called once on its own thread
   expect(share).not.toMatch(/\b(?:make-bthunk|bforce|bpass|beager)\b/);
   const proc = Bun.spawn([SBCL, "--script", path.join(ROOT, "test/fixtures/thunk-share.lisp"), path.join(dir, "thunk_share.lisp"), dir + "/"], { stdout: "pipe", stderr: "pipe", timeout: 120_000 });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  expect(out.trim().split("\n").slice(-2), err + out).toEqual([
-    "cells rounds 300 threads 8 errors 0 wrong 0",
-    "arrays rounds 300 threads 8 errors 0 wrong 0",
-  ]);
+  expect(out.trim().split("\n").slice(-2), err + out).toEqual(["cells rounds 300 threads 8 errors 0 wrong 0", "arrays rounds 300 threads 8 errors 0 wrong 0"]);
   expect(code).toBe(0);
 }, 120_000);

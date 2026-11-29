@@ -12,22 +12,16 @@ function check(input: string, expected = input) {
 
 test("R1 turns only a two-clause, single-expression cond with a t fallback into if", () => {
   check("(cond ((p) (a)) (T (b)))", "(if (p) (a) (b))");
-  for (const body of [
-    "(cond ((p) a))",
-    "(cond ((p) a) ((q) b) (t c))",
-    "(cond ((p) a) ((q) b))",
-    "(cond ((p) a b) (t c))",
-    "(cond ((p) a) (t b c))",
-    "(cond ((p)) (t b))",
-    "(cond ((p) a) (t))",
-  ]) check(body);
+  for (const body of ["(cond ((p) a))", "(cond ((p) a) ((q) b) (t c))", "(cond ((p) a) ((q) b))", "(cond ((p) a b) (t c))", "(cond ((p) a) (t b c))", "(cond ((p)) (t b))", "(cond ((p) a) (t))"]) check(body);
 });
 
 test("R2 merges consecutive let* bindings in order before R3 can rewrite them", () => {
-  check(`(let* ((a (start))) (declare (ignorable a)) (declare (type integer a))
+  check(
+    `(let* ((a (start))) (declare (ignorable a)) (declare (type integer a))
     (let* ((b (next a))) (let* ((c (next b))) (declare (ignorable c)) (touch b) c)))`,
-  `(let* ((a (start)) (b (next a)) (c (next b)))
-    (declare (ignorable a)) (declare (type integer a)) (declare (ignorable c)) (touch b) c)`);
+    `(let* ((a (start)) (b (next a)) (c (next b)))
+    (declare (ignorable a)) (declare (type integer a)) (declare (ignorable c)) (touch b) c)`,
+  );
   check("(let* ((a 1)) (cl:progn (let* ((b a)) b)))", "(let* ((a 1) (b a)) b)");
   for (const head of ["let", "cl:let", "cl:let*"]) {
     check(`(${head} ((a 1) (b 2)) (let* ((c a) (d c)) (use b d)))`);
@@ -37,8 +31,7 @@ test("R2 merges consecutive let* bindings in order before R3 can rewrite them", 
 });
 
 test("R3 changes only a single-binding let* to let, preserving declarations and body", () => {
-  check("(let* ((x (v))) (declare (type fixnum x)) (touch x) x)",
-    "(let ((x (v))) (declare (type fixnum x)) (touch x) x)");
+  check("(let* ((x (v))) (declare (type fixnum x)) (touch x) x)", "(let ((x (v))) (declare (type fixnum x)) (touch x) x)");
   check("(let* (x) x)", "(let (x) x)");
   check("(let* () (v))");
   check("(let* ((a (v)) (b a)) b)");
@@ -55,7 +48,8 @@ test("R4 removes either progn spelling only for a single form, but keeps values"
 });
 
 test("visits code in call, branch, binding, lambda, loop, and resume positions", () => {
-  check(`(let ((x (progn (init))))
+  check(
+    `(let ((x (progn (init))))
     (consume (lambda (y) (if (progn y) (progn y) (progn x)))
       (tail-loop (x) (cl:progn (again x)))
       (collect-loop (x) (progn (done x)))
@@ -63,12 +57,13 @@ test("visits code in call, branch, binding, lambda, loop, and resume positions",
       (frame-loop (x) * (cl:progn (yield x)) (resume (x) (progn (done x)))))
     (cond ((progn (p)) (progn a)) ((q) (cl:progn b)) (t c))
     (flet ((run () (cl:progn (run-body)))) (progn (run))))`,
-  `(let ((x (init)))
+    `(let ((x (init)))
     (consume (lambda (y) (if y y x))
       (tail-loop (x) (again x)) (collect-loop (x) (done x)) (buffer-loop (x) (done x))
       (frame-loop (x) * (yield x) (resume (x) (done x))))
     (cond ((p) a) ((q) b) (t c))
-    (flet ((run () (run-body))) (run)))`);
+    (flet ((run () (run-body))) (run)))`,
+  );
 });
 
 test("does not rewrite quoted forms, strings, variable names or syntax lists", () => {

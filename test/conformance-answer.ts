@@ -13,13 +13,19 @@ function at(re: RegExp, s: string, i: number): RegExpExecArray | null {
 // the non-scalar character escapes of a printed value
 function holes(s: string): Hole[] {
   const out: Hole[] = [];
-  for (let i = 0; i < s.length;) {
+  for (let i = 0; i < s.length; ) {
     const text = at(printedLiteral, s, i);
-    if (!text) { i++; continue; }
+    if (!text) {
+      i++;
+      continue;
+    }
     const end = i + text[0].length;
-    for (i++; i < end - 1;) {
+    for (i++; i < end - 1; ) {
       const e = at(escape, s, i);
-      if (!e) { i++; continue; }
+      if (!e) {
+        i++;
+        continue;
+      }
       const cp = e[1] ? parseInt(e[1], 16) : 0;
       if (cp > 0x10ffff || (0xd800 <= cp && cp <= 0xdfff)) out.push({ start: i, end: i + e[0].length, quote: text[0][0], cp });
       i += e[0].length;
@@ -87,11 +93,7 @@ type Witness = { answer: string | null; built?: boolean; why: string };
 // One case: the reference's answer (null when its run of the function gave none) against the
 // Lisp's. witness asks the reference for the case alone; retry runs the Lisp on the case alone
 // with a longer limit, once, when the Lisp timed out where the reference has a value.
-export async function decideAnswer(
-  reference: string | null, lisp: string,
-  retry: () => Promise<string | null>,
-  witness: () => Promise<Witness>,
-) {
+export async function decideAnswer(reference: string | null, lisp: string, retry: () => Promise<string | null>, witness: () => Promise<Witness>) {
   let actual = lisp;
   let usedWitness = false;
   const result = <K extends string>(kind: K, why = "", limit?: Limit) => ({ kind, reference, actual, why, limit, usedWitness });

@@ -13,7 +13,9 @@ const CONCURRENCY = 8;
 const SLOT_MS = 85;
 const LOCAL_BEND_LIB = process.env.BEND_LIB ?? path.join(os.homedir(), ".bend", "lib");
 
-interface IndexEntry { hash: string }
+interface IndexEntry {
+  hash: string;
+}
 
 interface PackageMeta {
   hash: string;
@@ -43,7 +45,9 @@ function fileList(pkg: PackageMeta): string[] {
 
 function unitFiles(pkg: PackageMeta): string[] {
   if (pkg.entry) return [pkg.entry];
-  return fileList(pkg).filter((f) => f.endsWith(".bend") && !SKIP.test(f)).sort();
+  return fileList(pkg)
+    .filter((f) => f.endsWith(".bend") && !SKIP.test(f))
+    .sort();
 }
 
 let nextSlot = 0;

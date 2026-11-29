@@ -123,10 +123,7 @@ export const CL_OPTIMIZED: Record<Name, Native> = Object.setPrototypeOf(
       },
       ANode: {
         intr: "(array-node $0 $1)",
-        elim: [
-          "(subseq $0 0 (ash (length $0) -1))",
-          "(subseq $0 (ash (length $0) -1))",
-        ],
+        elim: ["(subseq $0 0 (ash (length $0) -1))", "(subseq $0 (ash (length $0) -1))"],
         cond: "(/= (length $0) 1)",
       },
     },
@@ -143,7 +140,32 @@ export const CL_OPTIMIZED: Record<Name, Native> = Object.setPrototypeOf(
 );
 
 // The operations that are no intrinsic of Bend's: the printer writes each as its own form.
-export const P = { sbCon: ":sb-con", sbDone: ":sb-done", f32Read: ":f32-read-raw", natSub: ":-", toWord: ":u32-to-word", wordTail: ":wcon-tail", wordHead: ":wcon-head", bitsOf: ":f32-bits", lt: ":<", aref: ":aref", nil: ":nil", and: ":and", or: ":or", if: ":if", the: ":the", store: ":bstr-store", natAdd: ":nat-chk+", f32Bits: ":f32-from-bits", curSpan: ":bstr-span", idxEnd: ":idx>=", curHead: ":cur-head", idxNext: ":idx+1", curSlice: ":cur-slice", curLen: ":cur-len" } as const;
+export const P = {
+  sbCon: ":sb-con",
+  sbDone: ":sb-done",
+  f32Read: ":f32-read-raw",
+  natSub: ":-",
+  toWord: ":u32-to-word",
+  wordTail: ":wcon-tail",
+  wordHead: ":wcon-head",
+  bitsOf: ":f32-bits",
+  lt: ":<",
+  aref: ":aref",
+  nil: ":nil",
+  and: ":and",
+  or: ":or",
+  if: ":if",
+  the: ":the",
+  store: ":bstr-store",
+  natAdd: ":nat-chk+",
+  f32Bits: ":f32-from-bits",
+  curSpan: ":bstr-span",
+  idxEnd: ":idx>=",
+  curHead: ":cur-head",
+  idxNext: ":idx+1",
+  curSlice: ":cur-slice",
+  curLen: ":cur-len",
+} as const;
 // The operations that make a pair, as code that ends in values. the: declares the element read.
 export const PAIR_VALUES: Record<string, (the: (x: string) => string) => string> = {
   array_get: (the) => `(let* (($ga $0) ($gi $1)) (values $ga ${the("(aref $ga (logand $gi (1- (length $ga))))")}))`,

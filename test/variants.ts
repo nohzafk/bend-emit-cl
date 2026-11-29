@@ -150,11 +150,14 @@ async function emitModules(dir: string, main: string): Promise<{ modules: string
   };
   visit(path.join(dir, main));
   const manifest = path.join(dir, "image.json");
-  fs.writeFileSync(manifest, JSON.stringify({
-    runtime: "bend.runtime",
-    base: { package: "bend.base", file: "base.lisp" },
-    modules: order.map((id) => ({ id, package: `bend.${id.replaceAll("/", ".")}`, source: `${id}.bend` })),
-  }));
+  fs.writeFileSync(
+    manifest,
+    JSON.stringify({
+      runtime: "bend.runtime",
+      base: { package: "bend.base", file: "base.lisp" },
+      modules: order.map((id) => ({ id, package: `bend.${id.replaceAll("/", ".")}`, source: `${id}.bend` })),
+    }),
+  );
   const out = path.join(dir, ".modules");
   const r = await exec(["bun", path.join(ROOT, "src", "emit-cl.ts"), "--image", manifest, out], ROOT);
   if (r.code !== 0) return { error: `emitting image failed: ${r.out.trim().split("\n").slice(-3).join(" / ")}` };
@@ -213,9 +216,22 @@ async function runVariant(v: Variant, record: unknown = null): Promise<Result> {
 const summaries = (r: Result) => r.runs.flatMap((x) => x.out.split("\n").filter((l) => l.startsWith("summary ")));
 const report = (r: Result, pad = "") =>
   r.fault
-    ? `${pad}GENERATOR FAULT ${nameOf(r.v)}: bend rejects the program (${r.dir})\n${r.fault.split("\n").slice(0, 30).map((l) => pad + "  " + l).join("\n")}`
+    ? `${pad}GENERATOR FAULT ${nameOf(r.v)}: bend rejects the program (${r.dir})\n${r.fault
+        .split("\n")
+        .slice(0, 30)
+        .map((l) => pad + "  " + l)
+        .join("\n")}`
     : r.runs
-        .map((x) => [`${pad}-- ${x.what ? "with --modules" : "standalone"}`, ...x.out.trimEnd().split("\n").filter((l) => !l.startsWith("  skip ")).map((l) => pad + l)].join("\n"))
+        .map((x) =>
+          [
+            `${pad}-- ${x.what ? "with --modules" : "standalone"}`,
+            ...x.out
+              .trimEnd()
+              .split("\n")
+              .filter((l) => !l.startsWith("  skip "))
+              .map((l) => pad + l),
+          ].join("\n"),
+        )
         .join("\n");
 const clean = (r: Result) => KEEP || fs.rmSync(r.dir, { recursive: true, force: true });
 
@@ -313,13 +329,6 @@ try {
 const bad = outcomes.filter((o) => !o.ok);
 const faults = bad.filter((o) => o.fault).length;
 const secs = Math.round((performance.now() - t0) / 1000);
-for (const o of bad)
-  console.log(
-    o.fault
-      ? `GENERATOR FAULT ${o.name}`
-      : `VARIANT FAILED ${o.name}: ${o.primary}; shrunk to ${o.shrunk}${o.records.length ? `; records: ${o.records.join(", ")}` : ""}`,
-  );
-console.log(
-  `variants: ${outcomes.length} run, ${outcomes.length - bad.length} passed, ${bad.length - faults} failed, ${faults} generator faults; ${SEED !== null ? `seed ${SEED}; ` : ""}${JOBS} jobs, ${CASES} cases; ${secs} s`,
-);
+for (const o of bad) console.log(o.fault ? `GENERATOR FAULT ${o.name}` : `VARIANT FAILED ${o.name}: ${o.primary}; shrunk to ${o.shrunk}${o.records.length ? `; records: ${o.records.join(", ")}` : ""}`);
+console.log(`variants: ${outcomes.length} run, ${outcomes.length - bad.length} passed, ${bad.length - faults} failed, ${faults} generator faults; ${SEED !== null ? `seed ${SEED}; ` : ""}${JOBS} jobs, ${CASES} cases; ${secs} s`);
 process.exit(bad.length ? 1 : 0);

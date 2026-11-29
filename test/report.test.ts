@@ -223,10 +223,7 @@ test("report: conditions that stop a pass for the whole core", async () => {
   expect(reportOf(unsafe.out)).toEqual(["reuse v.bump [$v_bump]: declined: parameter o: the core has an @unsafe def, v.twice, which may use a record twice"]);
   const none = await cli([path.join(FIXTURES, "report_nomaker.bend"), path.join(tmp, "none"), "--report"]);
   expect(none.code, none.err).toBe(0);
-  expect(reportOf(none.out)).toEqual([
-    "reuse v.toloop [$v_toloop]: declined: parameter o: no def of this core that is not a loop returns a V it makes",
-    "rebuild v.toloop [$v_toloop]: declined: the V made from w, n: its fields are not in the order they were read in",
-  ]);
+  expect(reportOf(none.out)).toEqual(["reuse v.toloop [$v_toloop]: declined: parameter o: no def of this core that is not a loop returns a V it makes", "rebuild v.toloop [$v_toloop]: declined: the V made from w, n: its fields are not in the order they were read in"]);
 });
 
 test("report: a pass name the report does not know is a usage error", async () => {
@@ -259,22 +256,26 @@ test("report: nothing is left over from one emit to the next in a process", asyn
 
 test("report: the Lisp and the map are the same with and without --report, for every fixture", async () => {
   // a conformance run's bend driver (_conform_*.bend) is no fixture: test.sh runs those beside these tests
-  const names = fs.readdirSync(FIXTURES).filter((f) => f.endsWith(".bend") && !f.startsWith("_conform")).map((f) => f.slice(0, -5)).sort();
+  const names = fs
+    .readdirSync(FIXTURES)
+    .filter((f) => f.endsWith(".bend") && !f.startsWith("_conform"))
+    .map((f) => f.slice(0, -5))
+    .sort();
   const jobs: (() => Promise<void>)[] = [];
   names.forEach((name) =>
     jobs.push(async () => {
-        const core = path.join(FIXTURES, `${name}.bend`);
-        const arena = name === "arena" ? ["--arena"] : [];
-        const dirs = [path.join(tmp, "d6", name, "off"), path.join(tmp, "d6", name, "on")];
-        const [off, on] = await Promise.all([cli([core, dirs[0], ...arena]), cli([core, dirs[1], ...arena, "--report"])]);
-        const what = name;
-        expect(off.code, `${what}: ${off.err}`).toBe(0);
-        expect(on.code, `${what}: ${on.err}`).toBe(0);
-        for (const ext of [".lisp", ".map.json"]) {
-          const a = fs.readFileSync(path.join(dirs[0], name + ext), "utf8");
-          const b = fs.readFileSync(path.join(dirs[1], name + ext), "utf8");
-          expect(b === a, `${what}: ${ext} differs with --report`).toBe(true);
-        }
+      const core = path.join(FIXTURES, `${name}.bend`);
+      const arena = name === "arena" ? ["--arena"] : [];
+      const dirs = [path.join(tmp, "d6", name, "off"), path.join(tmp, "d6", name, "on")];
+      const [off, on] = await Promise.all([cli([core, dirs[0], ...arena]), cli([core, dirs[1], ...arena, "--report"])]);
+      const what = name;
+      expect(off.code, `${what}: ${off.err}`).toBe(0);
+      expect(on.code, `${what}: ${on.err}`).toBe(0);
+      for (const ext of [".lisp", ".map.json"]) {
+        const a = fs.readFileSync(path.join(dirs[0], name + ext), "utf8");
+        const b = fs.readFileSync(path.join(dirs[1], name + ext), "utf8");
+        expect(b === a, `${what}: ${ext} differs with --report`).toBe(true);
+      }
     }),
   );
   let next = 0;

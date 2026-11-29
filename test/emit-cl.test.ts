@@ -14,12 +14,12 @@ function lists(form: Form): Form[][] {
 
 const cursorSlices = /\((?:bstr-tail|bstr-slice-tail|make-bstr-slice) /;
 const argumentThunks = /\((?:make-bthunk|bforce|bpass|beager)\b/;
-const natCapSignal = (call: string): string =>
-  `(assert (search "bend: a Nat past the largest immediate 2^48-1" (handler-case (progn ${call} "no signal") (error (e) (princ-to-string e)))) () "expected Nat cap from ~a" ${JSON.stringify(call)})`;
-const cursorTwins = (text: string) => defs(text).flatMap(({ name }) => {
-  const twin = /^(\S+?)(\$cur[\d_]+(?:\$suf\d+)?)$/.exec(name);
-  return twin ? [twin] : [];
-});
+const natCapSignal = (call: string): string => `(assert (search "bend: a Nat past the largest immediate 2^48-1" (handler-case (progn ${call} "no signal") (error (e) (princ-to-string e)))) () "expected Nat cap from ~a" ${JSON.stringify(call)})`;
+const cursorTwins = (text: string) =>
+  defs(text).flatMap(({ name }) => {
+    const twin = /^(\S+?)(\$cur[\d_]+(?:\$suf\d+)?)$/.exec(name);
+    return twin ? [twin] : [];
+  });
 import type { Form } from "../src/codegen/def-text.ts";
 import { sx_parse, sx_unreadable } from "../src/codegen/lisp-forms.ts";
 import { C } from "../src/context.ts";
@@ -45,10 +45,7 @@ function resolveSbcl(): string {
 
 const SBCL = resolveSbcl();
 
-async function runCmd(
-  cmd: string[],
-  opts?: { cwd?: string; env?: Record<string, string | undefined>; timeoutMs?: number },
-): Promise<{ out: string; err: string; code: number }> {
+async function runCmd(cmd: string[], opts?: { cwd?: string; env?: Record<string, string | undefined>; timeoutMs?: number }): Promise<{ out: string; err: string; code: number }> {
   const proc = Bun.spawn(cmd, {
     cwd: opts?.cwd ?? ROOT,
     stdout: "pipe",
@@ -56,11 +53,7 @@ async function runCmd(
     env: { ...process.env, BEND_NO_TELEMETRY: "1", ...(opts?.env ?? {}) },
     timeout: opts?.timeoutMs ?? 60_000,
   });
-  const [out, err, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { out, err, code };
 }
 
@@ -69,7 +62,40 @@ let distDir = "";
 let bendLibFallback = "";
 const emitted: Record<string, { lispPath: string; exports: string[]; pub: Record<string, string>; faslPath: string }> = {};
 
-const FIXTURE_NAMES = ["basic", "lazy", "boundary", "strings", "cursor", "cursor_cap", "cursor_suffix", "cursor_spans", "cursor_refused", "cursor_capture", "symbols", "higher_order", "module_user", "pairs", "pair_slots", "nested_pairs", "loops", "arena", "pick", "eager", "reuse", "build", "fwd", "frames", "cells", "cells_dep", "rebuild", "f32", "pipe", "records", "lits", "tails"] as const;
+const FIXTURE_NAMES = [
+  "basic",
+  "lazy",
+  "boundary",
+  "strings",
+  "cursor",
+  "cursor_cap",
+  "cursor_suffix",
+  "cursor_spans",
+  "cursor_refused",
+  "cursor_capture",
+  "symbols",
+  "higher_order",
+  "module_user",
+  "pairs",
+  "pair_slots",
+  "nested_pairs",
+  "loops",
+  "arena",
+  "pick",
+  "eager",
+  "reuse",
+  "build",
+  "fwd",
+  "frames",
+  "cells",
+  "cells_dep",
+  "rebuild",
+  "f32",
+  "pipe",
+  "records",
+  "lits",
+  "tails",
+] as const;
 // Fixtures emitted with --arena.
 const ARENA_FIXTURES: ReadonlySet<string> = new Set(["arena"]);
 // Keep eager.bend's helper calls intact so the test can inspect their argument expressions.
@@ -105,25 +131,13 @@ afterAll(() => {
 });
 
 async function sbclEvalForms(forms: string[], loads: string[] = []): Promise<{ out: string; err: string; code: number }> {
-  const args = [
-    SBCL,
-    "--control-stack-size",
-    "512MB",
-    "--dynamic-space-size",
-    "2048",
-    "--noinform",
-    "--non-interactive",
-    ...loads.flatMap((p) => ["--load", p]),
-    ...forms.flatMap((f) => ["--eval", f]),
-    "--quit",
-  ];
+  const args = [SBCL, "--control-stack-size", "512MB", "--dynamic-space-size", "2048", "--noinform", "--non-interactive", ...loads.flatMap((p) => ["--load", p]), ...forms.flatMap((f) => ["--eval", f]), "--quit"];
   return runCmd(args);
 }
 
 async function sbclEval(expr: string, loads: string[] = []): Promise<{ out: string; err: string; code: number }> {
   return sbclEvalForms([expr], loads);
 }
-
 
 testSuite("bend-emit-cl compilation and runtime semantics", () => {
   test("every fixture compiles cleanly under SBCL with zero warnings and zero style-warnings", async () => {
@@ -151,16 +165,15 @@ testSuite("bend-emit-cl compilation and runtime semantics", () => {
     const body = defBody(fs.readFileSync(lispPath, "utf8"), "$capture_rounds");
     expect(body).toContain("(collect-loop ($0 $1)");
     expect(body).toContain("(collect (lambda ");
-    const r = await sbclEval(
-      '(assert (equal (mapcar (lambda (f) (funcall f 10)) (bend.higher_order::$capture_rounds 4 20)) (list 30 31 32 33)))',
-      [faslPath],
-    );
+    const r = await sbclEval("(assert (equal (mapcar (lambda (f) (funcall f 10)) (bend.higher_order::$capture_rounds 4 20)) (list 30 31 32 33)))", [faslPath]);
     expect(r.code, r.err).toBe(0);
   });
 
   test("a plain loop calls Bend defs named again and done through their internal names", async () => {
     const source = path.join(tmpDir, "loop-names.bend");
-    fs.writeFileSync(source, `import Base
+    fs.writeFileSync(
+      source,
+      `import Base
 
 def again(n: Nat) -> Nat:
   match n:
@@ -176,7 +189,8 @@ def walk(n: Nat, a: Nat) -> Nat:
   match n:
     case 0n: done(a)
     case 1n+p: walk(p, again((a + 1n : Nat)))
-`);
+`,
+    );
     const { lispPath } = await emitCl(source, distDir);
     const lisp = fs.readFileSync(lispPath, "utf8");
     expect(requireDef(lisp, "again").options).toContain(":entry");
@@ -209,8 +223,8 @@ def walk(n: Nat, a: Nat) -> Nat:
       "(let ((swapped (bend.basic:pair-swap 10 42)))",
       "  (assert (= (bend.basic::tuple-fst swapped) 42))",
       "  (assert (= (bend.basic::tuple-snd swapped) 10)))",
-      "(let ((ok (bend.basic:parse-f32 \"3.5\"))",
-      "      (bad (bend.basic:parse-f32 \"not-a-float\")))",
+      '(let ((ok (bend.basic:parse-f32 "3.5"))',
+      '      (bad (bend.basic:parse-f32 "not-a-float")))',
       "  (assert (bend.basic:bend-some-p ok))",
       "  (assert (= (bend.basic:bend-some-value ok) 3.5f0))",
       "  (assert (bend.basic:none-p bad)))",
@@ -273,7 +287,7 @@ def walk(n: Nat, a: Nat) -> Nat:
       `  (dolist (c '(${F32_TO_U32.map(([a, e]) => `(${a} ${e})`).join(" ")}))`,
       '    (assert (= (bend.f32:to-u32 (fb (first c))) (second c)) () "to-u32 ~a" (first c)))',
       "  (assert (equal (mapcar (lambda (u) (bend.f32:show (fb u))) '(0 2147483648 2139095040 4286578688 2143289344 2139095041 2139095039))",
-      "                 '(\"0\" \"-0\" \"inf\" \"-inf\" \"nan\" \"nan\" \"3.4028235e+38\"))))",
+      '                 \'("0" "-0" "inf" "-inf" "nan" "nan" "3.4028235e+38"))))',
       '(write-line "F32_OPS_OK")',
     ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [emitted.f32.faslPath]);
@@ -358,19 +372,16 @@ def walk(n: Nat, a: Nat) -> Nat:
     const computed = ["in-let", "in-field", "in-apply", "in-arg", "in-round", "in-round-of-two", "in-round-of-sunk", "in-round-of-fields", "in-round-of-other", "in-piece", "in-operand"];
     const notReached = ["past-arm", "past-pick", "past-and", "past-or", "past-lambda"];
     const script = [
-      ...computed.flatMap((f) => [
-        `(assert (= (bend.boundary:${f} 3) 7))`,
-        natCapSignal(`(bend.boundary:${f} 60)`),
-      ]),
+      ...computed.flatMap((f) => [`(assert (= (bend.boundary:${f} 3) 7))`, natCapSignal(`(bend.boundary:${f} 60)`)]),
       ...notReached.flatMap((f) => [3, 60].map((k) => `(assert (= (bend.boundary:${f} ${k}) 7))`)),
       // of two computations past a limit, the one written first is met
       ...["in-order-let", "in-order-bind"].flatMap((f) => [`(assert (= (bend.boundary:${f} 3 0) 1))`, natCapSignal(`(bend.boundary:${f} 60 40)`)]),
       // the Bool that decides is a parameter: the side or operand is skipped one way and computed the other
-      ...[["past-pick-of", "nil", "t"], ["past-and-of", "nil", "t"], ["past-or-of", "t", "nil"]].flatMap(([f, skip, take]) => [
-        `(assert (= (bend.boundary:${f} ${skip} 60) 7))`,
-        `(assert (= (bend.boundary:${f} ${take} 3) 7))`,
-        natCapSignal(`(bend.boundary:${f} ${take} 60)`),
-      ]),
+      ...[
+        ["past-pick-of", "nil", "t"],
+        ["past-and-of", "nil", "t"],
+        ["past-or-of", "t", "nil"],
+      ].flatMap(([f, skip, take]) => [`(assert (= (bend.boundary:${f} ${skip} 60) 7))`, `(assert (= (bend.boundary:${f} ${take} 3) 7))`, natCapSignal(`(bend.boundary:${f} ${take} 60)`)]),
       '(write-line "BOUNDARY_OK")',
     ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [emitted.boundary.faslPath]);
@@ -407,9 +418,11 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(defun("$tails_go$cur1")).toMatch(/\(cons \(bstr-store \(let \(\(cur-i .*\(make-bstr-slice /);
     expect(defun("$after_go")).toMatch(/\(let \(\(cur-i \(\$after_go\$cur1\$suf1 .*\(make-bstr-slice /);
     // choose's body is at its call: the slice is made in the arm that reads it, and no thunk holds the cursor
-    const flip = requireDef(lispSrc, "$flip_go$cur1").body.flatMap(lists).find(x => x[0] === "if" && x[1] === "_b_0");
+    const flip = requireDef(lispSrc, "$flip_go$cur1")
+      .body.flatMap(lists)
+      .find((x) => x[0] === "if" && x[1] === "_b_0");
     expect(flip?.[2]).toBeDefined();
-    expect(lists(flip![2]!).some(x => x[0] === "make-bstr-slice")).toBe(true);
+    expect(lists(flip![2]!).some((x) => x[0] === "make-bstr-slice")).toBe(true);
     expect(flip?.[3]).toBe('"="');
     expect(defun("$flip_go$cur1")).not.toContain("make-bthunk");
     expect(defun("$flip_go$cur1")).not.toContain("$choose");
@@ -490,10 +503,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(middle).toMatch(/\((\S+) \(\$to0 \(let \(\(cur-i .*\(make-bstr-slice .+ \(multiple-value-bind \((\S+) (\S+) ([^\s()]+)\) \(bstr-span \1\) \(again \S+ \2 \3 \4\)/);
     const P = "bend.cursor_refused";
     const sl = (pad: string, s: string): string => `(${P}::make-bstr-slice "${pad}${s}${pad}" ${pad.length} ${pad.length + s.length})`;
-    const r = await sbclEval(
-      `(progn (assert (= (${P}:top 1 "abcd" 0) 1)) (assert (= (${P}:top 3 "abcdefgh" 0) 12)) (assert (= (${P}::$top 3 ${sl("zz", "abcdefgh")} 5) 17)) (assert (= (${P}:top 9 "abcdef" 0) 6)) (write-line "REFUSED_OK"))`,
-      [emitted.cursor_refused.faslPath],
-    );
+    const r = await sbclEval(`(progn (assert (= (${P}:top 1 "abcd" 0) 1)) (assert (= (${P}:top 3 "abcdefgh" 0) 12)) (assert (= (${P}::$top 3 ${sl("zz", "abcdefgh")} 5) 17)) (assert (= (${P}:top 9 "abcdef" 0) 6)) (write-line "REFUSED_OK"))`, [emitted.cursor_refused.faslPath]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("REFUSED_OK");
   });
@@ -504,7 +514,8 @@ def walk(n: Nat, a: Nat) -> Nat:
     const walk = flatBody(lispSrc, "$walk$cur1");
     // Each closure captures a slice bound outside its lambda.
     expect(walk.match(/make-bstr-slice/g)).toHaveLength(2);
-    const lambdas = requireDef(lispSrc, "$walk$cur1").body.flatMap(lists)
+    const lambdas = requireDef(lispSrc, "$walk$cur1")
+      .body.flatMap(lists)
       .filter((f) => f[0] === "lambda" || f[0] === "cl:lambda");
     expect(lambdas.length).toBeGreaterThan(0);
     for (const lambda of lambdas) expect(printForm(lambda)).not.toContain("make-bstr-slice");
@@ -520,10 +531,7 @@ def walk(n: Nat, a: Nat) -> Nat:
         (sb-ext:gc :full t)
         (assert (equal (${P}::bstr->string (funcall closure 0)) ""))
         (assert (null (sb-ext:weak-pointer-value weak)) () "${call.replace(/"/g, "")} keeps its string's characters"))`;
-    const r = await sbclEvalForms(
-      [probe(`(${P}::$walk 0 last nil 97)`), probe(`(${P}::$walk 1 last t 97)`), '(write-line "CAPTURE_OK")'],
-      [emitted.cursor_capture.faslPath],
-    );
+    const r = await sbclEvalForms([probe(`(${P}::$walk 0 last nil 97)`), probe(`(${P}::$walk 1 last t 97)`), '(write-line "CAPTURE_OK")'], [emitted.cursor_capture.faslPath]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("CAPTURE_OK");
   });
@@ -546,10 +554,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(walk).toContain("(done ($read ");
     expect(defText(lispSrc, "$read")).toContain('"(bstr-head _s_0)"');
 
-    const r = await sbclEval(
-      '(format t "~s~%~s~%" (bend.cursor_literal:bend-read "x") (bend.cursor_literal:walk 0 "x"))',
-      [lispPath],
-    );
+    const r = await sbclEval('(format t "~s~%~s~%" (bend.cursor_literal:bend-read "x") (bend.cursor_literal:walk 0 "x"))', [lispPath]);
     expect(r.code, r.err).toBe(0);
     expect(r.out.trim().split("\n")).toEqual(['"(bstr-head _s_0)"', '"(bstr-head _s_0)"']);
   });
@@ -591,7 +596,10 @@ def walk(n: Nat, a: Nat) -> Nat:
       expect(body.indexOf("(bstr-span "), f).toBeGreaterThan(sq);
     }
     // an argument the round evaluates comes before the string after it, in each def round_walk becomes
-    const rounds = defs(lispSrc).filter((d) => d.name.startsWith("$round_walk")).map((d) => defBody(lispSrc, d.name)).filter((b) => b.includes("($sq "));
+    const rounds = defs(lispSrc)
+      .filter((d) => d.name.startsWith("$round_walk"))
+      .map((d) => defBody(lispSrc, d.name))
+      .filter((b) => b.includes("($sq "));
     expect(rounds.length).toBeGreaterThan(0);
     for (const b of rounds) expect(b.indexOf("($text "), b.slice(0, 60)).toBeGreaterThan(b.indexOf("($sq "));
     // the call that takes a string apart is an argument: what stands before it in the call around comes first
@@ -626,44 +634,44 @@ def walk(n: Nat, a: Nat) -> Nat:
 
     const fasl = emitted.strings.faslPath;
     const script = [
-      "(assert (bend.strings:starts-with \"abc\" (char-code #\\a)))",
-      "(assert (not (bend.strings:starts-with \"\" (char-code #\\a))))",
-      "(assert (= (bend.strings:count-a \"aaabaa\") 3))",
-      "(assert (= (bend.strings:count-char \"banana\" (char-code #\\a)) 6))",
-      "(let ((sp (bend.strings:split-first \"hello\"))",
-      "      (emp (bend.strings:split-first \"\")))",
+      '(assert (bend.strings:starts-with "abc" (char-code #\\a)))',
+      '(assert (not (bend.strings:starts-with "" (char-code #\\a))))',
+      '(assert (= (bend.strings:count-a "aaabaa") 3))',
+      '(assert (= (bend.strings:count-char "banana" (char-code #\\a)) 6))',
+      '(let ((sp (bend.strings:split-first "hello"))',
+      '      (emp (bend.strings:split-first "")))',
       "  (assert (bend.strings:split-p sp))",
       "  (assert (= (bend.strings:split-head sp) (char-code #\\h)))",
       // the rest is most of its source, so it is stored as a slice, not copied
       "  (assert (bend.strings::bstr-slice-p (bend.strings:split-rest-slot sp)))",
-      "  (assert (string= (bend.strings::bstr->string (bend.strings:split-rest-slot sp)) \"ello\"))",
+      '  (assert (string= (bend.strings::bstr->string (bend.strings:split-rest-slot sp)) "ello"))',
       "  (assert (bend.strings:emptystr-p emp)))",
-      "(assert (bend.strings::bstr-cat-p (bend.strings::$repeat_chunk 10 \"abcdefgh\")))",
-      "(let ((big (bend.strings:repeat-chunk 10 \"abcdefgh\")))",
+      '(assert (bend.strings::bstr-cat-p (bend.strings::$repeat_chunk 10 "abcdefgh")))',
+      '(let ((big (bend.strings:repeat-chunk 10 "abcdefgh")))',
       "  (assert (typep big '(simple-array character (*))))",
       "  (assert (= (length big) 80))",
-      "  (assert (string= (subseq big 0 16) \"abcdefghabcdefgh\"))",
+      '  (assert (string= (subseq big 0 16) "abcdefghabcdefgh"))',
       "  (assert (= (bend.strings:count-char big (char-code #\\a)) 19)))",
-      "(assert (= (bend.strings:count-pairs \"aaba\" (char-code #\\a)) 1))",
+      '(assert (= (bend.strings:count-pairs "aaba" (char-code #\\a)) 1))',
       // a peeled String.get on a tail slice reads it in place: a copy of the rest
       // at each step conses about 5 GB here, the walk itself about 4 MB
       "(let ((s (make-string 50000 :initial-element #\\a))",
       "      (before (sb-ext:get-bytes-consed)))",
       "  (assert (= (bend.strings:count-pairs s (char-code #\\a)) 49999))",
       "  (let ((consed (- (sb-ext:get-bytes-consed) before)))",
-      "    (assert (< consed 100000000) () \"count-pairs consed ~:D bytes: String.get copies the slice\" consed)))",
-      "(assert (= (bend.strings:skip-range \"xxa\" 97 98) 2))",
-      "(assert (= (bend.strings:skip-range \"xxx\" 97 98) 3))",
-      "(assert (= (bend.strings:skip-range \"\" 97 98) 0))",
-      "(assert (= (bend.strings:drop-len 2 \"hello\") 3))",
-      "(assert (= (bend.strings:drop-len 9 \"hello\") 0))",
+      '    (assert (< consed 100000000) () "count-pairs consed ~:D bytes: String.get copies the slice" consed)))',
+      '(assert (= (bend.strings:skip-range "xxa" 97 98) 2))',
+      '(assert (= (bend.strings:skip-range "xxx" 97 98) 3))',
+      '(assert (= (bend.strings:skip-range "" 97 98) 0))',
+      '(assert (= (bend.strings:drop-len 2 "hello") 3))',
+      '(assert (= (bend.strings:drop-len 9 "hello") 0))',
       // peeled, neither walk conses per char: a slice per step is about 3 MB here
       "(let ((s (make-string 50000 :initial-element #\\x))",
       "      (before (sb-ext:get-bytes-consed)))",
       "  (assert (= (bend.strings:skip-range s 97 98) 50000))",
       "  (assert (= (bend.strings:drop-len 40000 s) 10000))",
       "  (let ((consed (- (sb-ext:get-bytes-consed) before)))",
-      "    (assert (< consed 1000000) () \"skip-range and drop-len consed ~:D bytes\" consed)))",
+      '    (assert (< consed 1000000) () "skip-range and drop-len consed ~:D bytes" consed)))',
       // a stored slice under a quarter of its source is copied out; a longer one is kept
       "(let ((s (make-string 1000 :initial-element #\\b)))",
       "  (let ((short (bend.strings:split-rest-slot (bend.strings:store-rest 990 s)))",
@@ -693,12 +701,12 @@ def walk(n: Nat, a: Nat) -> Nat:
       "  (assert (= (bend.strings::bstr-slice-pos twice) 398))",
       "  (assert (string= (bend.strings::bstr->string same) (subseq s 399)))",
       "  (assert (bend.strings::bstr-cat-p other))",
-      "  (assert (string= (bend.strings::bstr->string other) (concatenate 'string \"x\" (subseq s 400))))",
+      '  (assert (string= (bend.strings::bstr->string other) (concatenate \'string "x" (subseq s 400))))',
       "  (assert (bend.strings::bstr-cat-p whole))",
       "  (assert (= (bend.strings::bstr-length whole) 1001))",
       // a short slice that is not extended is copied, as a stored one is: the result keeps no big source
       "  (assert (typep short '(simple-array character (*))))",
-      "  (assert (string= short \"xcccccccccc\")))",
+      '  (assert (string= short "xcccccccccc")))',
       // one long enough to link, under a quarter of its source: the link holds a copy of it
       "(let* ((s (make-string 4000 :initial-element #\\d))",
       "       (r (bend.strings::$put_back 3900 (char-code #\\x) s)))",
@@ -708,13 +716,13 @@ def walk(n: Nat, a: Nat) -> Nat:
       "(let* ((s (concatenate 'string (string (code-char #xfffd)) (make-string 80 :initial-element #\\z)))",
       "       (r (bend.strings::bstr-con #xd800 (bend.strings::$drop_n 1 s))))",
       "  (assert (and (bend.strings::bstr-slice-p r) (= (bend.strings::bstr-slice-pos r) 0))))",
-      "(assert (= (bend.strings:rev-heads \"\") 0))",
-      "(assert (= (bend.strings:rev-heads \"abab\") 2))",
+      '(assert (= (bend.strings:rev-heads "") 0))',
+      '(assert (= (bend.strings:rev-heads "abab") 2))',
       "(let ((s (make-string 20000 :initial-element #\\a))",
       "      (before (sb-ext:get-bytes-consed)))",
       "  (assert (= (bend.strings:rev-heads s) 19999))",
       "  (let ((consed (- (sb-ext:get-bytes-consed) before)))",
-      "    (assert (< consed 50000000) () \"rev-heads consed ~:D bytes: bstr-head flattens\" consed)))",
+      '    (assert (< consed 50000000) () "rev-heads consed ~:D bytes: bstr-head flattens" consed)))',
       '(write-line "STRINGS_OK")',
     ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [fasl]);
@@ -744,7 +752,11 @@ def walk(n: Nat, a: Nat) -> Nat:
     // components of a pair taken apart or returned as two values
     expect(lispSrc).toContain("(values $ga (the bend-u32 (aref $ga (logand $gi (1- (length $ga))))))");
     expect(lispSrc).toContain("(the bend-u32 (aref $ga $gx))");
-    expect(defs(lispSrc).flatMap(d => d.body.map(printForm)).join(" ")).toContain("(let* (($ga _b_0) ($gi 3)) (values $ga (the bend-u32 (aref $ga $gi))))");
+    expect(
+      defs(lispSrc)
+        .flatMap((d) => d.body.map(printForm))
+        .join(" "),
+    ).toContain("(let* (($ga _b_0) ($gi 3)) (values $ga (the bend-u32 (aref $ga $gi))))");
     expect(defFtype(lispSrc, "$peek_of$s1")).toBe("(function (bend-u32 simple-vector bend-u32) (values tuple &optional))");
     expect(defFtype(lispSrc, "$peek_of$s1$mv")).toBe("(function (bend-u32 simple-vector bend-u32) (values simple-vector bend-u32 &optional))");
 
@@ -768,7 +780,7 @@ def walk(n: Nat, a: Nat) -> Nat:
       "  (let ((before (sb-ext:get-bytes-consed)))",
       "    (funcall f 2 4 1000000)",
       "    (let ((consed (- (sb-ext:get-bytes-consed) before)))",
-      "      (assert (< consed 100000) () \"~a consed ~:D bytes for a million steps\" f consed))))",
+      '      (assert (< consed 100000) () "~a consed ~:D bytes for a million steps" f consed))))',
       '(write-line "PAIRS_OK")',
     ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [fasl]);
@@ -788,7 +800,11 @@ def walk(n: Nat, a: Nat) -> Nat:
     // the leaves are declared with the types of the triple's components
     expect(defFtype(lispSrc, "$cls$s0$mvs")).toBe("(function (simple-vector bend-u32) (values simple-vector bend-u32 boolean &optional))");
     // a triple returned and taken apart by the caller
-    expect(defs(lispSrc).flatMap(d => d.body.map(printForm)).join(" ")).toContain("(multiple-value-bind (_t_0 _t_1 _t_2) ($sort3$mvs _a_0 _b_0) ($spread3_of$s0s _t_0 _t_1 _t_2))");
+    expect(
+      defs(lispSrc)
+        .flatMap((d) => d.body.map(printForm))
+        .join(" "),
+    ).toContain("(multiple-value-bind (_t_0 _t_1 _t_2) ($sort3$mvs _a_0 _b_0) ($spread3_of$s0s _t_0 _t_1 _t_2))");
     // A & B & C & D, and (A & B) & C
     const quad = flatBody(lispSrc, "$quad_go$s1ss");
     expect(requireDef(lispSrc, "$quad_go$s1ss").params).toEqual(["_n_0", "_q_f_0", "_q_s_f_0", "_q_s_s_f_0", "_q_s_s_s_0", "_i_0"]);
@@ -820,14 +836,24 @@ def walk(n: Nat, a: Nat) -> Nat:
     const P = "bend.nested_pairs";
     // the answers bend gives for the same calls
     const want: [string, number][] = [
-      ["(scan 10 20)", 185], ["(scan 16 20)", 287], ["(scan 0 0)", 0],
-      ["(spread3 7 3)", 8], ["(spread3 3 7)", 8],
-      ["(quad 10 5)", 189], ["(quad 0 5)", 12],
-      ["(left 10 4)", 240], ["(left 0 4)", 10],
-      ["(lazy3 10 3)", 33], ["(lazy3 7 3)", 24], ["(lazy3 0 3)", 0],
-      ["(mutual 10 4)", 28], ["(mutual 11 4)", 44],
-      ["(mixed 10 4)", 28], ["(mixed 11 4)", 192],
-      ["(keep 10 4)", 54], ["(keep 0 4)", 6],
+      ["(scan 10 20)", 185],
+      ["(scan 16 20)", 287],
+      ["(scan 0 0)", 0],
+      ["(spread3 7 3)", 8],
+      ["(spread3 3 7)", 8],
+      ["(quad 10 5)", 189],
+      ["(quad 0 5)", 12],
+      ["(left 10 4)", 240],
+      ["(left 0 4)", 10],
+      ["(lazy3 10 3)", 33],
+      ["(lazy3 7 3)", 24],
+      ["(lazy3 0 3)", 0],
+      ["(mutual 10 4)", 28],
+      ["(mutual 11 4)", 44],
+      ["(mixed 10 4)", 28],
+      ["(mixed 11 4)", 192],
+      ["(keep 10 4)", 54],
+      ["(keep 0 4)", 6],
       ["(tail-sum 10 4)", 13],
     ];
     const q = (call: string): string => call.replace(/^\((\S+)/, `(${P}:$1`);
@@ -855,7 +881,11 @@ def walk(n: Nat, a: Nat) -> Nat:
 
   test("a field read from a list cell, a pair or a slot that is not declared says its type", () => {
     const text = (k: keyof typeof emitted) => fs.readFileSync(emitted[k].lispPath, "utf8");
-    expect(defs(text("frames")).flatMap(d => d.body.map(printForm)).join(" ")).toContain("(let* ((_x_0 (the bend-u32 (car _xs_0))) (_t_0 (the list (cdr _xs_0))))");
+    expect(
+      defs(text("frames"))
+        .flatMap((d) => d.body.map(printForm))
+        .join(" "),
+    ).toContain("(let* ((_x_0 (the bend-u32 (car _xs_0))) (_t_0 (the list (cdr _xs_0))))");
     expect(text("lazy")).toContain("(_a_0 (the bend-u32 (tuple-fst _p_0)))");
     // a slot that holds a vector or a record has no declared type
     expect(text("reuse")).toContain("(_buf_0 (the simple-vector (c-buf _o_0)))");
@@ -882,7 +912,7 @@ def walk(n: Nat, a: Nat) -> Nat:
       "        (setf acc (logand #xffffffff (+ (logand #xffffffff (* acc 31)) i))",
       "              i (logand #xffffffff (+ i step)))))))",
       "(dolist (n '(0 1 2 7 1000 100000))",
-      "  (assert (= (bend.loops:mix n) (ref-mix n)) () \"mix ~a: ~a, expected ~a\" n (bend.loops:mix n) (ref-mix n)))",
+      '  (assert (= (bend.loops:mix n) (ref-mix n)) () "mix ~a: ~a, expected ~a" n (bend.loops:mix n) (ref-mix n)))',
       // two rounds that differ only in the def they go to are two arms
       "(assert (= (bend.loops:bit-a 0) 10))",
       "(assert (= (bend.loops:bit-a 1) 20))",
@@ -912,14 +942,14 @@ def walk(n: Nat, a: Nat) -> Nat:
       "      (setf acc (logand #xffffffff (+ acc (if (= (logand acc 1) 1) 3 1)))))))",
       // a million rounds through an arm: a loop, no stack
       "(dolist (n '(0 1 2 7 1000 1000000))",
-      "  (assert (= (bend.pick:walk n 0) (ref-walk n)) () \"walk ~a\" n))",
+      '  (assert (= (bend.pick:walk n 0) (ref-walk n)) () "walk ~a" n))',
       // the arm not selected would take 10^12 rounds
       "(assert (= (bend.pick:guard t (expt 10 12)) 7))",
       "(assert (= (bend.pick:guard nil 1000) 1000))",
-      "(assert (string= (bend.pick:label t \"a\" \"b\") \"a\"))",
-      "(assert (string= (bend.pick:label nil \"a\" \"b\") \"b\"))",
-      "(assert (string= (bend.pick:bend-labels 3) \"odd\"))",
-      "(assert (string= (bend.pick:bend-labels 4) \"even\"))",
+      '(assert (string= (bend.pick:label t "a" "b") "a"))',
+      '(assert (string= (bend.pick:label nil "a" "b") "b"))',
+      '(assert (string= (bend.pick:bend-labels 3) "odd"))',
+      '(assert (string= (bend.pick:bend-labels 4) "even"))',
       '(write-line "PICK_OK")',
     ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [emitted.pick.faslPath]);
@@ -953,7 +983,7 @@ def walk(n: Nat, a: Nat) -> Nat:
       "    (dotimes (k n acc)",
       "      (setf acc (logand #xffffffff (+ acc (if (evenp acc) (logand #xffffffff (1+ (* acc 3))) 0)))))))",
       "(dolist (n '(0 1 2 7 1000 100000))",
-      "  (assert (= (bend.eager:sum-keep n 0) (ref-sum n)) () \"sum-keep ~a\" n))",
+      '  (assert (= (bend.eager:sum-keep n 0) (ref-sum n)) () "sum-keep ~a" n))',
       "(assert (= (bend.eager:guard nil 1000) 0))",
       "(assert (= (bend.eager:guard t 1000) 1000))",
       "(assert (= (bend.eager:guard2 t 41) 42))",
@@ -1050,9 +1080,9 @@ def walk(n: Nat, a: Nat) -> Nat:
       "        (setf n (logand #xffffffff (1+ n)) w (logand #xffffffff (1+ w)))))",
       "    (logand #xffffffff (+ n (* w 1000) (* 7 (aref buf 3))))))",
       "(dolist (k '(0 1 2 3 4 5 11 12 1000))",
-      "  (assert (= (bend.reuse:crun k) (ref-crun k)) () \"crun ~a: ~a /= ~a\" k (bend.reuse:crun k) (ref-crun k)))",
+      '  (assert (= (bend.reuse:crun k) (ref-crun k)) () "crun ~a: ~a /= ~a" k (bend.reuse:crun k) (ref-crun k)))',
       "(dolist (n '(0 1 41))",
-      "  (assert (= (bend.reuse:dtwice n) (+ (+ n 6) (* 1000 (+ n 8)))) () \"dtwice ~a: ~a\" n (bend.reuse:dtwice n)))",
+      '  (assert (= (bend.reuse:dtwice n) (+ (+ n 6) (* 1000 (+ n 8)))) () "dtwice ~a: ~a" n (bend.reuse:dtwice n)))',
       "(assert (= (bend.reuse:two 5) 1))",
       "(assert (= (bend.reuse:two-ctr 5) 1))",
       "(assert (= (bend.reuse:two-arr 5) 57))",
@@ -1063,7 +1093,7 @@ def walk(n: Nat, a: Nat) -> Nat:
       "(let ((b (sb-ext:get-bytes-consed)))",
       "  (assert (= (bend.reuse:crun 1000000) (ref-crun 1000000)))",
       "  (let ((d (- (sb-ext:get-bytes-consed) b)))",
-      "    (assert (< d 8000000) () \"crun conses ~a bytes\" d)))",
+      '    (assert (< d 8000000) () "crun conses ~a bytes" d)))',
       '(write-line "REUSE_OK")',
     ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [emitted.reuse.faslPath]);
@@ -1085,45 +1115,45 @@ def walk(n: Nat, a: Nat) -> Nat:
     const script = [
       "(defun ref-scalar (c) (cond ((< c #xd800) c) ((< c #xe000) (+ c #x800)) ((< c #x110000) c) (t (+ #x10000 (logand c #xffff)))))",
       "(defun ref-codes (n k) (let ((s (make-string n))) (dotimes (i n s) (setf (char s (- n 1 i)) (code-char (ref-scalar (logand (+ k i) #xffffffff)))))))",
-      "(defun ref-tree (n) (if (= n 0) \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef!\" (let ((u (ref-tree (1- n)))) (concatenate 'string u \"(\" u))))",
+      '(defun ref-tree (n) (if (= n 0) "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef!" (let ((u (ref-tree (1- n)))) (concatenate \'string u "(" u))))',
       "(defun rep (n s) (apply #'concatenate 'string (make-list n :initial-element s)))",
       // the buffer grows past its first 16 characters; the starting string stays at the end, short or long
-      "(assert (string= (bend.build:bend-fill 0 \"ab\") \"ab\"))",
-      "(assert (string= (bend.build:bend-fill 5 \"\") \"xxxxx\"))",
-      "(assert (string= (bend.build:bend-fill 40 \"ab\") (concatenate 'string (make-string 40 :initial-element #\\x) \"ab\")))",
-      "(assert (string= (bend.build:bend-fill 3 (make-string 100 :initial-element #\\q)) (concatenate 'string \"xxx\" (make-string 100 :initial-element #\\q))))",
+      '(assert (string= (bend.build:bend-fill 0 "ab") "ab"))',
+      '(assert (string= (bend.build:bend-fill 5 "") "xxxxx"))',
+      '(assert (string= (bend.build:bend-fill 40 "ab") (concatenate \'string (make-string 40 :initial-element #\\x) "ab")))',
+      '(assert (string= (bend.build:bend-fill 3 (make-string 100 :initial-element #\\q)) (concatenate \'string "xxx" (make-string 100 :initial-element #\\q))))',
       // code points made scalars by the fixture: ASCII to two bytes, past the surrogates, astral, past the last code point
       "(dolist (nk '((300 0) (40 #xd7f0) (40 #x10fff0) (20 #x1f600) (3 #xffffffff)))",
-      "  (assert (string= (bend.build:codes (first nk) (second nk)) (ref-codes (first nk) (second nk))) () \"codes ~a\" nk))",
+      '  (assert (string= (bend.build:codes (first nk) (second nk)) (ref-codes (first nk) (second nk))) () "codes ~a" nk))',
       // a Char that is not a Unicode scalar, a surrogate or a code past U+10FFFF, is U+FFFD in the Lisp
       // (bchar), as bsb-con reads it; bend keeps the code and prints it as \u{hex}: a known divergence
       "(dolist (c '(#xd800 #xdfff #x110000 #xffffffff))",
-      "  (assert (char= (bend.build::bchar c) (code-char #xfffd)) () \"bchar ~x\" c)",
-      "  (multiple-value-bind (bb bp) (bend.build::bsb-con \"\" 0 c)",
-      "    (assert (string= (bend.build::bstr->string (bend.build::bsb-done bb bp \"a\")) (coerce (list (code-char #xfffd) #\\a) 'string)) () \"bsb-con ~x\" c)))",
-      "(assert (= (bend.build:lenof 0 \"\") 0))",
-      "(assert (= (bend.build:lenof 1000 \"ab\") 1002))",
-      "(assert (string= (bend.build:two 3) \"aaabbb|\"))",
-      "(assert (string= (bend.build:mark 5) \"xyxyx\"))",
-      "(assert (string= (bend.build:twice 3) \"ttt|ttt|\"))",
-      "(assert (string= (bend.build:dup 3) \"aaaaa\"))",
+      '  (assert (char= (bend.build::bchar c) (code-char #xfffd)) () "bchar ~x" c)',
+      '  (multiple-value-bind (bb bp) (bend.build::bsb-con "" 0 c)',
+      '    (assert (string= (bend.build::bstr->string (bend.build::bsb-done bb bp "a")) (coerce (list (code-char #xfffd) #\\a) \'string)) () "bsb-con ~x" c)))',
+      '(assert (= (bend.build:lenof 0 "") 0))',
+      '(assert (= (bend.build:lenof 1000 "ab") 1002))',
+      '(assert (string= (bend.build:two 3) "aaabbb|"))',
+      '(assert (string= (bend.build:mark 5) "xyxyx"))',
+      '(assert (string= (bend.build:twice 3) "ttt|ttt|"))',
+      '(assert (string= (bend.build:dup 3) "aaaaa"))',
       // a short slice the loop started from is copied as bstr-con copied it, not linked: the result keeps no big source alive
       "(defun holds (x big) (cond ((bend.build::bstr-slice-p x) (eq (bend.build::bstr-slice-str x) big)) ((bend.build::bstr-cat-p x) (or (holds (bend.build::bstr-cat-left x) big) (holds (bend.build::bstr-cat-right x) big))) (t (eq x big))))",
       "(let* ((big (make-string 100000 :initial-element #\\s)) (sl (bend.build::make-bstr-slice big 0 10)))",
       "  (dolist (n '(1 60 100))",
       "    (let ((r (bend.build::$fill_go n 120 sl)))",
-      "      (assert (not (holds r big)) () \"fill ~a keeps the source\" n)",
+      '      (assert (not (holds r big)) () "fill ~a keeps the source" n)',
       "      (assert (string= (bend.build::bstr->string r) (concatenate 'string (make-string n :initial-element #\\x) (make-string 10 :initial-element #\\s))))))",
       "  (assert (eq (bend.build::$fill_go 0 120 sl) sl)))",
-      "(assert (string= (bend.build:left 20000) (rep 20000 \"<abc>\")))",
-      "(assert (string= (bend.build:right 20000) (rep 20000 \"<abc>\")))",
+      '(assert (string= (bend.build:left 20000) (rep 20000 "<abc>")))',
+      '(assert (string= (bend.build:right 20000) (rep 20000 "<abc>")))',
       "(assert (string= (bend.build:tree 12) (ref-tree 12)))",
       // a node per character before: 48 bytes each, and the chain kept until flattened
-      "(bend.build:bend-fill 1000 \"\")",
+      '(bend.build:bend-fill 1000 "")',
       "(let ((b (sb-ext:get-bytes-consed)))",
-      "  (assert (= (length (bend.build:bend-fill 300000 \"\")) 300000))",
+      '  (assert (= (length (bend.build:bend-fill 300000 "")) 300000))',
       "  (let ((d (- (sb-ext:get-bytes-consed) b)))",
-      "    (assert (< d 8000000) () \"fill conses ~a bytes\" d)))",
+      '    (assert (< d 8000000) () "fill conses ~a bytes" d)))',
       // flattening a chain of 50000 nodes conses its string and no list (old: 16 bytes a node);
       // the tree pushes a cons only at its 1024 nodes with two unflattened sides
       "(dolist (r (list (bend.build::$left 50000) (bend.build::$right 50000) (bend.build::$tree 10)))",
@@ -1131,7 +1161,7 @@ def walk(n: Nat, a: Nat) -> Nat:
       "  (let ((b (sb-ext:get-bytes-consed)))",
       "    (let ((n (length (bend.build::bstr->string r))))",
       "      (let ((d (- (sb-ext:get-bytes-consed) b)))",
-      "        (assert (< d (+ (* 4 n) 131072)) () \"flatten of ~a chars conses ~a bytes\" n d)))))",
+      '        (assert (< d (+ (* 4 n) 131072)) () "flatten of ~a chars conses ~a bytes" n d)))))',
       '(write-line "BUILD_OK")',
     ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [emitted.build.faslPath]);
@@ -1175,10 +1205,7 @@ def walk(n: Nat, a: Nat) -> Nat:
       ["(bend.build:alt 0 97 98)", "a."],
       ["(bend.build:alt 41 120 121)", `${"yx".repeat(21)}.`],
     ];
-    const script = [
-      ...cases.map(([call, want]) => `(let ((r ${call})) (assert (string= r ${JSON.stringify(want)}) () "~a: ~s" '${call} r))`),
-      '(write-line "BUILD_REFUSE_OK")',
-    ].join("\n");
+    const script = [...cases.map(([call, want]) => `(let ((r ${call})) (assert (string= r ${JSON.stringify(want)}) () "~a: ~s" '${call} r))`), '(write-line "BUILD_REFUSE_OK")'].join("\n");
     const r = await sbclEval(`(progn ${script})`, [emitted.build.faslPath]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("BUILD_REFUSE_OK");
@@ -1218,55 +1245,55 @@ def walk(n: Nat, a: Nat) -> Nat:
       "(defun ref-codes (n k) (let ((s (make-string n))) (dotimes (i n s) (setf (char s i) (code-char (ref-scalar (logand (+ k i) #xffffffff)))))))",
       "(defun holds (x big) (cond ((bend.fwd::bstr-slice-p x) (eq (bend.fwd::bstr-slice-str x) big)) ((bend.fwd::bstr-cat-p x) (or (holds (bend.fwd::bstr-cat-left x) big) (holds (bend.fwd::bstr-cat-right x) big))) (t (eq x big))))",
       // a char in front, the base past the last round
-      "(assert (string= (bend.fwd:clean (coerce (list (code-char 0) #\\a (code-char 0) #\\b #\\c) 'string)) \"?a?bc\"))",
-      "(assert (string= (bend.fwd:clean \"\") \"\"))",
+      '(assert (string= (bend.fwd:clean (coerce (list (code-char 0) #\\a (code-char 0) #\\b #\\c) \'string)) "?a?bc"))',
+      '(assert (string= (bend.fwd:clean "") ""))',
       // several arms, each a different string or a char, in front of one bound call
-      "(assert (string= (bend.fwd:esc \"a<b>&\\\"c\") \"a&lt;b&gt;&amp;\\\"c\"))",
-      "(assert (string= (bend.fwd:esc \"\") \"\"))",
-      "(assert (string= (bend.fwd:esc \"plain\") \"plain\"))",
+      '(assert (string= (bend.fwd:esc "a<b>&\\"c") "a&lt;b&gt;&amp;\\"c"))',
+      '(assert (string= (bend.fwd:esc "") ""))',
+      '(assert (string= (bend.fwd:esc "plain") "plain"))',
       // an arm with no call
-      "(assert (string= (bend.fwd:upto \"ab|xyz\") \"abxyz\"))",
-      "(assert (string= (bend.fwd:upto \"abc\") \"abc\"))",
-      "(assert (string= (bend.fwd:upto \"|rest\") \"rest\"))",
-      "(assert (string= (bend.fwd:upto \"\") \"\"))",
-      "(assert (string= (bend.fwd:bound 3 \"seed\" t) \"azero!\"))",
-      "(assert (string= (bend.fwd:bound 3 \"seed\" nil) \"bzero!\"))",
-      "(assert (string= (bend.fwd:bound 1 \"seed\" t) \"seed\"))",
+      '(assert (string= (bend.fwd:upto "ab|xyz") "abxyz"))',
+      '(assert (string= (bend.fwd:upto "abc") "abc"))',
+      '(assert (string= (bend.fwd:upto "|rest") "rest"))',
+      '(assert (string= (bend.fwd:upto "") ""))',
+      '(assert (string= (bend.fwd:bound 3 "seed" t) "azero!"))',
+      '(assert (string= (bend.fwd:bound 3 "seed" nil) "bzero!"))',
+      '(assert (string= (bend.fwd:bound 1 "seed" t) "seed"))',
       // a record parameter: 500000 rounds would not fit the stack
-      "(assert (string= (bend.fwd:copies-ab 5) \"ababa\"))",
+      '(assert (string= (bend.fwd:copies-ab 5) "ababa"))',
       "(assert (= (length (bend.fwd:copies-ab 500000)) 500000))",
       // A string value supplies the piece for each round.
-      "(assert (string= (bend.fwd:pad \"ab\" 3) \"ababab\"))",
-      "(assert (string= (bend.fwd:pad \"ab\" 0) \"\"))",
-      "(assert (string= (bend.fwd:pad-esc \"<\" 2) \"&lt;&lt;\"))",
-      "(assert (string= (bend.fwd:pad-esc \"<\" 0) \"\"))",
-      "(assert (equal (bend.fwd::$pad \"ab\" 0) \"\"))",
-      "(assert (string= (bend.fwd::bstr->string (bend.fwd::$pad \"ab\" 40)) (format nil \"~v@{~a~:*~}\" 40 \"ab\")))",
+      '(assert (string= (bend.fwd:pad "ab" 3) "ababab"))',
+      '(assert (string= (bend.fwd:pad "ab" 0) ""))',
+      '(assert (string= (bend.fwd:pad-esc "<" 2) "&lt;&lt;"))',
+      '(assert (string= (bend.fwd:pad-esc "<" 0) ""))',
+      '(assert (equal (bend.fwd::$pad "ab" 0) ""))',
+      '(assert (string= (bend.fwd::bstr->string (bend.fwd::$pad "ab" 40)) (format nil "~v@{~a~:*~}" 40 "ab")))',
       // two pieces in front, on a list
-      "(assert (string= (bend.fwd:joinl (list \"a\" \"bc\")) \"a;bc;.\"))",
-      "(assert (string= (bend.fwd:joinl nil) \".\"))",
+      '(assert (string= (bend.fwd:joinl (list "a" "bc")) "a;bc;."))',
+      '(assert (string= (bend.fwd:joinl nil) "."))',
       // code points as bstr-con reads them
-      "(assert (string= (bend.fwd:codes 5 65) \"ABCDE\"))",
+      '(assert (string= (bend.fwd:codes 5 65) "ABCDE"))',
       "(assert (string= (bend.fwd:codes 3 233) (coerce (mapcar #'code-char '(233 234 235)) 'string)))",
       "(assert (string= (bend.fwd:codes 2 128512) (coerce (mapcar #'code-char '(128512 128513)) 'string)))",
       "(dolist (nk '((300 0) (40 #xd7f0) (40 #x10fff0) (3 #xffffffff)))",
-      "  (assert (string= (bend.fwd:codes (first nk) (second nk)) (ref-codes (first nk) (second nk))) () \"codes ~a\" nk))",
+      '  (assert (string= (bend.fwd:codes (first nk) (second nk)) (ref-codes (first nk) (second nk))) () "codes ~a" nk))',
       // a code that is not a Unicode scalar, as bfwd-con writes it: U+FFFD (bchar)
       "(dolist (c '(#xd800 #xdfff #x110000 #xffffffff))",
-      "  (multiple-value-bind (fb fp) (bend.fwd::bfwd-con \"\" 0 c)",
-      "    (assert (string= (bend.fwd::bstr->string (bend.fwd::bfwd-done fb fp \"a\")) (coerce (list (code-char #xfffd) #\\a) 'string)) () \"bfwd-con ~x\" c)))",
+      '  (multiple-value-bind (fb fp) (bend.fwd::bfwd-con "" 0 c)',
+      '    (assert (string= (bend.fwd::bstr->string (bend.fwd::bfwd-done fb fp "a")) (coerce (list (code-char #xfffd) #\\a) \'string)) () "bfwd-con ~x" c)))',
       // the call read twice
-      "(assert (string= (bend.fwd:twice \"ab\") \"ab!!b!!\"))",
-      "(assert (string= (bend.fwd:twice \"\") \"!\"))",
+      '(assert (string= (bend.fwd:twice "ab") "ab!!b!!"))',
+      '(assert (string= (bend.fwd:twice "") "!"))',
       // the base a short slice of a big string is copied, a long one linked; no piece: the slice as it is
-      "(let* ((big (concatenate 'string (make-string 100000 :initial-element #\\s) \"ab|xyz\")) (sl (bend.fwd::make-bstr-slice big 100000 100006)))",
+      '(let* ((big (concatenate \'string (make-string 100000 :initial-element #\\s) "ab|xyz")) (sl (bend.fwd::make-bstr-slice big 100000 100006)))',
       "  (let ((r (bend.fwd::$upto sl)))",
       "    (assert (not (holds r big)))",
-      "    (assert (string= (bend.fwd::bstr->string r) \"abxyz\"))))",
-      "(let* ((big (concatenate 'string \"ab|\" (make-string 1000 :initial-element #\\q))) (r (bend.fwd::$upto big)))",
+      '    (assert (string= (bend.fwd::bstr->string r) "abxyz"))))',
+      '(let* ((big (concatenate \'string "ab|" (make-string 1000 :initial-element #\\q))) (r (bend.fwd::$upto big)))',
       "  (assert (holds r big))",
-      "  (assert (string= (bend.fwd::bstr->string r) (concatenate 'string \"ab\" (make-string 1000 :initial-element #\\q)))))",
-      "(let* ((big (concatenate 'string \"|\" (make-string 1000 :initial-element #\\q))) (r (bend.fwd::$upto big)))",
+      '  (assert (string= (bend.fwd::bstr->string r) (concatenate \'string "ab" (make-string 1000 :initial-element #\\q)))))',
+      '(let* ((big (concatenate \'string "|" (make-string 1000 :initial-element #\\q))) (r (bend.fwd::$upto big)))',
       "  (assert (and (bend.fwd::bstr-slice-p r) (eq (bend.fwd::bstr-slice-str r) big) (= (bend.fwd::bstr-slice-pos r) 1))))",
       // 1,000,000 characters under SBCL's default control stack: a frame each overflowed it
       "(let* ((n 1000000) (s (make-string n)))",
@@ -1322,7 +1349,9 @@ def walk(n: Nat, a: Nat) -> Nat:
     const dir = path.join(tmpDir, "one_field_frame");
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, "one_field_frame.bend");
-    fs.writeFileSync(file, `import Base
+    fs.writeFileSync(
+      file,
+      `import Base
 
 type Box is Data:
   Box{val: U32}
@@ -1344,16 +1373,14 @@ def unbox(r: Box) -> U32:
 
 def answer(xs: List<&2, U32>) -> U32:
   unbox(chain(xs))
-`);
+`,
+    );
     const res = await emitCl(file, dir);
     const chain = defBody(fs.readFileSync(res.lispPath, "utf8"), "$chain$mv");
     expect(chain).toContain("(frame-loop (_xs_0) ($ra)");
     expect(chain).toContain("(yield 0)");
     expect(chain).toContain("(yield-values ");
-    const run = await sbclEvalForms([
-      `(load (compile-file ${JSON.stringify(res.lispPath)} :verbose nil :print nil))`,
-      "(assert (= 9 (bend.one_field_frame:answer '(2 3 4))))",
-    ]);
+    const run = await sbclEvalForms([`(load (compile-file ${JSON.stringify(res.lispPath)} :verbose nil :print nil))`, "(assert (= 9 (bend.one_field_frame:answer '(2 3 4))))"]);
     expect(run.code, run.err + "\n" + run.out).toBe(0);
   });
 
@@ -1394,13 +1421,13 @@ def answer(xs: List<&2, U32>) -> U32:
       "(defun ref-total-list (xs) (mapcar (lambda (x) (u32 (* x 3))) xs))",
       "(defun ref-total-count (xs) (u32 (+ (reduce #'+ xs) (length xs))))",
       "(defun check (xs)",
-      "  (assert (equal (bend.frames:inc xs) (ref-inc xs)) () \"inc ~a\" xs)",
-      "  (assert (equal (bend.frames:zeros xs) (make-list (length xs) :initial-element 0)) () \"zeros ~a\" xs)",
+      '  (assert (equal (bend.frames:inc xs) (ref-inc xs)) () "inc ~a" xs)',
+      '  (assert (equal (bend.frames:zeros xs) (make-list (length xs) :initial-element 0)) () "zeros ~a" xs)',
       "  (dolist (k '(0 3 4294967295))",
-      "    (assert (equal (bend.frames:sub xs k) (ref-sub xs k)) () \"sub ~a ~a\" xs k)",
-      "    (assert (equal (bend.frames:two xs k) (ref-two xs k)) () \"two ~a ~a\" xs k))",
-      "  (assert (equal (bend.frames:total_list xs) (ref-total-list xs)) () \"total_list ~a\" xs)",
-      "  (assert (= (bend.frames:total_count xs) (ref-total-count xs)) () \"total_count ~a\" xs))",
+      '    (assert (equal (bend.frames:sub xs k) (ref-sub xs k)) () "sub ~a ~a" xs k)',
+      '    (assert (equal (bend.frames:two xs k) (ref-two xs k)) () "two ~a ~a" xs k))',
+      '  (assert (equal (bend.frames:total_list xs) (ref-total-list xs)) () "total_list ~a" xs)',
+      '  (assert (= (bend.frames:total_count xs) (ref-total-count xs)) () "total_count ~a" xs))',
       // the newest frame first: the first element's frame is applied last
       "(assert (equal (bend.frames:inc '(1 2 3)) '(2 3 4)) () \"inc (1 2 3)\")",
       "(dolist (xs '(() (7) (1 2) (5 1 9) (10 0 4294967295 3) (1 2 3 4 5 6 7 8 9 10 11))) (check xs))",
@@ -1422,7 +1449,7 @@ def answer(xs: List<&2, U32>) -> U32:
       "  (let ((b (sb-ext:get-bytes-consed)))",
       "    (bend.frames:total_list xs)",
       "    (let ((d (- (sb-ext:get-bytes-consed) b)))",
-      "      (assert (< d 40000000) () \"total_list of 1000000 conses ~a bytes\" d))))",
+      '      (assert (< d 40000000) () "total_list of 1000000 conses ~a bytes" d))))',
       // a closure made in a frame of chain reads that frame's pair, not one made after it
       "(assert (equal (mapcar #'bend.frames:answer '(0 1 2 3 4)) '(10 10 11 12 13)) () \"answer ~a\" (mapcar #'bend.frames:answer '(0 1 2 3 4)))",
       "(assert (equal (bend.frames:cons_c '(1 2 3)) '(1 2 3)) () \"cons_c\")",
@@ -1452,7 +1479,7 @@ def answer(xs: List<&2, U32>) -> U32:
     expect(pows).toContain("(cl:progn (collect ($pow2 _x_0)) (again _t_0))");
     const script = [
       "(defun u32 (x) (logand x #xffffffff))",
-      "(assert (equal (bend.cells:main) '(25 31 25 12)) () \"main ~a\" (bend.cells:main))",
+      '(assert (equal (bend.cells:main) \'(25 31 25 12)) () "main ~a" (bend.cells:main))',
       "(assert (equal (bend.cells:add '(1 2) '(10 20 30 40)) '(11 22 30 40)))",
       "(assert (equal (bend.cells:add '(1 2 3) '(10)) '(11 2 3)))",
       "(assert (equal (bend.cells:add nil '(5)) '(5)))",
@@ -1553,21 +1580,21 @@ def answer(xs: List<&2, U32>) -> U32:
       "    (u32 (+ n (* w 7)))))",
       "(dolist (c '((0 0 0) (1 2 1) (1 5 1) (7 7 0) (4294967295 0 1) (3 9 2)))",
       "  (destructuring-bind (a b k) c",
-      "    (assert (= (bend.rebuild:keep a b k) (ref-keep a b k)) () \"keep ~a\" c)",
-      "    (assert (= (bend.rebuild:swap a b) (u32 (+ b (* a 1000)))) () \"swap ~a\" c)",
-      "    (assert (= (bend.rebuild:inc a b) (u32 (+ a (* (1+ b) 1000)))) () \"inc ~a\" c)",
-      "    (assert (= (bend.rebuild:mix a b k a) (u32 (+ a (* a 1000)))) () \"mix ~a\" c)",
-      "    (assert (= (bend.rebuild:rtwice a) (u32 (+ (* 8 a) 1 (* 8000 a)))) () \"rtwice ~a\" c)",
-      "    (assert (= (bend.rebuild:boxed a b k k) (u32 (+ a (* b 1000) (* k 1000000)))) () \"boxed kept ~a\" c)",
-      "    (assert (= (bend.rebuild:boxed a b k (u32 (1+ k))) (u32 (+ b (* a 1000) (* k 1000000)))) () \"boxed swapped ~a\" c)",
+      '    (assert (= (bend.rebuild:keep a b k) (ref-keep a b k)) () "keep ~a" c)',
+      '    (assert (= (bend.rebuild:swap a b) (u32 (+ b (* a 1000)))) () "swap ~a" c)',
+      '    (assert (= (bend.rebuild:inc a b) (u32 (+ a (* (1+ b) 1000)))) () "inc ~a" c)',
+      '    (assert (= (bend.rebuild:mix a b k a) (u32 (+ a (* a 1000)))) () "mix ~a" c)',
+      '    (assert (= (bend.rebuild:rtwice a) (u32 (+ (* 8 a) 1 (* 8000 a)))) () "rtwice ~a" c)',
+      '    (assert (= (bend.rebuild:boxed a b k k) (u32 (+ a (* b 1000) (* k 1000000)))) () "boxed kept ~a" c)',
+      '    (assert (= (bend.rebuild:boxed a b k (u32 (1+ k))) (u32 (+ b (* a 1000) (* k 1000000)))) () "boxed swapped ~a" c)',
       "    (dolist (sa '(t nil))",
-      "      (assert (= (bend.rebuild:flip sa a b) (u32 (+ a (* b 10) 200000))) () \"flip ~a ~a\" sa c))))",
+      '      (assert (= (bend.rebuild:flip sa a b) (u32 (+ a (* b 10) 200000))) () "flip ~a ~a" sa c))))',
       "(dolist (k '(0 1 2 3 10 101))",
       "  (dolist (a '(0 1 4 4294967295))",
-      "    (assert (= (bend.rebuild:rrun k a) (ref-rrun k a)) () \"rrun ~a ~a: ~a /= ~a\" k a (bend.rebuild:rrun k a) (ref-rrun k a))))",
+      '    (assert (= (bend.rebuild:rrun k a) (ref-rrun k a)) () "rrun ~a ~a: ~a /= ~a" k a (bend.rebuild:rrun k a) (ref-rrun k a))))',
       "(dolist (xs (list nil '(5) '(1 2 3) '(4294967295 0 7) (loop for i below 100000 collect (u32 (* i 2654435761)))))",
-      "  (assert (equal (bend.rebuild:bt_list xs) (loop for x in xs collect x collect (u32 (+ x x 1)))) () \"bt_list ~a\" (length xs))",
-      "  (assert (= (bend.rebuild:bt_count xs) (u32 (reduce #'+ xs))) () \"bt_count ~a\" (length xs)))",
+      '  (assert (equal (bend.rebuild:bt_list xs) (loop for x in xs collect x collect (u32 (+ x x 1)))) () "bt_list ~a" (length xs))',
+      '  (assert (= (bend.rebuild:bt_count xs) (u32 (reduce #\'+ xs))) () "bt_count ~a" (length xs)))',
       '(write-line "REBUILD_OK")',
     ].join("\n");
     const r = await sbclEval(`(progn ${script})`, [emitted.rebuild.faslPath]);
@@ -1609,10 +1636,7 @@ def answer(xs: List<&2, U32>) -> U32:
       ["(bend.pipe:rrun 0)", '""'],
       ["(bend.pipe:rrun 5)", '"|||||"'],
     ];
-    const script = [
-      ...cases.map(([call, want]) => `(let ((r ${call})) (assert (equal r ${want}) () "~a: ~s" '${call} r))`),
-      '(write-line "PIPE_OK")',
-    ].join("\n");
+    const script = [...cases.map(([call, want]) => `(let ((r ${call})) (assert (equal r ${want}) () "~a: ~s" '${call} r))`), '(write-line "PIPE_OK")'].join("\n");
     const r = await sbclEval(`(progn ${script})`, [emitted.pipe.faslPath]);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("PIPE_OK");
@@ -1653,14 +1677,14 @@ def answer(xs: List<&2, U32>) -> U32:
       // every call below fails if a heap object points into its arena before the arena is emptied
       "(setf *arena-check* t)",
       "(defvar *g* nil)",
-      "(assert (search \"point into the arena\" (handler-case (arena-call (lambda () (setf *g* (list 1 2)) 1)) (error (e) (princ-to-string e)))))",
+      '(assert (search "point into the arena" (handler-case (arena-call (lambda () (setf *g* (list 1 2)) 1)) (error (e) (princ-to-string e)))))',
       "(setf *g* nil)",
       "(assert (= (arena-reclaim) 1))",
       "(defun show (x) (let ((*print-length* nil) (*print-level* nil)) (prin1-to-string x)))",
       // a string inside a result may be a slice on the heap, where the arena hands back
       // a flat copy: both print as the characters they hold
       "(defmethod print-object ((s bstr-slice) out) (prin1 (bstr->string s) out))",
-      "(defvar *tree* (let ((*use-arena* nil)) (build 3 \"h\")))",
+      '(defvar *tree* (let ((*use-arena* nil)) (build 3 "h")))',
       // names of 70 chars and more are ropes on the heap; its head is read without
       // flattening it, its tail first in an arena flattens it there, and the flat
       // string it keeps must be on the heap
@@ -1672,19 +1696,19 @@ def answer(xs: List<&2, U32>) -> U32:
       "(assert (bstr-cat-flat (fork-name *ropes*)))",
       // arena-call inside an arena runs in it: a second arena would end with the heap current
       "(assert (equal (arena-call (lambda () (let ((x (list 1))) (arena-call (lambda () (list 0))) (list x)))) '((1))))",
-      "(defvar *calls* (list (lambda () (build 5 \"s\")) (lambda () (names 4 \"q\")) (lambda () (text 6 \"t\"))",
-      "  (lambda () (drop-n 3 \"hello world\")) (lambda () (keep *tree* 2 \"abcdef\")) (lambda () (initial *tree*))",
+      '(defvar *calls* (list (lambda () (build 5 "s")) (lambda () (names 4 "q")) (lambda () (text 6 "t"))',
+      '  (lambda () (drop-n 3 "hello world")) (lambda () (keep *tree* 2 "abcdef")) (lambda () (initial *tree*))',
       "  (lambda () (initial *ropes*)) (lambda () (dup 6))",
       "  (lambda () (bend-fill 16 10)) (lambda () (pair-up 5)) (lambda () (cube 1000))))",
       "(dolist (c *calls*)",
       "  (let ((h (let ((*use-arena* nil)) (show (funcall c)))) (a (show (funcall c))))",
-      "    (assert (string= h a) () \"heap ~a, arena ~a\" h a)))",
+      '    (assert (string= h a) () "heap ~a, arena ~a" h a)))',
       // the result is on the heap: kept after the arena is reused, heap parts kept as they are
-      "(let ((r (build 4 \"k\")) (ref (let ((*use-arena* nil)) (show (build 4 \"k\")))))",
-      "  (dotimes (i 3) (text 6 \"x\"))",
+      '(let ((r (build 4 "k")) (ref (let ((*use-arena* nil)) (show (build 4 "k")))))',
+      '  (dotimes (i 3) (text 6 "x"))',
       "  (sb-ext:gc :full t)",
       "  (assert (string= (show r) ref)))",
-      "(assert (eq (tuple-fst (keep *tree* 2 \"abcdef\")) *tree*))",
+      '(assert (eq (tuple-fst (keep *tree* 2 "abcdef")) *tree*))',
       // a value used twice comes out as one copy, not one per reference
       "(let ((r (dup 60)))",
       "  (assert (eq (fork-left r) (fork-right r)))",
@@ -1693,7 +1717,7 @@ def answer(xs: List<&2, U32>) -> U32:
       "  (assert (eq (bump a 2) a))",
       "  (assert (= (aref a 2) 9)))",
       // a public function called inside an arena runs in that arena
-      "(assert (string= (arena-call (lambda () (text 3 \"z\"))) \"zll!zl!zlr!z!zrl!zr!zrr!\"))",
+      '(assert (string= (arena-call (lambda () (text 3 "z"))) "zll!zl!zlr!z!zrl!zr!zrr!"))',
       "(assert (= (length **arena-pool**) 1))",
       // a call that signals sets its arena aside until the host reclaims it
       "(assert (eq :err (handler-case (cube (expt 2 20)) (error () :err))))",
@@ -1701,7 +1725,7 @@ def answer(xs: List<&2, U32>) -> U32:
       "(assert (and (null **arena-pool**) (= (length **arena-retired**) 1)))",
       "(assert (= (arena-reclaim) 1))",
       "(assert (null **arena-retired**))",
-      "(assert (string= (text 2 \"w\") \"wl!w!wr!\"))",
+      '(assert (string= (text 2 "w") "wl!w!wr!"))',
       '(write-line "ARENA_OK")',
     ].join("\n");
     // read after in-package, so the script's names are the core's
@@ -1843,7 +1867,9 @@ def answer(xs: List<&2, U32>) -> U32:
     fs.writeFileSync(path.join(dir, "huge_unit.bend"), src);
     const res = await emitCl(path.join(dir, "huge_unit.bend"), dir);
     const lispSrc = fs.readFileSync(res.lispPath, "utf8");
-    const inl = defs(lispSrc).filter((d) => d.inline).map((d) => d.name);
+    const inl = defs(lispSrc)
+      .filter((d) => d.inline)
+      .map((d) => d.name);
     const inline = inl.filter((n) => n.startsWith("$peek"));
     expect(hasDef(lispSrc, "$peek_of")).toBe(true);
     expect(inline).toContain("$peek_of");
@@ -1874,7 +1900,11 @@ def answer(xs: List<&2, U32>) -> U32:
   });
 
   test("records: an `is Data` record with one constructor goes in values, as a pair does, and is passed on in values", async () => {
-    const twins = (s: string): string[] => defs(s).map((d) => d.name).filter((name) => /^\$[a-z0-9_]+\$\S+$/.test(name)).sort();
+    const twins = (s: string): string[] =>
+      defs(s)
+        .map((d) => d.name)
+        .filter((name) => /^\$[a-z0-9_]+\$\S+$/.test(name))
+        .sort();
     const src = fs.readFileSync(emitted.records.lispPath, "utf8");
     // made by one def and read by the next: no struct; the leaves have the slots' names and types
     for (const f of ["$chain", "$pick"]) expect(flatBody(src, f), f).not.toContain("make-w");
@@ -1888,10 +1918,7 @@ def answer(xs: List<&2, U32>) -> U32:
     expect(flatBody(src, "$host")).toContain("($w_add$s0_1 _a_0 _b_0 _b_0 1)");
     // a record passed on whole: each def on the way hands on the leaves, and none makes a struct
     expect(flatBody(src, "$via_mid$s0_1")).toContain("($via_last$s0_1 _b_hi_0 _b_lo_0 _a_hi_0 _a_lo_0)");
-    const noStruct = [
-      "$via", "$via_mid$s0_1", "$via_last$s0_1", "$climbs", "$climb$s1", "$fields", "$q_of$s0_1", "$q_set$s0r0xr1xr2xr3_1$mvr0xr1xr2xr3",
-      "$q_round$s0r0xr1xr2xr3$mvr0xr1xr2xr3", "$acc", "$acc_go$s2$mvs",
-    ];
+    const noStruct = ["$via", "$via_mid$s0_1", "$via_last$s0_1", "$climbs", "$climb$s1", "$fields", "$q_of$s0_1", "$q_set$s0r0xr1xr2xr3_1$mvr0xr1xr2xr3", "$q_round$s0r0xr1xr2xr3$mvr0xr1xr2xr3", "$acc", "$acc_go$s2$mvs"];
     for (const f of noStruct) expect(flatBody(src, f), f).not.toMatch(/\(make-[wq] /);
     // passed to itself from under an addition: the next round takes the leaves
     expect(flatBody(src, "$climb$s1")).toContain("(again _p_0 _a_hi_0 _a_lo_0)");
@@ -1910,9 +1937,29 @@ def answer(xs: List<&2, U32>) -> U32:
 
     const big = 4000000000;
     const calls = [
-      "(chain 1 2 3)", `(chain ${big} ${big} 9)`, "(pick t 5 6)", `(pick nil ${big} ${big})`, "(rounds 0 1 2)", `(rounds 5 7 ${big})`,
-      "(acc 0 9)", `(acc 6 ${big})`, "(one 41)", "(whole 3 4)",
-      "(via 1 2)", `(via ${big} 7)`, "(climbs 0 3)", `(climbs 4 ${big})`, "(spins 0 3)", `(spins 5 ${big})`, "(fields 5 6)", `(fields ${big} ${big})`, "(kept 3 4)", "(mixed 3 5)", "(mixed 4 5)", "(w-hi (host 3 4))", `(w-lo (host ${big} ${big}))`,
+      "(chain 1 2 3)",
+      `(chain ${big} ${big} 9)`,
+      "(pick t 5 6)",
+      `(pick nil ${big} ${big})`,
+      "(rounds 0 1 2)",
+      `(rounds 5 7 ${big})`,
+      "(acc 0 9)",
+      `(acc 6 ${big})`,
+      "(one 41)",
+      "(whole 3 4)",
+      "(via 1 2)",
+      `(via ${big} 7)`,
+      "(climbs 0 3)",
+      `(climbs 4 ${big})`,
+      "(spins 0 3)",
+      `(spins 5 ${big})`,
+      "(fields 5 6)",
+      `(fields ${big} ${big})`,
+      "(kept 3 4)",
+      "(mixed 3 5)",
+      "(mixed 4 5)",
+      "(w-hi (host 3 4))",
+      `(w-lo (host ${big} ${big}))`,
     ].map((c) => c.replace(/\((?=[a-z])/g, "(bend.records:"));
     const run = async (lispPath: string): Promise<string> => {
       const forms = calls.map((c) => `(format t "~&~a => ~a~%" ${JSON.stringify(c)} (handler-case ${c} (error (e) (type-of e))))`);
@@ -1934,9 +1981,12 @@ def answer(xs: List<&2, U32>) -> U32:
     const src = fs.readFileSync(emitted.lits.lispPath, "utf8");
     // the literals a def's cond tests on v, in the order Bend's bit tree gives them
     const lits = (s: string, f: string, v: string): number[] => [...defText(s, f).matchAll(/\(\(= (_[a-z]_0) (\d+)\)/g)].filter((m) => m[1] === v).map((m) => Number(m[2]));
-    const defaults = (f: string): number => requireDef(src, f).body.flatMap(lists)
-      .filter((form) => form[0] === "cond").flatMap((form) => form.slice(1))
-      .filter((clause) => Array.isArray(clause) && clause[0] === "t").length;
+    const defaults = (f: string): number =>
+      requireDef(src, f)
+        .body.flatMap(lists)
+        .filter((form) => form[0] === "cond")
+        .flatMap((form) => form.slice(1))
+        .filter((clause) => Array.isArray(clause) && clause[0] === "t").length;
     expect(lits(src, "$lit_far", "_i_0")).toEqual([3, 1000, 4000000000]);
     expect(lits(src, "$lit_self", "_i_0")).toEqual([0, 5]);
     expect(lits(src, "$lit_arms", "_i_0")).toEqual([0, 2, 1]);
@@ -1944,7 +1994,13 @@ def answer(xs: List<&2, U32>) -> U32:
     // an arm that is no constant, and literals fewer than half of 0 to n-1: a cond
     expect(lits(src, "$lit_calc", "_i_0")).toEqual([0, 4, 2, 6, 1, 5, 3, 7]);
     expect(lits(src, "$lit_thin", "_i_0")).toEqual([0, 12, 6, 18, 3, 15, 9, 21]);
-    for (const [f, n] of [["$lit_far", 1], ["$lit_self", 1], ["$lit_arms", 2], ["$lit_calc", 1], ["$lit_thin", 1]] as const) {
+    for (const [f, n] of [
+      ["$lit_far", 1],
+      ["$lit_self", 1],
+      ["$lit_arms", 2],
+      ["$lit_calc", 1],
+      ["$lit_thin", 1],
+    ] as const) {
       expect(defaults(f), f).toBe(n);
       expect(defText(src, f), f).not.toMatch(/\(= \(logand |\(aref /);
     }
@@ -1970,23 +2026,67 @@ def answer(xs: List<&2, U32>) -> U32:
     const big = 4000000000;
     const want: [string, number][] = [
       ...[11, 22, 33, 44, 55, 66, 77, 88].map((r, i): [string, number] => [`(lit-tab ${i})`, r]),
-      ["(lit-tab 8)", 99], ["(lit-tab 259)", 99], ["(lit-tab 4294967288)", 99], ["(lit-tab 4294967295)", 99],
-      ["(lit-far 3)", 1], ["(lit-far 1000)", 2], [`(lit-far ${big})`, 3], ["(lit-far 0)", 0], ["(lit-far 1)", 0], ["(lit-far 2)", 0],
-      ["(lit-far 1001)", 0], ["(lit-far 2024)", 0], [`(lit-far ${big - 2 ** 31})`, 0], [`(lit-far ${1000 + 2 ** 31})`, 0],
-      ["(lit-self 0)", 100], ["(lit-self 5)", 500], ["(lit-self 4)", 5], ["(lit-self 8)", 9], ["(lit-self 13)", 14], ["(lit-self 4294967295)", 0],
-      ["(lit-arms 0 6)", 6], [`(lit-arms 1 ${big})`, 3705032704], ["(lit-arms 2 0)", 7], ["(lit-arms 2 9)", 8], ["(lit-arms 2 25)", 30],
-      ["(lit-arms 2 16)", 21], ["(lit-arms 3 1)", 4], ["(lit-arms 6 9)", 12], ["(lit-arms 4294967294 0)", 3],
-      ["(lit-gap 0)", 1000], ["(lit-gap 3)", 7], ["(lit-gap 6)", 7], ["(lit-gap 9)", 70000], ["(lit-gap 10)", 7], ["(lit-gap 16)", 7], ["(lit-gap 4294967295)", 7],
-      ["(lit-full 0)", 300], ["(lit-full 7)", 307], ["(lit-full 8)", 24], ["(lit-full 4294967295)", 4294967293],
-      ["(lit-calc 4 77)", 77], ["(lit-calc 3 77)", 13], ["(lit-calc 8 1)", 0], ["(lit-calc 12 5)", 0],
-      ["(lit-thin 0)", 40], ["(lit-thin 21)", 47], ["(lit-thin 3)", 41], ["(lit-thin 5)", 48], ["(lit-thin 20)", 48], ["(lit-thin 35)", 48],
-      ["(lit-more 4 77)", 5425], ["(lit-more 4294967295 9)", 100],
+      ["(lit-tab 8)", 99],
+      ["(lit-tab 259)", 99],
+      ["(lit-tab 4294967288)", 99],
+      ["(lit-tab 4294967295)", 99],
+      ["(lit-far 3)", 1],
+      ["(lit-far 1000)", 2],
+      [`(lit-far ${big})`, 3],
+      ["(lit-far 0)", 0],
+      ["(lit-far 1)", 0],
+      ["(lit-far 2)", 0],
+      ["(lit-far 1001)", 0],
+      ["(lit-far 2024)", 0],
+      [`(lit-far ${big - 2 ** 31})`, 0],
+      [`(lit-far ${1000 + 2 ** 31})`, 0],
+      ["(lit-self 0)", 100],
+      ["(lit-self 5)", 500],
+      ["(lit-self 4)", 5],
+      ["(lit-self 8)", 9],
+      ["(lit-self 13)", 14],
+      ["(lit-self 4294967295)", 0],
+      ["(lit-arms 0 6)", 6],
+      [`(lit-arms 1 ${big})`, 3705032704],
+      ["(lit-arms 2 0)", 7],
+      ["(lit-arms 2 9)", 8],
+      ["(lit-arms 2 25)", 30],
+      ["(lit-arms 2 16)", 21],
+      ["(lit-arms 3 1)", 4],
+      ["(lit-arms 6 9)", 12],
+      ["(lit-arms 4294967294 0)", 3],
+      ["(lit-gap 0)", 1000],
+      ["(lit-gap 3)", 7],
+      ["(lit-gap 6)", 7],
+      ["(lit-gap 9)", 70000],
+      ["(lit-gap 10)", 7],
+      ["(lit-gap 16)", 7],
+      ["(lit-gap 4294967295)", 7],
+      ["(lit-full 0)", 300],
+      ["(lit-full 7)", 307],
+      ["(lit-full 8)", 24],
+      ["(lit-full 4294967295)", 4294967293],
+      ["(lit-calc 4 77)", 77],
+      ["(lit-calc 3 77)", 13],
+      ["(lit-calc 8 1)", 0],
+      ["(lit-calc 12 5)", 0],
+      ["(lit-thin 0)", 40],
+      ["(lit-thin 21)", 47],
+      ["(lit-thin 3)", 41],
+      ["(lit-thin 5)", 48],
+      ["(lit-thin 20)", 48],
+      ["(lit-thin 35)", 48],
+      ["(lit-more 4 77)", 5425],
+      ["(lit-more 4294967295 9)", 100],
     ];
     const forms = want.map(([c]) => `(format t "~&~a => ~a~%" ${JSON.stringify(c)} ${c.replace("(", "(bend.lits:")})`);
     const run = async (lispPath: string): Promise<string> => {
       const r = await sbclEvalForms(["(setf *compile-verbose* nil)", `(load (compile-file ${JSON.stringify(lispPath)} :verbose nil))`, ...forms]);
       expect(r.code, r.err + "\n" + r.out).toBe(0);
-      return r.out.split("\n").filter((l) => l.includes(" => ")).join("\n");
+      return r.out
+        .split("\n")
+        .filter((l) => l.includes(" => "))
+        .join("\n");
     };
     expect(await run(emitted.lits.lispPath)).toBe(want.map(([c, v]) => `${c} => ${v}`).join("\n"));
   });
@@ -2038,11 +2138,7 @@ def answer(xs: List<&2, U32>) -> U32:
     const script = [
       "(setf *compile-verbose* nil)",
       `(load (compile-file ${JSON.stringify(both.lispPath)} :verbose nil))`,
-      [
-        "(let ((v (bend.both:mk 10 11 12 13 14)))",
-      "  (assert (equal (list (bend.both:two-p-slot v) (bend.both:two-p-slot-slot v) (bend.both:two-count-slot v) (bend.both:two-count-slot-slot v) (bend.both:two-p-slot-slot-slot v)) (list 10 11 12 13 14)))",
-        "  (assert (= (bend.both:sum v) 60)))",
-      ].join("\n"),
+      ["(let ((v (bend.both:mk 10 11 12 13 14)))", "  (assert (equal (list (bend.both:two-p-slot v) (bend.both:two-p-slot-slot v) (bend.both:two-count-slot v) (bend.both:two-count-slot-slot v) (bend.both:two-p-slot-slot-slot v)) (list 10 11 12 13 14)))", "  (assert (= (bend.both:sum v) 60)))"].join("\n"),
       '(write-line "SLOTS_OK")',
     ];
     const r = await sbclEvalForms(script);
@@ -2062,12 +2158,7 @@ def answer(xs: List<&2, U32>) -> U32:
     // the core neither makes an Only nor reads one
     expect(src).not.toMatch(/\(make-only [^(]/);
     expect(src).toContain("(defstruct (only (:constructor make-only (a))");
-    const script = [
-      "(setf *compile-verbose* nil)",
-      `(load (compile-file ${JSON.stringify(r0.lispPath)} :verbose nil))`,
-      "(assert (= 7 (funcall (bend.carried_user:later (lambda (n) (lambda (o) (+ n (bend.carried_user:only-a o)))) 2) (bend.carried_user:make-only 5))))",
-      '(write-line "ONLY_OK")',
-    ];
+    const script = ["(setf *compile-verbose* nil)", `(load (compile-file ${JSON.stringify(r0.lispPath)} :verbose nil))`, "(assert (= 7 (funcall (bend.carried_user:later (lambda (n) (lambda (o) (+ n (bend.carried_user:only-a o)))) 2) (bend.carried_user:make-only 5))))", '(write-line "ONLY_OK")'];
     const r = await sbclEvalForms(script);
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("ONLY_OK");
@@ -2248,28 +2339,14 @@ def answer(xs: List<&2, U32>) -> U32:
     expect(fs.readFileSync(path.join(customOut, "lazy.lisp"), "utf8")).toContain("(defpackage #:custom.lazy.pkg");
 
     const badBend = path.join(tmpDir, "bad_atomic.bend");
-    fs.writeFileSync(
-      badBend,
-      [
-        "import Base",
-        "def bad() -> Nat:",
-        "  0n + 1n",
-      ].join("\n"),
-    );
+    fs.writeFileSync(badBend, ["import Base", "def bad() -> Nat:", "  0n + 1n"].join("\n"));
     const badRes = await runCmd(["bun", CLI, badBend, customOut]);
     expect(badRes.code).toBe(1);
     expect(badRes.err).toContain("a type for this operator");
     expect(badRes.err).not.toContain('"$": "Err"');
 
     const ioOnly = path.join(tmpDir, "io_omission.bend");
-    fs.writeFileSync(
-      ioOnly,
-      [
-        "import Base",
-        "def main() -> IO(Unit):",
-        '  IO.print("hi")',
-      ].join("\n"),
-    );
+    fs.writeFileSync(ioOnly, ["import Base", "def main() -> IO(Unit):", '  IO.print("hi")'].join("\n"));
     const ioRes = await runCmd(["bun", CLI, ioOnly, customOut]);
     expect(ioRes.code, ioRes.err).toBe(0);
     expect(ioRes.out).toContain("(0 exported symbols)");
@@ -2374,7 +2451,7 @@ def answer(xs: List<&2, U32>) -> U32:
       "(sum-maybe 10 0)",
       "(let* ((b0 (sb-ext:get-bytes-consed)) (ans (sum-maybe 100000 0)) (b1 (sb-ext:get-bytes-consed)))",
       "  (assert (= ans 2500000000))",
-      "  (assert (= (- b1 b0) 0) () \"allocated ~d bytes\" (- b1 b0)))",
+      '  (assert (= (- b1 b0) 0) () "allocated ~d bytes" (- b1 b0)))',
       "(dolist (v (list 0 nil +none+ (make-bend-some +none+)))",
       "  (let ((w (make-bend-some v)))",
       "    (assert (bend-some-p w))",
@@ -2587,4 +2664,21 @@ const F32_BIN: [number, number, (number | "nan")[]][] = [
   [2139095039, 2139095041, [2143289345, 2143289345, 2143289345, 2143289345, 2143289345, 2143289345, 2143289345]],
   [2139095039, 2139095039, [2139095040, 0, 2139095040, 1065353216, 0, 2139095040, 1061752795]],
 ];
-const F32_TO_U32: [number, number][] = [[0, 0], [2147483648, 0], [1065353216, 1], [3212836864, 0], [1073741824, 2], [3221225472, 0], [1056964608, 0], [3204448256, 0], [1069547520, 1], [3217031168, 0], [2139095040, 0], [4286578688, 0], [2143289344, 0], [2139095041, 0], [2139095039, 0], [4286578687, 0]];
+const F32_TO_U32: [number, number][] = [
+  [0, 0],
+  [2147483648, 0],
+  [1065353216, 1],
+  [3212836864, 0],
+  [1073741824, 2],
+  [3221225472, 0],
+  [1056964608, 0],
+  [3204448256, 0],
+  [1069547520, 1],
+  [3217031168, 0],
+  [2139095040, 0],
+  [4286578688, 0],
+  [2143289344, 0],
+  [2139095041, 0],
+  [2139095039, 0],
+  [4286578687, 0],
+];

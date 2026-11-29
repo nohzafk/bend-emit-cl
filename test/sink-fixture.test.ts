@@ -9,7 +9,6 @@ const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURE = path.join(import.meta.dir, "fixtures", "sink.bend");
 const CLI = path.join(ROOT, "src", "emit-cl.ts");
 
-
 function sbclArgs() {
   const sbcl = Bun.spawnSync(["sh", path.join(ROOT, "tools/check-sbcl.sh")]);
   expect(sbcl.exitCode, sbcl.stderr.toString()).toBe(0);
@@ -128,26 +127,15 @@ describe("sink fixture", () => {
   ];
 
   test("the sunk tree helpers skip leaf powers their arms do not read", () => {
-    runLisp(lispPath, [
-      ...treeAsserts,
-      "(assert (bend.sink:tree-small-of nil 60 60))",
-      "(assert (= (bend.sink:tree-of t t 60) 8))",
-    ]);
+    runLisp(lispPath, [...treeAsserts, "(assert (bend.sink:tree-small-of nil 60 60))", "(assert (= (bend.sink:tree-of t t 60) 8))"]);
   }, 30_000);
 
   test("without sink, tree helpers receive computed arguments", () => {
-    runLisp(emitVariant("disabled", { BEND_EMIT_SINK: "0" }), [
-      ...treeAsserts,
-      assertNatCap("(bend.sink:tree-small-of nil 60 60)"),
-      assertNatCap("(bend.sink:tree-of t t 60)"),
-    ]);
+    runLisp(emitVariant("disabled", { BEND_EMIT_SINK: "0" }), [...treeAsserts, assertNatCap("(bend.sink:tree-small-of nil 60 60)"), assertNatCap("(bend.sink:tree-of t t 60)")]);
   }, 30_000);
 
   test("both million-deep tree walks return on the default control stack", () => {
-    runLisp(lispPath, [
-      "(assert (= (bend.sink:tree-deep-right 1000000) 16))",
-      "(assert (= (bend.sink:tree-deep-left 1000000) 32))",
-    ]);
+    runLisp(lispPath, ["(assert (= (bend.sink:tree-deep-right 1000000) 16))", "(assert (= (bend.sink:tree-deep-left 1000000) 32))"]);
   }, 30_000);
 
   test("the record is elided and its fields are read as Nat parameters", () => {
@@ -173,7 +161,12 @@ describe("sink fixture", () => {
       env: { ...process.env, BEND_NO_TELEMETRY: "1" },
     });
     expect(r.exitCode, r.stderr.toString()).toBe(0);
-    expect(r.stdout.toString().split("\n").filter((line) => line && !line.startsWith("wrote "))).toEqual([
+    expect(
+      r.stdout
+        .toString()
+        .split("\n")
+        .filter((line) => line && !line.startsWith("wrote ")),
+    ).toEqual([
       "sink find [$find]: applied, in place of a call: the body of find.pick; a call of itself now ends a path, so it is a loop",
       "sink held [$held]: applied, in place of a call: the body of held.else; a call of itself now ends a path, so it is a loop",
       "sink check [$check]: applied, in place of a call: the body of fail_if",
@@ -192,11 +185,7 @@ describe("sink fixture", () => {
   test("SBCL compiles the fixture and returns the expected values on both paths", () => {
     const args = sbclArgs();
     const fasl = path.join(tmp, "sink.fasl");
-    const compiled = Bun.spawnSync([
-      ...args, "--eval", '(multiple-value-bind (fasl warnings failure) (compile-file ' +
-        JSON.stringify(lispPath) + ' :output-file ' + JSON.stringify(fasl) + ')' +
-        ' (declare (ignore fasl)) (when (or warnings failure) (sb-ext:exit :code 1)))',
-    ], { timeout: 30_000 });
+    const compiled = Bun.spawnSync([...args, "--eval", "(multiple-value-bind (fasl warnings failure) (compile-file " + JSON.stringify(lispPath) + " :output-file " + JSON.stringify(fasl) + ")" + " (declare (ignore fasl)) (when (or warnings failure) (sb-ext:exit :code 1)))"], { timeout: 30_000 });
     expect(compiled.exitCode, compiled.stderr.toString()).toBe(0);
     expect(compiled.stderr.toString()).not.toMatch(/\b(?:STYLE-)?WARNING\b/);
 

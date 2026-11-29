@@ -224,13 +224,16 @@ function adtIsType(key: string): boolean {
 // arguments (which cannot be used at &2), and &2 for Data arguments.
 function isTy(t: Ty): boolean {
   switch (t.k) {
-    case "pair": return !!t.lin;
-    case "list": return isTy(t.e);
+    case "pair":
+      return !!t.lin;
+    case "list":
+      return isTy(t.e);
     case "adt": {
       const d = adts[t.id];
       return d.args.length ? d.args.some(isTy) : adtIsType(d.key);
     }
-    default: return false;
+    default:
+      return false;
   }
 }
 const qty = (t: Ty) => (isTy(t) ? "&1" : "&2");
@@ -295,15 +298,19 @@ if (record) {
 // Whether a type holds an F32 anywhere: its driver builds F32 arguments from their bits.
 function hasF32(t: Ty, seen = new Set<string>()): boolean {
   switch (t.k) {
-    case "no": return isF32(t);
-    case "list": return hasF32(t.e, seen);
-    case "pair": return hasF32(t.a, seen) || hasF32(t.b, seen);
+    case "no":
+      return isF32(t);
+    case "list":
+      return hasF32(t.e, seen);
+    case "pair":
+      return hasF32(t.a, seen) || hasF32(t.b, seen);
     case "adt": {
       if (seen.has(t.id)) return false;
       seen.add(t.id);
       return adts[t.id].ctors.some((c) => c.fields.some((f) => hasF32(f.ty, seen)));
     }
-    default: return false;
+    default:
+      return false;
   }
 }
 const nativeFn = (f: FnD): boolean => [...f.params.map((p) => p.ty), f.ret].some((t) => hasF32(t));
@@ -322,13 +329,20 @@ function qual(key: string, base: boolean): string {
 
 function bty(t: Ty): string {
   switch (t.k) {
-    case "nat": return "Nat";
-    case "u32": return "U32";
-    case "char": return "Char";
-    case "bool": return "Bool";
-    case "string": return "String";
-    case "cmp": return "Cmp";
-    case "list": return `List<${t.qty ?? qty(t.e)}, ${bty(t.e)}>`;
+    case "nat":
+      return "Nat";
+    case "u32":
+      return "U32";
+    case "char":
+      return "Char";
+    case "bool":
+      return "Bool";
+    case "string":
+      return "String";
+    case "cmp":
+      return "Cmp";
+    case "list":
+      return `List<${t.qty ?? qty(t.e)}, ${bty(t.e)}>`;
     case "pair":
       // & is right-associative: a linear pair on the left needs parentheses
       if (t.lin) return `${t.a.k === "pair" && t.a.lin ? `(${bty(t.a)})` : bty(t.a)} & ${bty(t.b)}`;
@@ -368,8 +382,8 @@ const below = (n: number) => Math.floor(rnd() * n);
 const NATS = () => (rnd() < 0.7 ? below(6) : rnd() < 0.7 ? below(40) : pick([100, 255, 256, 1000, 65535]));
 const U32S = () => (rnd() < 0.6 ? below(6) : pick([10, 13, 32, 44, 65, 255, 256, 65535, 2 ** 31, 2 ** 32 - 1]));
 // Characters printed the same way in a string and in a character literal.
-const CHARS = ["a", "b", "z", "A", "0", "9", " ", ",", ":", ";", "-", "_", "{", "}", "[", "]", "/", "é", "ß", "中", "😀", "\n", "\r", "\t", "\"", "\\", "\u0001"];
-const CHARS_C = CHARS.filter((c) => c !== "\"" && c !== "\\");
+const CHARS = ["a", "b", "z", "A", "0", "9", " ", ",", ":", ";", "-", "_", "{", "}", "[", "]", "/", "é", "ß", "中", "😀", "\n", "\r", "\t", '"', "\\", "\u0001"];
+const CHARS_C = CHARS.filter((c) => c !== '"' && c !== "\\");
 // An F32 is generated as its bits, which say it exactly: NaNs, -0 and subnormals too.
 const f32Bits = (x: number): number => {
   const v = new DataView(new ArrayBuffer(4));
@@ -377,29 +391,25 @@ const f32Bits = (x: number): number => {
   return v.getUint32(0);
 };
 const F32_SPECIAL = [
-  0, 0x80000000, // 0, -0
-  0x7fc00000, 0x7f800001, 0xffc00000, // quiet NaN, signalling NaN, negative NaN
-  0x7f800000, 0xff800000, // inf, -inf
-  0x00000001, 0x007fffff, 0x80000001, 0x00800000, // subnormals, the smallest normal
-  0x7f7fffff, 0xff7fffff, // the largest finite, both signs
+  0,
+  0x80000000, // 0, -0
+  0x7fc00000,
+  0x7f800001,
+  0xffc00000, // quiet NaN, signalling NaN, negative NaN
+  0x7f800000,
+  0xff800000, // inf, -inf
+  0x00000001,
+  0x007fffff,
+  0x80000001,
+  0x00800000, // subnormals, the smallest normal
+  0x7f7fffff,
+  0xff7fffff, // the largest finite, both signs
 ];
 // doubles that round when stored as F32, very large and very small ones among them
 const F32_ROUNDED = [0.1, -0.1, 1 / 3, 2 / 3, 0.3, 16777217, -16777219, Math.PI, Math.E, 1e-40, -1e-42, 1e30, 3.4e38, 1e-7, 2.5e-3, 123456.789, 1e21, 1e-6];
-const F32S = () =>
-  rnd() < 0.3
-    ? pick(F32_SPECIAL)
-    : rnd() < 0.4
-      ? f32Bits(pick(F32_ROUNDED))
-      : f32Bits(rnd() < 0.5 ? below(11) - 5 : rnd() < 0.5 ? (below(41) - 20) / 4 : (rnd() - 0.5) * 2 ** below(40));
+const F32S = () => (rnd() < 0.3 ? pick(F32_SPECIAL) : rnd() < 0.4 ? f32Bits(pick(F32_ROUNDED)) : f32Bits(rnd() < 0.5 ? below(11) - 5 : rnd() < 0.5 ? (below(41) - 20) / 4 : (rnd() - 0.5) * 2 ** below(40)));
 
-type V =
-  | { t: "num"; v: number }
-  | { t: "str"; v: string }
-  | { t: "bool"; v: boolean }
-  | { t: "list"; xs: V[] }
-  | { t: "pair"; a: V; b: V }
-  | { t: "cmp"; v: "LT" | "EQ" | "GT" }
-  | { t: "ctr"; c: CtorD; xs: V[] };
+type V = { t: "num"; v: number } | { t: "str"; v: string } | { t: "bool"; v: boolean } | { t: "list"; xs: V[] } | { t: "pair"; a: V; b: V } | { t: "cmp"; v: "LT" | "EQ" | "GT" } | { t: "ctr"; c: CtorD; xs: V[] };
 
 function weight(t: Ty, seen = new Set<string>()): number {
   if (t.k === "list") return 1;
@@ -482,18 +492,27 @@ function pathName(t: Ty, path: { c: string; f: number }[]): string | null {
   return sub === null ? null : "." + (fld ? fld.name : s.f) + sub;
 }
 const markedFields = (f: FnD, kind: "counts" | "size") =>
-  f.params.flatMap((p) => (p.marks ?? []).filter((m) => m.kind === kind).flatMap((m) => {
-    const n = pathName(p.ty, m.path);
-    return n === null ? [] : [p.name + n];
-  }));
+  f.params.flatMap((p) =>
+    (p.marks ?? [])
+      .filter((m) => m.kind === kind)
+      .flatMap((m) => {
+        const n = pathName(p.ty, m.path);
+        return n === null ? [] : [p.name + n];
+      }),
+  );
 
 function gen(t: Ty, depth: number): V {
   switch (t.k) {
-    case "nat": return { t: "num", v: Math.min(NATS(), natCap) };
-    case "u32": return { t: "num", v: Math.min(U32S(), u32Cap) };
-    case "char": return { t: "num", v: pick(CHARS_C).codePointAt(0)! };
-    case "bool": return { t: "bool", v: rnd() < 0.5 };
-    case "cmp": return { t: "cmp", v: pick(["LT", "EQ", "GT"] as const) };
+    case "nat":
+      return { t: "num", v: Math.min(NATS(), natCap) };
+    case "u32":
+      return { t: "num", v: Math.min(U32S(), u32Cap) };
+    case "char":
+      return { t: "num", v: pick(CHARS_C).codePointAt(0)! };
+    case "bool":
+      return { t: "bool", v: rnd() < 0.5 };
+    case "cmp":
+      return { t: "cmp", v: pick(["LT", "EQ", "GT"] as const) };
     case "string": {
       const n = depth <= 0 ? below(2) : pick([0, 1, 2, 3, 5, 8]);
       let s = "";
@@ -504,7 +523,8 @@ function gen(t: Ty, depth: number): V {
       const n = depth <= 0 ? 0 : pick([0, 1, 1, 2, 3, 4]);
       return { t: "list", xs: Array.from({ length: n }, () => gen(t.e, depth - 1)) };
     }
-    case "pair": return { t: "pair", a: gen(t.a, depth - 1), b: gen(t.b, depth - 1) };
+    case "pair":
+      return { t: "pair", a: gen(t.a, depth - 1), b: gen(t.b, depth - 1) };
     case "no":
       if (isF32(t)) return { t: "num", v: F32S() };
       throw new Error("unsupported type");
@@ -526,22 +546,29 @@ function gen(t: Ty, depth: number): V {
 // type it is a value of. An F32 is its bits.
 function toJson(v: V): unknown {
   switch (v.t) {
-    case "list": return { t: "list", xs: v.xs.map(toJson) };
-    case "pair": return { t: "pair", a: toJson(v.a), b: toJson(v.b) };
-    case "ctr": return { t: "ctr", c: v.c.key, xs: v.xs.map(toJson) };
-    default: return v;
+    case "list":
+      return { t: "list", xs: v.xs.map(toJson) };
+    case "pair":
+      return { t: "pair", a: toJson(v.a), b: toJson(v.b) };
+    case "ctr":
+      return { t: "ctr", c: v.c.key, xs: v.xs.map(toJson) };
+    default:
+      return v;
   }
 }
 function fromJson(t: Ty, j: any): V {
   switch (t.k) {
-    case "list": return { t: "list", xs: j.xs.map((x: unknown) => fromJson(t.e, x)) };
-    case "pair": return { t: "pair", a: fromJson(t.a, j.a), b: fromJson(t.b, j.b) };
+    case "list":
+      return { t: "list", xs: j.xs.map((x: unknown) => fromJson(t.e, x)) };
+    case "pair":
+      return { t: "pair", a: fromJson(t.a, j.a), b: fromJson(t.b, j.b) };
     case "adt": {
       const c = adts[t.id].ctors.find((c) => c.key === j.c);
       if (!c) throw new Error(`no constructor ${j.c} in ${adts[t.id].key}`);
       return { t: "ctr", c, xs: j.xs.map((x: unknown, i: number) => fromJson(c.fields[i].ty, x)) };
     }
-    default: return j as V;
+    default:
+      return j as V;
   }
 }
 
@@ -561,18 +588,26 @@ const fieldsWeight = (c: CtorD) => c.fields.reduce((s, f) => s + weight(f.ty), 0
 // the least value of a type, or null where it has none within a few levels
 function least(t: Ty, depth = 4): V | null {
   switch (t.k) {
-    case "nat": case "u32": return { t: "num", v: 0 };
-    case "char": return { t: "num", v: CHARS_C[0].codePointAt(0)! };
-    case "bool": return { t: "bool", v: false };
-    case "cmp": return { t: "cmp", v: "LT" };
-    case "string": return { t: "str", v: "" };
-    case "list": return { t: "list", xs: [] };
+    case "nat":
+    case "u32":
+      return { t: "num", v: 0 };
+    case "char":
+      return { t: "num", v: CHARS_C[0].codePointAt(0)! };
+    case "bool":
+      return { t: "bool", v: false };
+    case "cmp":
+      return { t: "cmp", v: "LT" };
+    case "string":
+      return { t: "str", v: "" };
+    case "list":
+      return { t: "list", xs: [] };
     case "pair": {
       const a = least(t.a, depth - 1);
       const b = least(t.b, depth - 1);
       return a && b ? { t: "pair", a, b } : null;
     }
-    case "no": return isF32(t) ? { t: "num", v: 0 } : null;
+    case "no":
+      return isF32(t) ? { t: "num", v: 0 } : null;
     case "adt": {
       if (depth <= 0) return null;
       const cs = [...adts[t.id].ctors].sort((x, y) => fieldsWeight(x) - fieldsWeight(y) || x.fields.length - y.fields.length);
@@ -586,20 +621,24 @@ function least(t: Ty, depth = 4): V | null {
 }
 function shrinkV(t: Ty, v: V): V[] {
   switch (t.k) {
-    case "nat": case "u32": return ints((v as any).v).map((n) => ({ t: "num", v: n }));
-    case "no": return isF32(t) ? ints((v as any).v).map((n) => ({ t: "num", v: n })) : [];
+    case "nat":
+    case "u32":
+      return ints((v as any).v).map((n) => ({ t: "num", v: n }));
+    case "no":
+      return isF32(t) ? ints((v as any).v).map((n) => ({ t: "num", v: n })) : [];
     case "char": {
       const codes = CHARS_C.map((c) => c.codePointAt(0)!);
       const at = codes.indexOf((v as any).v);
       return (at < 0 ? [codes[0]] : codes.slice(0, at)).map((n) => ({ t: "num", v: n }));
     }
-    case "bool": return (v as any).v ? [{ t: "bool", v: false }] : [];
+    case "bool":
+      return (v as any).v ? [{ t: "bool", v: false }] : [];
     case "cmp": {
       const order = ["LT", "EQ", "GT"] as const;
       return order.slice(0, order.indexOf((v as any).v)).map((c) => ({ t: "cmp", v: c }));
     }
     case "string": {
-      const cs = [...(v as any).v as string];
+      const cs = [...((v as any).v as string)];
       const out: string[] = [];
       if (cs.length) out.push("");
       if (cs.length > 2) out.push(cs.slice(cs.length >> 1).join(""), cs.slice(0, cs.length >> 1).join(""));
@@ -672,13 +711,22 @@ const escStr = (s: string, q: string) => [...s].map((ch) => escChar(ch, q)).join
 // draws. Stop at a recursive type already on this particular construction path.
 function inhabitant(t: Ty, seen = new Set<string>(), except?: CtorD): V | undefined {
   switch (t.k) {
-    case "nat": case "u32": case "char": case "no": return { t: "num", v: 0 };
-    case "bool": return { t: "bool", v: false };
-    case "cmp": return { t: "cmp", v: "EQ" };
-    case "string": return { t: "str", v: "" };
-    case "list": return { t: "list", xs: [] };
+    case "nat":
+    case "u32":
+    case "char":
+    case "no":
+      return { t: "num", v: 0 };
+    case "bool":
+      return { t: "bool", v: false };
+    case "cmp":
+      return { t: "cmp", v: "EQ" };
+    case "string":
+      return { t: "str", v: "" };
+    case "list":
+      return { t: "list", xs: [] };
     case "pair": {
-      const a = inhabitant(t.a, seen), b = inhabitant(t.b, seen);
+      const a = inhabitant(t.a, seen),
+        b = inhabitant(t.b, seen);
       return a && b && { t: "pair", a, b };
     }
     case "adt": {
@@ -698,17 +746,20 @@ function inhabitant(t: Ty, seen = new Set<string>(), except?: CtorD): V | undefi
 function nativeVal(t: Ty, v: V): string {
   const word = (n: number) => `U32.xor(${n}, z)`;
   const char = (n: number) => `Char.from_u32(${word(n)})`;
-  const choose = (other: V | undefined) => other
-    ? `Bool.pick(${bty(t)}, U32.is_zero(z), ${bval(t, v)}, ${bval(t, other)})`
-    : bval(t, v);
+  const choose = (other: V | undefined) => (other ? `Bool.pick(${bty(t)}, U32.is_zero(z), ${bval(t, v)}, ${bval(t, other)})` : bval(t, v));
   switch (t.k) {
-    case "nat": return `Nat.add(${bval(t, v)}, U32.to_nat(z))`;
-    case "u32": return `U32.xor(${bval(t, v)}, z)`;
-    case "char": return char((v as Extract<V, { t: "num" }>).v);
-    case "bool": return `Bool.xor(${bval(t, v)}, U32.is_ne(z, 0))`;
-    case "cmp": return `U32.cmp(${word(["LT", "EQ", "GT"].indexOf((v as Extract<V, { t: "cmp" }>).v))}, 1)`;
-    case "string": return [...(v as Extract<V, { t: "str" }>).v].reduceRight(
-      (tail, ch) => `SCon{${char(ch.codePointAt(0)!)}, ${tail}}`, "seed");
+    case "nat":
+      return `Nat.add(${bval(t, v)}, U32.to_nat(z))`;
+    case "u32":
+      return `U32.xor(${bval(t, v)}, z)`;
+    case "char":
+      return char((v as Extract<V, { t: "num" }>).v);
+    case "bool":
+      return `Bool.xor(${bval(t, v)}, U32.is_ne(z, 0))`;
+    case "cmp":
+      return `U32.cmp(${word(["LT", "EQ", "GT"].indexOf((v as Extract<V, { t: "cmp" }>).v))}, 1)`;
+    case "string":
+      return [...(v as Extract<V, { t: "str" }>).v].reduceRight((tail, ch) => `SCon{${char(ch.codePointAt(0)!)}, ${tail}}`, "seed");
     case "list": {
       const { xs } = v as Extract<V, { t: "list" }>;
       if (xs.length) return `[${xs.map((x) => nativeVal(t.e, x)).join(", ")}]`;
@@ -732,14 +783,22 @@ function nativeVal(t: Ty, v: V): string {
 
 function bval(t: Ty, v: V): string {
   switch (t.k) {
-    case "nat": return `${(v as any).v}n`;
-    case "u32": return `${(v as any).v}`;
-    case "char": return `'${escStr(String.fromCodePoint((v as any).v), "'")}'`;
-    case "bool": return (v as any).v ? "True{}" : "False{}";
-    case "cmp": return `${(v as any).v}{}`;
-    case "string": return `"${escStr((v as any).v, "\"")}"`;
-    case "list": return `[${(v as any).xs.map((x: V) => bval(t.e, x)).join(", ")}]`;
-    case "pair": return `(${bval(t.a, (v as any).a)}, ${bval(t.b, (v as any).b)})`;
+    case "nat":
+      return `${(v as any).v}n`;
+    case "u32":
+      return `${(v as any).v}`;
+    case "char":
+      return `'${escStr(String.fromCodePoint((v as any).v), "'")}'`;
+    case "bool":
+      return (v as any).v ? "True{}" : "False{}";
+    case "cmp":
+      return `${(v as any).v}{}`;
+    case "string":
+      return `"${escStr((v as any).v, '"')}"`;
+    case "list":
+      return `[${(v as any).xs.map((x: V) => bval(t.e, x)).join(", ")}]`;
+    case "pair":
+      return `(${bval(t.a, (v as any).a)}, ${bval(t.b, (v as any).b)})`;
     case "adt": {
       const d = adts[t.id];
       const { c, xs } = v as Extract<V, { t: "ctr" }>;
@@ -757,17 +816,21 @@ function lval(t: Ty, v: V): string {
   switch (t.k) {
     case "nat":
     case "u32":
-    case "char": return `${(v as any).v}`;
-    case "bool": return (v as any).v ? "t" : "nil";
-    case "cmp": return `${P}+${(v as any).v.toLowerCase()}+`;
-    case "string": return `(str '(${[...(v as any).v].map((c: string) => c.codePointAt(0)).join(" ")}))`;
-    case "list": return `(list ${(v as any).xs.map((x: V) => lval(t.e, x)).join(" ")})`;
-    case "pair": return `(${P}make-tuple ${lval(t.a, (v as any).a)} ${lval(t.b, (v as any).b)})`;
+    case "char":
+      return `${(v as any).v}`;
+    case "bool":
+      return (v as any).v ? "t" : "nil";
+    case "cmp":
+      return `${P}+${(v as any).v.toLowerCase()}+`;
+    case "string":
+      return `(str '(${[...(v as any).v].map((c: string) => c.codePointAt(0)).join(" ")}))`;
+    case "list":
+      return `(list ${(v as any).xs.map((x: V) => lval(t.e, x)).join(" ")})`;
+    case "pair":
+      return `(${P}make-tuple ${lval(t.a, (v as any).a)} ${lval(t.b, (v as any).b)})`;
     case "adt": {
       const { c, xs } = v as Extract<V, { t: "ctr" }>;
-      return c.fields.length === 0
-        ? q(c.sym, (n) => `+${n}+`)
-        : `(${q(c.sym, (n) => `make-${n}`)} ${xs.map((x, i) => lval(c.fields[i].ty, x)).join(" ")})`;
+      return c.fields.length === 0 ? q(c.sym, (n) => `+${n}+`) : `(${q(c.sym, (n) => `make-${n}`)} ${xs.map((x, i) => lval(c.fields[i].ty, x)).join(" ")})`;
     }
     case "no":
       if (isF32(t)) return `(${P}f32-from-bits ${(v as any).v})`;
@@ -778,11 +841,16 @@ function lval(t: Ty, v: V): string {
 // Type descriptors read by the Lisp printer.
 function ldesc(t: Ty): string {
   switch (t.k) {
-    case "list": return `(:list ${ldesc(t.e)})`;
-    case "pair": return `(:pair ${ldesc(t.a)} ${ldesc(t.b)})`;
-    case "adt": return `(:adt ${JSON.stringify(t.id)})`;
-    case "no": return isF32(t) ? "(:f32)" : "(:no)";
-    default: return `(:${t.k})`;
+    case "list":
+      return `(:list ${ldesc(t.e)})`;
+    case "pair":
+      return `(:pair ${ldesc(t.a)} ${ldesc(t.b)})`;
+    case "adt":
+      return `(:adt ${JSON.stringify(t.id)})`;
+    case "no":
+      return isF32(t) ? "(:f32)" : "(:no)";
+    default:
+      return `(:${t.k})`;
   }
 }
 
@@ -796,7 +864,10 @@ const MAPS: OriginMap[] = !DEBUG ? [] : MODULES ? readMaps(MODULES) : [readMap(l
 type Case = { bend: string; lisp: string; input: string; vs: V[] };
 function bendCall(f: FnD, args: string[]): string {
   const head = args.slice(0, f.declared).join(", ");
-  const rest = args.slice(f.declared).map((a) => `(${a})`).join("");
+  const rest = args
+    .slice(f.declared)
+    .map((a) => `(${a})`)
+    .join("");
   return `${qual(f.key, false)}(${head})${rest}`;
 }
 function mkCase(f: FnD, vs: V[]): Case {
@@ -811,7 +882,12 @@ function mkCase(f: FnD, vs: V[]): Case {
 const cases = new Map<string, Case[]>();
 for (const f of tested) {
   if (record) {
-    cases.set(f.key, [mkCase(f, record.input.shrunk.values.map((j, i) => fromJson(f.params[i].ty, j)))]);
+    cases.set(f.key, [
+      mkCase(
+        f,
+        record.input.shrunk.values.map((j, i) => fromJson(f.params[i].ty, j)),
+      ),
+    ]);
     continue;
   }
   const cs: Case[] = [];
@@ -820,13 +896,18 @@ for (const f of tested) {
   // a function with no parameters answers the same each call: it is called once
   for (let i = 0; i < (f.params.length ? N : 1); i++) {
     const depth = 1 + (i % 4);
-    cs.push(mkCase(f, f.params.map((p) => {
-      const v = gen(p.ty, depth);
-      // the cap is put on the value drawn, so no other input changes
-      for (const m of p.marks ?? []) capPath(v, m.path, markCap(f, m.kind));
-      if (p.counts && p.ty.k === "nat" && v.t === "num") return { t: "num", v: Math.min(v.v, countCap(f)) };
-      return p.size && p.ty.k === "u32" && v.t === "num" ? { t: "num", v: Math.min(v.v, sizeCap(f)) } : v;
-    })));
+    cs.push(
+      mkCase(
+        f,
+        f.params.map((p) => {
+          const v = gen(p.ty, depth);
+          // the cap is put on the value drawn, so no other input changes
+          for (const m of p.marks ?? []) capPath(v, m.path, markCap(f, m.kind));
+          if (p.counts && p.ty.k === "nat" && v.t === "num") return { t: "num", v: Math.min(v.v, countCap(f)) };
+          return p.size && p.ty.k === "u32" && v.t === "num" ? { t: "num", v: Math.min(v.v, sizeCap(f)) } : v;
+        }),
+      ),
+    );
   }
   cases.set(f.key, cs);
 }
@@ -844,17 +925,20 @@ function nativePrinter() {
   // is marked @unsafe, which may call a def below it. A call to itself stays checked.
   const open: { name: string; unsafe: boolean }[] = [];
   const write = (s: string) => `IO.write(${JSON.stringify(s)})`;
-  const sequence = (parts: string[]) => parts.length === 1 ? parts[0] : ["do IO<Unit>:",
-    ...parts.map((p, i) => `  ${i + 1 === parts.length ? "" : "Unit <- "}${p}`)].join("\n");
+  const sequence = (parts: string[]) => (parts.length === 1 ? parts[0] : ["do IO<Unit>:", ...parts.map((p, i) => `  ${i + 1 === parts.length ? "" : "Unit <- "}${p}`)].join("\n"));
   const indent = (s: string, n: number) => s.split("\n").map((l) => " ".repeat(n) + l);
-  const separate = (ps: string[]) => ps.flatMap((p, i) => i ? [write(", "), p] : [p]);
+  const separate = (ps: string[]) => ps.flatMap((p, i) => (i ? [write(", "), p] : [p]));
   const enclose = (a: string, ps: string[], b: string) => sequence([write(a), ...separate(ps), write(b)]);
   function show(t: Ty, v: string, tail = false): string {
     switch (t.k) {
-      case "nat": return `IO.write(Nat.show(${v}) ++ "n")`;
-      case "u32": return `IO.write(U32.show(${v}))`;
-      case "char": return `IO.write("'" ++ Char.quote(39, ${v}) ++ "'")`;
-      case "string": return `IO.write(String.quote(${v}))`;
+      case "nat":
+        return `IO.write(Nat.show(${v}) ++ "n")`;
+      case "u32":
+        return `IO.write(U32.show(${v}))`;
+      case "char":
+        return `IO.write("'" ++ Char.quote(39, ${v}) ++ "'")`;
+      case "string":
+        return `IO.write(String.quote(${v}))`;
       case "no":
         if (isF32(t)) return `IO.write(F32.show.dot(F32.show(${v})))`;
         throw new Error("unsupported type");
@@ -872,12 +956,17 @@ function nativePrinter() {
     const me = { name, unsafe: false };
     open.push(me);
     names.set(key, name);
-    const match = (arms: [string, string][]) => def.push("  match x:", ...arms.flatMap(([pattern, body]) => [
-      `    case ${pattern}:`, ...indent(body, 6),
-    ]));
+    const match = (arms: [string, string][]) => def.push("  match x:", ...arms.flatMap(([pattern, body]) => [`    case ${pattern}:`, ...indent(body, 6)]));
     switch (t.k) {
-      case "bool": match([["False{}", write("False{}")], ["True{}", write("True{}")]]); break;
-      case "cmp": match((["LT", "EQ", "GT"] as const).map((c) => [`${c}{}`, write(`${c}{}`)])); break;
+      case "bool":
+        match([
+          ["False{}", write("False{}")],
+          ["True{}", write("True{}")],
+        ]);
+        break;
+      case "cmp":
+        match((["LT", "EQ", "GT"] as const).map((c) => [`${c}{}`, write(`${c}{}`)]));
+        break;
       case "list":
         match([
           ["Nil{}", write(tail ? "]" : "[]")],
@@ -891,11 +980,19 @@ function nativePrinter() {
       }
       case "adt": {
         const d = adts[t.id];
-        match(d.ctors.map((c) => {
-          const xs = c.fields.map((_, i) => `x${i}`);
-          return [`${qual(c.key, d.base)}{${xs.join(", ")}}`,
-            enclose(`${printed(c, d)}{`, c.fields.map((f, i) => show(f.ty, xs[i])), "}")];
-        }));
+        match(
+          d.ctors.map((c) => {
+            const xs = c.fields.map((_, i) => `x${i}`);
+            return [
+              `${qual(c.key, d.base)}{${xs.join(", ")}}`,
+              enclose(
+                `${printed(c, d)}{`,
+                c.fields.map((f, i) => show(f.ty, xs[i])),
+                "}",
+              ),
+            ];
+          }),
+        );
         break;
       }
     }
@@ -915,43 +1012,67 @@ function bendSrc(sel: Sel): string {
   const fields = rows.map((_, i) => `f${i}`);
   const body = [
     "",
-    ...(sel.some(({ f }) => nativeFn(f))
-      ? ["def f32_of_bits(u: U32) -> F32:", "  match u:", "    case U32{w}:", "      F32{w}", ""]
-      : []),
+    ...(sel.some(({ f }) => nativeFn(f)) ? ["def f32_of_bits(u: U32) -> F32:", "  match u:", "    case U32{w}:", "      F32{w}", ""] : []),
     "type Out is Type:",
     `  Out{${sel.map(({ f }, i) => `f${i}: ${bty(rowType(f))}`).join(", ")}}`,
     "",
     ...defs,
-    "def show_out(x: Out) -> IO(Unit):", "  match x:", `    case Out{${fields.join(", ")}}:`,
-    ...indent(enclose("Out{", rows, "}"), 6), "",
+    "def show_out(x: Out) -> IO(Unit):",
+    "  match x:",
+    `    case Out{${fields.join(", ")}}:`,
+    ...indent(enclose("Out{", rows, "}"), 6),
+    "",
     // A case is a def of its own, as is each row of cases, to stay within the native ABI.
-    ...sel.flatMap(({ f, js }, i) => js.flatMap((j) => {
-      const { vs } = cases.get(f.key)![j];
-      return [`def c${i}_${j}(+z: U32, +seed: String) -> ${bty(f.ret)}:`,
-        `  ${bendCall(f, f.params.map((p, k) => nativeVal(p.ty, vs[k])))}`, ""];
-    })),
-    ...sel.flatMap(({ f, js }, i) => [`def r${i}(+z: U32, +seed: String) -> ${bty(rowType(f))}:`,
-      `  [${js.map((j) => `c${i}_${j}(z, seed)`).join(", ")}]`, ""]),
+    ...sel.flatMap(({ f, js }, i) =>
+      js.flatMap((j) => {
+        const { vs } = cases.get(f.key)![j];
+        return [
+          `def c${i}_${j}(+z: U32, +seed: String) -> ${bty(f.ret)}:`,
+          `  ${bendCall(
+            f,
+            f.params.map((p, k) => nativeVal(p.ty, vs[k])),
+          )}`,
+          "",
+        ];
+      }),
+    ),
+    ...sel.flatMap(({ f, js }, i) => [`def r${i}(+z: U32, +seed: String) -> ${bty(rowType(f))}:`, `  [${js.map((j) => `c${i}_${j}(z, seed)`).join(", ")}]`, ""]),
     "def results(+z: U32, +seed: String) -> Out:",
     `  Out{${sel.map((_, i) => `r${i}(z, seed)`).join(", ")}}`,
     "",
     "def seed_mask(seed: String) -> U32:",
-    "  match seed:", "    case SNil{}:", "      0", "    case SCon{ch, _}:", "      Char.to_u32(ch)", "",
+    "  match seed:",
+    "    case SNil{}:",
+    "      0",
+    "    case SCon{ch, _}:",
+    "      Char.to_u32(ch)",
+    "",
     "def bad_seed() -> IO(Unit):",
-    '  IO.die(Unit, 2, "conformance driver requires one empty seed argument")', "",
+    '  IO.die(Unit, 2, "conformance driver requires one empty seed argument")',
+    "",
     "def run_args(xs: List<String>) -> IO(Unit):",
     "  match xs:",
-    "    case Con{_, Con{+seed, Nil{}}}:", "      show_out(results(seed_mask(seed), seed))",
-    "    case _:", "      bad_seed()", "",
+    "    case Con{_, Con{+seed, Nil{}}}:",
+    "      show_out(results(seed_mask(seed), seed))",
+    "    case _:",
+    "      bad_seed()",
+    "",
     // Read argv again after validating it: the validated branch must not also
     // tell the C optimizer the value of the seed flowing into every case.
     "def check_args(xs: List<String>) -> IO(Unit):",
     "  match xs:",
     "    case Con{_, Con{SNil{}, Nil{}}}:",
-    "      do IO<Unit>:", "        ys : List<String> <- IO.args()", "        run_args(ys)",
-    "    case _:", "      bad_seed()", "",
+    "      do IO<Unit>:",
+    "        ys : List<String> <- IO.args()",
+    "        run_args(ys)",
+    "    case _:",
+    "      bad_seed()",
+    "",
     "def main() -> IO(Unit):",
-    "  do IO<Unit>:", "    xs : List<String> <- IO.args()", "    check_args(xs)", "",
+    "  do IO<Unit>:",
+    "    xs : List<String> <- IO.args()",
+    "    check_args(xs)",
+    "",
   ].join("\n");
   // Return types can qualify names that none of the generated arguments use.
   return ["import Base", `import ./${coreFile} as K`, ...[...mods].map(([m, a]) => `import ${m}.bend as ${a}`), body].join("\n");
@@ -970,17 +1091,7 @@ function printed(c: CtorD, d: AdtD): string {
   return `${stem}.${c.tag}`;
 }
 const adtTable = Object.values(adts)
-  .map(
-    (d: AdtD) =>
-      `(setf (gethash ${JSON.stringify(d.id)} *adts*) (list ${d.ctors
-        .map(
-          (c) =>
-            `(list (lambda (x) (typep x '${q(c.sym)})) ${JSON.stringify(printed(c, d))} (list ${c.fields
-              .map((f) => `(list (lambda (x) (${q(f.acc)} x)) '${ldesc(f.ty)})`)
-              .join(" ")}))`,
-        )
-        .join(" ")}))`,
-  )
+  .map((d: AdtD) => `(setf (gethash ${JSON.stringify(d.id)} *adts*) (list ${d.ctors.map((c) => `(list (lambda (x) (typep x '${q(c.sym)})) ${JSON.stringify(printed(c, d))} (list ${c.fields.map((f) => `(list (lambda (x) (${q(f.acc)} x)) '${ldesc(f.ty)})`).join(" ")}))`).join(" ")}))`)
   .join("\n");
 const FASL = path.join(tmp, "core.fasl");
 const LISP_WAIT = ";; bend-emit-cl case timeout ";
@@ -1127,9 +1238,7 @@ ${sel
   .map(
     ({ f, js }, i) =>
       `${i ? '(write-string ", ")\n' : ""}(let ((waits ${retry ? 0 : waitCount(LISP, f.key)}))
-  (format t "[~{~a~^, ~}]" (list\n${js
-        .map((j) => `    (if (>= waits ${FN_WAITS}) "${NOT_ASKED}" (one ${cases.get(f.key)![j].lisp} ${ldesc(f.ret)} ${i} ${j}${DEBUG ? ` "${traceLabel(f.key, j)}"` : ""}))`)
-        .join("\n")})))`,
+  (format t "[~{~a~^, ~}]" (list\n${js.map((j) => `    (if (>= waits ${FN_WAITS}) "${NOT_ASKED}" (one ${cases.get(f.key)![j].lisp} ${ldesc(f.ret)} ${i} ${j}${DEBUG ? ` "${traceLabel(f.key, j)}"` : ""}))`).join("\n")})))`,
   )
   .join("\n")}
 (write-string "}")
@@ -1190,7 +1299,8 @@ function reportWaits(print: (line: string) => void) {
 // Consume control lines while the child is still running. Leave its diagnostics intact.
 async function readDiagnostics(stream: ReadableStream<Uint8Array>, control: (line: string) => boolean): Promise<string> {
   const decoder = new TextDecoder();
-  let text = "", pending = "";
+  let text = "",
+    pending = "";
   for await (const chunk of stream) {
     const lines = (pending + decoder.decode(chunk, { stream: true })).split("\n");
     pending = lines.pop()!;
@@ -1209,10 +1319,7 @@ async function run(cmd: string[], cwd: string, timeout: number, name: WaitName, 
     hitLimit = true;
     p.kill("SIGTERM");
   }, timeout);
-  const [out, err, code] = await Promise.all([
-    new Response(p.stdout).text(), control ? readDiagnostics(p.stderr, control) : new Response(p.stderr).text(),
-    p.exited.finally(() => clearTimeout(timer)),
-  ]);
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), control ? readDiagnostics(p.stderr, control) : new Response(p.stderr).text(), p.exited.finally(() => clearTimeout(timer))]);
   running.delete(p);
   since.delete(p);
   const ms = Math.round(performance.now() - t0);
@@ -1238,7 +1345,7 @@ function splitTop(s: string): string[] {
       else if (ch === q) q = null;
       continue;
     }
-    if (ch === "\"" || ch === "'") q = ch;
+    if (ch === '"' || ch === "'") q = ch;
     else if ("([{".includes(ch)) depth++;
     else if (")]}".includes(ch)) depth--;
     if (depth === 0 && ch === "," && inner[i + 1] === " ") {
@@ -1304,8 +1411,7 @@ async function nativeDriver(sel: Sel, functionRetry: boolean, d: Driver): Promis
   const ok = r.code === 0 && r.out.startsWith("Out{");
   if (r.timedOut) r.err += "timed out";
   const vals = ok ? splitTop(r.out.trim().slice(3)).map(splitTop) : null;
-  const caseMs = sel.length === 1 && sel[0].js.length === 1
-    ? (r.timedOut ? CASE_TIMEOUT : vals?.[0]?.[0] ? r.cpuMs : undefined) : undefined;
+  const caseMs = sel.length === 1 && sel[0].js.length === 1 ? (r.timedOut ? CASE_TIMEOUT : vals?.[0]?.[0] ? r.cpuMs : undefined) : undefined;
   return { ...r, ms: c.ms + r.ms, caseMs, vals };
 }
 const rowsOf = (r: Lane, s: Sel) => r.vals ?? r.rows ?? s.map(() => null);
@@ -1327,14 +1433,13 @@ async function nativeRun(sel: Sel, functionRetry = false, d = driver): Promise<L
     return join([{ f, js: js.slice(0, mid) }], [{ f, js: js.slice(mid) }], true, r.ms);
   };
   async function join(left: Sel, right: Sel, sameRow: boolean, overhead = 0, first?: Lane): Promise<Lane> {
-    const a = first ?? await split(left);
+    const a = first ?? (await split(left));
     const b = a.vals ? await split(right) : null;
     const rowsA = rowsOf(a, left);
     const rowsB = b ? rowsOf(b, right) : right.map(() => null);
     const ms = a.ms + (b?.ms ?? 0) + overhead;
     if (!a.vals || !b?.vals) {
-      const rows = sameRow ? [[...(rowsA[0] ?? left[0].js.map(() => null)),
-        ...(rowsB[0] ?? right[0].js.map(() => null))]] : [...rowsA, ...rowsB];
+      const rows = sameRow ? [[...(rowsA[0] ?? left[0].js.map(() => null)), ...(rowsB[0] ?? right[0].js.map(() => null))]] : [...rowsA, ...rowsB];
       return { ...(b ?? a), rows, ms };
     }
     const vals = sameRow ? [[...a.vals[0], ...b.vals[0]]] : [...a.vals, ...b.vals];
@@ -1411,7 +1516,8 @@ async function lispRun(sel: Sel, caseSecs = CASE_SECS, retry = false): Promise<L
     if (!line.startsWith(LISP_WAIT)) return false;
     const m = /^(\d+) (\d+)$/.exec(line.slice(LISP_WAIT.length));
     if (!m) return false;
-    const s = sel[Number(m[1])], j = Number(m[2]);
+    const s = sel[Number(m[1])],
+      j = Number(m[2]);
     if (!s?.js.includes(j)) return false;
     recordWait(caseSecs, named(LISP, [{ f: s.f, js: [j] }]));
     return true;
@@ -1426,9 +1532,18 @@ async function lispRun(sel: Sel, caseSecs = CASE_SECS, retry = false): Promise<L
   return { ...r, err: rest, vals, traces };
 }
 function firstLine(r: Lane): string {
-  const lines = (r.out + r.err).split("\n").map((l) => l.trim()).filter(Boolean);
+  const lines = (r.out + r.err)
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
   // a driver bend does not accept: its expected and observed types say why
-  if (rejected(r)) return lines.filter((l) => /^- (expected|observed)/.test(l)).join("; ").slice(0, 300) || "SOME PROOFS FAIL";
+  if (rejected(r))
+    return (
+      lines
+        .filter((l) => /^- (expected|observed)/.test(l))
+        .join("; ")
+        .slice(0, 300) || "SOME PROOFS FAIL"
+    );
   return (lines.find((l) => /error|exhausted|overflow|failed/i.test(l)) ?? lines[0] ?? `exit ${r.code}`).slice(0, 200);
 }
 // bend checked the generated driver and refused it: a harness fault, not a case bend cannot run
@@ -1449,7 +1564,13 @@ async function* caseRuns<T>(js: number[], runCase: (j: number, d: Driver, earlie
       let earlier = Promise.resolve();
       const runs = batch.map((j, k) => {
         const job = runCase(j, scratch[k], earlier);
-        earlier = Promise.all([earlier, job.then(() => {}, () => {})]).then(() => {});
+        earlier = Promise.all([
+          earlier,
+          job.then(
+            () => {},
+            () => {},
+          ),
+        ]).then(() => {});
         return job;
       });
       const results = await Promise.allSettled(runs);
@@ -1536,7 +1657,10 @@ type Fl = { f: FnD; kind: Kind; j: number; a?: string | null; b?: string | null 
 const failures: Fl[] = [];
 const REF_NAME = "bend native build";
 function lanesOf(_fl: Fl): [string, (s: Sel) => Promise<Lane>][] {
-  return [["reference", nativeRun], ["lisp", lispRun]];
+  return [
+    ["reference", nativeRun],
+    ["lisp", lispRun],
+  ];
 }
 // Fails as the record's failure did: the same kind, on the same two lanes. A case the
 // reference cannot run fails no comparison with it.
@@ -1635,7 +1759,10 @@ async function recordFailure(fl: Fl): Promise<void> {
   const secs = Math.round((performance.now() - t0) / 100) / 10;
   const shrunk = mkCase(f, cur);
 
-  const name = [path.basename(coreFile, ".bend"), f.key, fl.kind].filter(Boolean).join(".").replace(/[^A-Za-z0-9_.-]+/g, "_");
+  const name = [path.basename(coreFile, ".bend"), f.key, fl.kind]
+    .filter(Boolean)
+    .join(".")
+    .replace(/[^A-Za-z0-9_.-]+/g, "_");
   fs.mkdirSync(REPROS, { recursive: true });
   // a name taken, by an earlier record or a run beside this one, gets the next number
   let dir = path.join(REPROS, name);
@@ -1663,9 +1790,7 @@ async function recordFailure(fl: Fl): Promise<void> {
   const rec = {
     core,
     selfContained: !MODULES,
-    ...(MODULES
-      ? { note: "not self-contained: the core is tested as it is in the emitted package set of modules; core and modules are the original paths, and --repro reads them as they are now" }
-      : {}),
+    ...(MODULES ? { note: "not self-contained: the core is tested as it is in the emitted package set of modules; core and modules are the original paths, and --repro reads them as they are now" } : {}),
     originalCore: corePath,
     modules: MODULES || null,
     function: f.key,
@@ -1802,47 +1927,75 @@ let byCase = 0; // of the equal cases, those whose reference was a run of the ca
       if (l === null) return null;
       const lines: string[] = [];
       let solo: ReturnType<typeof askNative> | undefined;
-      const d = await decideAnswer(be[j], l, async () => {
-        const n = await (solo ??= askNative(j, driver, false));
-        const took = n.caseMs;
-        if (took === undefined) return null;
-        const estimate = (RETRY_TIMES * took) / 1000;
-        // the floor is in seconds of work, not the Lisp limit a test may have shortened: a native
-        // run of some tens of milliseconds is a process starting, and says nothing about the case
-        if (estimate <= Math.max(CASE_SECS, RETRY_FROM)) return null;
-        const secs = Math.min(RETRY_MOST, estimate);
-        // Lisp retries share one driver and fasl, and must run in case order.
-        await earlier;
-        const r = await lispRun([{ f, js: [j] }], secs, true);
-        lines.push("LISP RETRY " + f.key + ": case " + (j + 1) + " took " + (r.ms / 1000).toFixed(3) + " s" + ` of ${secs} s (bend's native build: ${(took / 1000).toFixed(1)} s)`);
-        for (const [label, trace] of r.traces ?? []) Lr.traces.set(label, trace);
-        return r.vals?.[0][0] ?? null;
-      }, async () => {
-        if (!ask) return { built: err?.built, answer: null, why: err?.why ?? "" };
-        const w = await (solo ??= askNative(j, driver, true));
-        if (w.built === false) lines.push(`NOT BUILT by bend's native build: ${f.key}, case ${j + 1}, not run (${w.why})`);
-        return w;
-      });
+      const d = await decideAnswer(
+        be[j],
+        l,
+        async () => {
+          const n = await (solo ??= askNative(j, driver, false));
+          const took = n.caseMs;
+          if (took === undefined) return null;
+          const estimate = (RETRY_TIMES * took) / 1000;
+          // the floor is in seconds of work, not the Lisp limit a test may have shortened: a native
+          // run of some tens of milliseconds is a process starting, and says nothing about the case
+          if (estimate <= Math.max(CASE_SECS, RETRY_FROM)) return null;
+          const secs = Math.min(RETRY_MOST, estimate);
+          // Lisp retries share one driver and fasl, and must run in case order.
+          await earlier;
+          const r = await lispRun([{ f, js: [j] }], secs, true);
+          lines.push("LISP RETRY " + f.key + ": case " + (j + 1) + " took " + (r.ms / 1000).toFixed(3) + " s" + ` of ${secs} s (bend's native build: ${(took / 1000).toFixed(1)} s)`);
+          for (const [label, trace] of r.traces ?? []) Lr.traces.set(label, trace);
+          return r.vals?.[0][0] ?? null;
+        },
+        async () => {
+          if (!ask) return { built: err?.built, answer: null, why: err?.why ?? "" };
+          const w = await (solo ??= askNative(j, driver, true));
+          if (w.built === false) lines.push(`NOT BUILT by bend's native build: ${f.key}, case ${j + 1}, not run (${w.why})`);
+          return w;
+        },
+      );
       return { d, lines };
     });
     for await (const [j, result] of decisions) {
-      if (result === null) { unrun++; continue; }
+      if (result === null) {
+        unrun++;
+        continue;
+      }
       const { d, lines } = result;
       lines.forEach(say);
       le[j] = d.actual;
       be[j] = d.reference;
       switch (d.kind) {
-        case "unbuilt": unrun++; break;
-        case "blind": blind.push(j); break;
-        case "limit": met.push([j, d.limit!, d.why]); break;
-        case "not-run": unrun++; break;
-        case "equal": same++; if (d.usedWitness) byCase++; break;
-        case "not-character": nonchars.push([j, d.reference!]); break;
-        case "lost": lost.push([j, d.reference!]); break;
-        case "diff": bad.push(j); break;
+        case "unbuilt":
+          unrun++;
+          break;
+        case "blind":
+          blind.push(j);
+          break;
+        case "limit":
+          met.push([j, d.limit!, d.why]);
+          break;
+        case "not-run":
+          unrun++;
+          break;
+        case "equal":
+          same++;
+          if (d.usedWitness) byCase++;
+          break;
+        case "not-character":
+          nonchars.push([j, d.reference!]);
+          break;
+        case "lost":
+          lost.push([j, d.reference!]);
+          break;
+        case "diff":
+          bad.push(j);
+          break;
       }
     }
-    for (const [lane, row] of [[NATIVE, be], [LISP, le]] as const) {
+    for (const [lane, row] of [
+      [NATIVE, be],
+      [LISP, le],
+    ] as const) {
       const n = row.filter((answer) => answer === NOT_ASKED).length;
       if (n) say(`NOT ASKED after ${FN_WAITS} waits: ${lane}, ${f.key}: ${n} cases`);
     }
@@ -1896,10 +2049,7 @@ for (const s of skipped) say(`  skip ${s.fn}: ${s.why}`);
   const why = new Map<string, number>();
   for (const s of skipped) why.set(s.why, (why.get(s.why) ?? 0) + 1);
   const skips = [...why].map(([w, n]) => `${n} ${w}`).join(", ");
-  say(
-    `summary ${path.relative(ROOT, corePath)}: ${fns.length} functions, ${tested.length} compared, ${skipped.length} skipped${skips ? ` (${skips})` : ""}; ` +
-      `${same + diff + unrun + limit + notCharacter} cases, ${same} equal, ${diff} differ, ${unrun} not run, ${limit} limit, ${notCharacter} not a character`,
-  );
+  say(`summary ${path.relative(ROOT, corePath)}: ${fns.length} functions, ${tested.length} compared, ${skipped.length} skipped${skips ? ` (${skips})` : ""}; ` + `${same + diff + unrun + limit + notCharacter} cases, ${same} equal, ${diff} differ, ${unrun} not run, ${limit} limit, ${notCharacter} not a character`);
 }
 console.log(report.join("\n"));
 if (KEEP) console.log(`kept: ${bendFile}, ${lispFile}`);

@@ -9,12 +9,7 @@ let marks: Record<string, string[]> = {};
 
 beforeAll(async () => {
   const desc = await describeBend(path.join(import.meta.dir, "fixtures", "paths.bend"));
-  marks = Object.fromEntries(
-    desc.fns.map((f) => [
-      f.pub,
-      f.params.flatMap((p) => (p.marks ?? []).map((m) => `${m.kind} ${p.name}.${m.path.map((s) => `${s.c.split(".").at(-1)}.${s.f}`).join(">")}`)).sort(),
-    ]),
-  );
+  marks = Object.fromEntries(desc.fns.map((f) => [f.pub, f.params.flatMap((p) => (p.marks ?? []).map((m) => `${m.kind} ${p.name}.${m.path.map((s) => `${s.c.split(".").at(-1)}.${s.f}`).join(">")}`)).sort()]));
 });
 
 describe("a count or a size that is a field of a parameter", () => {

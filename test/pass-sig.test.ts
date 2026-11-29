@@ -28,8 +28,18 @@ test("sig: the suffix, one for each signature", () => {
   expect(s([pair(VAL, pair(CUR, VAL))])).toBe("$s0sxsfc");
   // no two of these signatures have one suffix
   const all: Sig[] = [
-    [[pair(VAL, VAL)], VAL], [[pair(VAL, CUR)], VAL], [[pair(CUR, VAL)], VAL], [[pair(VAL, pair(VAL, VAL))], VAL], [[pair(VAL, pair(VAL, CUR))], VAL],
-    [[CUR], VAL], [[CUR], CUR], [[CUR], { k: "suffix", of: 0 }], [[CUR], pair(VAL, VAL)], [[CUR], pair(VAL, CUR)], [[VAL], pair(VAL, VAL)], [[VAL], pair(pair(VAL, VAL), VAL)],
+    [[pair(VAL, VAL)], VAL],
+    [[pair(VAL, CUR)], VAL],
+    [[pair(CUR, VAL)], VAL],
+    [[pair(VAL, pair(VAL, VAL))], VAL],
+    [[pair(VAL, pair(VAL, CUR))], VAL],
+    [[CUR], VAL],
+    [[CUR], CUR],
+    [[CUR], { k: "suffix", of: 0 }],
+    [[CUR], pair(VAL, VAL)],
+    [[CUR], pair(VAL, CUR)],
+    [[VAL], pair(VAL, VAL)],
+    [[VAL], pair(pair(VAL, VAL), VAL)],
   ].map(([params, ret]) => ({ params, ret }) as Sig);
   expect(new Set(all.map(suffix)).size).toBe(all.length);
 });

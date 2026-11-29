@@ -18,13 +18,17 @@ const lit = (value: number): Node => ({ $: "Lit", value, ty: U32 });
 const add = (...args: Node[]): Node => ({ $: "Prim", op: "+", args, ty: U32 });
 const jump = (to: number, ...args: Node[]): Node => ({ $: "Jump", to, args, ty: U32 });
 const match = (on: Var, zero: Node, other: Node): Extract<Node, { $: "Match" }> => ({
-  $: "Match", on: ref(on), ty: zero.ty,
-  arms: [{ pat: { k: "lit", value: 0 }, body: zero }, { pat: { k: "default" }, body: other }],
+  $: "Match",
+  on: ref(on),
+  ty: zero.ty,
+  arms: [
+    { pat: { k: "lit", value: 0 }, body: zero },
+    { pat: { k: "default" }, body: other },
+  ],
 });
 const letIn = (v: Var, val: Node, body: Node): Node => ({ $: "Let", v, val, body, ty: body.ty });
 const def = (id: string, params: Var[], body: Node): MergeIn => ({ id, params, body });
-const throughHelper = (u: Unit, arg: Node, param: Var, body: Node) =>
-  mergeLoop(u, [def("entry", [], { ...jump(1, arg), ty: body.ty }), def("helper", [param], body)], 0, ops);
+const throughHelper = (u: Unit, arg: Node, param: Var, body: Node) => mergeLoop(u, [def("entry", [], { ...jump(1, arg), ty: body.ty }), def("helper", [param], body)], 0, ops);
 
 function variableLoop(u: Unit): MergeIn[] {
   const x = fresh(u, "x", U32);
@@ -108,9 +112,7 @@ test("merge: a cycle that does not return to the entry prevents merging", () => 
 });
 
 test("merge: at most MOST helper bodies can be inlined", () => {
-  const chain = (helpers: number) => Array.from({ length: helpers + 1 }, (_, i) =>
-    def("d" + i, [], jump(i === helpers ? 0 : i + 1)),
-  );
+  const chain = (helpers: number) => Array.from({ length: helpers + 1 }, (_, i) => def("d" + i, [], jump(i === helpers ? 0 : i + 1)));
   expect(mergeLoop(unitNew(), chain(MOST), 0, ops)).toEqual(jump(0));
   expect(mergeLoop(unitNew(), chain(MOST + 1), 0, ops)).toBeNull();
 });
@@ -167,10 +169,7 @@ describe("merge fixture", () => {
     const sbcl = run(["sh", path.join(ROOT, "tools/check-sbcl.sh")]);
     const bendResult = run([bend, FIXTURE]);
     expect(bendResult).toBe("7n");
-    const lispResult = run([sbcl, "--noinform", "--non-interactive", "--load", lispPath,
-      "--eval", '(format t "~D~%" (bend.merge:main))',
-      "--eval", '(assert (search "a Nat past the largest immediate" (handler-case (progn (bend.merge::$need_go 2 60) "no signal") (error (e) (princ-to-string e)))))',
-    ]);
+    const lispResult = run([sbcl, "--noinform", "--non-interactive", "--load", lispPath, "--eval", '(format t "~D~%" (bend.merge:main))', "--eval", '(assert (search "a Nat past the largest immediate" (handler-case (progn (bend.merge::$need_go 2 60) "no signal") (error (e) (princ-to-string e)))))']);
     expect(lispResult).toBe(bendResult.slice(0, -1));
   }, 30_000);
 

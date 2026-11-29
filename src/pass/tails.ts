@@ -13,7 +13,12 @@ import { defClTypes, headOf } from "../lower/heads.ts";
 import { P } from "../codegen/templates.ts";
 
 export const DECLARATION_ENDS: EndThrough = {
-  ...IF_THE_ENDS, and: true, or: true, emptyMatchIsEnd: true, Loop: (n) => !n.frames && !n.buffer && !n.cells, skipJump: true,
+  ...IF_THE_ENDS,
+  and: true,
+  or: true,
+  emptyMatchIsEnd: true,
+  Loop: (n) => !n.frames && !n.buffer && !n.cells,
+  skipJump: true,
 };
 
 const isCall = (n: Node): boolean => n.$ === "Call" || n.$ === "Apply";

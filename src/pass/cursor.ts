@@ -534,7 +534,10 @@ export function cursors(u: Unit, defs: readonly CurDef[], ops: CurOps): Cursors 
         const s = scans.get(d.id)!;
         if (ops.log && d.params.some((p) => p.ty.k === "string"))
           ops.log(
-            `${d.id}\tW=${[...w]}\tsuf=${[...(suf.get(d.id) ?? [])]}\t${d.params.map((p, j) => (p.ty.k !== "string" ? "" : `${j}:${cand(d, j) ? "" : "nocand "}${ok.has(key(d.id, j)) ? "ok " : ""}r${s.info[j]!.reads}h${s.info[j]!.hands}${s.info[j]!.other ? " other" : ""}${s.info[j]!.endDer ? " end" : ""}`)).filter(Boolean).join(" | ")}\tends=${s.ends.map((e) => e.k[0] + (e.k === "der" ? e.j : "")).join("")}`,
+            `${d.id}\tW=${[...w]}\tsuf=${[...(suf.get(d.id) ?? [])]}\t${d.params
+              .map((p, j) => (p.ty.k !== "string" ? "" : `${j}:${cand(d, j) ? "" : "nocand "}${ok.has(key(d.id, j)) ? "ok " : ""}r${s.info[j]!.reads}h${s.info[j]!.hands}${s.info[j]!.other ? " other" : ""}${s.info[j]!.endDer ? " end" : ""}`))
+              .filter(Boolean)
+              .join(" | ")}\tends=${s.ends.map((e) => e.k[0] + (e.k === "der" ? e.j : "")).join("")}`,
           );
         if (w.size === 0) {
           // a def that steps through a string and is no candidate: say why

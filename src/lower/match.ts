@@ -9,28 +9,15 @@ import * as Bend from "../../vendor/bend/bend2/bend.ts";
 function term_same(a: HTerm, b: HTerm, d = 1 << 29): boolean {
   const x = Bend.term_strip(a);
   const y = Bend.term_strip(b) as any;
-  const key = (t: HTerm) =>
-    JSON.stringify(Bend.term_lower(t, d), (k, v) =>
-      k === "s" ? undefined : v?.$ === "Ann" ? Bend.term_strip(v) : v,
-    );
+  const key = (t: HTerm) => JSON.stringify(Bend.term_lower(t, d), (k, v) => (k === "s" ? undefined : v?.$ === "Ann" ? Bend.term_strip(v) : v));
   if (x === y || x.$ !== y.$) {
     return x === y;
   }
   if (x.$ === "Lam") {
     const v: HTerm = Bend.Var(x.k, d);
-    return (
-      x.k === y.k && x.q?.$ === y.q?.$ && term_same(x.f(v), y.f(v), d + 1)
-    );
+    return x.k === y.k && x.q?.$ === y.q?.$ && term_same(x.f(v), y.f(v), d + 1);
   }
-  return x.$ === "App"
-    ? term_same(x.f, y.f, d) && term_same(x.x, y.x, d)
-    : x.$ === "Ctr"
-      ? x.k === y.k &&
-        x.x.length === y.x.length &&
-        x.x.every((t, i) => term_same(t, y.x[i], d))
-      : x.$ === "Mat"
-        ? x.k === y.k && term_same(x.h, y.h, d) && term_same(x.m, y.m, d)
-        : key(x) === key(y);
+  return x.$ === "App" ? term_same(x.f, y.f, d) && term_same(x.x, y.x, d) : x.$ === "Ctr" ? x.k === y.k && x.x.length === y.x.length && x.x.every((t, i) => term_same(t, y.x[i], d)) : x.$ === "Mat" ? x.k === y.k && term_same(x.h, y.h, d) && term_same(x.m, y.m, d) : key(x) === key(y);
 }
 
 function mat_arms(t: HTerm) {
@@ -43,12 +30,7 @@ function mat_arms(t: HTerm) {
   return { arms, end };
 }
 
-export function arm_self(
-  arm: HTerm,
-  n: number,
-  self: HTerm,
-  back: (ps: HTerm[]) => HTerm,
-): [HTerm, number] {
+export function arm_self(arm: HTerm, n: number, self: HTerm, back: (ps: HTerm[]) => HTerm): [HTerm, number] {
   const ps: Of<"Var">[] = [];
   const seen = new Map<HTerm, HTerm>();
   let tgt: HTerm | null = null;
@@ -84,18 +66,7 @@ export function arm_self(
       if (b === o.b && (lam || vs.every((v, j) => v === (s as Of<"Let">).v[j]))) {
         return s;
       }
-      const l = (
-        lam
-          ? Bend.Lam(s.k, s.i, (y: HTerm) => go(s.f(y), false), s.s, s.q)
-          : Bend.Let(
-              s.k,
-              s.i,
-              vs,
-              (ys: HTerm[]) => go(s.f(ys), false),
-              s.s,
-              s.q,
-            )
-      ) as Of<"Lam"> | Of<"Let">;
+      const l = (lam ? Bend.Lam(s.k, s.i, (y: HTerm) => go(s.f(y), false), s.s, s.q) : Bend.Let(s.k, s.i, vs, (ys: HTerm[]) => go(s.f(ys), false), s.s, s.q)) as Of<"Lam"> | Of<"Let">;
       C.FL.opens.set(l, { ps: o.ps, b });
       return l;
     }
@@ -125,13 +96,8 @@ export function arm_self(
     return res;
   };
   const out = go(arm, true);
-  const b = ps.reduce(
-    (t) => term_open(Bend.term_strip(t) as Of<"Lam">).b,
-    out,
-  );
-  return ps.length < n || ps.some((p) => rest_use([b], p) > 0)
-    ? [out, n]
-    : [b, 0];
+  const b = ps.reduce((t) => term_open(Bend.term_strip(t) as Of<"Lam">).b, out);
+  return ps.length < n || ps.some((p) => rest_use([b], p) > 0) ? [out, n] : [b, 0];
 }
 
 function mat_lits(x: HTerm, k: Name, self: HTerm): Row[] {
@@ -139,44 +105,23 @@ function mat_lits(x: HTerm, k: Name, self: HTerm): Row[] {
   const back = (bits: number, val: number) => (ps: HTerm[]) => {
     let w = ps.length === 2 ? Bend.Ctr("WCon", ps) : ps[0];
     for (let i = bits - 1; i >= 0; i--) {
-      w = Bend.Ctr("WCon", [
-        Bend.Ctr((val >>> i) & 1 ? "True" : "False", []),
-        w,
-      ]);
+      w = Bend.Ctr("WCon", [Bend.Ctr((val >>> i) & 1 ? "True" : "False", []), w]);
     }
     return Bend.Ctr(k, [w]);
   };
-  const walk = (
-    t: HTerm,
-    bits: number,
-    val: number,
-    cov: ((w: HTerm) => HTerm) | null,
-  ) => {
+  const walk = (t: HTerm, bits: number, val: number, cov: ((w: HTerm) => HTerm) | null) => {
     const h = mat_arms(t).arms[0]?.[1];
     if (h && bits === 32) {
       ws.push([h, bits, val, 0]);
       return;
     }
     const { arms, end } = mat_arms(h ?? t);
-    const inst = (w: HTerm) =>
-      (h ? (w as Of<"Ctr">).x : [w]).reduce(
-        (f, a) => Bend.term_apply(f, a),
-        end,
-      );
-    const w =
-      arms.length < 2 &&
-      cov &&
-      (Bend.Ctr("WCon", [probe("b"), probe("t")]) as HTerm);
+    const inst = (w: HTerm) => (h ? (w as Of<"Ctr">).x : [w]).reduce((f, a) => Bend.term_apply(f, a), end);
+    const w = arms.length < 2 && cov && (Bend.Ctr("WCon", [probe("b"), probe("t")]) as HTerm);
     const own = arms.length < 2 && !(w && term_same(cov!(w), inst(w)));
     const sub = own ? inst : cov;
     for (const [c, a] of arms) {
-      walk(
-        a,
-        bits + 1,
-        val + (c === "True" ? 2 ** bits : 0),
-        sub &&
-          ((v) => sub(Bend.Ctr("WCon", [Bend.Ctr(c, []), v]))),
-      );
+      walk(a, bits + 1, val + (c === "True" ? 2 ** bits : 0), sub && ((v) => sub(Bend.Ctr("WCon", [Bend.Ctr(c, []), v]))));
     }
     if (own) {
       const [arm, flds] = arm_self(end, h ? 2 : 1, self, back(bits, val));
@@ -194,9 +139,7 @@ export function mat_rows(x: HTerm, ty: HTerm | null, self: HTerm) {
   if (adt.k === "Nat") {
     const rows: Row[] = [];
     const nat = (h: HTerm, bits: number, val: number): Row => {
-      const [arm, flds] = arm_self(h, 1, self, ([p]) =>
-        [...Array(val)].reduce((t: HTerm) => Bend.Ctr("Succ", [t]), p),
-      );
+      const [arm, flds] = arm_self(h, 1, self, ([p]) => [...Array(val)].reduce((t: HTerm) => Bend.Ctr("Succ", [t]), p));
       return [arm, bits, val, flds];
     };
     for (let m = x, n = 0; ; n++) {
@@ -210,22 +153,17 @@ export function mat_rows(x: HTerm, ty: HTerm | null, self: HTerm) {
       }
     }
   }
-  const rows =
-    adt.k === "U32" || adt.k === "F32" ? mat_lits(x, adt.k, self) : null;
+  const rows = adt.k === "U32" || adt.k === "F32" ? mat_lits(x, adt.k, self) : null;
   return { adt, ret, rows };
 }
 
 export function mat_ctrs(x: HTerm, adt: Of<"ADT">): [Name, HTerm][] {
   const { arms, end } = mat_arms(x);
-  return arms.length < Bend.book_adt(C.FL.book, adt, Bend.Emp()).c.length
-    ? [...arms, ["", end]]
-    : arms;
+  return arms.length < Bend.book_adt(C.FL.book, adt, Bend.Emp()).c.length ? [...arms, ["", end]] : arms;
 }
 
 export function cl_lits_cond(w: string, bits: number, val: number): string {
-  return bits >= 32
-    ? `(= ${w} ${val})`
-    : `(= (logand ${w} ${2 ** bits - 1}) ${val})`;
+  return bits >= 32 ? `(= ${w} ${val})` : `(= (logand ${w} ${2 ** bits - 1}) ${val})`;
 }
 
 // The rows of a literal match that can leave. Bend checks a word a bit at a time, so
@@ -264,15 +202,14 @@ export const lits_const = (a: string): boolean => /^\d+$/.test(a) && Number(a) <
 export function lits_table(vals: string[]): string {
   const max = vals.reduce((m, v) => Math.max(m, Number(v)), 0);
   const width = max < 2 ** 8 ? 8 : max < 2 ** 16 ? 16 : 32;
-  const hash = crypto.createHash("sha256").update(`${width} ${vals.join(" ")}`).digest("hex").slice(0, 16);
+  const hash = crypto
+    .createHash("sha256")
+    .update(`${width} ${vals.join(" ")}`)
+    .digest("hex")
+    .slice(0, 16);
   const name = `**lits-${hash}**`;
   const lines: string[] = [];
   for (let i = 0; i < vals.length; i += 8) lines.push(vals.slice(i, i + 8).join(" "));
-  C.UNIT.litsTables.set(
-    name,
-    `(sb-ext:defglobal ${name}\n  (make-array ${vals.length} :element-type '(unsigned-byte ${width}) :initial-contents\n    '(${lines.join("\n      ")})))\n` +
-      `(declaim (type (simple-array (unsigned-byte ${width}) (${vals.length})) ${name}))\n`,
-  );
+  C.UNIT.litsTables.set(name, `(sb-ext:defglobal ${name}\n  (make-array ${vals.length} :element-type '(unsigned-byte ${width}) :initial-contents\n    '(${lines.join("\n      ")})))\n` + `(declaim (type (simple-array (unsigned-byte ${width}) (${vals.length})) ${name}))\n`);
   return name;
 }
-

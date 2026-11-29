@@ -42,13 +42,7 @@ export function entryForms(rootOuts: Name[], funSyms: Set<string>, registerFun: 
         const xs = ins.map((e, i) => (e === ps[i] ? e : `x${i}`));
         const binds = ins.flatMap((e, i) => (e === ps[i] ? [] : [`(x${i} ${e})`]));
         const inner = `(${[internal, ...xs].join(" ")})`;
-        const arms = [
-          "(if (arena-idle-p)",
-          `      (flet ((run () ${inner}))`,
-          "        (declare (dynamic-extent #'run))",
-          "        (arena-call #'run))",
-          `      ${host_out(ret, inner)})`,
-        ].join("\n");
+        const arms = ["(if (arena-idle-p)", `      (flet ((run () ${inner}))`, "        (declare (dynamic-extent #'run))", "        (arena-call #'run))", `      ${host_out(ret, inner)})`].join("\n");
         body = binds.length ? `(let (${binds.join(" ")})\n    ${arms})` : arms;
       }
     }

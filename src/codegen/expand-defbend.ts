@@ -10,8 +10,7 @@ export function expandDefbend(text: string): string {
     // Only options that affect macro expansion are reflected in the defun.
     const { name, lambdaList, ftype, inline, kept, bodyIndex, typed } = def;
     const originStart = text.lastIndexOf("\n", entry.start - 2) + 1;
-    const origin = text.startsWith(";; bend: ", originStart) && text[entry.start - 1] === "\n"
-      ? text.slice(originStart, entry.start) : "";
+    const origin = text.startsWith(";; bend: ", originStart) && text[entry.start - 1] === "\n" ? text.slice(originStart, entry.start) : "";
     const bodyStart = entry.itemStarts[bodyIndex] ?? entry.end - 1;
     // The old printer left an extra space when the list of result types was empty.
     const signature = printForm(ftype).replace(/ \(values &optional\)\)$/, " (values  &optional))");

@@ -61,10 +61,20 @@ export function writeUnit(u: { at: string | null; rootOuts: Name[]; defTexts: st
   const { pubLines, pubName, pubDef } = entryForms(rootOuts, funSyms, registerFun);
 
   const pkgName = u.pkgName;
-  const exportsList = [...exportSyms].sort().map((s) => `   #:${s}`).join("\n");
+  const exportsList = [...exportSyms]
+    .sort()
+    .map((s) => `   #:${s}`)
+    .join("\n");
   const defpkgClauses = [
     C.RUNTIME_PKG ? `  (:use #:cl #:${C.RUNTIME_PKG})` : `  (:use #:cl)`,
-    ...(shadowSyms.size > 0 ? [`  (:shadow ${[...shadowSyms].sort().map((s) => `#:${s}`).join(" ")})`] : []),
+    ...(shadowSyms.size > 0
+      ? [
+          `  (:shadow ${[...shadowSyms]
+            .sort()
+            .map((s) => `#:${s}`)
+            .join(" ")})`,
+        ]
+      : []),
     ...(exportSyms.size > 0 ? [`  (:export`, exportsList, `   )`] : []),
   ];
   defpkgClauses[defpkgClauses.length - 1] += ")";

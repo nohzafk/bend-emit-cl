@@ -160,11 +160,16 @@ export function formRead(f: Sx): Sx {
   if ((f[0] === "cl:return" || f[0] === "done") && f.length === 2) return formRead(f[1]!);
   if (f[0] === "again") return ["cl:progn", ["cl:psetq", ...f.slice(1).map(formRead)], ["cl:go", ":loop"]];
   if (f[0] === "collect") return cellLink(formRead(f[1]!));
-  if (f[0] === "put-char" || f[0] === "put-string")
-    return ["multiple-value-setq", ["$fb", "$fp"], [f[0] === "put-char" ? "bfwd-con" : "bfwd-append", "$fb", "$fp", formRead(f[1]!)]];
-  if (f[0] === "cl:progn" && f.slice(1).some((x) => Array.isArray(x) && x[0] === "again"))
-    return ["cl:progn", ...f.slice(1).flatMap((x) => Array.isArray(x) && x[0] === "again" ? (formRead(x) as Sx[]).slice(1) : [formRead(x)])];
-  if (f[0] === "cl:psetq") return ["cl:psetq", ...f.slice(1).filter((_, i) => i % 2 === 1 && f[i] !== "$pc").map(formRead)];
+  if (f[0] === "put-char" || f[0] === "put-string") return ["multiple-value-setq", ["$fb", "$fp"], [f[0] === "put-char" ? "bfwd-con" : "bfwd-append", "$fb", "$fp", formRead(f[1]!)]];
+  if (f[0] === "cl:progn" && f.slice(1).some((x) => Array.isArray(x) && x[0] === "again")) return ["cl:progn", ...f.slice(1).flatMap((x) => (Array.isArray(x) && x[0] === "again" ? (formRead(x) as Sx[]).slice(1) : [formRead(x)]))];
+  if (f[0] === "cl:psetq")
+    return [
+      "cl:psetq",
+      ...f
+        .slice(1)
+        .filter((_, i) => i % 2 === 1 && f[i] !== "$pc")
+        .map(formRead),
+    ];
   return f.filter((x) => !(Array.isArray(x) && x[0] === "declare")).map(formRead);
 }
 export function formSame(a: Sx, b: Sx): boolean {

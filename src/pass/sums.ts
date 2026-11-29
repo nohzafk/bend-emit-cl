@@ -147,7 +147,13 @@ export function sums(u: Unit, defs: readonly SumDef[], ops: SumOps): Sums {
       ty,
       self: fresh(u, "", x.ty),
     });
-    wraps.push((rest) => letIn(sp.tag, pick(U32, (_c, i) => ({ fields: [], at: [], body: lit(i, U32) })), rest));
+    wraps.push((rest) =>
+      letIn(
+        sp.tag,
+        pick(U32, (_c, i) => ({ fields: [], at: [], body: lit(i, U32) })),
+        rest,
+      ),
+    );
     sp.slots.forEach((s, k) =>
       wraps.push((rest) =>
         letIn(
@@ -419,7 +425,12 @@ export function sums(u: Unit, defs: readonly SumDef[], ops: SumOps): Sums {
         }
         if (n.$ === "Call") return call(n, env, []);
         const kids = children(n);
-        return kids.length === 0 ? n : withChildren(n, kids.map((c) => conv(c, env, null)));
+        return kids.length === 0
+          ? n
+          : withChildren(
+              n,
+              kids.map((c) => conv(c, env, null)),
+            );
       };
       const body = conv(clone(u, def.body, ren), env0, top);
       return { id: e.id, of: def.id, suffix, params, ret: retTy, body };
@@ -456,7 +467,10 @@ export function sums(u: Unit, defs: readonly SumDef[], ops: SumOps): Sums {
       const e = all ?? want(d.id, P, []);
       const wraps: ((rest: Node) => Node)[] = [];
       const args = d.params.flatMap((p, i) => (P.includes(i) ? flat(explode(ref(p), layOf(p.ty)!, p.hint, wraps)) : [ref(p)]));
-      out.bodies.set(d.id, wraps.reduceRight((rest, w) => w(rest), { $: "Call", def: e.id, args, ty: d.ret } as Node));
+      out.bodies.set(
+        d.id,
+        wraps.reduceRight((rest, w) => w(rest), { $: "Call", def: e.id, args, ty: d.ret } as Node),
+      );
       out.notes.push({ def: d.id, text: `applied, ${P.map((i) => `${d.params[i]!.hint}, a ${layOf(d.params[i]!.ty)!.id}, as ${1 + layOf(d.params[i]!.ty)!.tys.length} values`).join("; ")}` });
     }
     // the twins the entries reach

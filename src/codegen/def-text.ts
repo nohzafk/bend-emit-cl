@@ -1,7 +1,6 @@
 // Read definitions in the Lisp syntax emitted by the compiler and image builder.
 
-export type Form = string | Form[] | { prefix: string; form: Form }
-  | { sign: "+" | "-"; feature: Form; form: Form | undefined };
+export type Form = string | Form[] | { prefix: string; form: Form } | { sign: "+" | "-"; feature: Form; form: Form | undefined };
 
 const whitespace = (c: string) => " \t\n\r\f".includes(c);
 const delimiter = (c: string) => whitespace(c) || "();\"'`,".includes(c);
@@ -14,7 +13,9 @@ export function* readLisp(text: string, normalize = false, { source, onList }: R
   let itemStarts: number[] = [];
   let headEnd = 0;
   let i = 0;
-  const fail = (message: string): never => { throw new Error(`${message} at offset ${i}`); };
+  const fail = (message: string): never => {
+    throw new Error(`${message} at offset ${i}`);
+  };
 
   function skipTrivia() {
     while (i < text.length) {
@@ -27,9 +28,13 @@ export function* readLisp(text: string, normalize = false, { source, onList }: R
         let depth = 1;
         i += 2;
         while (depth > 0 && i < text.length) {
-          if (text.startsWith("#|", i)) { depth++; i += 2; }
-          else if (text.startsWith("|#", i)) { depth--; i += 2; }
-          else i++;
+          if (text.startsWith("#|", i)) {
+            depth++;
+            i += 2;
+          } else if (text.startsWith("|#", i)) {
+            depth--;
+            i += 2;
+          } else i++;
         }
         if (depth) fail("Unclosed block comment");
       } else break;
@@ -163,36 +168,31 @@ export function defForm(form: Form, before: Form[] = [], after?: Form): DefForm 
   const options = bend && Array.isArray(form[1]) ? form[1].slice(1) : [];
   const name = printForm(nameForm);
   const pairs = Array.isArray(lambda) ? lambda : [];
-  const lambdaList = bend ? pairs.map((p) => Array.isArray(p) ? p[0] : p) : lambda;
+  const lambdaList = bend ? pairs.map((p) => (Array.isArray(p) ? p[0] : p)) : lambda;
   const params = (Array.isArray(lambdaList) ? lambdaList : []).map((p) => printForm(Array.isArray(p) ? p[0] : p));
   const bodyIndex = bend ? 4 : 3;
   const result = form[3];
   let ftype: Form | undefined;
   if (bend && result !== undefined) {
-    const values: Form = result === "*" ? "*" :
-      Array.isArray(result) && result[0] === "values" ?
-        (result.includes("&optional") ? result : [...result, "&optional"]) : ["values", result, "&optional"];
-    ftype = ["function", pairs.map((p) => Array.isArray(p) ? p[1] ?? "t" : "t"), values];
+    const values: Form = result === "*" ? "*" : Array.isArray(result) && result[0] === "values" ? (result.includes("&optional") ? result : [...result, "&optional"]) : ["values", result, "&optional"];
+    ftype = ["function", pairs.map((p) => (Array.isArray(p) ? (p[1] ?? "t") : "t")), values];
   } else {
     for (const decl of before) {
       const spec = declaration(decl, "ftype", name, 2);
       if (spec) ftype = spec[1];
     }
   }
-  const inline = bend ? options.includes(":inline") :
-    before.some((decl) => declaration(decl, "inline", name));
-  const kept = bend ? options.includes(":kept") :
-    declaration(after, "notinline", name) !== undefined;
+  const inline = bend ? options.includes(":inline") : before.some((decl) => declaration(decl, "inline", name));
+  const kept = bend ? options.includes(":kept") : declaration(after, "notinline", name) !== undefined;
   const shared = options.includes(":shared-slots");
-  const types: Form[] = bend && !shared ? pairs.flatMap((p): Form[] => Array.isArray(p) && p[1] !== undefined && p[1] !== "t" ? [["type", p[1], p[0]!]] : []) : [];
+  const types: Form[] = bend && !shared ? pairs.flatMap((p): Form[] => (Array.isArray(p) && p[1] !== undefined && p[1] !== "t" ? [["type", p[1], p[0]!]] : [])) : [];
   const typed: Form | undefined = types.length > 0 ? ["declare", ...types] : undefined;
   return { kind: bend ? "defbend" : "defun", name, nameForm, options, params, lambdaList, bodyIndex, body: form.slice(bodyIndex), ftype, inline, kept, typed };
 }
 
 function declaration(form: Form | undefined, kind: string, name: string, from = 1): Form[] | undefined {
   if (!Array.isArray(form) || form[0] !== "declaim") return;
-  return form.slice(1).find((spec): spec is Form[] =>
-    Array.isArray(spec) && spec[0] === kind && spec.slice(from).some((item) => printForm(item) === name));
+  return form.slice(1).find((spec): spec is Form[] => Array.isArray(spec) && spec[0] === kind && spec.slice(from).some((item) => printForm(item) === name));
 }
 
 export type TextDef = DefForm & { start: number; end: number; formStart: number; formEnd: number; bodyStart: number };
@@ -223,8 +223,7 @@ export function defsIn(text: string): TextDef[] {
       const after = forms[i + 1];
       if (declaration(after?.form, "notinline", def.name)) end = after.end;
     }
-    defs.push({ ...defForm(entry.form, before, forms[i + 1]?.form)!, start, end, formStart: entry.start, formEnd: entry.end,
-      bodyStart: entry.itemStarts[def.bodyIndex] ?? entry.end - 1 });
+    defs.push({ ...defForm(entry.form, before, forms[i + 1]?.form)!, start, end, formStart: entry.start, formEnd: entry.end, bodyStart: entry.itemStarts[def.bodyIndex] ?? entry.end - 1 });
   }
   return defs;
 }

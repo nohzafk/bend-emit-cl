@@ -8,13 +8,7 @@ import { CL_OPTIMIZED } from "./templates.ts";
 import { RUNTIME_BUILTINS, WORDS } from "../lower/intrinsics.ts";
 import { clSlotSym, ctorName, isBuiltinCtr, slotDeclared, typeName } from "./naming.ts";
 
-export function typeForms(
-  at: string | null,
-  adts: Name[],
-  rootOuts: Name[],
-  registerSym: (s: string) => void,
-  registerFun: (s: string) => void,
-) {
+export function typeForms(at: string | null, adts: Name[], rootOuts: Name[], registerSym: (s: string) => void, registerFun: (s: string) => void) {
   // Emit defstructs and sum-type deftypes for all used non-native ADTs
   const structLines: string[] = [];
   const deftypeLines: string[] = [];
@@ -129,20 +123,13 @@ export function typeForms(
       };
     });
 
-
     if (slots.length === 0) {
-      structLines.push(
-        `(defstruct (${sym} (:constructor make-${sym} ()) (:copier nil)))`,
-        `#+sbcl (declaim (sb-ext:freeze-type ${sym}))`,
-        `(declaim (type ${sym} +${sym}+))`,
-        `(sb-ext:define-load-time-global +${sym}+ (make-${sym}))`,
-      );
+      structLines.push(`(defstruct (${sym} (:constructor make-${sym} ()) (:copier nil)))`, `#+sbcl (declaim (sb-ext:freeze-type ${sym}))`, `(declaim (type ${sym} +${sym}+))`, `(sb-ext:define-load-time-global +${sym}+ (make-${sym}))`);
       registerSym(sym);
       registerFun(`make-${sym}`);
       registerFun(`${sym}-p`);
       registerSym(`+${sym}+`);
     } else {
-
       const slotNames = slots.map((s) => s.name);
       const twice = slotNames.findIndex((s, i) => slotNames.indexOf(s) !== i);
       if (twice >= 0) {
@@ -159,11 +146,7 @@ export function typeForms(
         })
         .join("\n");
       // SBCL calls a structure's constructor out of line unless it is declared inline.
-      structLines.push(
-        `(declaim (inline make-${sym}))`,
-        `(defstruct (${sym} (:constructor make-${sym} (${slotNames.join(" ")})) (:copier nil))\n${slotDefs})`,
-        `#+sbcl (declaim (sb-ext:freeze-type ${sym}))`,
-      );
+      structLines.push(`(declaim (inline make-${sym}))`, `(defstruct (${sym} (:constructor make-${sym} (${slotNames.join(" ")})) (:copier nil))\n${slotDefs})`, `#+sbcl (declaim (sb-ext:freeze-type ${sym}))`);
       registerSym(sym);
       registerFun(`make-${sym}`);
       registerFun(`${sym}-p`);

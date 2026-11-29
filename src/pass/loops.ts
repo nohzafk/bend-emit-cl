@@ -105,7 +105,15 @@ export const FORMS: Ops = {
 
 const unthe = (n: Node): Node => (n.$ === "Prim" && n.op === P.the ? unthe(n.args[1]!) : n);
 const branches = (n: Node): boolean => n.$ === "Let" || n.$ === "Match" || (n.$ === "Prim" && n.op === P.if);
-const pick = (n: Extract<Node, { $: "Prim" }>, yes: Node, no: Node): Node => ({ $: "Match", on: n.args[0]!, arms: [{ pat: { k: "ctor", ctor: "True", fields: [] }, body: yes }, { pat: { k: "default" }, body: no }], ty: n.ty });
+const pick = (n: Extract<Node, { $: "Prim" }>, yes: Node, no: Node): Node => ({
+  $: "Match",
+  on: n.args[0]!,
+  arms: [
+    { pat: { k: "ctor", ctor: "True", fields: [] }, body: yes },
+    { pat: { k: "default" }, body: no },
+  ],
+  ty: n.ty,
+});
 
 class Bail {
   constructor(readonly why: string) {}
@@ -313,7 +321,14 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
     }
     for (let i = kids.length - 1; i >= first; i--) {
       const h = hole(kids[i]!);
-      if (h) return [withChildren(n, kids.map((k, j) => (j === i ? h[0] : k))), h[1]];
+      if (h)
+        return [
+          withChildren(
+            n,
+            kids.map((k, j) => (j === i ? h[0] : k)),
+          ),
+          h[1],
+        ];
     }
     return null;
   };
@@ -343,7 +358,13 @@ export function toLoop(u: Unit, d: Def, say: (pass: "fwd" | "frames", text: stri
     for (let i = kids.length - 1; i >= (the ? 1 : 0); i--) {
       if (callsOf(kids[i]!, d.id) === 0) continue;
       const k = float(kids[i]!);
-      if (k.$ !== "Let" && k.$ !== "BindValues") return k === kids[i] ? n : withChildren(n, kids.map((x, j) => (j === i ? k : x)));
+      if (k.$ !== "Let" && k.$ !== "BindValues")
+        return k === kids[i]
+          ? n
+          : withChildren(
+              n,
+              kids.map((x, j) => (j === i ? k : x)),
+            );
       const wraps: Extract<Node, { $: "Let" | "BindValues" }>[] = [];
       let inner: Node = k;
       while (inner.$ === "Let" || inner.$ === "BindValues") {
@@ -565,8 +586,7 @@ export function toBuilder(u: Unit, loop: Loop, say: (text: string) => void, name
       else {
         const [c, acc] = children(a) as [Node, Node];
         const inner = unstore(acc);
-        if (!(inner.$ === "Var" && inner.v === v))
-          why = "a call of itself in tail position puts a character in front of something other than it";
+        if (!(inner.$ === "Var" && inner.v === v)) why = "a call of itself in tail position puts a character in front of something other than it";
         else if (uses(c, v) > 0) why = "a call of itself in tail position reads it to compute the character it puts in front";
       }
       if (why) break;
