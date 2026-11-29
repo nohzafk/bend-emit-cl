@@ -2390,6 +2390,80 @@ def answer(xs: List<&2, U32>) -> U32:
     expect(r.code, r.err + "\n" + r.out).toBe(0);
     expect(r.out).toContain("NICHE_MAYBE_OK");
   });
+
+  test("enums and sealing: fieldless ADTs lower to fixnum ranges with typed slots, and freeze-type is there under --debug too", async () => {
+    const src = [
+      "import Base",
+      "",
+      "type Dir is Data:",
+      "  North{}",
+      "  East{}",
+      "  South{}",
+      "  West{}",
+      "",
+      "type State is Data:",
+      "  MkState{+d: Dir, steps: U32}",
+      "",
+      "def turn(d: Dir) -> Dir:",
+      "  match d:",
+      "    case North{}: East{}",
+      "    case East{}: South{}",
+      "    case South{}: West{}",
+      "    case West{}: North{}",
+      "",
+      "def dir_code(d: Dir) -> U32:",
+      "  match d:",
+      "    case North{}: 10",
+      "    case East{}: 20",
+      "    case South{}: 30",
+      "    case West{}: 40",
+      "",
+      "def walk(+n: Nat, st: State) -> State:",
+      "  match n:",
+      "    case 0n: st",
+      "    case 1n+p:",
+      "      match st:",
+      "        case MkState{d, s}: walk(p, MkState{turn(d), (s + dir_code(d) : U32)})",
+      "",
+      "def maybe_dir(flag: Bool) -> Maybe<&2, Dir>:",
+      "  match flag:",
+      "    case True{}: Some{North{}}",
+      "    case False{}: None{}",
+      "",
+    ].join("\n");
+    const dir = path.join(tmpDir, "enum_seal");
+    const dbgDir = path.join(tmpDir, "enum_seal_dbg");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dbgDir, { recursive: true });
+    const core = path.join(dir, "enum_seal.bend");
+    fs.writeFileSync(core, src);
+    const res = await emitCl(core, dir);
+    const dbg = await emitCl(core, dbgDir, undefined, { debug: true });
+    const lisp = fs.readFileSync(res.lispPath, "utf8");
+    const dbgLisp = fs.readFileSync(dbg.lispPath, "utf8");
+    expect(lisp).toContain("(deftype north () '(eql 0))");
+    expect(lisp).toContain("(deftype dir () '(integer 0 3))");
+    expect(lisp).toContain("(d 0 :type dir :read-only t)");
+    expect(lisp).toContain("#+sbcl (declaim (sb-ext:freeze-type mkstate))");
+    expect(lisp).toContain("(sb-ext:define-load-time-global +north+ 0)");
+    expect(dbgLisp).toContain("#+sbcl (declaim (sb-ext:freeze-type mkstate))");
+    expect(defBody(lisp, "$turn")).toContain("(eql ");
+    expect(defBody(lisp, "$turn")).not.toContain("north-p");
+    const script = [
+      "(let ((st (walk 1000 (make-mkstate +north+ 0))))",
+      "  (assert (eq (etypecase (mkstate-d st) (north :n) (east :e) (south :s) (west :w)) :n))",
+      "  (assert (= (mkstate-steps st) 25000)))",
+      "(let ((m1 (maybe-dir t)) (m0 (maybe-dir nil)))",
+      "  (assert (bend-some-p m1))",
+      "  (assert (north-p (bend-some-value m1)))",
+      "  (assert (not (bend-some-p m0))))",
+      "(assert (and (typep 0 'dir) (typep 3 'dir) (not (typep 4 'dir))))",
+      '(write-line "ENUM_SEAL_OK")',
+    ].join("\n");
+    const r = await sbclEvalForms([`(load (compile-file ${JSON.stringify(res.lispPath)} :verbose nil :print nil))`, "(in-package :bend.enum_seal)", `(progn ${script})`]);
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("ENUM_SEAL_OK");
+  });
 });
 
 // F32 edge inputs and the bits native bend gives (see the test of F32 operations on edge inputs).

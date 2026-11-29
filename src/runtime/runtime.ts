@@ -152,9 +152,10 @@ export const CL_RUNTIME = `
 (defstruct (eq-cmp (:constructor make-eq ()) (:copier nil)))
 (defstruct (gt (:constructor make-gt ()) (:copier nil)))
 (deftype bend-cmp () '(or lt eq-cmp gt))
-(defparameter +lt+ (make-lt))
-(defparameter +eq+ (make-eq))
-(defparameter +gt+ (make-gt))
+(declaim (type lt +lt+) (type eq-cmp +eq+) (type gt +gt+))
+(sb-ext:define-load-time-global +lt+ (make-lt))
+(sb-ext:define-load-time-global +eq+ (make-eq))
+(sb-ext:define-load-time-global +gt+ (make-gt))
 (declaim (inline lt-p eq-p gt-p cmp-new))
 (defun eq-p (x) (eq-cmp-p x))
 (defun cmp-new (a b)
@@ -167,7 +168,8 @@ export const CL_RUNTIME = `
   (head nil :read-only t)
   (tail nil :read-only t))
 (deftype bend-word () '(or wnil wcon))
-(defparameter +wnil+ (make-wnil))
+(declaim (type wnil +wnil+))
+(sb-ext:define-load-time-global +wnil+ (make-wnil))
 
 (defun word-to-u32 (w)
   (let ((x 0))
@@ -556,7 +558,8 @@ export const CL_RUNTIME = `
 (defun bstr-norm (s)
   (if (bstr-cat-p s) (bstr-flatten s) s))
 
-(defparameter +ascii-strings+
+(declaim (type (simple-vector 128) +ascii-strings+))
+(sb-ext:define-load-time-global +ascii-strings+
   (let ((v (make-array 128)))
     (dotimes (i 128 v)
       (setf (svref v i) (make-string 1 :element-type 'character :initial-element (code-char i))))))

@@ -1,6 +1,6 @@
 # RFC — Optimization ideas borrowed from Coalton
 
-- **Status:** In Progress (Step 0 census complete — §8; Step 1 Candidate 2a `Maybe<T>` niche representation complete & measured — §9)
+- **Status:** In Progress (Step 0 census complete — §8; Step 1 Candidate 2a `Maybe<T>` niche representation complete & measured — §9; Candidates 2c (fieldless sums as fixnums) and 4 (sealing, load-time globals) complete & measured — §10)
 - **Author:** Randall, with Antigravity
 - **Decider:** Randall (open for per-candidate Step 1 scoreboard runs in §6)
 - **Code baseline:** `bend-emit-cl` `52282f1` ([`src/emit-cl.ts`](../src/emit-cl.ts), [`src/pipeline.ts`](../src/pipeline.ts), [`src/ir/`](../src/ir), [`src/lower/`](../src/lower), [`src/pass/`](../src/pass), [`src/codegen/`](../src/codegen)) and `host-app`'s whole-image scoreboard ([`refactor-summary.md`](refactor-summary.md))
@@ -89,7 +89,7 @@ HTerm (Checked Book)
   lower-machine -> fwd/build/frames -> reuse -> tails -> render / typeForms
   [Candidate 2: repr selection — niche Maybe, :transparent, :enum, <=62b pack]
   [Candidate 3: monomorphized parameterized defstructs (raw SBCL slots)]
-  [Candidate 4: sb-ext:freeze-type (non-debug) + define-load-time-global]
+  [Candidate 4: sb-ext:freeze-type + define-load-time-global]
   │
   ▼  .lisp -> SBCL (.fasl)
 ```
@@ -172,7 +172,7 @@ When a parameterized ADT `Foo<T1, ...>` has `any`-typed fields in its unspeciali
 
 *Borrowed from Coalton's structure sealing (Slide 1).*
 
-- Emit `#+sbcl (declaim (sb-ext:freeze-type <ctr-sym> ...))` after closed ADT `defstruct` and `deftype` definitions in [`typeForms`](../src/codegen/types.ts#L48-L109), **disabled under `--debug`** (and optional via a flag if interactive live-reloading of Bend ADTs inside SLY/demos hits SBCL struct-layout redefinition friction).
+- Emit `#+sbcl (declaim (sb-ext:freeze-type <ctr-sym> ...))` after closed ADT `defstruct` and `deftype` definitions in [`typeForms`](../src/codegen/types.ts#L48-L109), under `--debug` too: `--debug` changes the policy lines of the output and nothing else (decided in §10.1).
 - Re-test `sb-ext:define-load-time-global` for nullary `+ctor+` singletons ([`ir-pass-backlog.md`](ir-pass-backlog.md#L55)).
 - Unlike the earlier informal run, measure the full scoreboard tuple: wall time (alternating runs), **FASL size**, **SBCL compile time**, and **`speed 3` compiler notes** (specifically checking whether sealing eliminates notes in sum-type `Match` arms).
 
@@ -208,7 +208,7 @@ Using Bend 2's built-in `~` binders (`for ~T`) in user code avoids emitter chang
 - **Q1 (Host ABI scope):** Step 0 (§8.2) located `28` `bend-some-p`, `30` `bend-some-value`, `22` `make-bend-some`, and `31` `+none+` sites in `host-app/harness/`, plus `2,465` public `image` exports mentioning `Maybe`. Before choosing Option `2a-ii` over Option `2a-i`, inspect those ~30 sites (plus package-qualified wrapper/enum references) to confirm whether any host code relies on `(typep x 'bend-some)` or distinct struct identity for non-`Maybe` values.
 - **Q2 (Container vs signature specialization — resolved by §8):** `regex`'s `TNode` (`183 MB`) and `markdown`'s `Ref`/`Lt` are monomorphic structs, so Option `2a-i` already reaches them; polymorphic `List<Maybe<T>>` callers (`List.replicate`, `List.set`) are handled by Candidate 1 or Option `2a-ii`.
 - **Q3 (Polymorphic recursion & HOF closure capture):** Step 0 (§8.2) identified the concrete targets (`choose`, `Pair.fst`/`snd`, `List.replicate`, `List.set`, `Maybe.pure`, `Maybe.default`, `bind_pair`, `branch`, `wf.then`). Remaining open design detail for `mono.ts`: how to bound polymorphic recursion cycles and lift closures capturing linear `is Type` values safely.
-- **Q4 (Sealing vs live reload):** Should `sb-ext:freeze-type` be default-on outside `--debug`, or opt-in via an explicit image/release flag so interactive SLY development (`demos/`) never hits frozen-struct redefinition errors?
+- **Q4 (Sealing vs live reload — resolved in §10.1: on everywhere, `--debug` included, no flag):** Should `sb-ext:freeze-type` be default-on outside `--debug`, or opt-in via an explicit image/release flag so interactive SLY development (`demos/`) never hits frozen-struct redefinition errors?
 
 ---
 
@@ -345,3 +345,48 @@ Option `2a-ii` (universal niche representation) was implemented in [`src/lower/h
 - `./test.sh`: `970` functions (`849` compared, `12,534` equal, `0` differ, `0 s` waited) + new unit test verifying `0` bytes allocated over `100,000` `Maybe<U32>` iterations, depth-2/depth-3 nested `Maybe`, polymorphic `Maybe.pure` / `Maybe.default`, `frame-loop`, and host `typep` / `bend-some-p` / `bend-some-value`.
 - `host-app` host cores against Bend: **`74 / 74` cores equal (`0` differ)**.
 - BendHub compile sweep (`bench/hub-sweep.py`): **`550 SBCL_CLEAN`**, `1` pre-existing `SBCL_STYLE_WARN` (`bend-ml-bpe-tokenizer`), **`0 SBCL_WARN`**, **`0 SBCL_ERROR`**, **`0 EMIT_CL_FAIL`** across `194,406` defuns.
+
+---
+
+## 10) Step 1 — Candidates 2c (Fieldless Sums as Fixnums) and 4 (Sealing, Load-Time Globals) Results
+
+### 10.1 What Is Emitted
+
+- **Candidate 2c.** An ADT whose constructors all have no live field, and which is not a builtin with a representation of its own, is the fixnums `0 .. K-1` in declaration order (`isEnumAdt`, `enumCtorTag` in [`src/lower/heads.ts`](../src/lower/heads.ts)). A `Make` prints the number and a `Match` arm tests `(eql x <k>)`. The names the host uses stay: `(deftype <ctor> () '(eql <k>))`, `+<ctor>+`, `make-<ctor>`, `<ctor>-p`, and `(deftype <adt> () '(integer 0 <K-1>))`. A struct slot of such a type is declared `:type <adt>` with the default `0`. This is every fieldless ADT, exported or not: §8.3 named the non-exported ones only.
+- **Candidate 4.** `#+sbcl (declaim (sb-ext:freeze-type ...))` follows every emitted `defstruct` and the runtime's own structs (`tuple lt eq-cmp gt wnil wcon bthunk bstr-slice bstr-cat`). A nullary singleton `+<ctor>+`, and the runtime's `+lt+ +eq+ +gt+ +wnil+ +ascii-strings+`, are `sb-ext:define-load-time-global` with a declared type, where they were `defparameter`.
+- **`--debug` (Q4).** The freeze lines are emitted under `--debug` too. `test/debug.test.ts` holds that `--debug` changes the policy lines and nothing else, and a debug module already refuses a plain runtime, so the two are never mixed. The cost: a struct an image has frozen cannot be given a subtype or another layout in that image, debug or not.
+- **A consequence for hand-written Lisp.** A value of a fieldless ADT is no longer of a type of its own: `0` is the first constructor of every such ADT. `(typep x '<ctor>)` and `<ctor>-p` answer for the number, not for the ADT, so a dispatch over values of two different fieldless ADTs, or over one and an integer, cannot tell them apart.
+
+### 10.2 Scoreboard (`host-app` image, 81 modules + runtime + Base, vs Candidate 2a at `39d769a`)
+
+`tools/image-bench/bench.sh` of host-app, the two generated directories in turn, twice each, 5 runs a workload; load average 7.0 falling to 2.9 over the four runs.
+
+| Metric | Candidate 2a | Candidates 2c + 4 | Delta |
+|---|---:|---:|---:|
+| FASL bytes (`file`) | `30,072,607` | `28,159,730` | **`-1,912,877 B` (`-6.36%`)** |
+| FASL bytes (`speed3`) | `30,059,311` | `28,143,711` | **`-1,915,600 B` (`-6.37%`)** |
+| Build seconds (`file`), the two rounds | `25.9`, `26.0` | `24.2`, `24.8` | faster in both rounds |
+| Build seconds (`speed3`), the two rounds | `26.6`, `27.2` | `24.0`, `26.1` | faster in both rounds |
+| Fieldless ADTs lowered to fixnums | `0` | `71` | |
+
+Workloads, best of the two rounds, `file` policy:
+
+| Workload | 2a ms | 2c + 4 ms | x | MB allocated (both) |
+|---|---:|---:|---:|---:|
+| `regex 20000 short cases` | `264.06` | `255.46` | `0.97x` | `1070.659` |
+| `regex 5000 medium cases` | `136.04` | `128.32` | `0.94x` | `571.678` |
+| `toml parse 300 models, 99367 chars` | `8.50` | `6.61` | `0.78x` | `43.666` |
+| `hash xxh64 4194301 bytes` | `11.21` | `11.27` | `1.01x` | `8.389` |
+| `wire chat stream, 9212 events` | `0.56` | `0.50` | `0.89x` | `0.878` |
+
+- All 31 workloads give the same result in every lane and round, and none allocates a different number of bytes.
+- Over the 26 workloads of 1 ms or more the geometric mean is `0.984x` (`file`) and `0.985x` (`speed3`). The single-pattern regex rows move between `0.94x` and `1.07x` at 4–5 ms each, which two rounds on a machine that was not idle do not resolve; `toml` is the one row outside that band.
+- Not measured here: the `--whole` regex lane, and each candidate alone. An earlier `bench/score-notes.sh` run on the same emitted files gave Candidate 4 alone `28,707,945` FASL bytes and `384` `speed 3` notes, and 2c + 4 `383` notes and `0` warnings; it also gave 2c + 4 a build of `27.3 s` against `25.0 s`, which the four builds above do not show.
+
+### 10.3 Checks Passed
+
+- Unit tests: `568` pass, `0` fail, with a new test of the fixnum representation, the typed slot, the host's `etypecase`/`-p`/`+ctor+` names, and the freeze line with and without `--debug`.
+- `./test.sh`: `970` functions, `849` compared, `12,534` cases equal, `0` differ, `0 s` waited.
+- host-app's cores against Bend: `74` of `74` equal.
+- BendHub compile sweep: `584` units of `157` packages: `559 SBCL_CLEAN`, `1 SBCL_STYLE_WARN` (`bend-ml-bpe-tokenizer`, the same on `52282f1`), `0 SBCL_WARN`, `0 SBCL_ERROR`, `0 EMIT_CL_FAIL`; `21 UPSTREAM_BEND_FAIL` and `3 EMIT_CL_REFUSED` are not the emitter's output.
+- Not run: host-app's harness (`./check.sh`) on this emitter. Its hand-written Lisp is where the consequence in §10.1 would show, and that is checked when the pin moves.

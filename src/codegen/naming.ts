@@ -112,8 +112,13 @@ export const hugeDecl = (): string =>
   C.DEBUG
     ? "(declare (optimize (speed 1) (safety 3) (debug 2) (compilation-speed 2)))\n  "
     : "(declare (optimize (speed 1) (safety 1) (debug 0) (compilation-speed 2)))\n  ";
+const RUNTIME_FREEZE = "#+sbcl (declaim (sb-ext:freeze-type tuple lt eq-cmp gt wnil wcon bthunk bstr-slice bstr-cat))";
 // CL_RUNTIME with the policy of this run
-export const clRuntime = (): string => CL_RUNTIME.replace(POLICY, policy());
+export const clRuntime = (): string =>
+  CL_RUNTIME.replace(POLICY, policy()).replace(
+    "(deftype bend-string-val () '(or bend-str bstr-slice bstr-cat))",
+    `(deftype bend-string-val () '(or bend-str bstr-slice bstr-cat))\n${RUNTIME_FREEZE}`,
+  );
 
 // The runtime as a file of its own. It exports every name it defines (a
 // function, a macro, a variable, a type), found by asking the image and not

@@ -111,7 +111,7 @@ export function unitReset(): void {
   }
   for (const k of Object.keys(C.FL.book.ctrs)) {
     const ctr = C.FL.book.ctrs[k]!;
-    const rep: CtorD["rep"] = CL_OPTIMIZED[ctr.f] || WORDS[ctr.f] || RUNTIME_BUILTINS.has(ctr.f) ? "native" : "struct";
+    const rep: CtorD["rep"] = CL_OPTIMIZED[ctr.f] || WORDS[ctr.f] || RUNTIME_BUILTINS.has(ctr.f) ? "native" : isEnumAdt(ctr.f) ? "const" : "struct";
     u.ctors.set(k, { id: k, type: ctr.f, rep, fields: ctr_live(ctr).map(([, f, A]) => ({ name: f, ty: tyOf(A) })) });
   }
 }
@@ -252,9 +252,25 @@ export function defClTypes(d: Def): { params: string[]; results: string[] } {
  */
 export function readTy(ty: Ty): string | null {
   if (ty.k === "string" || ty.k === "any" || ty.k === "values") return null;
-  if (ty.k === "adt" && (C.UNIT.types.get(ty.id)?.ctors.length ?? 0) !== 1) return null;
+  if (ty.k === "adt" && !isEnumAdt(ty.id) && (C.UNIT.types.get(ty.id)?.ctors.length ?? 0) !== 1) return null;
   const t = clTy(ty);
   return t === "t" ? null : t;
+}
+
+/** True when id is a pure fieldless ADT represented as fixnums 0..K-1. */
+export function isEnumAdt(id: Name): boolean {
+  const t = C.FL.book.tlds[id];
+  if (t?.$ !== "ADT" || t.c.length === 0 || CL_OPTIMIZED[id] || WORDS[id] || RUNTIME_BUILTINS.has(id)) return false;
+  return t.c.every((c) => ctr_live(C.FL.book.ctrs[c.k]!).length === 0);
+}
+
+/** The fixnum tag 0..K-1 of a constructor of an enum ADT, or null. */
+export function enumCtorTag(ctor: Name): number | null {
+  const f = C.FL.book.ctrs[ctor]?.f;
+  if (!f || !isEnumAdt(f)) return null;
+  const t = C.FL.book.tlds[f];
+  const i = t?.$ === "ADT" ? t.c.findIndex((c) => c.k === ctor) : -1;
+  return i >= 0 ? i : null;
 }
 
 /** True when the type or constructor is Base's Maybe / Some. */

@@ -4,7 +4,7 @@ import { hasJump } from "../ir/node.ts";
 import type { LoopArm, Node } from "../ir/node.ts";
 import { clF32, clQuoteString, identSet, ignorableBinds } from "../lower/emit.ts";
 import { cl_lits_cond } from "../lower/match.ts";
-import { clTy, directMaybeElem, isBaseSome, maybeElemTy, readTy } from "../lower/heads.ts";
+import { clTy, directMaybeElem, enumCtorTag, isBaseSome, isEnumAdt, maybeElemTy, readTy } from "../lower/heads.ts";
 import { READS_ANY, clSlotSym, ctorName, fnSym, slotDeclared } from "./naming.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED, CUR_FORMS, P, PAIR_VALUES, arrayElemTemplate, spliceText } from "./templates.ts";
 // ---- The Printer ----
@@ -149,6 +149,8 @@ function print(n: Node, sub: (n: Node) => string = show): string {
       return `(funcall ${show(n.f)} ${n.args.map(show).join(" ")})`;
     case "Make": {
       const xs = n.args.map(show);
+      const enumTag = xs.length === 0 ? enumCtorTag(n.ctor) : null;
+      if (enumTag !== null) return String(enumTag);
       if (isBaseSome(n.ctor) && (directMaybeElem(n.args[0]!.ty) || directMaybeElem(maybeElemTy(n.ty)))) return xs[0]!;
       const native = CL_OPTIMIZED[C.FL.book.ctrs[n.ctor]!.f];
       if (native) return spliceText(native[n.ctor]!.intr, xs);
@@ -208,13 +210,16 @@ function print(n: Node, sub: (n: Node) => string = show): string {
       }
       const field = C.UNIT.ctors.get(n.ctor)!.fields[n.index]!;
       const slotTy = clTy(field.ty);
-      return typed(`(${ctorName(n.ctor, (s) => `${s}-${clSlotSym(field.name)}`)} ${show(n.of)})`, !slotDeclared(slotTy) || slotTy !== ty);
+      const isDeclared = slotDeclared(slotTy) || (field.ty.k === "adt" && isEnumAdt(field.ty.id));
+      return typed(`(${ctorName(n.ctor, (s) => `${s}-${clSlotSym(field.name)}`)} ${show(n.of)})`, !isDeclared || slotTy !== ty);
     }
     case "Match": {
       const s = show(n.on);
       const last = n.arms.length - 1;
       if (last === 0) return sub(n.arms[0]!.body);
       const test = (k: string): string => {
+        const tag = enumCtorTag(k);
+        if (tag !== null) return `(eql ${s} ${tag})`;
         const native = CL_OPTIMIZED[C.FL.book.ctrs[k]!.f];
         return native ? spliceText(native[k]!.cond ?? "t", [s]) : `(${ctorName(k, (c) => `${c}-p`)} ${s})`;
       };

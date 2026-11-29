@@ -1,6 +1,6 @@
 import { C } from "../context.ts";
 import type { Node } from "../ir/node.ts";
-import { clTy, directMaybeElem, isBaseSome, maybeElemTy, readTy } from "../lower/heads.ts";
+import { clTy, directMaybeElem, enumCtorTag, isBaseSome, isEnumAdt, maybeElemTy, readTy } from "../lower/heads.ts";
 import { frameLoopForm } from "./frame-loop-form.ts";
 import { sx_parse, type Sx } from "./lisp-forms.ts";
 import { READS_ANY, clSlotSym, ctorName, fnSym, slotDeclared } from "./naming.ts";
@@ -73,6 +73,8 @@ function form(n: Node): Sx {
       return ["funcall", formOf(n.f), ...n.args.map(formOf)];
     case "Make": {
       const xs = n.args.map(formOf);
+      const enumTag = xs.length === 0 ? enumCtorTag(n.ctor) : null;
+      if (enumTag !== null) return String(enumTag);
       if (isBaseSome(n.ctor) && (directMaybeElem(n.args[0]!.ty) || directMaybeElem(maybeElemTy(n.ty)))) return xs[0]!;
       const native = CL_OPTIMIZED[C.FL.book.ctrs[n.ctor]!.f];
       if (native) return spliceForm(native[n.ctor]!.intr, xs);
@@ -125,13 +127,16 @@ function form(n: Node): Sx {
       }
       const field = C.UNIT.ctors.get(n.ctor)!.fields[n.index]!;
       const slotTy = clTy(field.ty);
-      return typed([ctorName(n.ctor, (s) => `${s}-${clSlotSym(field.name)}`), formOf(n.of)], !slotDeclared(slotTy) || slotTy !== ty);
+      const isDeclared = slotDeclared(slotTy) || (field.ty.k === "adt" && isEnumAdt(field.ty.id));
+      return typed([ctorName(n.ctor, (s) => `${s}-${clSlotSym(field.name)}`), formOf(n.of)], !isDeclared || slotTy !== ty);
     }
     case "Match": {
       const s = formOf(n.on);
       const last = n.arms.length - 1;
       if (last === 0) return formOf(n.arms[0]!.body);
       const test = (k: string): Sx => {
+        const tag = enumCtorTag(k);
+        if (tag !== null) return ["eql", s, String(tag)];
         const native = CL_OPTIMIZED[C.FL.book.ctrs[k]!.f];
         return native ? spliceForm(native[k]!.cond ?? "t", [s]) : [ctorName(k, (c) => `${c}-p`), s];
       };
