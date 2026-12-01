@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
+import { bendLib, resolveSourcePath } from "./source-path.ts";
 
 // ---- An image: several modules in one book ----
 // A manifest names the modules of an image. Each is loaded under its id: the keys of its
@@ -29,7 +29,7 @@ const ID = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$/;
 const PACKAGE = /^[a-z0-9_][a-z0-9_.-]*$/;
 const BASE_FILE = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*\.lisp$/;
 
-/** The manifest in a JSON file, checked: a module's source is made absolute against the file's directory. */
+/** The manifest in a JSON file, checked: module sources are resolved to absolute paths. */
 export function manifestRead(file: string): Manifest {
   let m: Manifest;
   try {
@@ -64,7 +64,7 @@ export function manifestRead(file: string): Manifest {
     files.set(out, `module ${x.id}`);
     ids.add(x.id);
     pkgs.add(x.package);
-    return { id: x.id, package: x.package, source: path.resolve(dir, x.source) };
+    return { id: x.id, package: x.package, source: resolveSourcePath(dir, x.source) };
   });
   // A file of the image is no directory of another: each .lisp has a map beside it.
   const written = new Map<string, string>();
@@ -82,14 +82,13 @@ export function manifestRead(file: string): Manifest {
   };
 }
 
-const BEND_LIB = path.resolve(process.env["BEND_LIB"] ?? path.join(os.homedir(), ".bend", "lib"));
-
 /**
  * Load every module of the manifest into the book, a module after the modules it imports.
  * `seen` gets each source's real path with the module's id, and Base's with "".
  * An import names a file; the file must be a module of the manifest.
  */
 export async function imageLoad(book: Bend.Book, m: Manifest, seen: Map<string, string | null>): Promise<void> {
+  const BEND_LIB = bendLib();
   const byReal = new Map<string, ManifestModule>();
   const place = new Map(m.modules.map((x, i) => [x.id, i]));
   for (const x of m.modules) {

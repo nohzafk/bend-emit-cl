@@ -6,7 +6,8 @@
 //   bun src/backtrace.ts [--frames] <map.json or directory>... < text
 //
 // prints the text with every emitted name SBCL printed followed by [bend: <def>
-// <file>:<line>[, <variant>]]; a directory stands for every *.map.json in it. With --frames
+// <file>:<line>[, <variant>]], where file is a module id, not a path. A directory stands
+// for every *.map.json in it. With --frames
 // it prints the error's lines before the backtrace and only the frames of emitted code.
 import * as fs from "node:fs";
 import * as path from "node:path";

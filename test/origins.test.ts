@@ -58,8 +58,9 @@ test("origins: each compiled def has header metadata and a matching source map e
       name,
     ).toEqual(Object.keys(map.functions));
     for (const { name: sym, options } of compiled) {
-      const { def, line, variant } = map.functions[sym.toUpperCase()]!;
-      const from = [":from", JSON.stringify(def), JSON.stringify(name + ":" + line)];
+      const { def, file, line, variant } = map.functions[sym.toUpperCase()]!;
+      expect(file, sym).toBe(name);
+      const from = [":from", JSON.stringify(def), JSON.stringify(file + ":" + line)];
       const twin = options.find((op) => Array.isArray(op) && op[0] === ":twin");
       const entry = variant === "public entry";
       if (variant && !entry && variant !== "template instance") {
@@ -107,14 +108,19 @@ test("origins: pass-made twins name their direct parent", () => {
   }
 });
 
-test("origins: each entry's line is the header of its def in its file", () => {
+test("origins: each entry names the line of a def in Base, the fixture, or its import", () => {
+  const imported: Record<string, string> = { carried_user: "carried.bend", module_user: "symbols.bend", rebuild: "rebuild_type.bend" };
   const texts = new Map<string, string[]>();
   for (const name of NAMES) {
+    const files = [BASE_BEND, path.join(FIXTURES, name + ".bend")];
+    if (imported[name]) files.push(path.join(FIXTURES, imported[name]));
+    for (const file of files) if (!texts.has(file)) texts.set(file, fs.readFileSync(file, "utf8").split("\n"));
     for (const [sym, o] of Object.entries(got[name].map.functions)) {
-      const file = path.isAbsolute(o.file) ? o.file : path.join(FIXTURES, o.file);
-      if (!texts.has(file)) texts.set(file, fs.readFileSync(file, "utf8").split("\n"));
-      const line = texts.get(file)![o.line - 1] ?? "";
-      expect(line, `${name} ${sym}`).toMatch(new RegExp(`^\\s*(?:@unsafe\\s+)?def\\s+${o.def.replace(/\./g, "\\.")}(?![\\w.])`));
+      const header = new RegExp(`^\\s*(?:@unsafe\\s+)?def\\s+${o.def.replace(/\./g, "\\.")}(?![\\w.])`);
+      expect(
+        files.some((file) => header.test(texts.get(file)![o.line - 1] ?? "")),
+        `${name} ${sym}`,
+      ).toBe(true);
     }
   }
 });
@@ -123,30 +129,30 @@ test("origins: the def, file, line and variant of a function of each kind", () =
   const at = (name: string, sym: string) => got[name].map.functions[sym];
   const src = (file: string, line: number) => fs.readFileSync(file, "utf8").split("\n")[line - 1];
   // as written, pairs split and returned in two values, nested
-  expect(at("nested_pairs", "$SCAN_GO")).toEqual({ def: "scan.go", file: "nested_pairs.bend", line: 23, variant: null });
-  expect(at("nested_pairs", "$SCAN_GO$S1S$MVS")).toEqual({ def: "scan.go", file: "nested_pairs.bend", line: 23, variant: "pair parameters split, pair result in two values" });
+  expect(at("nested_pairs", "$SCAN_GO")).toEqual({ def: "scan.go", file: "nested_pairs", line: 23, variant: null });
+  expect(at("nested_pairs", "$SCAN_GO$S1S$MVS")).toEqual({ def: "scan.go", file: "nested_pairs", line: 23, variant: "pair parameters split, pair result in two values" });
   expect(src(path.join(FIXTURES, "nested_pairs.bend"), 23)).toStartWith("def scan.go(");
-  expect(at("nested_pairs", "$SORT3$MVS")).toEqual({ def: "sort3", file: "nested_pairs.bend", line: 52, variant: "pair result in two values" });
-  expect(at("nested_pairs", "$SCAN_GO$S1S")).toEqual({ def: "scan.go", file: "nested_pairs.bend", line: 23, variant: "pair parameters split" });
-  expect(at("records", "$W_XOR$S0_1$MV")).toEqual({ def: "w.xor", file: "records.bend", line: 11, variant: "record parameters split, record result in values" });
-  expect(at("records", "$ACC_GO$S2$MVS")).toEqual({ def: "acc.go", file: "records.bend", line: 66, variant: "record parameters split, pair and record result in values" });
-  expect(at("records", "$ACC_OUT$S0S")).toEqual({ def: "acc.out", file: "records.bend", line: 73, variant: "pair and record parameters split" });
+  expect(at("nested_pairs", "$SORT3$MVS")).toEqual({ def: "sort3", file: "nested_pairs", line: 52, variant: "pair result in two values" });
+  expect(at("nested_pairs", "$SCAN_GO$S1S")).toEqual({ def: "scan.go", file: "nested_pairs", line: 23, variant: "pair parameters split" });
+  expect(at("records", "$W_XOR$S0_1$MV")).toEqual({ def: "w.xor", file: "records", line: 11, variant: "record parameters split, record result in values" });
+  expect(at("records", "$ACC_GO$S2$MVS")).toEqual({ def: "acc.go", file: "records", line: 66, variant: "record parameters split, pair and record result in values" });
+  expect(at("records", "$ACC_OUT$S0S")).toEqual({ def: "acc.out", file: "records", line: 73, variant: "pair and record parameters split" });
   // fills in a given record
-  expect(at("reuse", "$C_STORE$R")).toEqual({ def: "c.store", file: "reuse.bend", line: 12, variant: "fills in a given record" });
+  expect(at("reuse", "$C_STORE$R")).toEqual({ def: "c.store", file: "reuse", line: 12, variant: "fills in a given record" });
   expect(src(path.join(FIXTURES, "reuse.bend"), 12)).toStartWith("def c.store(");
   // Reader and suffix twins retain their source origins and distinguish their signatures.
-  expect(at("cursor", "$LEAD$CUR0")).toEqual({ def: "lead", file: "cursor.bend", line: 40, variant: "string taken as a cursor" });
+  expect(at("cursor", "$LEAD$CUR0")).toEqual({ def: "lead", file: "cursor", line: 40, variant: "string taken as a cursor" });
   expect(src(path.join(FIXTURES, "cursor.bend"), 40)).toStartWith("def lead(");
-  expect(at("cursor", "$SKIP_N$CUR1$SUF1")).toEqual({ def: "skip_n", file: "cursor.bend", line: 77, variant: "string taken as a cursor, gives the rest of its string as an index" });
+  expect(at("cursor", "$SKIP_N$CUR1$SUF1")).toEqual({ def: "skip_n", file: "cursor", line: 77, variant: "string taken as a cursor, gives the rest of its string as an index" });
   expect(src(path.join(FIXTURES, "cursor.bend"), 77)).toStartWith("def skip_n(");
   // the public entries
-  expect(at("module_user", "CHAIN-SUM")).toEqual({ def: "chain_sum", file: "module_user.bend", line: 4, variant: "public entry" });
-  expect(at("module_user", "CHAIN_SUM")).toEqual({ def: "chain_sum", file: "module_user.bend", line: 4, variant: "public entry" });
+  expect(at("module_user", "CHAIN-SUM")).toEqual({ def: "chain_sum", file: "module_user", line: 4, variant: "public entry" });
+  expect(at("module_user", "CHAIN_SUM")).toEqual({ def: "chain_sum", file: "module_user", line: 4, variant: "public entry" });
   // an imported module's def, under its own name
-  expect(at("module_user", "$SYMBOLS_STEP")).toEqual({ def: "step", file: "symbols.bend", line: 22, variant: null });
+  expect(at("module_user", "$SYMBOLS_STEP")).toEqual({ def: "step", file: "module_user", line: 22, variant: null });
   expect(src(path.join(FIXTURES, "symbols.bend"), 22)).toStartWith("def step(");
-  // Base, by its absolute path
+  // Base, by the single-file input stem
   const not = at("higher_order", "$BOOL_NOT");
-  expect(not).toEqual({ def: "Bool.not", file: BASE_BEND, line: not.line, variant: null });
+  expect(not).toEqual({ def: "Bool.not", file: "higher_order", line: not.line, variant: null });
   expect(src(BASE_BEND, not.line)).toStartWith("def Bool.not(");
 });

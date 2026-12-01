@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { C } from "../context.ts";
 import type { Name } from "../emit-support.ts";
 import type { Manifest } from "../frontend/load.ts";
+import { portableSourcePath } from "../frontend/source-path.ts";
 import { fun_of, tld_of } from "../frontend/terms.ts";
 import { clTypeOf } from "../lower/emit.ts";
 import { headOf, reachTy } from "../lower/heads.ts";
@@ -75,7 +76,7 @@ export function writeOutput(args: { corePath: string; fullPath: string; outDir: 
         id: id === "" ? "base" : id,
         file: `${files.get(id)!}.lisp`,
         package: mod.pkg,
-        source: id === "" ? "Base" : sources.get(id)!,
+        source: id === "" ? "Base" : portableSourcePath(outDir, sources.get(id)!),
         pubs: table(Object.keys(out.pubName), (k) => out!.pubName[k]!),
         ctors: table(out.emittedTags, (k) => ctorName(k)),
         types: table(

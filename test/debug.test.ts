@@ -69,7 +69,7 @@ test("a Nat overflow in basic.bend's sum_list.go: --debug keeps its frame and th
   const debug = await run(true);
   const shown = emittedFrames(debug.text, [debug.map]);
   expect(shown).toContain("bend: a Nat past the largest immediate 2^48-1");
-  expect(shown).toMatch(/^\d+: \(BEND\.BASIC::\$SUM_LIST_GO \[bend: sum_list\.go basic\.bend:23\] \(140737488355328 /m);
+  expect(shown).toMatch(/^\d+: \(BEND\.BASIC::\$SUM_LIST_GO \[bend: sum_list\.go basic:23\] \(140737488355328 /m);
   // SBCL's frames of its own and of the call's form are left out
   expect(shown).not.toContain("EVAL");
   expect(fs.readFileSync(core, "utf8").split("\n")[22]).toStartWith("def sum_list.go(");
@@ -121,14 +121,14 @@ test("translate: qualified names, exported names, $ names unqualified, variants;
   const map = {
     package: "bend.arena",
     functions: {
-      $FILL: { def: "fill", file: "arena.bend", line: 12, variant: null },
-      "BEND-FILL": { def: "fill", file: "arena.bend", line: 12, variant: "public entry" },
-      $GO$MVS: { def: "go", file: "arena.bend", line: 3, variant: "pair result in two values" },
+      $FILL: { def: "fill", file: "arena", line: 12, variant: null },
+      "BEND-FILL": { def: "fill", file: "arena", line: 12, variant: "public entry" },
+      $GO$MVS: { def: "go", file: "arena", line: 3, variant: "pair result in two values" },
     },
   };
-  expect(translate("0: (BEND.ARENA::$FILL #<unavailable argument> 3)", [map])).toBe("0: (BEND.ARENA::$FILL [bend: fill arena.bend:12] #<unavailable argument> 3)");
-  expect(translate("(BEND.ARENA:BEND-FILL 64 0)", [map])).toBe("(BEND.ARENA:BEND-FILL [bend: fill arena.bend:12, public entry] 64 0)");
-  expect(translate("((LAMBDA () :IN $GO$MVS))", [map])).toBe("((LAMBDA () :IN $GO$MVS [bend: go arena.bend:3, pair result in two values]))");
+  expect(translate("0: (BEND.ARENA::$FILL #<unavailable argument> 3)", [map])).toBe("0: (BEND.ARENA::$FILL [bend: fill arena:12] #<unavailable argument> 3)");
+  expect(translate("(BEND.ARENA:BEND-FILL 64 0)", [map])).toBe("(BEND.ARENA:BEND-FILL [bend: fill arena:12, public entry] 64 0)");
+  expect(translate("((LAMBDA () :IN $GO$MVS))", [map])).toBe("((LAMBDA () :IN $GO$MVS [bend: go arena:3, pair result in two values]))");
   // another package's $FILL, a name of no map, a name inside another token
   expect(translate("(OTHER::$FILL) (BEND.ARENA::NAT-CHK 1) X$FILL BEND-FILL", [map])).toBe("(OTHER::$FILL) (BEND.ARENA::NAT-CHK 1) X$FILL BEND-FILL");
 });
@@ -175,8 +175,8 @@ test("conformance --debug: a case the Lisp cannot answer is shown with its backt
   expect(debug.out).toMatch(/^DIFF forked: 3\/3 cases$/m);
   expect(debug.out).toContain('lisp:  <lisp: "bend: @unsafe def Array.fork uses a (Array<T>) more than once');
   expect(debug.out).toContain("  lisp backtrace, frames of emitted code:\n    bend: @unsafe def Array.fork");
-  expect(debug.out).toContain(`: (CONFORM.CORE::$ARRAY_FORK [bend: Array.fork ${BASE_BEND}:${forkLine}] `);
-  expect(debug.out).toContain(": (CONFORM.CORE:FORKED [bend: forked fork.bend:13, public entry] ");
+  expect(debug.out).toContain(`: (CONFORM.CORE::$ARRAY_FORK [bend: Array.fork fork:${forkLine}] `);
+  expect(debug.out).toContain(": (CONFORM.CORE:FORKED [bend: forked fork:13, public entry] ");
   // the driver's frames are left out
   expect(debug.out).not.toContain("SIMPLE-EVAL");
   const plain = await run(false);

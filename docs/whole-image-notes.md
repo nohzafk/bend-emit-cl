@@ -98,7 +98,8 @@ module's.
 - **`runtime.lisp`**: the shared runtime in the manifest's package. The image's debug setting applies to this file as well as to Base and the modules.
 - **`NAMES.json`**: the runtime's package and file; then Base and each module in load order,
   with its file, package, source, and the symbols of its public functions, constructors and
-  data types. The emitter does not read it back. `test/conformance.ts --modules <dir>` does:
+  data types. A source is `"Base"` for Base, `bend-lib:<path>` for sources in the Bend library,
+  or relative to the directory of `NAMES.json` otherwise. `test/conformance.ts --modules <dir>` reads it:
   it requires the file, finds the module by its source, loads the files up to the module's own, and
   `namesLoad` makes `ctorName` and `typeName` answer for the module described alone as they
   do in the image.

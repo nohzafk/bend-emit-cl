@@ -11,11 +11,11 @@ import { tld_of } from "../frontend/terms.ts";
 
 // ---- Origins: the Bend def each emitted function comes from ----
 // The header records the source module and line, and the sidecar keeps the
-// file path for backtraces. The checker keeps no position for a def, so the line
+// same module id for backtraces. The checker keeps no position for a def, so the line
 // is found by reading the file the def's module was loaded from; a def found
 // there not exactly once stops the emit. Runtime functions have no origin.
 export type Origin = { def: string; file: string; line: number; variant: string | null };
-type ResolvedOrigin = { mapEntry: Origin; moduleId: string; entry: boolean; twin?: { parent?: string; description: string } };
+type ResolvedOrigin = { mapEntry: Origin; entry: boolean; twin?: { parent?: string; description: string } };
 
 const ORIGIN_SUFFIXES: [RegExp, string | ((twin: string) => string)][] = [
   [/^t(?:p\d+)*(?:r\d+)*$/, "sum as tag and fields"],
@@ -58,7 +58,6 @@ export function originResolver(seen: Map<string, string | null>, pubs: Map<strin
   }
   const stem = (file: string) => path.basename(file, path.extname(file));
   const inputId = stem(C.ROOT_FILE);
-  const rootReal = fs.realpathSync(C.ROOT_DIR);
   // For each file, its lines, and the lines of each def by the name that follows `def`.
   const texts = new Map<string, { lines: string[]; defs: Map<string, number[]> }>();
   const fail = (name: string, why: string): never => die(`no Bend origin for the emitted function ${name}: ${why}`);
@@ -86,11 +85,9 @@ export function originResolver(seen: Map<string, string | null>, pubs: Map<strin
     const re = new RegExp(`^\\s*(?:@unsafe\\s+)?def\\s+${def.replace(/[.]/g, "\\.")}(?![\\w.])`);
     const at = /^[\w.]+$/.test(def) ? (text.defs.get(def) ?? []) : text.lines.flatMap((l, i) => (re.test(l) ? [i + 1] : []));
     if (at.length !== 1) return fail(name, `def ${def} is in ${file} ${at.length} times`);
-    const rel = path.relative(rootReal, file);
-    const shown = rel.startsWith("..") || path.isAbsolute(rel) ? file : rel;
     const variant = variants.length ? variants.join(", ") : null;
     const moduleId = C.IMAGE ? (t.b ? "base" : (C.IMAGE.mods.get(ns)?.id ?? stem(file))) : inputId;
-    return { mapEntry: { def, file: shown, line: at[0], variant }, moduleId, entry };
+    return { mapEntry: { def, file: moduleId, line: at[0], variant }, entry };
   };
   return (name) => {
     const pub = pubs.get(name);
@@ -120,13 +117,13 @@ export function originResolver(seen: Map<string, string | null>, pubs: Map<strin
 export function withOrigins(texts: string[], resolve: (name: string) => ResolvedOrigin, out: Map<string, Origin>): string[] {
   return texts.map((text) =>
     rewriteDefbendOptions(text, ({ name, options }) => {
-      const { mapEntry, moduleId, entry, twin } = resolve(C.IMAGE ? imageFlat(name) : name);
+      const { mapEntry, entry, twin } = resolve(C.IMAGE ? imageFlat(name) : name);
       const sym = name.toUpperCase();
       if (out.has(sym)) die(`two defuns of ${name}`);
       out.set(sym, mapEntry);
       const notes: Form[] = [];
       if (entry) notes.push(":entry");
-      notes.push([":from", clQuoteString(mapEntry.def), clQuoteString(moduleId + ":" + mapEntry.line)]);
+      notes.push([":from", clQuoteString(mapEntry.def), clQuoteString(mapEntry.file + ":" + mapEntry.line)]);
       if (twin) notes.push([":twin", ...(twin.parent === undefined ? [] : [twin.parent]), clQuoteString(twin.description)]);
       return [...options, ...notes];
     }),

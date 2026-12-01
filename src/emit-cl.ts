@@ -31,6 +31,7 @@ export { CLO_APPLY, DUMMY, FV0, PROBES, die, memo, probe } from "./emit-support.
 export type { Dom, Fun, HTerm, Name, Native, Of, Open, Row, Scope, Spine } from "./emit-support.ts";
 export type { Origin } from "./codegen/origins.ts";
 export { NAMES_FILE, type Names } from "./codegen/naming.ts";
+export { resolveSourcePath } from "./frontend/source-path.ts";
 
 // ---- Public Entry Point ----
 

@@ -1,10 +1,10 @@
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { C } from "../context.ts";
 import { die, memo } from "../emit-support.ts";
 import type { Name, Scope } from "../emit-cl.ts";
 import { ctr_live, tld_of } from "../frontend/terms.ts";
+import { bendLib, resolveSourcePath } from "../frontend/source-path.ts";
 import { CL_LOCKED_SYMBOLS } from "./locked-symbols.ts";
 import { CL_OPTIMIZED } from "./templates.ts";
 import { RUNTIME_BUILTINS, WORDS } from "../lower/intrinsics.ts";
@@ -49,28 +49,26 @@ export const BEND_VERSION_FILE = new URL("../../BEND_VERSION", import.meta.url);
 
 // ---- The names of an image ----
 // --image writes NAMES.json beside the files: for Base and for each module its package, its source, and the symbols
-// of its public functions, constructors and data types. The emitter does not read it. The conformance harness
-// does, to call a module as it is in the image and to build the values it takes.
+// of its public functions, constructors and data types. The conformance harness reads it to call a module
+// as it is in the image and to build the values it takes.
 export interface Names {
   runtime: { package: string; file: string }; // loaded first
   // Base, then the modules in load order; a file is under the image's directory. A module's source
-  // is its file's absolute path; Base's is "Base"
+  // is relative to the image directory or starts with "bend-lib:"; Base's is "Base".
   modules: { id: string; file: string; package: string; source: string; pubs: Record<string, string>; ctors: Record<string, string>; types: Record<string, string> }[];
 }
 export const NAMES_FILE = "NAMES.json";
 /** Read the names of the image in dir: ctorName and typeName then answer for a module described alone as they do in the image. */
 export function namesLoad(dir: string): Names {
   const names = JSON.parse(fs.readFileSync(path.join(dir, NAMES_FILE), "utf8")) as Names;
-  C.NAMES = new Map(names.modules.map((m) => [m.source, m]));
+  C.NAMES = new Map(names.modules.map((m) => [m.source === "Base" ? "Base" : resolveSourcePath(dir, m.source), m]));
   return names;
 }
 
-// BendHub's package cache, where Bend reads a "0x<hash>/<path>" module from.
-const BEND_LIB = path.resolve(process.env.BEND_LIB ?? path.join(os.homedir(), ".bend", "lib"));
 // The file of a module key: a hub module ("0x<hash>/<path>") is in BEND_LIB, a local one
 // is relative to the root file's directory.
 function moduleFile(mod: string): string {
-  return /^0x[0-9a-f]+\//.test(mod) ? path.join(BEND_LIB, mod + ".bend") : path.resolve(C.ROOT_DIR, mod + ".bend");
+  return /^0x[0-9a-f]+\//.test(mod) ? path.join(bendLib(), mod + ".bend") : path.resolve(C.ROOT_DIR, mod + ".bend");
 }
 
 // The image's names of the module that has k: an imported module, Base, or the module described itself.

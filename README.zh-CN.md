@@ -57,9 +57,9 @@
 
 默认情况下，每个输出 `.lisp` 都是自包含的单文件（内含运行时、Base 数据类型与全部导入模块）。当需要在**同一个 SBCL 镜像中加载数十个 Bend 核心**并让它们共享类型与数值身份时，用 `--image <manifest> <outdir>` 一次发射整个镜像：
 
-- **输出**：每个模块一个文件、一个 Lisp 包；另有 Base 的文件、共享的 `runtime.lisp`，以及 `NAMES.json`（各模块的文件、包名和公开函数、构造器、类型的符号）。
+- **输出**：每个模块一个文件、一个 Lisp 包；另有 Base 的文件、共享的 `runtime.lisp`，以及 `NAMES.json`（各模块的文件、包名和公开函数、构造器、类型的符号；`modules[].source` 对 Base 为 `"Base"`，库内源码为 `bend-lib:<path>`，其他源码为相对于 `NAMES.json` 所在目录的路径）。
 - **分析**：清单里的所有模块在一次运行中一起分析。各优化 Pass 看得见别的模块的定义：别的模块返回的二元组或记录以多值传回，别的模块的小定义可以内联。
-- **清单**：一个 JSON 文件，给出运行时包名、Base 的包名与文件名，以及按导入顺序排列的模块（`id`、`package`、`source`）。格式见英文 README 的 “The whole image in one run”。
+- **清单**：一个 JSON 文件，给出运行时包名、Base 的包名与文件名，以及按导入顺序排列的模块（`id`、`package`、`source`）。`source` 可以是绝对路径、相对于清单所在目录的路径，或 `bend-lib:<path>`（相对于 `BEND_LIB`，默认为 `~/.bend/lib`）。格式见英文 README 的 “The whole image in one run”。
 
 可使用 `test/conformance.ts --modules <dir>` 对镜像目录中的任意模块执行端到端一致性验证，它读取该目录的 `NAMES.json`。
 
@@ -128,7 +128,7 @@ Options:
 
 `--debug` 仅将文件优化策略从 `(speed 3) (safety 1) (debug 0)` 切为 `(speed 1) (safety 3) (debug 2)`，保持全部优化 Pass 一致，使运行时栈帧完整保留、声明类型全部在运行时校验（`--image` 下模块与运行时一起按调试策略写出；调试模块遇到非调试的运行时会在加载时报错）。
 
-生成的每个 def（一个 `defbend` 形式：名字、带类型的参数、结果类型、函数体）上方均附带 `;; bend: <def> <file>:<line>` 注释，并在同目录生成 `<stem>.map.json`。使用 `src/backtrace.ts` 可直接把 SBCL 回溯翻译回 Bend 源码位置（不向镜像注入额外元数据）：
+生成的每个 def（一个 `defbend` 形式：名字、带类型的参数、结果类型、函数体）均在头部带有 `:from` 选项，并在同目录生成 `<stem>.map.json`。映射条目的 `file` 是模块 ID，不是路径；`file:line` 与头部 `:from` 选项的第二个字符串一致。使用 `src/backtrace.ts` 可直接把 SBCL 回溯翻译回 Bend 源码位置（不向镜像注入额外元数据）：
 
 ```sh
 bun src/backtrace.ts out/core.map.json < backtrace.txt       # 翻译所有匹配的符号名

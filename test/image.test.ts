@@ -386,7 +386,7 @@ test("an image has its runtime's file, and NAMES.json says the files in load ord
     ["c", "c.lisp", "bend.c"],
   ]);
   const c = names.modules[3];
-  expect(c.source).toBe(path.join(FIX, "c.bend"));
+  expect(names.modules.map((m: { source: string }) => m.source)).toEqual(["Base", ...["a.bend", "b.bend", "c.bend"].map((src) => path.relative(dir, path.join(FIX, src)).split(path.sep).join("/"))]);
   expect(c.pubs.total).toBe("total");
   // each of the two records named Out is in its own module's table
   expect(names.modules[1].ctors.Out).toBe("out");
