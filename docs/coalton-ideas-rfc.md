@@ -1,6 +1,6 @@
 # RFC — Optimization ideas borrowed from Coalton
 
-- **Status:** In Progress (Step 0 census complete — §8; Step 1 Candidate 2a `Maybe<T>` niche representation complete & measured — §9; Candidates 2c (fieldless sums as fixnums) and 4 (sealing, load-time globals) complete & measured — §10)
+- **Status:** Complete (Step 0 census — §8; Candidate 2a `Maybe<T>` niche — §9; Candidates 2c fieldless sums as fixnums and 4 sealing & load-time globals — §10; Candidate 1 `mono.ts` counted & deferred to backlog — §11)
 - **Author:** Randall, with Antigravity
 - **Decider:** Randall (open for per-candidate Step 1 scoreboard runs in §6)
 - **Code baseline:** `bend-emit-cl` `52282f1` ([`src/emit-cl.ts`](../src/emit-cl.ts), [`src/pipeline.ts`](../src/pipeline.ts), [`src/ir/`](../src/ir), [`src/lower/`](../src/lower), [`src/pass/`](../src/pass), [`src/codegen/`](../src/codegen)) and `host-app`'s whole-image scoreboard ([`refactor-summary.md`](refactor-summary.md))
