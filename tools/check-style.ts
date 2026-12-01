@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
-// The style check of the TypeScript here (AGENTS.md, "Code style"): bun tools/check-style.ts [--write]
+// The style check of the TypeScript here (AGENTS.md, "Code style"): bun tools/check-style.ts [--write] [--root <dir> <dir>...]
 // It runs the formatter (biome.json: it settles indentation, quotes and where a statement breaks), then checks
 // the two things the formatter does not hold: a definition's head is one line, and an import is one line.
 // With --write the formatter rewrites the files first. Exit 1 names each line that fails.
+// With --root it checks another repository by the same rules: that root's biome.json and node_modules, and the directories named after it.
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const DIRS = ["src", "test", "bench", "tools"];
 
@@ -43,13 +44,15 @@ export function fault(lines: string[], i: number): string | undefined {
 }
 
 if (import.meta.main) {
-  const root = join(import.meta.dir, "..");
+  const at = process.argv.indexOf("--root");
+  const root = at < 0 ? join(import.meta.dir, "..") : resolve(process.argv[at + 1]!);
+  const dirs = at < 0 ? DIRS : process.argv.slice(at + 2).filter((a) => !a.startsWith("--"));
   const write = process.argv.includes("--write");
-  const biome = Bun.spawnSync([join(root, "node_modules/.bin/biome"), "format", ...(write ? ["--write"] : []), ...DIRS], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  const biome = Bun.spawnSync([join(root, "node_modules/.bin/biome"), "format", ...(write ? ["--write"] : []), ...dirs], { cwd: root, stdout: "pipe", stderr: "pipe" });
   const formatted = biome.exitCode === 0;
-  if (!formatted) process.stderr.write(biome.stdout.toString() + biome.stderr.toString() + "check-style: the formatter would change files: bun tools/check-style.ts --write\n");
+  if (!formatted) process.stderr.write(biome.stdout.toString() + biome.stderr.toString() + "check-style: the formatter would change files: run this check with --write\n");
 
-  const listed = Bun.spawnSync(["git", "ls-files", ...DIRS], { cwd: root, stdout: "pipe" }).stdout.toString();
+  const listed = Bun.spawnSync(["git", "ls-files", ...dirs], { cwd: root, stdout: "pipe" }).stdout.toString();
   const files = listed.split("\n").filter((f) => f.endsWith(".ts") && !f.startsWith("test/fixtures/"));
 
   let faults = 0;
