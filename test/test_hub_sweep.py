@@ -70,7 +70,7 @@ def test_replay_is_exact_and_fresh(hub, tmp_path, monkeypatch, capsys):
     original = (tmp_path / "out/results.jsonl").read_bytes()
     compared = []
 
-    def compare(work, emitter, env, cases, timeout, jobs, eligible):
+    def compare(work, emitter, env, cases, timeout, budget, jobs, eligible):
         assert Path(work).parent == tmp_path
         compared.extend((r["name"], r["file"]) for r in eligible)
 
