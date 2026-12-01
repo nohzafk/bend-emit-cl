@@ -360,7 +360,7 @@ Measured with bend 2.0.40, SBCL 2.6.10 and Bun 1.4.5 on an Apple M3 Max.
 
 ### BendHub's Pure Packages
 
-[`bench/hub-sweep.py`](../bench/hub-sweep.py) fetches every package of the hub that carries no native code, itself or through an import, at its latest version, emits it, and compiles and loads the Lisp in SBCL. Nothing is run: the sweep says the output compiles, not that it computes what bend does. A package with an entry file is one unit; one without is emitted file by file, without its laws, proofs, tests, benchmarks and examples.
+[`tools/hub/hub-sweep.py`](../tools/hub/hub-sweep.py) fetches every package of the hub that carries no native code, itself or through an import, at its latest version, emits it, and compiles and loads the Lisp in SBCL. Nothing is run: the sweep says the output compiles, not that it computes what bend does. A package with an entry file is one unit; one without is emitted file by file, without its laws, proofs, tests, benchmarks and examples.
 
 Run on 2026-11-22 with bend 2.0.40 and SBCL 2.6.10: 147 pure packages of the hub's 234 names, one of them with law files only; 573 units of 146 packages, 146 MB of Lisp, 192,081 defuns. A package counts as its worst unit.
 

@@ -1,4 +1,4 @@
-// bun bench/gen-same.ts <dir-a> <dir-b>
+// bun tools/gen-same.ts <dir-a> <dir-b>
 // Says whether two generated trees hold the same Lisp. A .lisp file is compared as the list of
 // s-expressions it reads as, so blanks, line breaks and comments do not count; every other
 // file is compared byte for byte. Prints one line for each file that differs or is in one tree
@@ -57,7 +57,7 @@ export function compare(dirA: string, dirB: string): { files: number; lines: str
 if (import.meta.main) {
   const dirs = process.argv.slice(2);
   if (dirs.length !== 2) {
-    console.error("usage: bun bench/gen-same.ts <dir-a> <dir-b>");
+    console.error("usage: bun tools/gen-same.ts <dir-a> <dir-b>");
     process.exit(2);
   }
   for (const d of dirs) {

@@ -1,5 +1,5 @@
 #!/bin/sh
-# score-notes.sh <gen-dir> [--raw <file>] [--policy file|speed3]
+# notes.sh <gen-dir> [--raw <file>] [--policy file|speed3]
 # Compiles and loads every module of <gen-dir> (ORDER and <id>.lisp, as bend-emit-cl writes
 # them) in one SBCL, and prints a table, tab-separated, one row per module and a TOTAL:
 #   module  compile_s  fasl_bytes  notes  warnings
@@ -48,7 +48,7 @@ while IFS= read -r id || [ -n "$id" ]; do
 done < "$gen/ORDER"
 # shellcheck disable=SC2086
 if SCORE_GEN=$tmp/src SCORE_TEMP=$tmp SCORE_POLICY=$policy "$SBCL" ${SBCL_OPTS:-} --noinform --non-interactive --no-sysinit --no-userinit \
-     --load "$(dirname "$0")/score-notes.lisp" > "$tmp/log" 2>&1 && [ -f "$tmp/table" ]; then
+     --load "$(dirname "$0")/notes.lisp" > "$tmp/log" 2>&1 && [ -f "$tmp/table" ]; then
   cat "$tmp/table"
   [ -z "$raw" ] || cp "$tmp/raw" "$raw"
 else

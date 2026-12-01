@@ -1514,7 +1514,7 @@ async function lispRun(sel: Sel, caseSecs = CASE_SECS, retry = false): Promise<L
     return { vals: [sel[0].js.map(() => NOT_ASKED)], out: "", err: "", code: 0, ms: 0 };
   }
   fs.writeFileSync(lispFile, lispSrc(sel, !compiled, caseSecs, retry));
-  // The heap is the one bench/hub-sweep.py compiles with: SBCL's default does not hold the compiling of a
+  // The heap is the one tools/hub/hub-sweep.py compiles with: SBCL's default does not hold the compiling of a
   // large core. bend keeps its own deep stack; a non-tail recursion as deep as a
   // generated Nat (merges, 65535 levels) exhausts SBCL's 2 MB default, fatally.
   const waitLine = (line: string) => {

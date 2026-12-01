@@ -1,4 +1,4 @@
-// bun bench/score-names.ts <gen-dir> [--against <gen-dir>]
+// bun bench/score/names.ts <gen-dir> [--against <gen-dir>]
 // Lists the names hand-written Lisp can refer to in a generated directory. Each row is
 // module, kind, name, detail (tab-separated). Names beginning with $ are omitted.
 //   order    module id                              1-based position in ORDER
@@ -20,7 +20,7 @@
 // Exit 0: listed successfully or equal; 1: different; 2: bad arguments or missing path.
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { defForm, printForm as print, readLisp, type Form } from "../src/codegen/def-text.ts";
+import { defForm, printForm as print, readLisp, type Form } from "../../src/codegen/def-text.ts";
 
 function designator(form: Form | undefined): string {
   const name = print(form);
@@ -191,7 +191,7 @@ function only(a: string[], b: string[]): string[] {
 if (import.meta.main) {
   const [dir, option, against, ...extra] = process.argv.slice(2);
   if (!dir || (option !== undefined && (option !== "--against" || !against || extra.length))) {
-    console.error("Usage: bun bench/score-names.ts <gen-dir> [--against <gen-dir>]");
+    console.error("Usage: bun bench/score/names.ts <gen-dir> [--against <gen-dir>]");
     process.exit(2);
   }
   try {

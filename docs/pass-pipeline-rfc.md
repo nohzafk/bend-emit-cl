@@ -191,7 +191,7 @@ HTerm → 甲
 2. 对这几个 def 手写 P、R 前后的 IR。写不通的地方是 IR 缺的东西。若 P 在前在 `dfas` 上
    写不通，退回“R、P 都在乙，R 在前”。
 
-两项都做了。第 1 项是 `bench/score-defs.ts` 和一份 46 个 def 的清单（进 host-app 的
+两项都做了。第 1 项是 `bench/score/defs.ts` 和一份 46 个 def 的清单（进 host-app 的
 `tools/score`）；被拒顺序的输出过不了这份清单。第 2 项在 `pass-pipeline-walkthrough.md`：
 四个 def 都写得通，列出了甲缺的 8 样东西。
 

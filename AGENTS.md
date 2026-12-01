@@ -17,9 +17,9 @@ Wall time on the development machine (Apple M3 Max), idle.
 | Unit tests | `bun test/unit.ts` | 45 s |
 | Unit tests and fixtures against Bend | `./test.sh` | 10 min |
 | The host's cores against Bend | `bun harness/gen/run-all.ts` in host-app | 2 min |
-| BendHub packages compile | `bench/hub-sweep.py <dir>` | 5 min |
-| Image benchmark, two emitters in turn | `tools/image-bench/bench.sh` in host-app, twice each | 5 min |
-| BendHub packages by value | `bench/hub-sweep.py <dir> --run` | hours: only when the user asks |
+| BendHub packages compile | `tools/hub/hub-sweep.py <dir>` | 5 min |
+| Image benchmark, two emitters in turn | `bench/image/bench.sh` in host-app, twice each | 5 min |
+| BendHub packages by value | `tools/hub/hub-sweep.py <dir> --run` | hours: only when the user asks |
 
 ### Rules
 

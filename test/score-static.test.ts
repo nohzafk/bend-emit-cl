@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const cli = join(import.meta.dir, "../bench/score-static.ts");
+const cli = join(import.meta.dir, "../bench/score/static.ts");
 let dir: string;
 let gen: string;
 

@@ -275,7 +275,7 @@ W1 写了名字清单脚本，并用切换前的镜像自检。
 | 步 | 做什么 | 完成的判据 |
 |---|---|---|
 | W0 | 已做，结果在第 1 节。把 81 个模块当一个程序发成一个包，量发射的时间和内存、各 pass 的应用数，并在它上面跑基准。原计划给 toml、hash、wire 各加一条 `whole` lane，改成了直接量不摇树的整镜像，所以没有加 | 一张表；据此决定继续、缩小范围或停下 |
-| W1 | 已做。清单输入（`src/frontend/load.ts`）；名字按模块分配（`codegen/naming.ts` 的 `Image`、`fnSym`）；名字清单脚本 `bench/score-names.ts`。`Def.module`、`Unit.modules` 从 `C.IMAGE` 填，打印器读的是 `C.IMAGE` | 名字清单对今天的镜像自检通过。按模块发射的输出有 8 个文件变了，见下 |
+| W1 | 已做。清单输入（`src/frontend/load.ts`）；名字按模块分配（`codegen/naming.ts` 的 `Image`、`fnSym`）；名字清单脚本 `bench/score/names.ts`。`Def.module`、`Unit.modules` 从 `C.IMAGE` 填，打印器读的是 `C.IMAGE` | 名字清单对今天的镜像自检通过。按模块发射的输出有 8 个文件变了，见下 |
 | W2 | 已做。`--image` 发出每个模块的文件、Lisp 包及其公开符号、`.map.json` 和 `base.lisp`；实例和孪生按第 3 节归属；`HUGE_UNIT_DEFS` 按模块计 | 名字清单 64,155 行与今天的镜像相同；镜像在 SBCL 里编译载入；`test.sh` 过；基准 31 个负载答案相同 |
 | W3 | 已做。host-app 的 `emit-all.ts` 生成清单并调用一次 `--image`；`build.sh` 检查宿主不造 thunk、不调用内部定义 | 64,155 个宿主可引用的名字相同；71 个 core 的结果与 bend 相同；`./check.sh` 过，测量见下 |
 | W4 | 已做。删除按模块单独发射：`--iface`、`--exports`、`--base`、`--base-package`、`--runtime`、`--runtime-package`、`.iface.json` 的读写和指纹、外部定义和导出表、`test/iface.test.ts`；保留独立 core 和 `--image` | 两种保留方式写出的 285 个文件在删除前后逐字节相同；275 个单元测试和 `./test.sh` 通过，见下 |
@@ -296,7 +296,7 @@ W1 写了名字清单脚本，并用切换前的镜像自检。
 | 造 thunk 的地方 | 765 | 536 |
 | 读可能是 thunk 的参数的地方 | 992 | 680 |
 
-逐个定义比（`bench/score-defs.ts`，17,886 个定义名字全部对得上）：297 个不同，其中 51 个多了孪生，
+逐个定义比（`bench/score/defs.ts`，17,886 个定义名字全部对得上）：297 个不同，其中 51 个多了孪生，
 其余是 thunk、`bforce` 或构造记录的地方变少；没有一个定义丢了循环、多了 thunk 或少了孪生。
 游标清单通过。
 

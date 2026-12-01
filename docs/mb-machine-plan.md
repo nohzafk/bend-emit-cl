@@ -41,7 +41,7 @@
 ## 读取 Lisp 文本的位置
 
 - `inlineCallsIn` 从已打印的函数体找出可声明 `notinline` 的被调函数；`identSet` 为非循环体收集标识符，以确定 `ignorable`。
-- 设置 `BEND_EMIT_IR_CHECK` 时，发射器将节点的打印文本读回，与节点形式比较。下降时 `hold` 比较值的打印文本以共用符合条件的绑定。基准脚本 score-defs.ts 和 score-static.ts 读取发射文件。
+- 设置 `BEND_EMIT_IR_CHECK` 时，发射器将节点的打印文本读回，与节点形式比较。下降时 `hold` 比较值的打印文本以共用符合条件的绑定。基准脚本 bench/score/defs.ts 和 bench/score/static.ts 读取发射文件。
 - `STRICT_OPS` 分析内建运算的 Lisp 形式；运算模板不是 def 的打印文本。
 
 ### 测试

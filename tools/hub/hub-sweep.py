@@ -5,7 +5,7 @@
 # ///
 """Emit the pure packages of BendHub and compile what comes out in SBCL.
 
-    bench/hub-sweep.py <work-dir> [--emitter DIR] [--jobs N] [--only TEXT | --unit PACKAGE FILE] [--refresh]
+    tools/hub/hub-sweep.py <work-dir> [--emitter DIR] [--jobs N] [--only TEXT | --unit PACKAGE FILE] [--refresh]
         [--run] [--cases N] [--run-timeout SECONDS]
 
 A package is pure when neither it nor a package it imports carries native code; of each
@@ -356,7 +356,7 @@ def main() -> int:
         description="Emit BendHub's pure packages and compile them in SBCL."
     )
     ap.add_argument("work")
-    ap.add_argument("--emitter", default=os.path.dirname(HERE))
+    ap.add_argument("--emitter", default=os.path.dirname(os.path.dirname(HERE)))
     ap.add_argument("--jobs", type=int, default=8)
     selection = ap.add_mutually_exclusive_group()
     selection.add_argument(

@@ -1,4 +1,4 @@
-// bun bench/score-diff.ts <a> <b> [--time <fraction>]
+// bun bench/score/diff.ts <a> <b> [--time <fraction>]
 // What changed between two scoreboards. <a> and <b> are two directories (their tables of the
 // same name are compared, and their meta.txt), or two tables. A table is a .tsv file with a
 // header; a file named *.raw.tsv is not one. The columns module, pass, workload, reason, def
@@ -129,7 +129,7 @@ if (import.meta.main) {
   const [a, b] = pos;
   const kind = (p: string): string => (fs.existsSync(p) ? (fs.statSync(p).isDirectory() ? "dir" : "file") : "none");
   if (!a || !b || pos.length !== 2 || !(time >= 0)) {
-    console.error("usage: bun bench/score-diff.ts <a> <b> [--time <fraction>]");
+    console.error("usage: bun bench/score/diff.ts <a> <b> [--time <fraction>]");
     process.exit(2);
   }
   for (const p of [a, b])

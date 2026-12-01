@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { compare, sameFile } from "../bench/gen-same.ts";
+import { compare, sameFile } from "../tools/gen-same.ts";
 
 const buf = (s: string) => Buffer.from(s);
 

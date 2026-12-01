@@ -216,14 +216,14 @@ Using Bend 2's built-in `~` binders (`for ~T`) in user code avoids emitter chang
 
 Follow the [`refactor-plan.md`](refactor-plan.md#L18-L29) discipline (**measure first, change one pass at a time, never relax semantics**):
 
-1. **Step 0 — Static IR & Allocation Census: Done (see §8, [`bench/coalton-step0.ts`](../bench/coalton-step0.ts), [`bench/fetch-hub-units.ts`](../bench/fetch-hub-units.ts)).**
+1. **Step 0 — Static IR & Allocation Census: Done (see §8, [`tools/coalton-step0.ts`](../tools/coalton-step0.ts), [`tools/hub/fetch-hub-units.ts`](../tools/hub/fetch-hub-units.ts)).**
    Measured reachable post-pass Value IR across `host-app`'s 81-module image, `bench/{regex,text,hash,crypto}`, and 158 pure BendHub packages (`584` units), plus `host-app/harness/*.lisp`.
 2. **Step 1 — Prototype one candidate per isolated worktree (`.worktrees/<name>`):**
    Build in the Step 0 priority order (§8.3): **Candidate 2a (`Maybe<T>`)** -> **Candidate 1 (`mono.ts`)** -> **Candidate 2c (`:enum`) & Candidate 4 (`freeze-type`)**; defer **Candidate 3** (ML/tensor workloads only), **Candidate 2b**, and **`<= 62b` packing**.
 3. **Step 2 — Verification & Scoreboard Gate (per candidate, under `AGENTS.md` budgets):**
    - Check `uptime` first; run alternating timing rounds (`tools/image-bench/bench.sh`, 5 min budget) when measuring speed.
-   - Correctness gate: `bun test/unit.ts` (45 s), `./test.sh` (10 min), `./variants.sh`, `bun harness/gen/run-all.ts` (2 min), `host-app` `./check.sh` (2 min), and `bench/hub-sweep.py` (5 min).
-   - Scoreboard gate: `tools/score/run.sh` + `bench/score-diff.ts` comparing bytes allocated, wall time, FASL bytes, compile time, and `speed 3` compiler notes.
+   - Correctness gate: `bun test/unit.ts` (45 s), `./test.sh` (10 min), `./variants.sh`, `bun harness/gen/run-all.ts` (2 min), `host-app` `./check.sh` (2 min), and `tools/hub/hub-sweep.py` (5 min).
+   - Scoreboard gate: `tools/score/run.sh` + `bench/score/diff.ts` comparing bytes allocated, wall time, FASL bytes, compile time, and `speed 3` compiler notes.
    - Any candidate that fails to move allocation or time beyond the 7–12% measurement noise floor is recorded in [`ir-pass-backlog.md`](ir-pass-backlog.md) and not merged.
 
 ---
@@ -244,11 +244,11 @@ Follow the [`refactor-plan.md`](refactor-plan.md#L18-L29) discipline (**measure 
 
 ## 8) Step 0 Census Results (Measured on `52282f1`)
 
-Measured by running [`bench/coalton-step0.ts`](../bench/coalton-step0.ts) on the post-pass live Value IR (`PIPELINE` stages 0–8, with `pruneBase = true` on `host-app`'s `harness/gen/IMAGE.json`) and scanning all 85 hand-written `.lisp` files in `host-app/harness/` (excluding `harness/gen/`).
+Measured by running [`tools/coalton-step0.ts`](../tools/coalton-step0.ts) on the post-pass live Value IR (`PIPELINE` stages 0–8, with `pruneBase = true` on `host-app`'s `harness/gen/IMAGE.json`) and scanning all 85 hand-written `.lisp` files in `host-app/harness/` (excluding `harness/gen/`).
 
 ### 8.1 Summary Table Across `image`, Benchmarks, and BendHub
 
-Measured across `image` (81 modules), the 6 benchmark cores, and all **158 pure BendHub packages** (`584` units fetched via [`bench/fetch-hub-units.ts`](../bench/fetch-hub-units.ts): **`549` ok**, `30` `bend_fail` rejected by Bend 2.0.40, `3` `emit_refused` (`bend-ml-tensor-gpu`, `bendtorch-gpu`, `bend-visgraph`), `2` `timeout` past 25 s (`bend-osdev-crypto`, `bend-osdev-gf`)). `bendhub-all` deduplicates across canonical `<hash>/<file>` source files (excluding `Base`); `bendhub-lib` additionally excludes `spec/` proof-specification files.
+Measured across `image` (81 modules), the 6 benchmark cores, and all **158 pure BendHub packages** (`584` units fetched via [`tools/hub/fetch-hub-units.ts`](../tools/hub/fetch-hub-units.ts): **`549` ok**, `30` `bend_fail` rejected by Bend 2.0.40, `3` `emit_refused` (`bend-ml-tensor-gpu`, `bendtorch-gpu`, `bend-visgraph`), `2` `timeout` past 25 s (`bend-osdev-crypto`, `bend-osdev-gf`)). `bendhub-all` deduplicates across canonical `<hash>/<file>` source files (excluding `Base`); `bendhub-lib` additionally excludes `spec/` proof-specification files.
 
 | Target | `reachDefs` | `liveDefs` | `preHof` → `liveHof` | `liveApply` | `polyDefs` | `polyCalls` (`conc`) | `Some` Make (`conc` / `any`) | `Maybe` Match (`conc` / `any`) | 1-fld Wrap Makes | Enum Matches (`>=3` ctors) | `<=62b` Pack Makes | Param ADT Makes |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -317,12 +317,12 @@ Option `2a-ii` (universal niche representation) was implemented in [`src/lower/h
 |---|---:|---:|---:|
 | Emitted Lisp code bytes (81 modules + runtime + Base) | `6,754,503` | `6,710,708` | **`-43,795 B` (`-43.8 KB`)** |
 | Emitted Lisp code bytes (`--whole` `regex`) | `1,921,532` | `1,917,869` | **`-3,663 B` (`-3.7 KB`)** |
-| FASL bytes (`file` policy, `score-notes.sh`) | `30,441,750` | `30,082,567` | **`-359,183 B` (`-359.2 KB`, `-1.18%`)** |
-| FASL bytes (`speed3` policy, `score-notes.sh`) | `30,428,462` | `30,069,271` | **`-359,191 B` (`-359.2 KB`, `-1.18%`)** |
+| FASL bytes (`file` policy, `bench/score/notes.sh`) | `30,441,750` | `30,082,567` | **`-359,183 B` (`-359.2 KB`, `-1.18%`)** |
+| FASL bytes (`speed3` policy, `bench/score/notes.sh`) | `30,428,462` | `30,069,271` | **`-359,191 B` (`-359.2 KB`, `-1.18%`)** |
 | FASL bytes (`--whole` `regex`) | `4,996,309` | `4,915,736` | **`-80,573 B` (`-80.6 KB`, `-1.61%`)** |
 | SBCL compile time (`file` / `speed3`) | `25.46 s` / `25.51 s` | `24.94 s` / `24.85 s` | **`-0.52 s` / `-0.66 s`** |
 | SBCL compiler notes (`speed 3`) / warnings | `384` / `0` | `384` / `0` | **`0` / `0`** |
-| `defs-keep.tsv` (`score-defs.ts --check`) | PASS | PASS | **0 regressions** |
+| `defs-keep.tsv` (`bench/score/defs.ts --check`) | PASS | PASS | **0 regressions** |
 
 **`image-bench` 2x alternating runtime & allocation (`5` runs/workload x `2` alternating rounds, Apple M3 Max idle, best ms across rounds, all answers identical across all 6 lanes):**
 
@@ -344,7 +344,7 @@ Option `2a-ii` (universal niche representation) was implemented in [`src/lower/h
 **Correctness gates passed:**
 - `./test.sh`: `970` functions (`849` compared, `12,534` equal, `0` differ, `0 s` waited) + new unit test verifying `0` bytes allocated over `100,000` `Maybe<U32>` iterations, depth-2/depth-3 nested `Maybe`, polymorphic `Maybe.pure` / `Maybe.default`, `frame-loop`, and host `typep` / `bend-some-p` / `bend-some-value`.
 - `host-app` host cores against Bend: **`74 / 74` cores equal (`0` differ)**.
-- BendHub compile sweep (`bench/hub-sweep.py`): **`550 SBCL_CLEAN`**, `1` pre-existing `SBCL_STYLE_WARN` (`bend-ml-bpe-tokenizer`), **`0 SBCL_WARN`**, **`0 SBCL_ERROR`**, **`0 EMIT_CL_FAIL`** across `194,406` defuns.
+- BendHub compile sweep (`tools/hub/hub-sweep.py`): **`550 SBCL_CLEAN`**, `1` pre-existing `SBCL_STYLE_WARN` (`bend-ml-bpe-tokenizer`), **`0 SBCL_WARN`**, **`0 SBCL_ERROR`**, **`0 EMIT_CL_FAIL`** across `194,406` defuns.
 
 ---
 
@@ -381,7 +381,7 @@ Workloads, best of the two rounds, `file` policy:
 
 - All 31 workloads give the same result in every lane and round, and none allocates a different number of bytes.
 - Over the 26 workloads of 1 ms or more the geometric mean is `0.984x` (`file`) and `0.985x` (`speed3`). The single-pattern regex rows move between `0.94x` and `1.07x` at 4–5 ms each, which two rounds on a machine that was not idle do not resolve; `toml` is the one row outside that band.
-- Not measured here: the `--whole` regex lane, and each candidate alone. An earlier `bench/score-notes.sh` run on the same emitted files gave Candidate 4 alone `28,707,945` FASL bytes and `384` `speed 3` notes, and 2c + 4 `383` notes and `0` warnings; it also gave 2c + 4 a build of `27.3 s` against `25.0 s`, which the four builds above do not show.
+- Not measured here: the `--whole` regex lane, and each candidate alone. An earlier `bench/score/notes.sh` run on the same emitted files gave Candidate 4 alone `28,707,945` FASL bytes and `384` `speed 3` notes, and 2c + 4 `383` notes and `0` warnings; it also gave 2c + 4 a build of `27.3 s` against `25.0 s`, which the four builds above do not show.
 
 ### 10.3 Checks Passed
 
@@ -395,7 +395,7 @@ Workloads, best of the two rounds, `file` policy:
 
 ## 11) Candidate 1 (`mono.ts`) — Not Built, Recorded in the Backlog
 
-Decided after the census was run again on `1cd4930` (`bun bench/coalton-step0.ts`), before any code: no timed workload can show the pass's gain, so by the gate of §6 it would not be merged. The entry is in [`ir-pass-backlog.md`](ir-pass-backlog.md), "Monomorphization and specialization on a function argument (measured, not done)".
+Decided after the census was run again on `1cd4930` (`bun tools/coalton-step0.ts`), before any code: no timed workload can show the pass's gain, so by the gate of §6 it would not be merged. The entry is in [`ir-pass-backlog.md`](ir-pass-backlog.md), "Monomorphization and specialization on a function argument (measured, not done)".
 
 - **The function-argument half:** the first targets in `image` are `toolscript/sched:seq` (14 calls) and the toml package's `wf.then` (10). Both are emitted as `:inline` defs whose body is one `funcall` of the parameter, and a call that passes a `lambda` written there is SBCL's to open. That SBCL opens them was read from the emitted Lisp and is not confirmed by a disassembly. The other calls pass a variable, which no specialization reaches.
 - **The type half:** `List.replicate` (14 calls in `image`, 8 in `regex`) builds tables once. `Maybe.default` and `Maybe.pure` no longer make a `Some` after §9; what their calls still cost was not read. What is left in `image` is about 13 calls of `Int.ext`, `Int.shl`, `Int.shr` and `Word.or` with `W64` arguments.

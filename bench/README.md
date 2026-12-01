@@ -9,12 +9,13 @@
 | [`regex/`](regex/README.md) | bend-kit's `regex`: a differential test against Go's `regexp`, and speed of emitted Lisp against native Bend and cl-ppcre. |
 | [`text/`](text/README.md) | bend-kit's text packages (JSON, CSV and Markdown): native Bend and emitted Lisp. |
 | `qlfile`, `qlfile.lock`, `bench-refs.asd` | Reference libraries for the crypto, hash and regex benchmarks; run `qlot install` once in `bench/` to populate the ignored `bench/.qlot`. |
-| `hub-sweep.py` | See [BendHub's pure packages](#bendhubs-pure-packages). |
-| `score-static.ts`, `score-passes.ts`, `score-defs.ts`, `score-names.ts`, `score-diff.ts`, `score-notes.sh`, `gen-same.ts` | Counts and comparisons of emitted output; each says what it does at its head. |
+| `score/` | Counts and comparisons of emitted output (`static.ts`, `passes.ts`, `defs.ts`, `names.ts`, `notes.sh`, `diff.ts`); each says what it does at its head. |
+
+What is not a benchmark is in `tools/`: `tools/hub/hub-sweep.py` (see [BendHub's pure packages](#bendhubs-pure-packages)) and `tools/gen-same.ts`, which says whether two generated trees hold the same Lisp.
 
 ## BendHub's pure packages
 
-`bench/hub-sweep.py <work-dir>` emits every pure package of the hub and compiles
+`tools/hub/hub-sweep.py <work-dir>` emits every pure package of the hub and compiles
 the output in SBCL. It needs the network the first time: what it fetches stays in
 `<work-dir>` (about 60 MB), and a unit that has a result is not run again. The
 header of the script lists the outcomes; the last run is in
@@ -42,7 +43,7 @@ without `--refresh` to keep the same package versions, and the original `--cases
 count to generate the same inputs.
 
 ```sh
-bench/hub-sweep.py "$work" --run --unit bend-collections spec/crypto/poly1305.bend
+tools/hub/hub-sweep.py "$work" --run --unit bend-collections spec/crypto/poly1305.bend
 ```
 
 The runner prints the count, paths and hashes before it fetches package bodies

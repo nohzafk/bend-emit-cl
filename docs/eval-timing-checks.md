@@ -130,7 +130,7 @@ it makes the value phase (`fun_live`, `ctr_live`, `let_live`).
 
 ## 4. BendHub
 
-`bench/hub-sweep.py` with the variable: 573 units of 146 packages, each in the class it had
+`tools/hub/hub-sweep.py` with the variable: 573 units of 146 packages, each in the class it had
 without it (548 clean, 1 style warning, 3 refused by the emitter as documented, 21 that
 `bend` rejects). The Lisp is 0.1% smaller; 8,536 places that made a thunk make none.
 

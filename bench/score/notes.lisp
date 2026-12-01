@@ -1,5 +1,5 @@
 ;;;; Compile and load every module of a generated directory in this image, and write what
-;;;; the compiler said about each. score-notes.sh runs this file and sets:
+;;;; the compiler said about each. notes.sh runs this file and sets:
 ;;;;   SCORE_GEN   the directory that holds ORDER and each module's Lisp
 ;;;;   SCORE_TEMP  a scratch directory with an empty fasl/ in it; this file writes there
 ;;;;               table (one row per module), raw (one row per note), and on a failure

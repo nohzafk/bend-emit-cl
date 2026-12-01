@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { diffPaths, diffTables, differs, readMeta, readTable, tolerance } from "../bench/score-diff";
+import { diffPaths, diffTables, differs, readMeta, readTable, tolerance } from "../bench/score/diff";
 
 const board = (files: Record<string, string>): string => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "score-diff-"));
@@ -77,7 +77,7 @@ test("two directories: the tables of the same name, meta.txt first, raw tables l
 });
 
 test("a call it cannot read exits 2", () => {
-  const run = (...args: string[]) => Bun.spawnSync([process.execPath, path.join(import.meta.dir, "..", "bench", "score-diff.ts"), ...args]);
+  const run = (...args: string[]) => Bun.spawnSync([process.execPath, path.join(import.meta.dir, "..", "bench", "score", "diff.ts"), ...args]);
   const a = board({ "static.tsv": tsv(["module", "bytes"], ["base", "10"]) });
   expect(run(a).exitCode).toBe(2);
   expect(run(a, path.join(a, "none")).exitCode).toBe(2);

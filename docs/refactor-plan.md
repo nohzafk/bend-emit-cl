@@ -20,7 +20,7 @@
 1. **语义不变。** 不改变 Bend 2 的按需求值、线性类型（`is Type`、`Array`）的安全性、`F32` 的 IEEE-754 行为、`Nat` 超过 `2^48-1` 时的报错。按需求值包括“一个实参只在用到它的路径上求值”：提前求值会改变代价，也会改变 `Nat` 上限报错出现的时机。
 2. **先量后改。** 每个任务开始前和结束后各跑一次记分牌（阶段 0），在合入说明里给出差值。没有记分牌数字的优化不合入。
 3. **IR 与打印的边界。** Pass 读写 IR，打印器一次生成每个 def 的 Lisp。
-4. **判行为，不判输出文本。** 一步改动的判据是：生成的代码算出同样的结果，并且不变慢。具体四项：emitter 的测试（`bun test ./test`，含对 Bend 自己运行结果的一致性测试 `test/conformance.ts`）；host-app 的 `check.sh`；记分牌上分配量不升、时间在噪声内、各 lane 答案一致；每个 pass 在 IR 上有自己的测试，其中写明它必须改写哪些 def。`bench/gen-same.ts` 留作工具：它列出哪些 def 的输出变了，供阅读，不作判据。A1 和 IR 的第 1 到 4 步是纯搬运，当时按“输出不变”判；从 IR 第 5 步起不再要求。
+4. **判行为，不判输出文本。** 一步改动的判据是：生成的代码算出同样的结果，并且不变慢。具体四项：emitter 的测试（`bun test ./test`，含对 Bend 自己运行结果的一致性测试 `test/conformance.ts`）；host-app 的 `check.sh`；记分牌上分配量不升、时间在噪声内、各 lane 答案一致；每个 pass 在 IR 上有自己的测试，其中写明它必须改写哪些 def。`tools/gen-same.ts` 留作工具：它列出哪些 def 的输出变了，供阅读，不作判据。A1 和 IR 的第 1 到 4 步是纯搬运，当时按“输出不变”判；从 IR 第 5 步起不再要求。
 5. **一个任务一个分支。** 在 `.worktrees/<分支名>` 里做，独立验证，独立合入。并发和就地改写类的改动在合入前过一次独立评审。
 6. **非目标。**
    - 不写 C、LLVM 或机器码后端。
@@ -103,13 +103,13 @@ Lisp 文件
 
 **已完成。** 记分牌对一个 emitter 检出给出一组表。之后每个任务用它报差值。
 
-- **T0.1 静态计数**：`bench/score-static.ts <生成目录>`。每个模块一行：字节（不计 `;; bend:` 出处行）、`defun` 数、`bforce` 处数、`make-bthunk` 处数、`ecase $pc` 处数、跨包调用处数（总数、其中到 base 的）。
-- **T0.2 SBCL 计数**：`bench/score-notes.sh <生成目录> [--policy speed3] [--raw <文件>]`。按 `ORDER` 编译并载入每个文件。每个模块一行：编译秒数、fasl 字节、`compiler-note` 条数。原始表每条 note 一行（模块、所在函数、note 文本）。
-- **T0.3 pass 计数**：`bench/score-passes.ts <报告目录> [--by-module | --reasons]`。报告目录由 host-app 的 `emit-all.ts --emitter <检出> --report <目录>` 写出。
+- **T0.1 静态计数**：`bench/score/static.ts <生成目录>`。每个模块一行：字节（不计 `;; bend:` 出处行）、`defun` 数、`bforce` 处数、`make-bthunk` 处数、`ecase $pc` 处数、跨包调用处数（总数、其中到 base 的）。
+- **T0.2 SBCL 计数**：`bench/score/notes.sh <生成目录> [--policy speed3] [--raw <文件>]`。按 `ORDER` 编译并载入每个文件。每个模块一行：编译秒数、fasl 字节、`compiler-note` 条数。原始表每条 note 一行（模块、所在函数、note 文本）。
+- **T0.3 pass 计数**：`bench/score/passes.ts <报告目录> [--by-module | --reasons]`。报告目录由 host-app 的 `emit-all.ts --emitter <检出> --report <目录>` 写出。
 - **T0.4 动态基准**：host-app 的 `tools/image-bench/bench.sh`。按生产的方式构建（按 `ORDER` 逐文件编译），在载入的模块上跑 regex、toml、hash、wire 四类负载，走宿主调用的入口。三条 lane：`file`（文件自己声明的策略，即生产现状）、`speed3`（构建前全局 `proclaim`）、`whole`（regex 整程序发射，只跑 regex 负载）。
-- **T0.5 基线和差值**：host-app 的 `tools/score/run.sh <输出目录> [--emitter <检出>]` 用指定的 emitter 把镜像发射到临时目录，写出上面四类表和 `meta.txt`（各版本和机器）。`bench/score-diff.ts <a> <b>` 比较两份记分牌，只列出变了的值。基线在 host-app 的 `tools/score/baseline`，emitter 是 `3df719e`（`src` 与 `0e3ba61` 相同）。
+- **T0.5 基线和差值**：host-app 的 `tools/score/run.sh <输出目录> [--emitter <检出>]` 用指定的 emitter 把镜像发射到临时目录，写出上面四类表和 `meta.txt`（各版本和机器）。`bench/score/diff.ts <a> <b>` 比较两份记分牌，只列出变了的值。基线在 host-app 的 `tools/score/baseline`，emitter 是 `3df719e`（`src` 与 `0e3ba61` 相同）。
 
-用法：一个任务改完 emitter 后，在它的检出上跑 `run.sh`，再用 `score-diff.ts` 和基线比。`meta.txt` 里只有 emitter 一行不同时，比较才成立。
+用法：一个任务改完 emitter 后，在它的检出上跑 `run.sh`，再用 `bench/score/diff.ts` 和基线比。`meta.txt` 里只有 emitter 一行不同时，比较才成立。
 
 ### 4.1 基线（emitter `3df719e`，host-app `465807df`，bend 2.0.40，SBCL 2.6.10，Apple M3 Max）
 

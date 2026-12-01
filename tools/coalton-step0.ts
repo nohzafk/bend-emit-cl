@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
-// bun bench/coalton-step0.ts [--hub <units.json>]
+// bun tools/coalton-step0.ts [--hub <units.json>]
 // Step 0 read-only Value-IR and Host-ABI census for docs/coalton-ideas-rfc.md.
 // Default mode analyzes host-app's 81-module image and the 6 benchmark cores;
-// --hub analyzes all pure BendHub units from fetch-hub-units.ts without modifying src/.
+// --hub analyzes all pure BendHub units from tools/hub/fetch-hub-units.ts without modifying src/.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as Bend from "../vendor/bend/bend2/bend.ts";

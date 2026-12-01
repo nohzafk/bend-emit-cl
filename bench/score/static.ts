@@ -1,4 +1,4 @@
-// bun bench/score-static.ts <gen-dir> [--base-package <name>]
+// bun bench/score/static.ts <gen-dir> [--base-package <name>]
 // Counts what a generated directory holds (ORDER and <id>.lisp), one row per module and a TOTAL:
 //   module  bytes  defuns  bforce  thunks  pc  xcalls  xcalls_base
 // bytes excludes provenance annotations so it counts the code, not where it came from.
@@ -6,11 +6,11 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { defForm, isOriginOption, readLisp, rewriteDefbendOptions } from "../src/codegen/def-text.ts";
+import { defForm, isOriginOption, readLisp, rewriteDefbendOptions } from "../../src/codegen/def-text.ts";
 
 const [genDir, option, packageName, ...extra] = process.argv.slice(2);
 if (!genDir || (option !== undefined && (option !== "--base-package" || !packageName || extra.length))) {
-  console.error("Usage: bun bench/score-static.ts <gen-dir> [--base-package <name>]");
+  console.error("Usage: bun bench/score/static.ts <gen-dir> [--base-package <name>]");
   process.exit(2);
 }
 const basePackage = packageName ?? "bend.base";

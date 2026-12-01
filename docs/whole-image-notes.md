@@ -68,7 +68,7 @@ each def’s module and name there, and the module being written, `at`.
   (`symBare`, called from `pass/loops.ts` and `lower/emit.ts`). `inlineCallsIn` (`lower/arena.ts`) reads
   the calls of a printed body back to their flat names with `imageFlat`.
 
-`bench/score-names.ts` takes two image directories with `--against` and compares every name
+`bench/score/names.ts` takes two image directories with `--against` and compares every name
 hand-written Lisp can refer to.
 
 ## The file of a module

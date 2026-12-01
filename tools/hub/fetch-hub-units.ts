@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// bun bench/fetch-hub-units.ts [<work-dir>]
+// bun tools/hub/fetch-hub-units.ts [<work-dir>]
 // Rate-paced HTTP/2 fetcher for BendHub pure packages (latest version per name).
 // Seeds .bend files from BEND_LIB or ~/.bend/lib when available, paces requests globally,
 // and honors Retry-After / 429 cooldowns across all workers.

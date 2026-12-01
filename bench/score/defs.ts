@@ -1,4 +1,4 @@
-// bun bench/score-defs.ts <gen-dir> [--defuns | --check <file>]
+// bun bench/score/defs.ts <gen-dir> [--defuns | --check <file>]
 // What each def of a generated directory (ORDER and <id>.lisp) ended as, counted in its Lisp.
 // A def is a defun whose name starts with $; its variants are the defuns named <def>$<suffix>
 // (the twins the passes make), and they count as that def.
@@ -27,10 +27,10 @@
 //               that start with # are skipped.
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { frameLoopForm } from "../src/codegen/frame-loop-form.ts";
-import { sx_parse, type Sx } from "../src/codegen/lisp-forms.ts";
+import { frameLoopForm } from "../../src/codegen/frame-loop-form.ts";
+import { sx_parse, type Sx } from "../../src/codegen/lisp-forms.ts";
 
-import { defForm, type Form } from "../src/codegen/def-text.ts";
+import { defForm, type Form } from "../../src/codegen/def-text.ts";
 
 export const COUNTS = ["loop", "self", "lazyself", "span", "tail", "slice", "strnode", "cons", "make", "thunk", "lambda", "bforce"] as const;
 export type Count = (typeof COUNTS)[number];
@@ -165,7 +165,7 @@ if (import.meta.main) {
   const [genDir, flag, file, ...extra] = process.argv.slice(2);
   const ok = genDir && extra.length === 0 && (flag === undefined || (flag === "--defuns" && file === undefined) || (flag === "--check" && file !== undefined));
   if (!ok) {
-    console.error("usage: bun bench/score-defs.ts <gen-dir> [--defuns | --check <file>]");
+    console.error("usage: bun bench/score/defs.ts <gen-dir> [--defuns | --check <file>]");
     process.exit(2);
   }
   let defuns: Defun[] = [];

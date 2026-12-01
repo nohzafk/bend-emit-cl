@@ -1,4 +1,4 @@
-// bun bench/score-passes.ts <report-dir> [--by-module | --reasons]
+// bun bench/score/passes.ts <report-dir> [--by-module | --reasons]
 // Counts what the optional passes did over a whole generated tree. <report-dir> holds one
 // <id>.report for each module, the lines the emitter prints with --report:
 //   <pass> <Bend def> [<Lisp name>]: applied[, <detail>]
@@ -108,7 +108,7 @@ if (import.meta.main) {
   const pos = args.filter((a) => !a.startsWith("--"));
   const flag = flags[0];
   if (pos.length !== 1 || flags.length > 1 || (flag !== undefined && flag !== "--by-module" && flag !== "--reasons")) {
-    console.error("usage: bun bench/score-passes.ts <report-dir> [--by-module | --reasons]");
+    console.error("usage: bun bench/score/passes.ts <report-dir> [--by-module | --reasons]");
     process.exit(2);
   }
   const dir = pos[0]!;

@@ -13,7 +13,7 @@ import sys
 from unittest.mock import patch
 
 root, work = map(pathlib.Path, sys.argv[1:])
-spec = importlib.util.spec_from_file_location("sweep", root / "bench/hub-sweep.py")
+spec = importlib.util.spec_from_file_location("sweep", root / "tools/hub/hub-sweep.py")
 sweep = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sweep)
 lib = work / "lib"

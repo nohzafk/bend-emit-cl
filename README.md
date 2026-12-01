@@ -265,7 +265,7 @@ finish pays a function's limit and its cases' limits for every one of them. `--b
 bounds the sum. Once S seconds have passed since the start, no further function is given to
 the native build alone and no further witness is asked of it; their cases are counted as not
 run, a `BUDGET` line says how many, and what already has an answer is compared.
-`bench/hub-sweep.py --run` gives each unit 300 seconds.
+`tools/hub/hub-sweep.py --run` gives each unit 300 seconds.
 
 ### What the comparison counts
 

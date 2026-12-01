@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "bench/hub-sweep.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "tools/hub/hub-sweep.py"
 spec = importlib.util.spec_from_file_location("hub_sweep", SCRIPT)
 sweep = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sweep)

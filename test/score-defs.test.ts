@@ -2,10 +2,10 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { byDef, check, countDefun, defOf, defunsOf, readGen } from "../bench/score-defs.ts";
+import { byDef, check, countDefun, defOf, defunsOf, readGen } from "../bench/score/defs.ts";
 import { sx_parse, type Sx } from "../src/codegen/lisp-forms.ts";
 
-const cli = join(import.meta.dir, "../bench/score-defs.ts");
+const cli = join(import.meta.dir, "../bench/score/defs.ts");
 const LOOP = [
   "(declaim (inline $walk))",
   "(defun $walk ($0 $1)",

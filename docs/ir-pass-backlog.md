@@ -128,7 +128,7 @@ validator's type check holds and under `--debug` never.
   edge. Either way the emitter has to know a library's defs (word multiplication and six other definitions in bend-kit’s hash core), which it knows today only for types of Base (`CL_OPTIMIZED`), and
   the emitted code of those defs is then not what their laws were proved about.
 
-## bench/score-defs.ts: a condition on one variant
+## bench/score/defs.ts: a condition on one variant
 
 Done. `--check` takes conditions on a def: on every variant, on at least one (`some:`), on the
 variants that are loops (`loop:`), or on the variants that walk a string by a cursor (`cur:`, a
@@ -329,7 +329,7 @@ expansions in one def (`wf.go` 8, `render.late` 1).
 Not done: no workload that is timed can show a gain. The design is Candidate 1 of
 [`coalton-ideas-rfc.md`](coalton-ideas-rfc.md), and what was counted is its §11.
 
-Counted on `1cd4930` with `bun bench/coalton-step0.ts`, on the value IR after the passes:
+Counted on `1cd4930` with `bun tools/coalton-step0.ts`, on the value IR after the passes:
 
 - `image`: 43 calls pass a function, 84 calls of a polymorphic def have concrete type arguments.
   The calls that pass a function are of `:inline` defs (`seq` in `toolscript/sched` 14, `wf.then`

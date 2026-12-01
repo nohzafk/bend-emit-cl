@@ -2,9 +2,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type {} from "../bench/score-names.ts";
+import type {} from "../bench/score/names.ts";
 
-const cli = join(import.meta.dir, "../bench/score-names.ts");
+const cli = join(import.meta.dir, "../bench/score/names.ts");
 const a = "z-first";
 const b = "kit/second";
 const source = `
@@ -180,7 +180,7 @@ test.each([
 });
 
 test.each([[], ["dir", "--against"], ["a", "--other", "b"], ["a", "--against", "b", "extra"]])("exits 2 with usage for bad arguments %j", (...args) => {
-  expect(score(...args)).toEqual({ code: 2, out: "", err: "Usage: bun bench/score-names.ts <gen-dir> [--against <gen-dir>]\n" });
+  expect(score(...args)).toEqual({ code: 2, out: "", err: "Usage: bun bench/score/names.ts <gen-dir> [--against <gen-dir>]\n" });
 });
 
 test("lists equivalent public defun and defbend names and ftypes", () => {
