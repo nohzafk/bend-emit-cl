@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { file_new } from "../src/report.ts";
 import "../src/emit-cl.ts"; // Initialize the emitter before importing its codegen modules.
 import { formOf } from "../src/codegen/form.ts";
 import { show } from "../src/codegen/print.ts";
@@ -670,7 +671,9 @@ test("the validator accepts a Fill at the end of a Loop that is the def's end", 
 test("a read is told a scalar, a list, a vector, a pair or a record of one constructor, not a string or one of several structs", () => {
   const u = unit();
   const prev = C.UNIT;
+  const file = C.FL;
   C.UNIT = u;
+  C.FL = file_new({ tlds: {}, ctrs: {}, order: [], hols: 0, tmps: {} });
   try {
     u.types.set("Sum", { id: "Sum", module: "", kind: "data", params: 0, ctors: ["A", "B"] });
     expect(readTy(U32)).toBe("bend-u32");
@@ -680,6 +683,7 @@ test("a read is told a scalar, a list, a vector, a pair or a record of one const
     expect(readTy({ k: "adt", id: "Sum", args: [] })).toBe(null);
   } finally {
     C.UNIT = prev;
+    C.FL = file;
   }
 });
 
