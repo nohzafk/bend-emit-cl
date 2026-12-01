@@ -6,15 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const root = join(import.meta.dir, "..");
-const write = process.argv.includes("--write");
-
-const biome = Bun.spawnSync([join(root, "node_modules/.bin/biome"), "format", ...(write ? ["--write"] : []), "."], { cwd: root, stdout: "pipe", stderr: "pipe" });
-const formatted = biome.exitCode === 0;
-if (!formatted) process.stderr.write(biome.stdout.toString() + biome.stderr.toString() + "check-style: the formatter would change files: bun tools/check-style.ts --write\n");
-
-const listed = Bun.spawnSync(["git", "ls-files", "src", "test", "bench", "tools"], { cwd: root, stdout: "pipe" }).stdout.toString();
-const files = listed.split("\n").filter((f) => f.endsWith(".ts") && !f.startsWith("test/fixtures/"));
+const DIRS = ["src", "test", "bench", "tools"];
 
 const FUNCTION_HEAD = /^\s*(export\s+)?(default\s+)?(async\s+)?function[\s*(<]/;
 const ARROW_HEAD = /^\s*(export\s+)?const\s+[\w$]+\s*(:[^=]+)?=\s*(async\s*)?(<[^>]*>\s*)?\((?!\()/;
@@ -51,6 +43,15 @@ export function fault(lines: string[], i: number): string | undefined {
 }
 
 if (import.meta.main) {
+  const root = join(import.meta.dir, "..");
+  const write = process.argv.includes("--write");
+  const biome = Bun.spawnSync([join(root, "node_modules/.bin/biome"), "format", ...(write ? ["--write"] : []), ...DIRS], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  const formatted = biome.exitCode === 0;
+  if (!formatted) process.stderr.write(biome.stdout.toString() + biome.stderr.toString() + "check-style: the formatter would change files: bun tools/check-style.ts --write\n");
+
+  const listed = Bun.spawnSync(["git", "ls-files", ...DIRS], { cwd: root, stdout: "pipe" }).stdout.toString();
+  const files = listed.split("\n").filter((f) => f.endsWith(".ts") && !f.startsWith("test/fixtures/"));
+
   let faults = 0;
   for (const f of files) {
     const lines = readFileSync(join(root, f), "utf8").split("\n");

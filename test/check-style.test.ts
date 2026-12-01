@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { closeOf, fault } from "../tools/check-style.ts";
 
@@ -32,4 +34,19 @@ test("an import or export list on several lines fails", () => {
 test("closeOf passes over parentheses in strings", () => {
   expect(closeOf('f(a, ")", `(`)', 1)).toBe(13);
   expect(closeOf("f(a, (b)", 1)).toBe(-1);
+});
+
+test("check-style ignores nested biome.json files under .worktrees", () => {
+  const root = join(import.meta.dir, "..");
+  const worktrees = join(root, ".worktrees");
+  const hadWorktrees = existsSync(worktrees);
+  const nested = join(worktrees, "_style_test_tmp");
+  mkdirSync(nested, { recursive: true });
+  try {
+    writeFileSync(join(nested, "biome.json"), "{}\n");
+    const r = Bun.spawnSync([process.execPath, join(root, "tools/check-style.ts")], { cwd: root, stdout: "pipe", stderr: "pipe" });
+    expect(r.exitCode, r.stderr.toString()).toBe(0);
+  } finally {
+    rmSync(hadWorktrees ? nested : worktrees, { recursive: true, force: true });
+  }
 });
