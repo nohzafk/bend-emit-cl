@@ -70,6 +70,7 @@
 - [Bun](https://bun.sh)（运行 TypeScript 编译器 CLI 与测试套件）
 - [SBCL](https://www.sbcl.org)（已在 SBCL 2.6.8 / 2.6.9 / 2.6.10 上验证）
 - 与 `BEND_VERSION` 匹配版本的 `bend` CLI（查找顺序：`$BEND` → `$BEND_TOOLCHAINS/bend-<version>/bin/bend` → `PATH` 中的 `bend`），用于 `test/conformance.ts` 的基准差分比对。运行 `./test.sh` 时若缺失 `bend` 会失败；如需跳过差分比对可执行 `SKIP_CONFORMANCE=1 ./test.sh`。
+- [uv](https://docs.astral.sh/uv/)：单元测试用 `uv run --with pytest` 运行 `tools/hub/hub-sweep.py` 的 Python 测试。缺少 `uv` 时 `./test.sh` 会失败。
 
 ---
 

@@ -79,6 +79,7 @@ The modules of one image must all be emitted again when one of them changes.
 - [Bun](https://bun.sh) (runs the TypeScript CLI and tests)
 - [SBCL](https://www.sbcl.org) (tested with SBCL 2.6.8, 2.6.9, and 2.6.10)
 - The `bend` CLI of the version in `BEND_VERSION` (`$BEND`, `$BEND_TOOLCHAINS/bend-<version>/bin/bend`, or `bend` on `PATH`): the reference `test/conformance.ts` compares against. `./test.sh` fails without it; `SKIP_CONFORMANCE=1 ./test.sh` skips the comparison and says so on its last line.
+- [uv](https://docs.astral.sh/uv/): the unit tests run the Python tests of `tools/hub/hub-sweep.py` with `uv run --with pytest`. `./test.sh` fails without it.
 
 ## Quick Start
 
