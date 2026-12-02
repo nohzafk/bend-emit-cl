@@ -102,9 +102,8 @@ Beyond static fixtures, [`test/templates.ts`](../test/templates.ts) synthesizes 
 
 All measurements below were taken on Apple M3 Max with Bend 2.0.40 and SBCL 2.6.10.
 
-### Real production cores
+### Multi-core workload snapshots
 
-- **Host cores (`host-app`, `bend-csv`, schema migration)**: 78 cores emitted standalone -> **37,663 cases equal**, **0 differences** (70 cores equal on every case; 7 cores equal on every case Bend finished; 1 core timed out in Bend). On the current whole-image emitter, `host-app` passes **74 / 74** host cores against Bend's native build (`0` differ).
 - **Throughput snapshot** (ms, median of 3 runs; native is process wall time, JS and Lisp are inside `main`; identical digests):
 
 | Workload | Size | Bend native | Bend JS | Emitted Lisp |

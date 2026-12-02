@@ -20,7 +20,7 @@ Bend 2 already ships two execution paths:
 
 So why build a third compiler targeting **Common Lisp and SBCL**?
 
-Because of the architecture around the cores. In `host-app` — a coding agent harness that loads more than 70 proved Bend cores into a single process — the system is split sharply in two:
+Because of the architecture around the cores. In a long-lived system that loads dozens of proved Bend cores into a single process, the architecture is split sharply in two:
 
 - **The cores only decide.** They are pure, total, proved in Bend 2, and never touch I/O.
 - **The shell lives in an SBCL image.** It runs structured concurrency (`cl-scope`), streaming TLS/HTTPS (`cl-https`), a Cordis component host, an interactive REPL, and fault handling that parks a failing task *on its live stack* so a human or repair turn can inspect it, fix it, and continue.
@@ -67,7 +67,7 @@ It also defines a clean strategic boundary with Bend Native:
 
 ## 3. What makes `bend-emit-cl` distinctive
 
-Most "compile functional language X to Lisp" tools stop at syntax translation and pay a steep runtime tax in boxed tuples, per-character string copies, closure allocations, and stack overflows. `bend-emit-cl` has had to solve real systems problems across 157 pure BendHub packages and 70+ production harness cores:
+Most "compile functional language X to Lisp" tools stop at syntax translation and pay a steep runtime tax in boxed tuples, per-character string copies, closure allocations, and stack overflows. `bend-emit-cl` has had to solve real systems problems across 157 pure BendHub packages and multi-module production images:
 
 ### 1. Direct compilation from checked `HTerm` ASTs
 `bend-emit-cl` runs Bend 2's own loader and checker (`Bend.book_load`, `Bend.book_valid`) and lowers the checked `HTerm` AST into a two-phase typed IR directly. Proof obligations and `Quant = None` parameters are erased by construction, and every constructor, projection, match, and call arrives with its reduced Bend type intact.

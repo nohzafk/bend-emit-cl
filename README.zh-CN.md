@@ -34,7 +34,7 @@
 3. **向上构建（Common Lisp）** — 宏、DSL、网络、界面与实时 REPL 开发都围绕在核心*外围*，从不侵入证明。
 4. **同一个运行时** — 编译出来的 Bend 本身就是普通 SBCL 函数：同一个堆、同一个栈、同一个调试器。没有 FFI 胶水，没有第二个进程，外围 Lisp 出错时还能带栈驻留、现场修复、原地续跑。
 
-落到日常使用上，这意味着你可以把 BendHub 上经证明的库（线性时间 RE2 正则、JSON、CSV、Markdown、哈希、密码学）直接搬进 Common Lisp 项目，或者像 [host-app](https://github.com/example/host-app) 一样，在单个 SBCL 镜像里原生承载 70+ 个经证明的决策核心。
+落到日常使用上，这意味着你可以把 BendHub 上经证明的库（线性时间 RE2 正则、JSON、CSV、Markdown、哈希、密码学）直接搬进 Common Lisp 项目，或者在单个 SBCL 镜像里原生承载几十个经证明的决策核心。
 
 ---
 
@@ -63,6 +63,82 @@
 因为宿主 Lisp 与编译后的 Bend 核心共用同一个 SBCL 栈，即便你现场写的力场有 Bug（比如对负数开方 `(sqrt (- r 0.5))` 产出复数），进程也不会崩溃：星系会**冻结在当前活栈上**并弹出 `sly-db` 调试器，5 万颗粒子完好无损；在 Emacs 里改好代码后选择 `RETRY-FRAME`，直接从出错那一帧接着飞：
 
 ![粒子星系带栈驻留在 SLY 调试器中，修复后选 RETRY-FRAME 原地恢复](./docs/images/demo-galaxy-parked.png)
+
+---
+
+## 性能基准（Benchmarks）
+
+将纯 Bend 代码编译到 SBCL，与 **Bend 自带的原生 C 编译器（`bend -o`）**以及手写 Common Lisp 库（**Ironclad**、**cl-ppcre**）相比有多快？
+
+以下均为单核实测（Apple M3 Max，Bend 2.0.40，SBCL 2.6.10，Ironclad 0.61），每条路径的输出结果逐字节一致。完整数据与脚本见 [`bench/`](./bench/README.md)。
+
+### 文本处理（[`bench/text`](./bench/text/README.md)）— 15 次取最快
+
+| 包 | 操作 | Bend 原生 (C) | `bend-emit-cl` (SBCL) | 倍率（`cl / native`） |
+|---|---|---:|---:|---:|
+| Markdown | `to_html`（35 KB） | 13.59 ms | **4.06 ms** | **0.3×（快 3.3 倍）** |
+| CSV | `encode` | 9.86 ms | **7.70 ms** | **0.8×（快 1.3 倍）** |
+| CSV | `parse` | 4.96 ms | 5.69 ms | 1.1× |
+| JSON | `unique.keys` | 2.27 ms | 2.32 ms | 1.0× |
+| JSON | `encode.parts` | 4.09 ms | **3.68 ms** | **0.9×（快 1.1 倍）** |
+| JSON | `encode.bytes` | 2.76 ms | 3.30 ms | 1.2× |
+| JSON | `parse.bytes` | 3.25 ms | 6.66 ms | 2.1× |
+
+### 哈希（[`bench/hash`](./bench/hash/README.md)）— 16.7 MB 输入，15 次取最快
+
+| 算法 | Bend 原生 (C) | `bend-emit-cl` (SBCL) | `cl` 堆分配 / 次 | Ironclad (CL) |
+|---|---:|---:|---:|---:|
+| `crc32` | 6.41 ms | **10.11 ms** | **0.0 MB** | 52.95 ms（慢 5.2 倍） |
+| `crc32_short`（16 B × 10 万次） | 0.41 ms | **1.10 ms** | 3.2 MB | 15.19 ms（慢 13.8 倍） |
+| `adler32` | 15.65 ms | 16.62 ms | **0.0 MB** | 13.04 ms |
+| `fnv1a32` | 17.62 ms | 20.80 ms | **0.0 MB** | — |
+| `fnv1a64` | 37.34 ms | 51.41 ms | **0.0 MB** | — |
+| `xxh64` | 6.09 ms | 10.60 ms | **0.0 MB** | — |
+| `siphash13` | 4.42 ms | 9.12 ms | **0.0 MB** | 3.06 ms |
+
+### 密码学（[`bench/crypto`](./bench/crypto/README.md)）— 1 MiB 输入，`bend-collections`，7 次取最快
+
+| 算法 | Bend 原生 (C) | `bend-emit-cl` (SBCL) | 倍率（`cl / native`） | Ironclad (CL) |
+|---|---:|---:|---:|---:|
+| `poly1305` | 435.19 ms | **106.60 ms** | **0.2×（快 4.1 倍）** | 1.01 ms |
+| `chacha20poly1305` | 480.71 ms | **173.28 ms** | **0.4×（快 2.8 倍）** | — |
+| `sha3_256` | 18.01 ms | **9.22 ms** | **0.5×（快 2.0 倍）** | 3.13 ms |
+| `chacha20` | 25.43 ms | **14.66 ms** | **0.6×（快 1.7 倍）** | 7.69 ms |
+| `sha512` | 20.70 ms | **19.33 ms** | **0.9×（快 1.1 倍）** | 4.33 ms |
+| `blake2s`（数组，0.0 MB） | 1.32 ms | 4.72 ms | 3.6× | 3.85 ms |
+| `sha256`（0.0 MB） | 5.00 ms | 11.51 ms | 2.3× | 5.74 ms |
+
+### 正则与实时模拟
+
+- **RE2 正则（[`bench/regex`](./bench/regex/README.md)）**：完整单核基准套件（1M 字符扫描 + 批量短/中用例）中，生成的 Lisp 总 CPU 用时 **6.3 秒**，对比 Bend 原生 **18.3 秒**与 `cl-ppcre` **21.5 秒**；面对病态模式仍保持线性时间（不回溯），并与 Go `regexp` 对照通过 **43,000** 条差分用例。
+- **实时演示（[`demos/`](./demos/)）**：落沙 262,144 格每步约 **1.8 ms**（**120 FPS / 每帧 0 B**）；粒子星系 5 万粒子每步约 **1 ms**（20 万粒子约 **3.6 ms**），**每帧 0 B**。
+
+---
+
+## 全生态测试：157 个纯 BendHub 包
+
+为确保 `bend-emit-cl` 能扛住真实第三方 Bend 代码而非仅限玩具测试，[`tools/hub/hub-sweep.py`](./tools/hub/hub-sweep.py) 会自动拉取 **BendHub 上全部纯包**（直接及传递依赖均不含原生代码），分两轮验证：
+
+### 1. SBCL 零警告原生编译扫描（157 个包、584 个单元、约 194,400 个函数）
+
+| 结果 | 单元数 | 说明 |
+|---|---:|---|
+| 零警告编译并加载成功 | **559** | 生成原生 SBCL `.fasl` 且无任何警告 |
+| 仅风格提示（style warning） | **1** | `bend-ml-bpe-tokenizer`（不可达分支上的 `Unit{}`） |
+| 编译警告 / 错误 / 发射失败 | **0** | 零警告、零错误、零崩溃 |
+| 按纯核心规则明确拒绝 | 3 | `@unsafe` 重复使用数组（2）或活调用 `Array.atomic.add`（1） |
+| 上游 Bend 2.0.40 自身拒绝 | 21 | 上游源码错误或证明未通过 |
+
+### 2. 对照 Bend 原生构建的端到端值比对（`--run`）
+
+将所有可编译单元（549 个单元，每个可调用公开函数 5 组随机输入，6 进程并行，耗时 21 分钟）同时在 **Bend 原生构建（`bend -o`）**与 **SBCL 生成 Lisp** 上运行并逐一比对返回值：
+
+- 共比对 **23,041** 个公开函数、**113,949** 组随机用例
+- **113,307** 组用例结果**完全一致**
+- **0 差异**、**0 失败**、**0 超时**
+- *（其余用例：236 例 Bend 原生构建自身未返回，371 例为已记录的非标量 `Char` 夹紧至 `U+FFFD`，35 例共同命中上限；另有 102 个 `spec/` 一元自然数规约文件与 138 个无可调用公开函数的单元自动跳过。）*
+
+此外，[`test/conformance.ts`](./test/conformance.ts) 与 [`variants.sh`](./variants.sh) 还会对全部夹具和 8 类随机生成的良类型程序模板执行差分模糊测试，发现不一致时自动缩减为独立 `--repro` 复现目录。详见 [`docs/conformance.md`](./docs/conformance.md)。
 
 ---
 
@@ -237,13 +313,14 @@ const info = await describe("src/core.bend");
 
 ## 验证体系与子模块版本
 
-`bend-emit-cl` 持续对照 Bend 原生构建验证全部夹具、生成模板、74 个生产核心以及 157 个纯 BendHub 包（**559/560** 单元零警告编译通过；**113,307** 例值比对 **0 差异**，详见 [`docs/conformance.md`](./docs/conformance.md)）：
+运行本地验证门禁（代码风格检查、TypeScript 类型检查、SBCL 零警告编译、运行时单测、Bend 原生构建 vs SBCL 差分测试与随机模板变体测试）：
 
 ```sh
 ./test.sh                        # 完整门禁：风格检查、类型检查、单测、差分测试、变体测试
 bun test/unit.ts                 # 仅单元与 SBCL 运行时测试（45 秒预算）
 bun test/conformance.ts --repro <record dir>   # 精确复现缩减后的失败记录
 ./variants.sh [--seed S] [--count N]           # 随机良类型 Bend 程序模糊测试
+tools/hub/hub-sweep.py <work-dir>              # 对全部纯 BendHub 包执行编译扫描
 ```
 
 `vendor/bend` 是锁定的 Bend 子模块（`github.com/nohzafk/bend`），克隆后执行 `git submodule update --init`。

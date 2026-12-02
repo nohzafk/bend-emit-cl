@@ -33,7 +33,7 @@ No single syntax holds all three cleanly:
 3. **Built UP (Common Lisp)** — Macros, DSLs, networking, UI, and live coding wrap *around* the proved core, never inside it.
 4. **One runtime** — Compiled Bend *is* SBCL code: one heap, one stack, one debugger. No FFI glue, no separate binary, and live fault recovery when Lisp code fails.
 
-In practice, this lets you drop proved BendHub libraries (linear-time RE2 regex, JSON, CSV, Markdown, hashing, crypto) straight into a Common Lisp application — or run dozens of proved decision cores natively inside one image (as in [host-app](https://github.com/example/host-app), which hosts 70+ Bend cores in a single SBCL process).
+In practice, this lets you drop proved BendHub libraries (linear-time RE2 regex, JSON, CSV, Markdown, hashing, crypto) straight into a Common Lisp application — or run dozens of proved decision cores natively inside a single SBCL process.
 
 ---
 
@@ -62,6 +62,82 @@ Press `U` while it runs to toggle between the unboxed multiple-value twin and a 
 Because the Lisp host and compiled Bend core share one SBCL stack, a bug in an unproved live-coded force field (like `(sqrt (- r 0.5))` returning a complex number) never crashes the process. The simulation **parks on its live stack** in `sly-db`, keeps all 50,000 particles intact, lets you fix the code in Emacs, and picks `RETRY-FRAME` to resume right where it stopped:
 
 ![Galaxy parked on live stack in SLY debugger with RETRY-FRAME restart](./docs/images/demo-galaxy-parked.png)
+
+---
+
+## Benchmarks
+
+How fast is pure Bend compiled to SBCL compared to **Bend's own native C build (`bend -o`)** and hand-written Common Lisp libraries (**Ironclad**, **cl-ppcre**)?
+
+All numbers below are single-core runs on an Apple M3 Max (Bend 2.0.40, SBCL 2.6.10, Ironclad 0.61), verifying identical output across every lane. Full tables and scripts live in [`bench/`](./bench/README.md).
+
+### Text processing ([`bench/text`](./bench/text/README.md)) — fastest of 15 calls
+
+| Package | Operation | Bend Native (C) | `bend-emit-cl` (SBCL) | Ratio (`cl / native`) |
+|---|---|---:|---:|---:|
+| Markdown | `to_html` (35 KB) | 13.59 ms | **4.06 ms** | **0.3× (3.3× faster)** |
+| CSV | `encode` | 9.86 ms | **7.70 ms** | **0.8× (1.3× faster)** |
+| CSV | `parse` | 4.96 ms | 5.69 ms | 1.1× |
+| JSON | `unique.keys` | 2.27 ms | 2.32 ms | 1.0× |
+| JSON | `encode.parts` | 4.09 ms | **3.68 ms** | **0.9× (1.1× faster)** |
+| JSON | `encode.bytes` | 2.76 ms | 3.30 ms | 1.2× |
+| JSON | `parse.bytes` | 3.25 ms | 6.66 ms | 2.1× |
+
+### Hashing ([`bench/hash`](./bench/hash/README.md)) — 16.7 MB input, fastest of 15 calls
+
+| Algorithm | Bend Native (C) | `bend-emit-cl` (SBCL) | `cl` Heap / call | Ironclad (CL) |
+|---|---:|---:|---:|---:|
+| `crc32` | 6.41 ms | **10.11 ms** | **0.0 MB** | 52.95 ms (5.2× slower) |
+| `crc32_short` (16 B × 100k) | 0.41 ms | **1.10 ms** | 3.2 MB | 15.19 ms (13.8× slower) |
+| `adler32` | 15.65 ms | 16.62 ms | **0.0 MB** | 13.04 ms |
+| `fnv1a32` | 17.62 ms | 20.80 ms | **0.0 MB** | — |
+| `fnv1a64` | 37.34 ms | 51.41 ms | **0.0 MB** | — |
+| `xxh64` | 6.09 ms | 10.60 ms | **0.0 MB** | — |
+| `siphash13` | 4.42 ms | 9.12 ms | **0.0 MB** | 3.06 ms |
+
+### Cryptography ([`bench/crypto`](./bench/crypto/README.md)) — 1 MiB input, `bend-collections`, fastest of 7 calls
+
+| Algorithm | Bend Native (C) | `bend-emit-cl` (SBCL) | Ratio (`cl / native`) | Ironclad (CL) |
+|---|---:|---:|---:|---:|
+| `poly1305` | 435.19 ms | **106.60 ms** | **0.2× (4.1× faster)** | 1.01 ms |
+| `chacha20poly1305` | 480.71 ms | **173.28 ms** | **0.4× (2.8× faster)** | — |
+| `sha3_256` | 18.01 ms | **9.22 ms** | **0.5× (2.0× faster)** | 3.13 ms |
+| `chacha20` | 25.43 ms | **14.66 ms** | **0.6× (1.7× faster)** | 7.69 ms |
+| `sha512` | 20.70 ms | **19.33 ms** | **0.9× (1.1× faster)** | 4.33 ms |
+| `blake2s` (array, 0.0 MB) | 1.32 ms | 4.72 ms | 3.6× | 3.85 ms |
+| `sha256` (0.0 MB) | 5.00 ms | 11.51 ms | 2.3× | 5.74 ms |
+
+### Regex & real-time simulations
+
+- **RE2 Regex ([`bench/regex`](./bench/regex/README.md))**: Across the full single-core regex benchmark suite (1M-char scans + short/medium case batches), emitted Lisp completes in **6.3 s** total CPU vs. **18.3 s** for Bend native and **21.5 s** for `cl-ppcre` — while staying linear-time on patterns where `cl-ppcre` backtracks, and matching Go's `regexp` across **43,000** differential test cases.
+- **Interactive simulations ([`demos/`](./demos/))**: Falling sand steps 262,144 cells in **~1.8 ms** at **120 FPS / 0 B per frame**; Particle galaxy steps 50,000 particles in **~1 ms** (200,000 in **~3.6 ms**) at **0 B per frame**.
+
+---
+
+## Tested Across the BendHub Ecosystem (157 Pure Packages)
+
+To ensure `bend-emit-cl` works on real third-party Bend packages — not just toy fixtures — [`tools/hub/hub-sweep.py`](./tools/hub/hub-sweep.py) fetches **every pure package on BendHub** (no native code directly or transitively) and verifies them in two stages:
+
+### 1. Native SBCL compilation sweep (157 packages, 584 units, ~194,400 functions)
+
+| Outcome | Units | Notes |
+|---|---:|---|
+| Compiled & loaded cleanly (**zero warnings**) | **559** | Native SBCL `.fasl` built and loaded without a single warning |
+| Style warning only | **1** | `bend-ml-bpe-tokenizer` (unreachable `Unit{}` branch) |
+| Compiler warnings / errors / emitter failures | **0** | Zero compiler warnings, zero errors, zero crashes |
+| Refused by pure-core policy | 3 | `@unsafe` array duplication (2) or live `Array.atomic.add` (1) |
+| Rejected by Bend 2.0.40 itself upstream | 21 | Invalid source or failing upstream proof |
+
+### 2. Differential value sweep against Bend's native build (`--run`)
+
+Every compilable unit (549 units, 5 seeded random cases per callable public function, 6 parallel workers, 21 minutes) is executed through both **Bend's native build (`bend -o`)** and **emitted Common Lisp under SBCL** on identical inputs:
+
+- **23,041** public functions compared across **113,949** generated cases
+- **113,307** cases **identical** between Bend native and SBCL
+- **0 differences**, **0 failures**, **0 timeouts**
+- *(Remaining cases: 236 not answered by Bend's native build, 371 documented non-scalar `Char` clamping to `U+FFFD`, and 35 hitting a shared limit; 102 `spec/` proof-specification files and 138 units without callable public functions skipped.)*
+
+On top of the ecosystem sweep, [`test/conformance.ts`](./test/conformance.ts) and [`variants.sh`](./variants.sh) fuzz-test fixtures and 8 randomized well-typed program templates, greedily shrinking any failure into a standalone `--repro` record. See [`docs/conformance.md`](./docs/conformance.md) for details.
 
 ---
 
@@ -244,13 +320,14 @@ Want to understand the compiler internals, optimization passes, measurements, or
 
 ## Verification & Submodule Pin
 
-`bend-emit-cl` is checked continuously against Bend's native build across fixtures, generated templates, 74 production cores, and 157 pure BendHub packages (**559/560** units compile with zero warnings; **113,307** value-compared cases with **0 differences** — see [`docs/conformance.md`](./docs/conformance.md)):
+Run the local verification gate (style check, TypeScript typecheck, SBCL zero-warning compilation, runtime unit tests, Bend-native-vs-SBCL differential conformance, and randomized template variants):
 
 ```sh
 ./test.sh                        # full gate: style, typecheck, unit tests, conformance, variants
 bun test/unit.ts                 # unit & SBCL runtime tests only (45 s budget)
 bun test/conformance.ts --repro <record dir>   # replay a shrunken failure record
 ./variants.sh [--seed S] [--count N]           # randomized well-typed Bend program fuzzing
+tools/hub/hub-sweep.py <work-dir>              # compile-sweep all pure BendHub packages
 ```
 
 Bend's source is pinned in `vendor/bend` (`github.com/nohzafk/bend`): run `git submodule update --init` after cloning.
