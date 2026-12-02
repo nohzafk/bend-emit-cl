@@ -1,164 +1,163 @@
-# Falling sand with a proved core
+# Falling Sand — Proved Core, 120 FPS, Live Code
 
-A 512 × 512 falling-sand world. The physics is one Bend function,
-`step_block`, which updates one 2×2 block. Bend proves its laws, bend-emit-cl
-turns it into Common Lisp, and SBCL runs it in a native SDL3 window at
-120 FPS without allocating any memory per frame. While the world runs, you
-can reprogram it from Emacs over SLY, and an error in your code freezes the
-world on the live stack until you fix it.
+A 512 × 512 falling-sand simulation (262,144 cells, 7 materials) built around a single Bend 2 function, `step_block`, that updates one 2 × 2 block at a time.
 
-## Run it
+- **Proved in Bend 2**: 5 conservation and gravity laws checked for *every* 2 × 2 block and *every* random word.
+- **Native speed, zero garbage**: `bend-emit-cl` unboxes `step_block` into four plain SBCL multiple values (`$step_block$mv`), stepping the world in a native SDL3 window at **120 FPS and 0 bytes allocated per frame**.
+- **Live Lisp DSL & stack parking**: write shaders, brushes, and scenes live over Emacs SLY; a bug in your Lisp code freezes the world mid-fall on its live stack until you fix it and pick `RETRY-FRAME`.
 
-```sh
-brew install sdl3          # once
-./run.sh                   # a new random world every start
-SAND_SEED=7 ./run.sh       # the same world again
-```
+![Falling sand running at 121 FPS with 0 bytes/frame and proved laws](../../docs/images/demo-falling-sand.png)
 
-`run.sh` emits `sand.bend` into `out/`, runs the proof gate, then opens the
-window. The third HUD line shows `PROVED` only when the gate passed. If an
-Emacs SLY is installed, `run.sh` also starts slynk on port 4005 (set
-`SAND_SLYNK_PORT` to change it). To connect: `M-x sly-connect RET localhost RET 4005`.
+---
 
-The demo needs SBCL 2.6.x, bun, and the Bend toolchain named in
-`../../BEND_VERSION`, installed under `$BEND_TOOLCHAINS/bend-<version>/`.
+## Quick Start
 
-| key | does |
-|---|---|
-| left mouse | paint with the brush |
-| right mouse | erase |
-| 1–6 | brush: sand, water, lava, steam, stone, wall |
-| 7 | the brush defined last with `defbrush` (no `:at`) |
-| U | switch between the values twin `$step_block$mv` and the boxed `$step_block` |
-| S | next shader |
-| `-` / `=` | fewer / more steps per frame |
-| R | new random world |
-| C | clear |
-| Space | pause |
-| Enter / Backspace | when parked and no SLY is connected: retry / skip the frame |
-| Esc | quit |
+### Prerequisites
 
-## The world
+- **SBCL** 2.6.x and **Bun** (>= 1.2)
+- **SDL3**: `brew install sdl3` on macOS (or your OS package manager's SDL3 shared library)
+- **Bend CLI** matching [`../../BEND_VERSION`](../../BEND_VERSION) on `PATH` (for the proof gate; on macOS, `bend-check` also uses `gtimeout` from `brew install coreutils`)
+- **Emacs SLY** *(optional, for live coding)*: if SLY isn't auto-detected, pass `SLYNK_LOADER=/path/to/sly/slynk/slynk-loader.lisp`
 
-There are seven materials: empty, sand, water, lava, steam, stone and wall.
-
-- **Density:** steam < empty < water = lava < sand < stone. A heavier cell
-  sinks through a lighter one, straight down or diagonally.
-- **Lava and water:** when they touch, the water boils to steam. In one
-  contact in 64 the lava also cools to stone. The stone sinks.
-- **Steam:** rises, and condenses back to water in one block in 64 per step.
-- **Walls:** never move.
-
-The random world (`scene.lisp`) is built so that these reactions are the
-main event:
-
-- Wall hills hold a big lava lake, a small lava lake and a water lake.
-- A hopper hangs a short height above each lake. Water drains onto the
-  lava lakes, and lava drains onto the water lake.
-- Steam rises from the lakes, rains back, and boils again.
-- The lakes keep boiling for a minute or two, until all the lava has
-  turned to stone.
-
-## What is proved
-
-`LAWS.bend` holds five laws about one block update, for every block and every
-random word `r`:
-
-| law | says |
-|---|---|
-| `elements_kept` | the number of sand cells, of water-or-steam cells and of lava-or-stone cells stays the same |
-| `walls_stay` | each position holds a wall after the update exactly when it held one before |
-| `stone_stays` | the block's stone count never decreases: stone moves, but never melts |
-| `sand_falls_left` / `sand_falls_right` | sand over an empty cell falls, when the other column holds no wall or stone |
-
-The laws hold for one block. Keeping matter constant across the whole grid
-also depends on the host: each frame, Lisp code splits the grid into
-disjoint blocks and updates each block exactly once. That split is not
-proved. To check it, the HUD's second line compares a census of the grid
-with a ledger of everything the brushes added or removed.
+### Run
 
 ```sh
-./bend-check PROOF.bend --verdict              # ALL PROOFS CHECK, under 1 s of CPU
-python3 gen_cell_facts.py > cell_facts.bend    # after every change to sand.bend
-sbcl --script exhaust.lisp out                 # every block x 2^16 values of r, through the emitted Lisp
+cd demos/falling-sand
+./run.sh                   # emits sand.bend, runs the proof gate, opens the SDL3 window
+SAND_SEED=7 ./run.sh       # deterministic world from seed 7
 ```
 
-`cell_facts.bend` is generated from `sand.bend`. If you change `sand.bend`
-and forget to regenerate it, the gate fails; it never passes by mistake.
+The third HUD line shows `PROVED` only when `PROOF.bend` passes the proof gate. When SLY is detected (or `SLYNK_LOADER` is set), `run.sh` starts a slynk server on port `4005` (override with `SAND_SLYNK_PORT`): connect from Emacs with `M-x sly-connect RET localhost RET 4005`.
 
-| file | role |
+### Controls
+
+| Key | Action |
 |---|---|
-| `sand.bend` | the physics core |
-| `LAWS.bend`, `PROOF.bend`, `cell_facts.bend`, `nat_facts.bend` | the laws and their proof |
-| `world.lisp` | grid, Margolus sweep, ledger |
-| `scene.lisp` | random world |
-| `dsl.lisp` | `defshader`, `defbrush`, `defscene` |
-| `park.lisp` | frame snapshots and the restarts |
-| `main.lisp`, `sdl3.lisp` | window and HUD |
-| `examples.lisp` | the forms evaluated in acts 3 and 4 |
+| Left mouse | Paint with active brush |
+| Right mouse | Erase |
+| `1`–`6` | Brush: sand, water, lava, steam, stone, wall |
+| `7` | Last mouse brush defined with `defbrush` (no `:at`) |
+| `U` | Toggle between unboxed `$step_block$mv` (0 B/frame) and boxed `$step_block` (~6.3 MB/frame) |
+| `S` | Cycle shaders |
+| `-` / `=` | Fewer / more simulation steps per frame |
+| `R` | Generate a new random world |
+| `C` | Clear the grid |
+| `Space` | Pause / resume |
+| `Enter` / `Backspace` | When parked without SLY: retry / skip the failing frame |
+| `Esc` | Quit |
 
-## Screencast script
+---
 
-These numbers were measured on an Apple Silicon Mac at 2 steps per frame, seed 7. The FPS is
-the window's refresh rate. The simulation runs on its own thread.
+## 4-Part Interactive Tour
 
-| path | FPS | step | allocated per frame |
-|---|---|---|---|
-| `$step_block$mv` | 120 | ~1.7 ms | 0 B |
-| `$step_block` (boxed, U) | 120 | ~1.9 ms | ~6.3 MB |
+### 1. Break a proof and watch the kernel catch it
 
-### Act 1: the proved core
+Open [`sand.bend`](./sand.bend) and [`LAWS.bend`](./LAWS.bend). In `boil`, change `Steam{}` to `Empty{}` so boiling water vanishes, then re-run the proof gate:
 
-1. Show `sand.bend`, then `LAWS.bend`.
-2. Plant the bug: in `boil`, change `Steam{}` to `Empty{}`, so boiling
-   water vanishes. Then run:
+```sh
+python3 gen_cell_facts.py > cell_facts.bend && ./bend-check PROOF.bend --verdict
+```
 
-   ```sh
-   python3 gen_cell_facts.py > cell_facts.bend && ./bend-check PROOF.bend --verdict
-   ```
+Bend prints **`SOME PROOFS FAIL`** on the H2O conservation case. Undo the edit and re-run — it prints **`ALL PROOFS CHECK`** in under 1 second of CPU.
 
-   The output is `SOME PROOFS FAIL`, at the H2O case of the reaction table.
-3. Undo the change and run the same two commands. The output is
-   `ALL PROOFS CHECK`.
+### 2. Inspect zero-allocation native execution
 
-### Act 2: down to the metal
+Start `./run.sh` and watch the HUD: `CONSED/FRAME 0 B`, `PROVED`, and `ok` on every material in the ledger.
 
-1. Run `./run.sh`. The lakes start boiling at once.
-2. Point at the HUD:
-   - `CONSED/FRAME 0 B`;
-   - the ledger line, `ok` for all four elements;
-   - `PROVED`.
-3. Run `bun ../../src/cli.js sand.bend out --report`. It prints the line
-   `twin $step_block$mv returns the result as values`.
-4. In the REPL, run `(disassemble 'bend.sand::$step_block$mv)`.
-5. Press U. `CONSED/FRAME` jumps to about 6 MB and the step gets about
-   13% slower. The FPS stays at 120, so describe this toggle by the bytes,
-   not by the speed.
+Press **`U`** while the lakes boil to switch live between the unboxed multiple-value twin and the boxed struct version (measured on Apple Silicon at 2 steps/frame, seed 7):
 
-### Act 3: up into Lisp
+| Path | FPS | Step time | Allocated / frame |
+|---|---:|---:|---:|
+| `$step_block$mv` (unboxed values) | 120 | ~1.7 ms | **0 B** |
+| `$step_block` (boxed struct, key `U`) | 120 | ~1.9 ms | **~6.3 MB** |
 
-Connect SLY, then in `examples.lisp` evaluate each form with `C-M-x`:
+![Boxed struct return (6.2 MB/frame) vs bend-emit-cl multiple values (0 B/frame)](../../docs/images/boxed-vs-values.png)
 
-1. `thermal-glow`: the picture changes to a heat map in the next frame.
-2. `ember-glow`: lava and steam light up the walls and the air around
-   them, and everything unlit goes dark. Each cell reads 24 of its
-   neighbours with `around`; the shader takes about 4.4 ms a frame, still
-   0 B, and the world keeps its 120 frames a second.
-3. `volcano`: an emitter sweeps across the top and pours lava and sand.
-4. `confetti`: press 7, then paint.
-5. `hourglass`: replaces the world.
+You can inspect what `bend-emit-cl` and SBCL actually generated:
 
-The ledger stays `ok` throughout, because every brush writes through
-`put-cell`.
+```sh
+bend-emit-cl sand.bend out --report pairs
+# pairs step_block [$step_block]: applied, twin $step_block$mv returns the result as values
+```
 
-### Act 4: park and restart
+And in the SLY REPL: `(disassemble 'bend.sand::$step_block$mv)`.
 
-1. Press R for a fresh world with lava, then evaluate the `heat-wave` shader
-   at the end of `examples.lisp`.
-2. The world freezes on the frame that hit the error. A red banner shows
-   `PARKED ON LIVE STACK - frame #…` and `DIVISION-BY-ZERO in shader-heat-wave`.
-3. The SLY debugger opens with the restarts RETRY-FRAME, USE-CLASSIC-SHADER,
-   STOP-EMITTERS and SKIP-FRAME. The backtrace shows `SHADER-HEAT-WAVE`.
-4. Change `(mod x 64)` to `(1+ (mod x 64))`, evaluate it, and pick
-   RETRY-FRAME. The world continues from the same frame: nothing is lost,
-   and the ledger is still `ok`.
+### 3. Live-code shaders, brushes, and scenes over SLY
+
+Open [`examples.lisp`](./examples.lisp) in Emacs (connected to SLY on port `4005`) and evaluate forms one by one with `C-M-x` while the simulation runs:
+
+- **`thermal-glow`** and **`ember-glow`**: hot-swap the pixel shader (`ember-glow` samples 24 neighbors per cell for lava lighting while staying at 120 FPS and 0 B/frame).
+- **`volcano`**: add a sweeping lava-and-sand emitter live:
+  ```lisp
+  (defbrush volcano :radius 6 :mix ((lava 7) (sand 3)) :rate 4
+    :at ((+ 256 (* 150 (sin (* 0.7 time)))) 30))
+  ```
+- **`confetti`** (press `7` and paint) and **`hourglass`** (rebuilds the scene as a sand hourglass).
+
+Because every brush writes through `put-cell`, the conservation ledger stays `ok` throughout.
+
+### 4. Break live code — park, fix, and resume mid-fall
+
+Press `R` for a fresh world with lava, then evaluate the buggy `heat-wave` shader at the bottom of [`examples.lisp`](./examples.lisp):
+
+```lisp
+(defshader heat-wave (cell x)
+  (cell-case cell
+    (lava (rgb 255 (truncate 2048 (mod x 64)) 0))
+    (t (base cell))))
+```
+
+Every 64th column divides by zero:
+1. The window freezes mid-fall with a red banner: `PARKED ON LIVE STACK` (`DIVISION-BY-ZERO in shader-heat-wave`).
+2. `sly-db` opens with restarts: `RETRY-FRAME`, `USE-CLASSIC-SHADER`, `STOP-EMITTERS`, and `SKIP-FRAME`.
+3. Fix `(mod x 64)` to `(1+ (mod x 64))`, re-evaluate it (`C-M-x`), and pick **`RETRY-FRAME`**.
+4. The world resumes from that exact frame with nothing lost and the ledger still `ok`.
+
+---
+
+## World Rules & Proved Laws
+
+### Materials & reactions
+
+Seven materials ordered by density (`steam < empty < water = lava < sand < stone`; `wall` never moves):
+- Heavier cells sink through lighter ones straight down or diagonally.
+- **Lava + water**: water boils to steam; in 1 contact in 64, lava cools to sinking stone.
+- **Steam**: rises and condenses back to water in 1 block in 64 per step.
+- The random world (`scene.lisp`) hangs water and lava hoppers above walled lakes so reactions boil continuously until the lava turns to stone.
+
+### What Bend proves (`LAWS.bend`)
+
+Five laws hold for every 2 × 2 block and every random word `r`:
+
+| Law | Guarantee |
+|---|---|
+| `elements_kept` | Counts of `sand`, `water + steam`, and `lava + stone` never change |
+| `walls_stay` | Every cell holds a wall after the update iff it held one before |
+| `stone_stays` | Stone count never decreases (stone moves, never melts) |
+| `sand_falls_left` / `sand_falls_right` | Sand over an empty cell falls when the other column holds no wall or stone |
+
+*(Scope note: the proofs cover one 2 × 2 block update. Splitting the 512 × 512 grid into disjoint Margolus blocks is unproved Lisp host code, continuously cross-checked live by the HUD's grid census vs. brush ledger.)*
+
+### Verification commands
+
+```sh
+./bend-check PROOF.bend --verdict              # ALL PROOFS CHECK (< 1 s CPU)
+python3 gen_cell_facts.py > cell_facts.bend    # regenerate after editing sand.bend
+sbcl --script exhaust.lisp out                 # exhaustive check: every block × 2^16 random words in SBCL
+```
+
+*(If you edit `sand.bend` without regenerating `cell_facts.bend`, the gate fails rather than passing silently.)*
+
+---
+
+## Project Files
+
+| File | Role |
+|---|---|
+| [`sand.bend`](./sand.bend) | Pure Bend 2×2 Margolus physics core (`step_block`) |
+| [`LAWS.bend`](./LAWS.bend), [`PROOF.bend`](./PROOF.bend), `cell_facts.bend`, `nat_facts.bend` | Formal laws and kernel-checked proofs |
+| [`world.lisp`](./world.lisp), [`scene.lisp`](./scene.lisp) | 512×512 grid, Margolus sweep, conservation ledger, random scene generator |
+| [`dsl.lisp`](./dsl.lisp) | Live Lisp macros: `defshader`, `defbrush`, `defscene` |
+| [`park.lisp`](./park.lisp) | Frame snapshots and Common Lisp condition restarts |
+| [`main.lisp`](./main.lisp), [`sdl3.lisp`](./sdl3.lisp) | Native SDL3 window, renderer, and HUD |
+| [`examples.lisp`](./examples.lisp) | Live-coding forms for parts 3 and 4 of the tour |
