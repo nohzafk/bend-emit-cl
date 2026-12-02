@@ -41,9 +41,9 @@ The accurate mental model is a three-stage compiler, directly analogous to `Bend
 Dependent type checking, proof checking, termination checks, Quant=0 erasure
   │
   ▼  Middle-end optimizer: bend-emit-cl
-Reachability pruning, strictness & thunk elimination, tail loops & heap frames,
-product unboxing into values, linear record reuse, string cursors & buffers,
-dense lookup tables, package hygiene, typed CL lowering
+Reachability pruning, helper sinking, tail/cell/frame loops, product & sum unboxing,
+linear record reuse, niche Maybe & fixnum enums, string cursors & buffers,
+dense lookup tables, package hygiene, typed CL lowering -> .lisp
   │
   ▼  Native backend & runtime: SBCL
 Type propagation, unboxing, register allocation, x86-64/ARM64 machine code (.fasl),
@@ -53,7 +53,7 @@ generational copying GC, live image loading
 This division of labor is deliberately asymmetric compared to Bend's C backend:
 
 - **What SBCL handles for free**: generational copying GC (bump-pointer nursery allocation), native closures, native `cons` lists, register allocation, machine-level instruction selection, and separate FASL compilation. `bend-emit-cl` emits zero-dependency Common Lisp with no custom C allocator, no reference-counting pass, and no closure-dispatch runtime to maintain.
-- **What `bend-emit-cl` focuses on**: everything that disappears if you lower naively to Lisp — Bend's static types, call-by-need laziness, QTT linearity (`is Type` vs `is Data`), proof erasure, intermediate-object elimination, and cross-module interface hygiene.
+- **What `bend-emit-cl` focuses on**: everything that disappears if you lower naively to Lisp — Bend's static types, pure evaluation discipline, QTT linearity (`is Type` vs `is Data`), proof erasure, intermediate-object elimination, and whole-image cross-module optimization.
 
 It also defines a clean strategic boundary with Bend Native:
 
@@ -64,38 +64,36 @@ It also defines a clean strategic boundary with Bend Native:
 
 ## 3. What makes `bend-emit-cl` distinctive
 
-Most "compile functional language X to Lisp" tools stop at syntax translation and pay a steep runtime tax in boxed tuples, per-character string copies, closure thunks, and stack overflows. `bend-emit-cl` has had to solve real systems problems across 133 BendHub packages and 70+ production harness cores:
+Most "compile functional language X to Lisp" tools stop at syntax translation and pay a steep runtime tax in boxed tuples, per-character string copies, closure allocations, and stack overflows. `bend-emit-cl` has had to solve real systems problems across 157 pure BendHub packages and 70+ production harness cores:
 
 ### 1. Direct compilation from checked `HTerm` ASTs
-`bend-emit-cl` runs Bend 2's own loader and checker (`Bend.book_load`, `Bend.book_valid`) and lowers the checked `HTerm` AST directly. Proof obligations and `Quant = None` parameters are erased by construction, and every constructor, projection, match, and call arrives with its reduced Bend type intact.
+`bend-emit-cl` runs Bend 2's own loader and checker (`Bend.book_load`, `Bend.book_valid`) and lowers the checked `HTerm` AST into a two-phase typed IR directly. Proof obligations and `Quant = None` parameters are erased by construction, and every constructor, projection, match, and call arrives with its reduced Bend type intact.
 
-### 2. Call-by-need semantics without pervasive thunking
-Unconditional call-by-value breaks pure Bend programs whenever an untaken branch contains an exponential computation or hits the `2^48 - 1` immediate `Nat` cap; thunking every argument destroys inner loops.
+### 2. By-value semantics without wasted work
+Bend 2's compiled lanes (JavaScript and native C) are strict and share the `2^48 - 1` immediate `Nat` cap; only the checker's normalizer is by-need. `bend-emit-cl` follows the compiled lanes cleanly with zero runtime thunks:
+- every parameter is a plain value declared at its exact SBCL type, with no `make-bthunk` or `bforce` overhead in inner loops;
+- `Bool.and`, `Bool.or`, and `Bool.pick` compile directly to short-circuiting Lisp conditionals (`and`, `or`, `if`);
+- the value-phase **sink pass** (`src/pass/sink.ts`) puts a small helper def's body at its call site with computed arguments placed at their single read, so Bend's idiomatic `match`-on-`Bool` helper functions evaluate only the taken branch and turn recursive guards into tail loops.
 
-`bend-emit-cl` combines four mechanisms:
-- fixed-point strictness analysis (`sx_strict`) so strictly used parameters are never thunked;
-- lowering `Bool.pick` directly to `if` (the single largest source of thunks in real Bend packages, cutting 9–24% off runtime on CSV/JSON/Markdown);
-- evaluating cheap, total arguments eagerly (`beager`) and typing parameters proved never to receive a thunk (`THUNKFREE`);
-- keeping self-tail loop accumulators strict so loops never build $O(N)$ thunk chains.
+### 3. Product & sum unboxing (`cl:values`), niche ADTs, and linear cell reuse
+Pure functional code in Bend frequently threads state as pairs (`Sigma`), small single-constructor records (`W64`, `V4`, `V64`, `S4`, parser states), or state-machine sum types. Heap-allocating a `defstruct` per byte kills throughput.
 
-### 3. Product unboxing (`cl:values`) and linear cell reuse
-Pure functional code in Bend frequently threads state as pairs (`Sigma`) or small single-constructor records (`W64`, `V4`, `V64`, `S4`, parser states). Heap-allocating a `defstruct` per byte kills throughput.
-
-- **`pairCl`** splits `Sigma` pairs and single-constructor `is Data` records — including nested products and pass-through calls — into SBCL multiple values (`cl:values`) and unboxed parameters. On a 16.7 MB hashing benchmark (`bend-kit-hash`), this dropped `fnv1a64` from **232 ms / 2,147 MB** to **65.3 ms / 0 MB**, and `siphash13` from **164 ms / 906 MB** to **15.9 ms / 0 MB**.
-- **`reuseCl`** uses Bend's `is Type` linearity (where a value is guaranteed unshared) to overwrite a disassembled record's slots in place instead of allocating a fresh struct — cutting JSON round-trip allocation from **289 MB to 148 MB**.
-- **`rebuildCl`** eliminates redundant take-apart-and-rebuild allocations.
+- **Product unboxing (`src/pass/products.ts`)** splits `Sigma` pairs and single-constructor `is Data` records — including nested products and pass-through calls — into SBCL multiple values (`cl:values`) and unboxed parameters. On a 16.7 MB hashing benchmark (`bend-kit-hash`), this dropped `fnv1a64` from **232 ms / 2,147 MB** to **65.3 ms / 0 MB**, and `siphash13` from **164 ms / 906 MB** to **15.9 ms / 0 MB**.
+- **Sum-state splitting (`src/pass/sums.ts`)** turns loop states of sum types into a tag plus typed field slots in registers (cutting JSON `parse.bytes` allocation from **35.4 MB to 16.8 MB**).
+- **Coalton-inspired ADT representations** unbox `Base`'s `Maybe<T>` `Some` payloads with zero allocation (cutting regex 20,000-case allocation by **182.7 MB**), lower fieldless enums to fixnums `0..K-1`, and seal structs with `sb-ext:freeze-type` and `define-load-time-global` singletons.
+- **Linear cell reuse (`src/pass/reuse.ts`)** uses Bend's `is Type` linearity (where a value is guaranteed unshared) to overwrite a disassembled record's slots in place instead of allocating a fresh struct — cutting JSON round-trip allocation from **289 MB to 148 MB** — while **record rebuild elimination (`src/pass/rebuild.ts`)** removes redundant take-apart-and-rebuild allocations.
 
 ### 4. Zero-copy immutable strings and cross-call cursors
-Strings unify flat `(simple-array character (*))`, $O(1)$ slice cursors (`bstr-slice`), retention-bounded copy-out (`bstr-store`), and binary ropes (`bstr-cat`, $\ge 64$ chars) with bounded flattening. On top of that:
-- `buildCl` and `fwdCl` turn character-prepending loops and right-recursive builders into forward buffer writes (cutting JSON `to_string` + flatten from **15.6 ms to 1.9 ms**);
-- three-pass `peelCl` turns string walkers into fixnum index loops and carries `(base, index, end)` cursors across helper calls without materializing slices.
+Strings unify flat `(simple-array character (*))`, $O(1)$ slice cursors (`bstr-slice`), retention-bounded copy-out (`bstr-store`), and binary ropes (`bstr-cat`, $\ge 64$ chars) with bounded lock-free flattening. On top of that:
+- machine-phase string loops (`src/pass/loops.ts`) turn character-prepending loops and right-recursive builders into reverse/forward buffer writes (cutting JSON `to_string` + flatten from **15.6 ms to 1.9 ms**);
+- the value-phase **cursor pass** (`src/pass/cursor.ts`) turns string walkers into fixnum index loops and carries `(base, index, end)` cursors across helper calls without materializing slices.
 
-Combined with `THUNKFREE` and dense `U32` lookup tables, a pure, proved Bend regular-expression engine compiled through `bend-emit-cl` matches or outperforms `cl-ppcre` on multiple patterns across a 1 MB session JSON corpus.
+Combined with dense `U32` lookup tables and per-round inlining, a pure, proved Bend regular-expression engine compiled through `bend-emit-cl` matches or outperforms `cl-ppcre` on multiple patterns across a 1 MB session JSON corpus.
 
 ### 5. Many proved cores in one image — with compiler-grade verification
-Real systems are not single files. `--runtime-package` (package-locked), `--base-package`, and `--iface <dir>` (with SHA-256 fingerprinting of the emitter, Bend checker, options, source, and transitive imports) allow dozens of proved Bend modules to compile to separate Lisp packages and share types cleanly in one SBCL image.
+Real systems are not single files. `--image <manifest> <outdir>` analyzes all modules of an image together (enabling cross-module product/sum/cursor twins, helper sinking, and inlining) while emitting one `.lisp` file and package per module, a `Base` file (optionally trimmed with `--prune-base`), a shared `runtime.lisp`, and `NAMES.json`.
 
-Every emitted def (a `defbend` form) records its Bend source location (`;; bend: <def> <file>:<line>` + `<stem>.map.json`), `--report` prints why each optimization pass applied or declined per candidate, `--debug` switches to `(safety 3) (debug 2)` with `src/backtrace.ts` translating SBCL frames back to Bend, and the verification suite combines Bend-vs-SBCL byte-for-byte differential fuzzing with greedy input/template shrinking. Across a sweep of 142 cached BendHub packages, **133 / 133** valid pure packages compiled cleanly to native SBCL FASLs with zero errors and zero warnings.
+Every emitted def is one `defbend` form carrying its Bend origin (`(:from "<def>" "<module>:<line>")` + `<stem>.map.json`), `--report` prints why each optimization pass applied or declined per candidate, `--debug` switches to `(safety 3) (debug 2)` with `src/backtrace.ts` translating SBCL frames back to Bend, and the verification suite combines Bend-native-vs-SBCL differential fuzzing with greedy input/template shrinking. Across a sweep of **157 pure BendHub packages (584 units)**, **559** units compiled cleanly with zero warnings (1 style warning, 0 errors), and **113,307** value-compared cases across 549 units matched Bend's native build with **0 differences**.
 
 ---
 
@@ -109,9 +107,9 @@ So this is not a dismissal of Chez Scheme. In fact, there are several areas wher
 
 ### Where Chez Scheme genuinely wins
 
-1. **Universal Proper Tail Calls and segmented stacks.** R6RS mandates proper tail calls everywhere — across functions, closures, and modules — and Chez runs on heap-allocated segmented stacks that grow on demand. Targeting Chez would let you delete most of `bend-emit-cl`'s Tarjan SCC tail-loop machinery (`loop_of` / `cl:prog` / `$pc`) and its heap-frames pass (`unwindCl`).
-2. **Explicit monomorphic primitives instead of fragile type inference.** SBCL's Python compiler is extraordinarily powerful when it knows exact types, but if a single `(car ...)` or `(bforce ...)` slips to `T`, SBCL silently degrades to a generic `GENERIC-+` full call. Chez Scheme gives you explicit monomorphic operations (`fx+`, `fxlogand`, `vector-ref`, sealed record accessors) at `(optimize-level 3)`: because Bend 2 already proved every type statically, emitting `fx+` guarantees a single machine instruction with zero silent fallbacks.
-3. **Compile speed and `cp0`.** Chez's `cp0` automatically performs constant folding, copy propagation, dead-code elimination, and known-closure β-reduction at blistering compile speed, without hitting SBCL's compile-time heap cliffs on huge generated tables (`HUGE_BODY_LEN`, inline expansion budgets).
+1. **Universal Proper Tail Calls and segmented stacks.** R6RS mandates proper tail calls everywhere — across functions, closures, and modules — and Chez runs on heap-allocated segmented stacks that grow on demand. Targeting Chez would let you delete most of `bend-emit-cl`'s Tarjan SCC tail-loop machinery (`tail-loop` / `merge.ts`), its `tails.ts` `ftype` widening, and its heap-frame / forward-cell loop lowering (`loops.ts`).
+2. **Explicit monomorphic primitives instead of fragile type inference.** SBCL's Python compiler is extraordinarily powerful when it knows exact types, but if a single `(car ...)` or untyped struct slot read slips to `T`, SBCL silently degrades to a generic `GENERIC-+` full call. Chez Scheme gives you explicit monomorphic operations (`fx+`, `fxlogand`, `vector-ref`, sealed record accessors) at `(optimize-level 3)`: because Bend 2 already proved every type statically, emitting `fx+` guarantees a single machine instruction with zero silent fallbacks.
+3. **Compile speed and `cp0`.** Chez's `cp0` automatically performs constant folding, copy propagation, dead-code elimination, and known-closure β-reduction at blistering compile speed, without hitting SBCL's compile-time heap cliffs on huge generated tables (large-body compile policies, inline expansion budgets).
 4. **First-class continuations, built-in engines, and tiny footprint.** Chez ships `call/1cc` and `make-engine` (deterministic fuel-metered preemption), compiles to tiny `.so` artifacts, and boots in ~10 ms rather than carrying a ~50 MB core image.
 
 If your sole goal were shipping a tiny, standalone CLI compiler for pure Bend 2 programs (the Idris 2 use case), Chez Scheme would be a compelling — arguably cleaner — target.
@@ -137,15 +135,15 @@ Crucially, this isn't just a language feature you can sketch with `call/cc` in a
 
 #### 3. The hard middle-end work doesn't disappear on Chez
 Switching to Chez Scheme eliminates tail-loop and stack-frame plumbing, but Chez's `cp0` still knows nothing about Bend 2's domain semantics:
-- it cannot infer Bend's call-by-need strictness or prove `THUNKFREE` parameters;
-- it cannot exploit Bend's `is Type` linearity for in-place cell reuse (`reuseCl`);
-- it cannot unbox multi-field `is Data` records across pass-through calls (`pairCl`);
-- it cannot derive cross-call zero-copy string cursors or forward string builders (`peelCl`, `fwdCl`, `buildCl`).
+- it cannot sink Bend's `match`-on-`Bool` helper arguments safely to their single read (`sink`);
+- it cannot exploit Bend's `is Type` linearity for in-place cell reuse (`reuse`);
+- it cannot unbox multi-field `is Data` records and sum-typed loop states across pass-through calls (`products`, `sums`);
+- it cannot derive cross-call zero-copy string cursors or forward/reverse string buffers (`cursor`, `loops`).
 
 Those Bend-specific optimizations are where the 3× to 10× speedups and gigabyte-to-zero allocation drops actually come from.
 
-#### 4. A clean path that keeps the door open
-As `bend-emit-cl` evolves from text-rewriting passes toward a unified typed mid-level IR (`CoreIR`), separating **Bend-semantic middle-end passes** from **SBCL-specific lowering** creates an unexpected bonus: SBCL remains the primary native backend for live-image systems and hardware-close numeric cores, while the middle-end stays clean enough that a thin Chez Scheme code generator could eventually sit beside it as a second backend if lightweight standalone binaries ever become a goal.
+#### 4. A clean separation in the IR
+Because `bend-emit-cl` separates its **value-phase Bend-semantic passes** (`rebuild`, `merge`, `sink`, `products`, `cursor`, `sums`) from **SBCL-specific machine lowering and printing**, SBCL remains the primary native backend for live-image systems and hardware-close numeric cores, while the middle-end stays clean enough that a thin Chez Scheme code generator could sit beside it if lightweight standalone binaries ever become a goal.
 
 ---
 
@@ -180,7 +178,7 @@ Combining **Bend 2 + `bend-emit-cl` + SBCL** resolves that tension by splitting 
 
 In an agent-assisted workflow, this split also suggests a disciplined two-tier approach to hardware-level optimization:
 
-1. **Automatic concrete lowering with machine-readable feedback.** Most code stays pure, simple Bend. `bend-emit-cl` lowers Bend's types and linearity automatically (`pairCl`, `reuseCl`, `peelCl`, `buildCl`, `--arena`), while `--report`, SBCL's `compiler-note`, and `disassemble` tell both humans and agents *exactly* whether a hot loop actually went concrete.
+1. **Automatic concrete lowering with machine-readable feedback.** Most code stays pure, simple Bend. `bend-emit-cl` lowers Bend's types and linearity automatically (`products`, `sums`, `reuse`, `cursor`, `loops`, `--arena`), while `--report`, SBCL's `compiler-note`, and `disassemble` tell both humans and agents *exactly* whether a hot loop actually went concrete.
 2. **Concrete SBCL kernels verified against Bend specifications.** For the small fraction of hot paths where hardware layout truly dominates — single-word `W64` arithmetic, compact byte buffers, custom SBCL VOPs, or SIMD over contiguous flat arrays — there is no need to bloat Bend with pointer syntax or lifetime annotations. The concrete kernel can live in SBCL and be differentially tested (`conformance.ts`) against the simple Bend reference implementation as its executable specification.
 
 In the age of coding agents, Bend's lack of metaprogramming flips from a liability into an asset: agents absorb the verbosity, the kernel guarantees correctness, and SBCL supplies both the upward metaprogramming shell and the downward path to the hardware — inside a single runtime.

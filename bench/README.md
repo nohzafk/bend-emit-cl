@@ -19,7 +19,7 @@ What is not a benchmark is in `tools/`: `tools/hub/hub-sweep.py` (see [BendHub's
 the output in SBCL. It needs the network the first time: what it fetches stays in
 `<work-dir>` (about 60 MB), and a unit that has a result is not run again. The
 header of the script lists the outcomes; the last run is in
-[`docs/techniques.md`](../docs/techniques.md), section 9. It exits 1 when a unit
+[`docs/conformance.md`](../docs/conformance.md), section 4. It exits 1 when a unit
 fails in the emitter or in SBCL.
 
 Add `--run` to compare the values of units that compiled and loaded without

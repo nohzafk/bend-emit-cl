@@ -52,7 +52,7 @@ What a Lisp user would object to:
   so the package doesn't say which functions are the API.
 - **Names are the emitter's.** Public functions get a `bend-` prefix where they clash with
   CL (`bend-compile`, `bend-find`). Hub packages are named by a content hash.
-- **Bend's types leak through.** `Maybe` is a `bend-some` struct or a `none` struct, the
+- **Bend's types leak through.** `Maybe` uses the `+none+` singleton for `None` and unboxed `bend-some-p`/`bend-some-value` helpers for `Some`, the
   result is a list of `Maybe<Span>`, and a span is a struct whose accessors aren't exported.
 - **No errors.** A syntax error is `None`, with nothing saying what was wrong. Bend's
   `compile` doesn't report a reason, so a wrapper can't either.
@@ -136,10 +136,9 @@ Two separate claims, never merged into one:
 1. **The Bend code is correct with respect to its laws.** The regex's laws are proved by
    bend's checker over `regex.bend`. This says nothing about the Lisp.
 2. **The Lisp answers as bend does.** `test/conformance.ts` runs every public function under
-   bend and under the emitted Lisp on generated inputs, with each optional pass on and off.
+   Bend's native build and under the emitted Lisp on generated inputs.
    A value that differs fails; so does a limit the Lisp meets on a call Bend's native build
-   answers. A limit neither answers is counted and listed. A case bend itself cannot run
-   is compared with the native build's answer.
+   answers. A limit neither answers is counted and listed.
    The regex is also compared with Go's `regexp` on 43,000 cases. This is testing, not
    proof.
 
