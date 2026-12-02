@@ -2,55 +2,133 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-> **Proved in Bend 2. Run natively in the SBCL image.**
+> **Proved core. Native speed. Live code.**  
+> Bend 2 + Common Lisp, one runtime.
 
-`bend-emit-cl` is an optimizing compiler from pure [Bend 2](https://github.com/HigherOrderCO/Bend) cores to Common Lisp: Bend 2 checks the dependent types, proofs, and termination; `bend-emit-cl` erases proofs and optimizes the core on a two-phase typed IR into zero-dependency, statically typed Common Lisp; and SBCL serves as the native code generator and live runtime.
+`bend-emit-cl` compiles pure [Bend 2](https://github.com/HigherOrderCO/Bend) packages into **zero-dependency, statically typed Common Lisp** that SBCL turns directly into native machine code inside your running Lisp image.
 
-## Positioning & Architecture
+Write the critical logic — parsers, state machines, wire codecs, crypto, regex engines, physics kernels — in Bend 2 (or import an existing package from BendHub), prove its invariants with Bend's proof kernel, and call it from Common Lisp with no FFI boundary, no C runtime, and no per-frame garbage.
 
-Just as Bend Native compiles Bend 2 to C (with Clang/LLVM generating the native binary), `bend-emit-cl` builds a native compilation pipeline targeting Common Lisp and SBCL:
+![Bend 2 + Common Lisp in one SBCL runtime](./docs/images/split-architecture.png)
 
-```text
-.bend + PROOF.bend
-  │
-  ▼  [Frontend: vendor/bend (v2.0.40)]
-Dependent type checking, proof verification, termination checks, Quant=0 erasure -> Checked HTerm Book
-  │
-  ▼  [Middle-end optimizer: bend-emit-cl (two-phase typed IR)]
-Reachability pruning -> record rebuild & mutual-loop merge -> helper sinking
--> product & sum unboxing (cl:values) -> cross-call string cursors -> IR-weighted & per-round inlining
--> tail, forward-cell, buffer & heap-frame loops -> linear record reuse -> CPS tail preservation
--> dense U32 lookup tables -> typed defbend CL emission & package hygiene -> .lisp
-  │
-  ▼  [Native backend & live runtime: SBCL]
-Type propagation, unboxing, register allocation, native x86-64/ARM64 machine code (.fasl)
-+ generational GC + live image loading
+---
+
+## Why `bend-emit-cl`?
+
+Programming languages pull in two directions: **UP** toward abstraction (macros, DSLs, live REPL development) and **DOWN** toward the machine (unboxed numbers, zero heap garbage, native speed) — alongside **machine-checked proofs**.
+
+![Language trade-offs: UP vs DOWN and proofs](./docs/images/language-tradeoffs.png)
+
+No single syntax holds all three cleanly:
+
+- **C and Zig** stay simple on the metal, with no proofs and no live image.
+- **Rust** gives safety and speed, at the cost of lifetimes and complexity.
+- **Haskell and Lean** give abstraction and proofs, far from the metal and behind an FFI wall.
+- **Common Lisp (SBCL)** already reaches both **UP** (macros, conditions & restarts, live REPL) and **DOWN** (unboxed floats, modular machine integers, native compilation) — it only lacks a proof kernel.
+
+`bend-emit-cl` splits the job **without splitting the runtime**:
+
+1. **Proved core (Bend 2)** — Small, pure, total functions with kernel-checked proofs. Easy to read, easy to verify, impossible for untrusted host code to corrupt.
+2. **Compiled DOWN (`bend-emit-cl` → SBCL)** — Bend's static types and linearity tell the compiler how to unbox structs, pairs, sums, `Maybe`, and string cursors directly into SBCL registers and multiple values (`cl:values`).
+3. **Built UP (Common Lisp)** — Macros, DSLs, networking, UI, and live coding wrap *around* the proved core, never inside it.
+4. **One runtime** — Compiled Bend *is* SBCL code: one heap, one stack, one debugger. No FFI glue, no separate binary, and live fault recovery when Lisp code fails.
+
+In practice, this lets you drop proved BendHub libraries (linear-time RE2 regex, JSON, CSV, Markdown, hashing, crypto) straight into a Common Lisp application — or run dozens of proved decision cores natively inside one image (as in [host-app](https://github.com/example/host-app), which hosts 70+ Bend cores in a single SBCL process).
+
+---
+
+## See It in Action
+
+Two interactive demos in [`demos/`](./demos/) show all four pieces working together in real time:
+
+### 1. [Falling Sand](./demos/falling-sand/README.md) — Proved physics at 120 FPS, 0 B/frame
+
+A 512 × 512 world (262,144 cells, 7 materials: sand, water, lava, steam, stone, wall) driven by a single Bend function (`step_block`) with 5 kernel-checked conservation and gravity laws. `bend-emit-cl` unboxes its 2×2 block return into four plain values (`$step_block$mv`), running in a native SDL3 window at **120 FPS with 0 bytes allocated per frame**.
+
+![Falling sand demo running at 121 FPS and 0 bytes/frame](./docs/images/demo-falling-sand.png)
+
+Press `U` while it runs to toggle between the unboxed multiple-value twin and a boxed struct return — the frame rate holds while allocation jumps from **0 B/frame** to **6.2 MB/frame**:
+
+![Boxed struct return (6.2 MB/frame) vs bend-emit-cl multiple values (0 B/frame)](./docs/images/boxed-vs-values.png)
+
+### 2. [Particle Galaxy](./demos/galaxy/README.md) — Live-coded Lisp DSLs around a proved core
+
+50,000–200,000 glowing 3D particles stepped by a Bend-proved `step` core (proved box containment and speed bound for *any* force — even `NaN` or `∞`) at **0 bytes/frame**, streamed over WebSocket from the same SBCL process (whose SHA-1 and base64 handshake also come from BendHub packages compiled by `bend-emit-cl`). Evaluate a `(deffield vortex ...)` macro in Emacs over SLY and the galaxy responds immediately without ever breaking the proved boundary:
+
+![Particle galaxy demo with live-coded vortex force field in Emacs SLY](./docs/images/demo-galaxy-live.png)
+
+### 3. One Runtime — When live code fails, park instead of crash
+
+Because the Lisp host and compiled Bend core share one SBCL stack, a bug in an unproved live-coded force field (like `(sqrt (- r 0.5))` returning a complex number) never crashes the process. The simulation **parks on its live stack** in `sly-db`, keeps all 50,000 particles intact, lets you fix the code in Emacs, and picks `RETRY-FRAME` to resume right where it stopped:
+
+![Galaxy parked on live stack in SLY debugger with RETRY-FRAME restart](./docs/images/demo-galaxy-parked.png)
+
+---
+
+## Using Bend Packages from Common Lisp
+
+### Prerequisites
+
+- [Bun](https://bun.sh) — runs the `bend-emit-cl` CLI
+- [SBCL](https://www.sbcl.org) — compiles and runs the emitted Lisp (tested on SBCL 2.6.8–2.6.10)
+- `bend` CLI matching [`BEND_VERSION`](./BEND_VERSION) (`$BEND` or on `PATH`) — only needed for proof checking (`bend-check`) and conformance tests (`./test.sh`)
+- [uv](https://docs.astral.sh/uv/) — only needed if running the full `./test.sh` suite
+
+### 1. Compile and call a Bend file
+
+Suppose you have a pure Bend core (`core.bend`):
+
+```sh
+# Emit a standalone, zero-dependency Common Lisp file into ./dist
+./src/cli.js path/to/core.bend ./dist
 ```
 
-### Why target SBCL
+This writes `dist/core.lisp` (with its own `(defpackage #:bend.core ...)`) and `dist/core.map.json`. Compile it to native machine code and call it from SBCL:
 
-- **Proved cores inside a live image** — Compiling to C yields a closed binary; compiling to SBCL yields native modules living inside a Common Lisp image. Critical decisions (state machines, wire codecs, vetting rules, regex engines) stay proved in Bend 2, while scheduling, I/O, conditions and restarts, REPL inspection, fault parking, and live patching live in SBCL — as in [host-app](https://github.com/example/host-app), which runs 70+ proved Bend cores inside a single SBCL image.
-- **Native compiler and GC with zero external runtime** — Rather than re-implementing reference counting, slab allocators, and closure dispatch tables in C, `bend-emit-cl` builds directly on SBCL's Python compiler, generational copying GC, native closures, and `cons` lists. Emitted `.lisp` files carry no external Lisp dependencies.
-- **Tailored for pure functional, symbolic, and text-heavy workloads** — Zero-copy string cursors and ropes, product and sum-state unboxing into `cl:values`, niche `Maybe<T>` and fixnum enums, and linear `is Type` cell reuse let pure Bend parsers, state machines, and symbolic cores run at native speed inside SBCL while keeping fast compile-load iteration.
+```sh
+sbcl --noinform --non-interactive \
+  --eval '(compile-file "dist/core.lisp")' \
+  --load dist/core.fasl \
+  --eval '(print (bend.core:my-fn 42))'
+```
 
-## Features
+There are **no Quicklisp or ASDF dependencies** — the emitted `.lisp` file is completely self-contained.
 
-- **Type-directed compilation from checked `HTerm` AST** — invokes `Bend.book_load` and `Bend.book_valid` directly from the pinned `vendor/bend` submodule (v2.0.40): no standalone parser, no JS reverse-engineering, with dependent types, proofs, and `Quant = None` parameters stripped cleanly at the source and lowered into a validated two-phase typed IR (`src/ir/`).
-- **Zero-dependency, statically typed Common Lisp output** — emits an isolated `(defpackage ...)` under `(speed 3) (safety 1) (debug 0)` with structured `defbend` forms, sealed `:read-only t` structs (`sb-ext:freeze-type`, or mutable cells for linear reuse), `define-load-time-global` singletons, niche `Maybe<T>` without a `Some` wrapper, fixnum `0..K-1` fieldless enums, unboxed arithmetic (`(unsigned-byte 48)` `Nat`, `(unsigned-byte 32)` `U32`, immediate IEEE-754 `single-float` `F32`), native `cons` lists, dense `U32` lookup tables, and boundary conversions (`host_in` / `host_out`).
-- **By value, and nothing computed that control does not reach** — an expression is computed where control reaches it, as in Bend's compiled lanes, and every parameter is a plain value declared at its type; `Bool.pick`, `Bool.and`, and `Bool.or` compile to Lisp conditionals; the **sink pass** (`src/pass/sink.ts`) inlines small helper defs at their call sites with computed arguments placed at their single read, so Bend's `match`-on-`Bool` helpers compute only the taken side.
-- **Product & sum unboxing and linear record reuse** — the value-phase **product pass** (`src/pass/products.ts`) splits `Sigma` pairs and single-constructor `is Data` records (including nested products and pass-through calls) into SBCL multiple values (`cl:values`); the **sum pass** (`src/pass/sums.ts`) splits sum-typed loop states into `(tag, slots...)`; **cell reuse** (`src/pass/reuse.ts`) updates linear `is Type` records in place; **record rebuild elimination** (`src/pass/rebuild.ts`) removes redundant take-apart-and-rebuild allocations.
-- **Fast immutable strings** — `(simple-array character (*))` backed by O(1) slice cursors (`bstr-slice`), retention-bounded copy-out (`bstr-store`), binary rope concatenation (`bstr-cat`, `>= 64` chars) with lock-free bounded flattening, reverse and forward buffer loops (`src/pass/loops.ts`), and the value-phase **cursor pass** (`src/pass/cursor.ts`) carrying `(base, index, end)` across calls without allocating slices.
-- **Stack-safe recursion** — Tarjan SCC tail-loop compilation (`tail-loop`, with single-def merging via `src/pass/merge.ts`) gives self- and mutually tail-recursive functions O(1) stack depth; `src/pass/loops.ts` turns eligible non-tail self-recursions into defunctionalized heap frames (`frame-loop`, holding only captured values) or forward-linked list cell loops (`collect-loop`, zero frames); `src/pass/bounded.ts` emits stack-recursive `$st` twins for known literal fuel `<= 256`; `src/pass/tails.ts` widens `ftype` results to `*` on CPS/tail-call cycles so SBCL preserves tail jumps.
-- **Origin mapping, optimization reports, and debug builds** — every emitted def is one `defbend` form carrying a `(:from "<bend name>" "<module>:<line>")` header option and a `<stem>.map.json` entry; `--report` explains why each optimization pass applied or declined per candidate; `--debug` and `src/backtrace.ts` translate SBCL backtraces directly back to Bend definitions.
-- **Clean Common Lisp package hygiene** — avoids ANSI `CL` package symbol collisions (`bend-*`, `(:shadow ...)`), disambiguates slot names like `p` (`*-p-slot`) and same-named sum types (`*-type`), enforces IR-weighted inlining budgets (`24` body / `96` expanded, plus per-round `:kept` inlining in `src/pass/inline.ts`), and supports SBCL arenas via `--arena`.
+### 2. Bridge a BendHub package into Common Lisp
 
-## Many cores in one image
+You can bring any pure BendHub package (such as `bend-kit-regex`, `bend-kit-json`, `bend-kit-csv`, `bend-kit-hash`, or `element-crypto`) into Common Lisp in three steps:
 
-By default an emitted file stands alone: it carries the runtime, reachable Base definitions, and every module it imports, in one package.
+1. Write a small Bend entry file that imports the package and exposes the functions you want (see [`demos/galaxy/handshake.bend`](./demos/galaxy/handshake.bend) for a real example importing SHA-1 and base64 from BendHub).
+2. Emit it with `./src/cli.js my_bridge.bend ./dist --package my.bridge` (imports resolve from `BEND_LIB`, default `~/.bend/lib`).
+3. `(load (compile-file "dist/my_bridge.lisp"))` in SBCL and call `(my.bridge:...)`.
 
-`--image <manifest> <outdir>` emits every module of an image in one run. It writes a file and package for each module, one for Base, a shared `runtime.lisp`, and `NAMES.json`. All optimization passes see every module's defs together: cross-module product/sum/cursor twins, helper sinking, and inlining all work across package boundaries with no serialized interface files.
+Public Bend names normalize `_` and `.` to `-` in Lisp (and collide-guarded CL names get a `bend-` prefix, e.g., `bend-find`). For packaging a Bend library with an idiomatic Common Lisp/ASDF wrapper, see [`docs/cl-library.md`](./docs/cl-library.md).
 
-The manifest is a JSON file:
+### 3. How Bend types look in Common Lisp
+
+At public function boundaries, `bend-emit-cl` automatically converts host arguments (`host_in`) and flattens returned strings (`host_out`):
+
+| Bend Type | What you pass / get in Common Lisp | Under the hood in SBCL |
+|---|---|---|
+| `Nat` | Non-negative integer (`0 .. 2^48 - 1`) | Unboxed `(unsigned-byte 48)` fixnum (`bend-nat`) |
+| `U32` | Integer (`0 .. 2^32 - 1`) | Unboxed `(unsigned-byte 32)` modular arithmetic |
+| `F32` | `single-float` | Immediate 32-bit `single-float` (0 B heap, IEEE-754 via `ieee-floats`) |
+| `Char` | Unicode code point (`fixnum`) | `bend-u32` (non-scalars clamp to `U+FFFD`) |
+| `Bool` | `t` / `nil` | Native CL boolean |
+| `String` | Ordinary `(simple-array character (*))` | Zero-copy slices (`bstr-slice`), binary ropes (`bstr-cat`), cursor loops |
+| `List<T>` | Ordinary CL proper list (`cons` / `nil`) | Native `cons` lists + forward-linked cell loops |
+| `Sigma<A, B>` | `tuple` struct (`tuple-fst`, `tuple-snd`) | Unboxed into `cl:values` across internal calls |
+| `Maybe<T>` | `+none+` / `make-bend-some` / `bend-some-p` / `bend-some-value` | Niche representation: `Some{x}` allocates **0 bytes** for concrete `T` |
+| `Array<T>` | CL `simple-vector` | Power-of-two mutable vector updated in place |
+| Fieldless ADTs | Fixnum `0 .. K-1` + `+<ctor>+` / `<ctor>-p` | Immediate `(integer 0 K-1)` |
+| Other ADTs | Frozen `defstruct` + `+<ctor>+` singletons + `deftype` union | `sb-ext:freeze-type` (`is Type` records reused in place) |
+| `IO<...>` | Omitted (pure cores only) | — |
+
+*(Note: strings nested inside returned structs or lists may still be internal slices/ropes; call `bstr->string` to flatten them.)*
+
+### 4. Scaling up: many cores in one SBCL image (`--image`)
+
+Standalone emission bundles the runtime and Base into one file. When your SBCL image hosts **many Bend cores that share types**, emit the whole image in one run with `--image <manifest> <outdir>`:
 
 ```json
 {
@@ -63,35 +141,43 @@ The manifest is a JSON file:
 }
 ```
 
-- **`modules`** is in load order: each module comes after every module it imports, and every imported file is listed in the manifest. A `source` can be absolute, relative to the manifest's directory, or `bend-lib:<path>` relative to `BEND_LIB` (default: `~/.bend/lib`).
-- **`id`** names the module's file (`<outdir>/<id>.lisp`) and its defs in reports and origin maps. Output filenames (including `runtime.lisp` and Base's file) must be distinct.
-- **`runtime`** is the package of the shared runtime written to `runtime.lisp`.
+- Writes one `.lisp` file and package per module (in load order), one `base.lisp`, a shared `runtime.lisp`, and `NAMES.json`.
+- Optimizes **across module boundaries** (cross-module `cl:values` unboxing, string cursors, helper sinking, and inlining) with no serialized interface files.
+- Pass `--prune-base` (or `"prune": true` under `base`) to emit only the Base functions and types your modules actually reach — ideal for shipping a compact library.
+- `source` accepts absolute paths, paths relative to the manifest, or `bend-lib:<path>` under `BEND_LIB`.
 
-By default, every public function of every module and every runnable non-IO def and data type of Base is emitted. Pass `--prune-base` (or set `"prune": true` under `base` in the manifest) to emit into Base only the defs and data types reached by the manifest's modules — useful when shipping a self-contained library in a private Base package. Template instances (`~N`) land in the first module in load order that reaches them; twins sit directly after their base def. Re-emit the image when any module changes.
+---
 
-Use `bun test/conformance.ts --modules <dir>` to verify any core as emitted inside `<dir>` using its `NAMES.json`.
+## Inspecting Optimizations & Debugging
 
-## Requirements
+### Check what the optimizer did (`--report`)
 
-- [Bun](https://bun.sh) (runs the TypeScript CLI and tests)
-- [SBCL](https://www.sbcl.org) (tested with SBCL 2.6.8, 2.6.9, and 2.6.10)
-- The `bend` CLI matching `BEND_VERSION` (`$BEND` or `bend` on `PATH`): the reference `test/conformance.ts` compares against. `./test.sh` fails without it; `SKIP_CONFORMANCE=1 ./test.sh` skips conformance and notes so on its last line.
-- [uv](https://docs.astral.sh/uv/): the unit tests run `pytest` on `tools/hub/hub-sweep.py` via `uv run --with pytest`. `./test.sh` fails without it.
-
-## Quick Start
+Pass `--report` (or `--report pairs,reuse,peel`) to see exactly which optimizations fired on your hot loop — and if one didn't, why:
 
 ```sh
-# Compile a pure Bend core to Common Lisp
-./src/cli.js path/to/core.bend ./dist
-
-# Compile to native FASL and call from SBCL
-sbcl --noinform --non-interactive \
-  --eval '(compile-file "dist/core.lisp")' \
-  --load dist/core.fasl \
-  --eval '(print (bend.core:my-fn 42))'
+./src/cli.js demos/galaxy/galaxy.bend ./out --report pairs
+# pairs step [$step]: applied, twin $step$s0_1$mv takes p and f apart and returns the result as values
 ```
 
-## CLI Reference
+`--report` never changes the emitted `.lisp` or `.map.json`. Supported pass names:
+`pairs` (product unboxing), `sums` (sum-state splitting), `reuse` (linear record reuse), `rebuild` (redundant rebuild elimination), `peel` (string cursors), `build` (reverse string buffers), `fwd` (forward string buffers), `frames` (heap frames, forward list cells, bounded `$st` twins), `loop` (mutual tail-loop merge), `sink` (small helper sinking), `pick` (`Bool.pick` → `if`).
+
+### Trace runtime errors back to Bend (`--debug` & `backtrace.ts`)
+
+`--debug` emits the exact same code under `(speed 1) (safety 3) (debug 2)` so SBCL retains call frames and checks every declared type at runtime. Translate any SBCL backtrace back to Bend functions and source lines offline using the generated `.map.json`:
+
+```sh
+bun src/backtrace.ts out/core.map.json < backtrace.txt       # annotate every emitted symbol
+bun src/backtrace.ts --frames out/ < backtrace.txt           # show error + emitted frames only
+```
+
+```text
+3: (BEND.BASIC::$SUM_LIST_GO [bend: sum_list.go basic.bend:23] (140737488355328 140737488355328) 140737488355328)
+```
+
+---
+
+## CLI & Library API
 
 ```text
 usage: bend-emit-cl <core.bend> <outdir> [options]
@@ -99,63 +185,19 @@ usage: bend-emit-cl <core.bend> <outdir> [options]
 
 Options:
   --package <pkg>         Lisp package name (default: bend.<stem> or parent dir for core.bend)
-  --image <manifest>      Emit every module the manifest names in one run, each into <outdir>/<id>.lisp in its own
-                          package, with Base, the runtime (runtime.lisp) and the names of it all (NAMES.json)
-  --prune-base            With --image, emit into Base only the data types and functions reached by the
-                          manifest's modules (or set base.prune in the manifest)
-  --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;
-                          default: all of pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop, sink, sums):
-                          whether the pass applied, or what stopped it
-  --arena                 Run each public function in an arena (SBCL), where its types allow it
-  --debug                 Compile for tracing a failure back to Bend: safety 3, debug 2, speed 1, every
-                          pass as without it
+  --image <manifest>      Emit every module in the manifest into <outdir>/<id>.lisp in its own package,
+                          with Base, shared runtime.lisp, and NAMES.json
+  --prune-base            With --image, emit only Base types and functions reached by the manifest's modules
+  --report [<passes>]     Print applied/declined lines per candidate (comma-separated, or all passes)
+  --arena                 Run eligible public functions inside an SBCL arena (opt-in; see docs/memory.md)
+  --debug                 Emit with safety 3, debug 2, speed 1 (same passes and .map.json)
   -V, --version           Print tool and pinned Bend version
   -h, --help              Show this help text
 ```
 
-Environment variables:
+Environment variables: `BEND_LIB` (BendHub cache, default `~/.bend/lib`); diagnostic pass toggles (`=0` to disable): `BEND_EMIT_SINK`, `BEND_EMIT_SUMS`, `BEND_EMIT_BOUNDED`.
 
-- `BEND_LIB`: BendHub package cache directory (defaults to `~/.bend/lib`).
-- Pass switches (set to `0` to disable for diagnostics): `BEND_EMIT_SINK`, `BEND_EMIT_SUMS`, `BEND_EMIT_BOUNDED`.
-
-### Optimization pass reports (`--report`)
-
-`--report` prints one line per candidate for each requested pass after `wrote …` without changing the emitted `.lisp` or `.map.json` (an unknown pass name exits with code 2):
-
-```text
-<pass> <Bend def> [<Lisp name>]: applied[, <detail>]
-<pass> <Bend def> [<Lisp name>]: declined: <condition>
-```
-
-Supported passes:
-- `pairs` — `Sigma` pairs and single-constructor `is Data` records split into multiple values (`cl:values`) and unboxed parameters.
-- `reuse` — linear `is Type` record parameters updated in place (`Fill`) and `$r` maker twins.
-- `build` — tail-loop string accumulators lowered to reverse growable buffers.
-- `fwd` — right-recursive string builders lowered to forward `buffer-loop`s.
-- `rebuild` — redundant take-apart-and-rebuild record constructions replaced by the original variable.
-- `frames` — non-tail self-calls lowered to `frame-loop`, forward-linked `collect-loop` (for `List`), and bounded stack-recursive `$st` twins (`fuel <= 256`).
-- `pick` — `Bool.pick` calls lowered directly to `if`.
-- `loop` — multi-def mutual tail-call SCCs merged into a single def's loop.
-- `sink` — small helper bodies inlined at call sites with computed arguments placed at their single read.
-- `peel` — string loops and readers specialized to `(base, idx, end)` fixnum cursors and suffix index returns.
-- `sums` — sum-typed loop states split into `(tag, slots...)` registers.
-
-### Debug builds (`--debug`) and backtraces
-
-`--debug` emits the exact same code under `(declaim (optimize (speed 1) (safety 3) (debug 2)))` (including `runtime.lisp` in `--image` mode), so failures happen in the same code with the same `<stem>.map.json` while SBCL retains call frames, arguments, and runtime type checks.
-
-In `<stem>.map.json`, `file` is the module ID (not a host path), matching `(:from "<def>" "<module>:<line>")`. [`src/backtrace.ts`](./src/backtrace.ts) annotates SBCL backtraces offline without adding metadata to the Lisp image:
-
-```sh
-bun src/backtrace.ts out/core.map.json < backtrace.txt       # translate every emitted symbol
-bun src/backtrace.ts --frames out/ < backtrace.txt           # error + frames of emitted code only
-```
-
-```text
-3: (BEND.BASIC::$SUM_LIST_GO [bend: sum_list.go basic.bend:23] (140737488355328 140737488355328) 140737488355328)
-```
-
-## Library API
+### TypeScript / Bun API
 
 ```ts
 import { emitCl, emitImage, describe } from "bend-emit-cl";
@@ -166,77 +208,52 @@ const { lispPath, exports, pub, report } = await emitCl("src/core.bend", "dist",
   report: undefined,
 });
 
-const image = await emitImage("IMAGE.json", "dist/image", {
-  pruneBase: false,
-  debug: false,
-  arena: false,
-});
-
+const image = await emitImage("IMAGE.json", "dist/image", { pruneBase: false });
 const info = await describe("src/core.bend");
 ```
 
-- **`emitCl(corePath, outDir, pkgOverride?, opts?)`**: validates the Bend book, rejects `TODO` holes and live foreign/law calls, and writes `<stem>.lisp` and `<stem>.map.json` into `outDir`. Returns `{ lispPath, exports, pub, report }`.
-- **`emitImage(manifestFile, outDir, opts?)`**: emits all modules in `manifestFile`, Base, `runtime.lisp`, and `NAMES.json` into `outDir`. Returns `{ dir, files, report }`.
-- **`describe(corePath)`**: returns `{ fns, adts }` metadata (parameter/return `Ty` trees, live/erased arities, round-counting/size marks, and ADT constructors/accessors).
+---
 
-## Type & Runtime Mapping
+## Good to Know (Scope & Boundaries)
 
-| Bend Type | Internal Lisp Representation | Host / Public Boundary |
-|---|---|---|
-| `Nat` | `(unsigned-byte 48)` fixnum (`bend-nat`, capped at `2^48 - 1`) | Integer `0 .. 2^53` via `nat-in` |
-| `U32` | `(unsigned-byte 32)` (`bend-u32`, mod `2^32`) | `(unsigned-byte 32)` |
-| `F32` | immediate unboxed IEEE-754 `single-float` | `single-float` (under `ieee-floats`) |
-| `Char` | `bend-u32` Unicode scalar code point | fixnum code point |
-| `Bool` | `nil` (`False`) / `t` (`True`) | `boolean` |
-| `String` | flat string / `bstr-slice` / `bstr-cat` rope | Flat `(simple-array character (*))` via `str-in` / `bstr->string` |
-| `List<T>` | Native CL `cons` / `nil` | Proper list |
-| `Sigma<A, B>` | Frozen `tuple` struct (unboxed to `cl:values` internally) | `tuple` struct |
-| `Cmp` | Frozen singletons `+lt+`, `+eq+`, `+gt+` (`bend-cmp`) | `bend-cmp` |
-| `Word` | Frozen `wnil` / `wcon` structs (`bend-word`) | `bend-word` |
-| `Array<T>` | Power-of-two mutable `simple-vector` (masked index) | CL `simple-vector` |
-| `Maybe<T>` (`Base`) | `+none+` singleton + niche unboxed `Some` (`$some-box` for nested/`any`) | `+none+` / `make-bend-some` / `bend-some-p` / `bend-some-value` |
-| Fieldless ADTs | Fixnums `0 .. K-1` (`(integer 0 K-1)`) | Fixnum + `+<ctor>+` / `<ctor>-p` / `deftype` |
-| Other ADTs | Frozen `defstruct` + load-time global singletons + `deftype` union (`is Type` eligible for reuse) | Struct / singleton |
-| `IO<...>` | Skipped at public export boundary (pure core only) | — |
+- **Pure cores only**: top-level `IO` functions are skipped at export; live calls to foreign FFI or unfilled `law` obligations fail at compile time.
+- **Strict evaluation, matching Bend's native build**: expressions evaluate when control reaches them, sharing Bend's `2^48 - 1` immediate `Nat` cap (overflow signals rather than promoting to bignums). Untaken `match` arms, uncalled lambdas, short-circuited `Bool.and`/`Bool.or` operands, and the untaken side of `Bool.pick` are never evaluated.
+- **Thread safety**: concatenated strings (`bstr-cat`) publish flattened caches via `compare-and-swap` and are safe to read concurrently across threads.
+- **No duplicating non-`Data` values in `@unsafe` code**: any non-Base `@unsafe` def that uses a linear `is Type` record, `Array`, or function more than once on a path is refused at emit time.
+- **SBCL target**: float traps/bits/NaN checks, `freeze-type`, `define-load-time-global`, `compare-and-swap`, and `--arena` use `sb-*` extensions under `#+sbcl`. Large crypto/ML modules compile best with `--dynamic-space-size 4096`.
 
-## Scope & Constraints
+---
 
-- **Pure Bend cores only**: top-level `IO` functions are omitted from exports, and live calls to FFI/foreign definitions or unfilled `law` obligations (`Array.atomic.add`, etc.) raise an explicit compiler error.
-- **Threads**: concatenated strings (`bstr-cat`) are safe to read concurrently across host threads (flattened strings publish via `compare-and-swap`). Function values are called at most once, as in Bend.
-- **Live-image runtime reloads**: `runtime.lisp` retains `make-bthunk`, `bforce`, `bpass`, and `beager` with a load-time global marker for legacy code already in a live image; newly generated code does not call them. Do not call a saved function value after loading an incompatible runtime.
-- **No duplicating non-`Data` values in `@unsafe` code**: any non-Base `@unsafe` def that may use a non-`Data` value (`is Type` record, `Array`, function, non-`Data` `Type` parameter) more than once on one path is refused at emit time; Base's `Array.fork` is emitted as a stub that signals if called.
-- **`Nat` immediate cap (`2^48 - 1`)**: arithmetic past `281,474,976,710,655` signals `"bend: a Nat past the largest immediate 2^48-1"` rather than promoting to bignums.
-- **Evaluation boundary ("The value is Bend's; where a limit is met may not be")**: emitted Lisp evaluates expressions where control reaches them, matching Bend's compiled lanes (JS on an `IO` `main`, and native C `bend file.bend -o bin`) with the same `2^48 - 1` `Nat` cap. Untaken `match` arms, uncalled `lambda` bodies, short-circuited `Bool.and`/`Bool.or` operands, and the untaken branch of `Bool.pick` are not computed. The emitter may omit unread computations (such as sunk helper arguments, `--report sink`) and never computes what control does not reach. Non-scalar `Char` values (surrogates or `> 0x10FFFF`) clamp to `U+FFFD` in Lisp strings; see [`test/fixtures/boundary.bend`](./test/fixtures/boundary.bend) and [`test/boundary-native.test.ts`](./test/boundary-native.test.ts).
-- **Large modules**: compiling very large crypto/ML packages in SBCL works best with `--dynamic-space-size 4096` (or higher) and `--control-stack-size 512MB` for deep non-tail recursions that cannot be frame-looped.
-- **SBCL-specific primitives**: `F32` bit conversions/traps/NaN checks, `freeze-type`, `define-load-time-global`, `compare-and-swap`, and `--arena` use `sb-kernel` / `sb-int` / `sb-ext` / `sb-vm` under `#+sbcl` reader conditionals.
+## Documentation & Deep Dives
 
-## Documentation
+Want to understand the compiler internals, optimization passes, measurements, or language design trade-offs?
 
 | Document | Topic |
 |---|---|
-| [`docs/why-sbcl.md`](./docs/why-sbcl.md) | Positioning, language philosophy, and why SBCL instead of Chez Scheme |
-| [`docs/ir-and-pipeline.md`](./docs/ir-and-pipeline.md) | Two-phase typed IR, evaluation semantics, pass pipeline, whole-image emission (`--image`), and `defbend` layout |
-| [`docs/optimizations.md`](./docs/optimizations.md) | Data representations, optimization passes, SBCL hardening, and evaluated/not-built ideas |
-| [`docs/memory.md`](./docs/memory.md) | Memory model, SBCL nursery measurements, arenas (`--arena`), hazards, and rejected strategies |
-| [`docs/influences.md`](./docs/influences.md) | Ideas borrowed from Coalton, Jai, and Goose (including the flat-tree SIMD experiment) |
-| [`docs/conformance.md`](./docs/conformance.md) | Verification gate, differential testing against Bend's native build, failure shrinking, variants, and BendHub sweeps |
-| [`docs/cl-library.md`](./docs/cl-library.md) | Design note for packaging a Bend library as an idiomatic Common Lisp / ASDF library |
+| [`docs/why-sbcl.md`](./docs/why-sbcl.md) | Why target SBCL instead of only C or Chez Scheme |
+| [`docs/ir-and-pipeline.md`](./docs/ir-and-pipeline.md) | Two-phase typed IR, evaluation semantics, 15-stage pass pipeline, `--image`, and `defbend` layout |
+| [`docs/optimizations.md`](./docs/optimizations.md) | Data representations, every optimization pass, SBCL hardening, and ideas evaluated & declined |
+| [`docs/memory.md`](./docs/memory.md) | Allocation vs. GC findings, SBCL nursery tuning, `--arena` benchmarks & hazards, rejected strategies |
+| [`docs/influences.md`](./docs/influences.md) | Ideas borrowed from Coalton, Jai, and Goose (plus the ARM64 NEON flat-tree SIMD experiment) |
+| [`docs/conformance.md`](./docs/conformance.md) | Differential testing against Bend's native build, failure shrinking, template variants, and BendHub sweeps |
+| [`docs/cl-library.md`](./docs/cl-library.md) | Design note for shipping a Bend package as an idiomatic Common Lisp / ASDF library |
+| [`demos/falling-sand/`](./demos/falling-sand/README.md) & [`demos/galaxy/`](./demos/galaxy/README.md) | Interactive SDL3 and Three.js demos with proved Bend cores and live SLY workflows |
 | [`bench/README.md`](./bench/README.md) | Benchmarks (`crypto`, `hash`, `regex`, `text`) and scoreboards |
+
+---
 
 ## Verification & Submodule Pin
 
-Run the full verification gate (style check, TypeScript typecheck, SBCL zero-warning compilation, runtime unit tests, Bend-native-vs-SBCL differential conformance, and generated variants):
+`bend-emit-cl` is checked continuously against Bend's native build across fixtures, generated templates, 74 production cores, and 157 pure BendHub packages (**559/560** units compile with zero warnings; **113,307** value-compared cases with **0 differences** — see [`docs/conformance.md`](./docs/conformance.md)):
 
 ```sh
-./test.sh                        # full gate (JOBS=N controls parallelism; default half cores, max 6)
-bun test/unit.ts                 # unit & SBCL runtime tests only (45 s budget; UNIT_JOBS=1 for serial)
+./test.sh                        # full gate: style, typecheck, unit tests, conformance, variants
+bun test/unit.ts                 # unit & SBCL runtime tests only (45 s budget)
 bun test/conformance.ts --repro <record dir>   # replay a shrunken failure record
-./variants.sh [--seed S] [--count N] [--template untaken,pairs,once,module,build,reuse,rebuild,frames]
+./variants.sh [--seed S] [--count N]           # randomized well-typed Bend program fuzzing
 ```
 
-See [`docs/conformance.md`](./docs/conformance.md) for oracle rules, automatic counting/size bounds, outcome classification, and BendHub sweep results (559/560 units clean on compile sweep; 113,307 cases equal with 0 differences on value sweep).
-
-Bend's source is pinned in the `vendor/bend` submodule (`github.com/nohzafk/bend`, one commit deep): run `git submodule update --init` after cloning. To upgrade Bend, check out the target commit in `vendor/bend`, update `BEND_VERSION`, and commit the new pin.
+Bend's source is pinned in `vendor/bend` (`github.com/nohzafk/bend`): run `git submodule update --init` after cloning.
 
 ## License
 

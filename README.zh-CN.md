@@ -2,96 +2,176 @@
 
 [English](./README.md) | 简体中文
 
-> **Proved in Bend 2. Run natively in the SBCL image.**
->
-> **在 Bend 2 中证明，在 SBCL 镜像中原生运行。**
+> **Proved core. Native speed. Live code.**  
+> **经证明的核心。原生速度。活代码。**  
+> Bend 2 + Common Lisp，同一运行时。
 
-`bend-emit-cl` 是面向 SBCL 的 [Bend 2](https://github.com/HigherOrderCO/Bend) 优化编译器：Bend 2 负责依赖类型、证明与终止性检查；`bend-emit-cl` 在两阶段带类型 IR 上完成证明擦除、分析优化与静态类型降级，输出零外部依赖的 Common Lisp；SBCL 作为原生代码生成器与活镜像运行时直接产出本地机器码。
+`bend-emit-cl` 将纯 [Bend 2](https://github.com/HigherOrderCO/Bend) 代码编译为**零外部依赖、静态类型化的 Common Lisp**，由 SBCL 在运行中的 Lisp 镜像内直接生成本地机器码。
 
----
+你可以把最关键的核心逻辑——解析器、状态机、协议编解码、密码学、正则引擎、物理内核——写在 Bend 2 里（或直接引入 BendHub 上现成的包），交给 Bend 证明内核验证不变量，然后在 Common Lisp 中直接调用：没有 FFI 墙、没有外部 C 运行时、热循环零垃圾分配。
 
-## 定位与架构
-
-与 Bend Native 将 Bend 2 编译到 C 语言（由 Clang/LLVM 生成原生二进制）类似，`bend-emit-cl` 建立了一条面向 Common Lisp / SBCL 的原生编译管线：
-
-```text
-.bend 源码 + PROOF.bend
-  │
-  ▼  [前端：vendor/bend (v2.0.40)]
-类型检查、依赖证明验证、终止性检查、Quant=0 擦除 → Checked HTerm Book
-  │
-  ▼  [中端优化器：bend-emit-cl（两阶段带类型 IR）]
-可达性裁剪 → 记录重建消除与互尾循环合并 → 小辅助函数下沉
-→ 积类型与和类型状态多值拆包 (cl:values) → 跨调用字符串游标 → 按 IR 权重与按轮内联
-→ 尾循环/前向链表单元/缓冲/堆帧循环 → 线性记录就地复用 → CPS 尾调用保栈
-→ 稠密 U32 查表 → 静态类型 defbend 输出与包隔离 → .lisp
-  │
-  ▼  [原生后端与活镜像运行时：SBCL]
-类型传播、去装箱、寄存器分配、原生 x86-64/ARM64 机器码 (.fasl) + 分代 GC + 活镜像热加载
-```
-
-### 为什么目标选 SBCL（而非只做 C 后端）
-
-- **经证明的纯核心 + 活镜像外壳**：编译到 C 产出的是封闭二进制；编译到 SBCL 产出的是活在 Common Lisp 镜像里的原生模块。关键状态机、协议编解码、权限裁决、正则引擎等核心逻辑留在 Bend 2 里做形式化证明，调度、I/O、REPL、条件与重启（conditions & restarts）、故障现场驻留（park）与热修复交给 SBCL 活镜像——例如 [host-app](https://github.com/example/host-app) 在单个 SBCL 镜像内原生承载了 70+ 个经证明的 Bend 核心。
-- **复用成熟原生运行时，零外部 C 运行时依赖**：无需像 C 后端那样手写引用计数、Slab 分配器与闭包分发表，直接利用 SBCL 的 Python 原生编译器、分代拷贝 GC、原生闭包与 `cons` 列表；产物是自包含的 Common Lisp 包，不依赖任何第三方 Lisp 库。
-- **针对纯函数式与符号/文本负载的深度优化**：零拷贝字符串游标与 Rope、积类型与和类型状态的多返回值去装箱（`cl:values`）、无包装 `Maybe<T>` 与 fixnum 枚举、线性 `is Type` 记录就地复用，让纯 Bend 解析器、状态机与符号核心在 SBCL 中以原生速度运行，同时保持极快的编译加载迭代周期。
+![同一 SBCL 运行时中的 Bend 2 与 Common Lisp](./docs/images/split-architecture.png)
 
 ---
 
-## 核心特性
+## 为什么做 `bend-emit-cl`？
 
-- **直接编译经类型检查的 `HTerm` AST**：直接调用锁定版本的 `Bend.book_load` 与 `Bend.book_valid`（无独立解析器、无 JS 反编译）；依赖类型、证明项与 `Quant = None` 参数在源头干净擦除，并降级为经过校验的两阶段带类型 IR（`src/ir/`）。
-- **零依赖、静态类型化的 Common Lisp 产物**：生成独立 `(defpackage ...)`、`(speed 3) (safety 1) (debug 0)` 编译策略与结构化 `defbend` 形式；使用冻结结构体（`sb-ext:freeze-type`）、`define-load-time-global` 单例、无 `Some` 包装的 niche `Maybe<T>`、fixnum `0..K-1` 无字段枚举、非装箱数值（48 位 `Nat`、32 位 `U32`、立即数 IEEE-754 `single-float` `F32`）、原生 `cons`、稠密 `U32` 查表与宿主边界转换（`host_in` / `host_out`）。
-- **按值求值，控制流到不了的不算**：表达式在控制流到达它时求值，与 Bend 编译后的 lane 一致，每个参数都是按精确类型声明的值；`Bool.pick`、`Bool.and`、`Bool.or` 编译为条件式；**下沉 Pass**（`src/pass/sink.ts`）将小辅助函数体展开到调用点并把计算实参放到其唯一读取处，使 Bend 里用“对 `Bool` 做 `match` 的辅助函数”写的选择只算走到的那一侧。
-- **积/和类型多值去装箱与线性记录就地复用**：
-  - 值阶段**积类型 Pass**（`src/pass/products.ts`）将 `Sigma` 对与单构造器 `is Data` 记录（含嵌套积类型与跨调用透传）拆解为 `cl:values` 多返回值与非装箱参数；
-  - **和类型状态 Pass**（`src/pass/sums.ts`）将循环中的和类型状态拆成 `(tag, slots...)` 寄存器；
-  - **记录复用 Pass**（`src/pass/reuse.ts`）利用 Bend 的 `is Type` 线性语义就地覆写槽位；
-  - **重建消除 Pass**（`src/pass/rebuild.ts`）消除“拆开后原样重建”的冗余构造。
-- **零拷贝字符串与多阶段字符串优化**：统一 `(simple-array character (*))`、`bstr-slice` O(1) 切片游标、`bstr-store` 保留有界拷贝与 `bstr-cat`（`>= 64` 字符）无锁有界压平 Rope；配合机器阶段前向/反向缓冲循环（`src/pass/loops.ts`）与值阶段**游标 Pass**（`src/pass/cursor.ts`，跨调用传递 `(base, idx, end)`），将扫描热循环降为无分配 fixnum 索引循环。
-- **栈安全控制流**：Tarjan SCC 尾循环（`tail-loop`，配合 `src/pass/merge.ts` 合并单 def 互尾循环）保证 O(1) 栈深；`src/pass/loops.ts` 将非尾自递归降为显式堆帧循环（`frame-loop`，仅保存自由变量而非闭包）或前向链接链表单元循环（`collect-loop`，零堆帧）；`src/pass/bounded.ts` 为字面量深度 `<= 256` 的调用生成栈递归 `$st` 孪生；`src/pass/tails.ts` 在 CPS/尾调用环上放宽 `ftype` 返回类型以保证 SBCL 保留尾跳转。
-- **源码出处映射、优化报告与调试构建**：每个生成的 def 都是单个 `defbend` 形式，头部带 `(:from "<Bend 名>" "<模块>:<行号>")` 并写出 `<stem>.map.json`；`--report` 逐候选报告各 Pass 命中或拒绝原因；`--debug` 与 `src/backtrace.ts` 将 SBCL 回溯直接翻译回 Bend 定义。
-- **SBCL 工程硬化与包卫生**：自动避让 ANSI `CL` 锁定符号与运行时符号（`bend-*`、`*-p-slot`、`*-type`、`(:shadow ...)`），按 IR 权重控制内联预算（`24` / 展开后 `96`，以及循环按轮 `:kept` 内联，见 `src/pass/inline.ts`），并支持通过 `--arena` 在 SBCL Arena 中运行符合条件的公开入口。
+编程语言的表达力总在两个方向上拉扯：**向上（UP）**是抽象能力（宏、DSL、活 REPL 交互开发），**向下（DOWN）**是贴近机器（非装箱数值、零堆分配、原生速度）——再加上**机器检验的形式化证明**。
 
----
+![语言权衡：向上抽象、向下贴近机器与形式化证明](./docs/images/language-tradeoffs.png)
 
-## 多核心共存于同一镜像（Many cores in one image）
+很难有哪一种单一语法能把三者同时装下：
 
-默认情况下，每个输出 `.lisp` 都是自包含的单文件（内含运行时、可达的 Base 定义与全部导入模块）。当需要在**同一个 SBCL 镜像中加载数十个 Bend 核心**并共享类型身份时，使用 `--image <manifest> <outdir>` 一次发射整个镜像：
+- **C / Zig** 足够简单、贴近硬件，但没有证明，也没有活镜像。
+- **Rust** 兼顾安全与性能，代价是生命周期与语法复杂度。
+- **Haskell / Lean** 擅长抽象与证明，但离硬件较远，落地常要跨一层 FFI 墙。
+- **Common Lisp（SBCL）** 同时够得到**向上**（宏、条件与重启、活 REPL）与**向下**（立即数浮点、原生模运算、本地编译），唯独缺少形式化证明内核。
 
-- **输出**：每个模块一个 `.lisp` 文件与独立 Lisp 包；另有 Base 文件、共享 `runtime.lisp` 与 `NAMES.json`。
-- **整镜像优化**：所有模块在一次运行中联合分析，各 Pass 跨越模块边界生效（跨模块多值拆包、游标、辅助函数下沉与内联），无需维护序列化接口文件。
-- **清单格式**：JSON 文件，指定 `runtime` 包名、`base`（包名、文件名及可选 `"prune": true`）以及按导入顺序排列的 `modules`（`id`、`package`、`source`；`source` 支持绝对路径、相对清单路径或 `bend-lib:<path>`）。完整示例见英文 README。
-- **`--prune-base`**：默认写出 Base 的全部可运行非 IO 定义与数据类型；传入 `--prune-base`（或在清单 `base.prune` 设为 `true`）则仅写出清单模块实际可达的 Base 内容。
-- **一致性校验**：使用 `bun test/conformance.ts --modules <dir>` 按 `NAMES.json` 验证镜像目录中的任意模块。
+`bend-emit-cl` 的思路是**拆分语言职责，但不拆分运行时**：
+
+1. **经证明的核心（Bend 2）** — 小巧、纯粹、必终止的函数，由内核检查全部不变量；易读、易证，外围代码无法破坏核心约束。
+2. **向下编译（`bend-emit-cl` → SBCL）** — 利用 Bend 的静态类型与线性语义，把结构体、二元组、和类型、`Maybe` 与字符串游标直接拆进 SBCL 寄存器与多返回值（`cl:values`）。
+3. **向上构建（Common Lisp）** — 宏、DSL、网络、界面与实时 REPL 开发都围绕在核心*外围*，从不侵入证明。
+4. **同一个运行时** — 编译出来的 Bend 本身就是普通 SBCL 函数：同一个堆、同一个栈、同一个调试器。没有 FFI 胶水，没有第二个进程，外围 Lisp 出错时还能带栈驻留、现场修复、原地续跑。
+
+落到日常使用上，这意味着你可以把 BendHub 上经证明的库（线性时间 RE2 正则、JSON、CSV、Markdown、哈希、密码学）直接搬进 Common Lisp 项目，或者像 [host-app](https://github.com/example/host-app) 一样，在单个 SBCL 镜像里原生承载 70+ 个经证明的决策核心。
 
 ---
 
-## 环境要求
+## 眼见为实：交互演示
 
-- [Bun](https://bun.sh)（运行 TypeScript 编译器 CLI 与测试套件）
-- [SBCL](https://www.sbcl.org)（已在 SBCL 2.6.8 / 2.6.9 / 2.6.10 上验证）
-- 与 `BEND_VERSION` 匹配版本的 `bend` CLI（`$BEND` 或 `PATH` 中的 `bend`），用于 `test/conformance.ts` 的基准差分比对。缺失时 `./test.sh` 会失败；`SKIP_CONFORMANCE=1 ./test.sh` 可跳过差分比对并在末行提示。
-- [uv](https://docs.astral.sh/uv/)：单元测试通过 `uv run --with pytest` 运行 `tools/hub/hub-sweep.py` 的 Python 测试，缺失时 `./test.sh` 会失败。
+仓库 [`demos/`](./demos/) 自带两个实时可视化演示，同时展示上述四个特性：
+
+### 1. [Falling Sand（落沙）](./demos/falling-sand/README.md) — 经证明的物理核，120 FPS、每帧 0 字节分配
+
+512 × 512 的 262,144 格世界（沙、水、岩浆、蒸汽、石头、墙等 7 种材质），底层核心只有一个 Bend 函数 `step_block`，带有 5 条内核验证过的质量守恒与重力定律。`bend-emit-cl` 把 2×2 块结果拆成四个普通值返回（`$step_block$mv`），在原生 SDL3 窗口中以 **120 FPS、每帧 0 字节分配**运行。
+
+![落沙演示：121 FPS、每帧 0 字节分配、核心定律已证明](./docs/images/demo-falling-sand.png)
+
+运行中按 `U` 键可实时切换“多值去装箱”与“装箱结构体返回”：帧率不变，但每帧内存分配会从 **0 B/frame** 跳到 **6.2 MB/frame**：
+
+![装箱结构体返回（6.2 MB/帧）对比 bend-emit-cl 多值返回（0 B/帧）](./docs/images/boxed-vs-values.png)
+
+### 2. [Particle Galaxy（粒子星系）](./demos/galaxy/README.md) — 围绕经证明核心的实时 Lisp 宏 DSL
+
+5 万至 20 万颗 3D 发光粒子，由 Bend 证明过的 `step` 核心按每帧 **0 字节分配**步进（对*任意*外力——包括 `NaN` 和无穷大——证明了边界约束与速度上限），由同一个 SBCL 进程通过 WebSocket 推送到浏览器渲染（WebSocket 握手用到的 SHA-1 和 base64 同样来自 BendHub 包经 `bend-emit-cl` 编译）。在 Emacs 里通过 SLY 现场求值 `(deffield vortex ...)`，星系立刻起旋并被牢牢挡在经证明的边界内：
+
+![粒子星系演示：在 Emacs SLY 中实时编写 vortex 力场](./docs/images/demo-galaxy-live.png)
+
+### 3. 同一运行时 — 活代码出错时不崩溃，而是带栈驻留
+
+因为宿主 Lisp 与编译后的 Bend 核心共用同一个 SBCL 栈，即便你现场写的力场有 Bug（比如对负数开方 `(sqrt (- r 0.5))` 产出复数），进程也不会崩溃：星系会**冻结在当前活栈上**并弹出 `sly-db` 调试器，5 万颗粒子完好无损；在 Emacs 里改好代码后选择 `RETRY-FRAME`，直接从出错那一帧接着飞：
+
+![粒子星系带栈驻留在 SLY 调试器中，修复后选 RETRY-FRAME 原地恢复](./docs/images/demo-galaxy-parked.png)
 
 ---
 
-## 快速开始
+## 在 Common Lisp 中使用 Bend 包
+
+### 环境准备
+
+- [Bun](https://bun.sh) — 运行 `bend-emit-cl` CLI
+- [SBCL](https://www.sbcl.org) — 编译与运行生成的 Lisp（已在 SBCL 2.6.8–2.6.10 验证）
+- 与 [`BEND_VERSION`](./BEND_VERSION) 匹配的 `bend` CLI（`$BEND` 或 `PATH` 中）— 仅在运行证明检查或一致性测试（`./test.sh`）时需要
+- [uv](https://docs.astral.sh/uv/) — 仅在运行完整 `./test.sh` 时需要
+
+### 1. 编译并调用单个 Bend 文件
 
 ```sh
-# 将纯 Bend 2 核心编译为 Common Lisp
+# 将纯 Bend 核心编译为独立的零依赖 Common Lisp 文件
 ./src/cli.js path/to/core.bend ./dist
+```
 
-# 使用 SBCL 编译为原生 FASL 并调用
+这会在 `dist/` 下写出 `core.lisp`（独立包 `bend.core`）与 `core.map.json`。用 SBCL 编译为原生 `.fasl` 并调用：
+
+```sh
 sbcl --noinform --non-interactive \
   --eval '(compile-file "dist/core.lisp")' \
   --load dist/core.fasl \
   --eval '(print (bend.core:my-fn 42))'
 ```
 
+生成的 `.lisp` **不依赖任何 Quicklisp 或 ASDF 第三方库**，开箱即用。
+
+### 2. 把 BendHub 包桥接到 Common Lisp
+
+把 BendHub 上的纯包（如 `bend-kit-regex`、`bend-kit-json`、`bend-kit-csv`、`bend-kit-hash`、`element-crypto`）接入 Common Lisp 只需三步：
+
+1. 写一个很薄的 Bend 入口文件 `import` 该包并暴露你想调用的函数（真实示例见 [`demos/galaxy/handshake.bend`](./demos/galaxy/handshake.bend)，从 BendHub 引入了 SHA-1 和 base64）。
+2. 运行 `./src/cli.js my_bridge.bend ./dist --package my.bridge`（包缓存默认从 `BEND_LIB`，即 `~/.bend/lib` 读取）。
+3. 在 SBCL 中 `(load (compile-file "dist/my_bridge.lisp"))` 并调用 `(my.bridge:...)`。
+
+公开函数名中的 `_` 和 `.` 会转为 `-`（与 ANSI `CL` 冲突的符号自动加 `bend-` 前缀，如 `bend-find`）。如果想把 Bend 包进一步封装成地道 Common Lisp / ASDF 库，可参考 [`docs/cl-library.md`](./docs/cl-library.md)。
+
+### 3. Bend 类型在 Common Lisp 里长什么样
+
+公开入口会自动转换宿主入参（`host_in`）并压平返回字符串（`host_out`）：
+
+| Bend 类型 | 在 Common Lisp 中传入 / 拿到什么 | SBCL 内部表示 |
+|---|---|---|
+| `Nat` | 非负整数（`0 .. 2^48 - 1`） | 非装箱 `(unsigned-byte 48)` fixnum（`bend-nat`） |
+| `U32` | 整数（`0 .. 2^32 - 1`） | 非装箱 `(unsigned-byte 32)` 模运算 |
+| `F32` | `single-float` | 立即数 32 位 `single-float`（0 堆分配，IEEE-754 via `ieee-floats`） |
+| `Char` | Unicode 码点（`fixnum`） | `bend-u32`（非标量夹紧为 `U+FFFD`） |
+| `Bool` | `t` / `nil` | 原生 CL 布尔值 |
+| `String` | 普通 `(simple-array character (*))` | 零拷贝切片（`bstr-slice`）、二元 Rope（`bstr-cat`）、游标循环 |
+| `List<T>` | 普通 CL 列表（`cons` / `nil`） | 原生 `cons` 与前向链接单元循环 |
+| `Sigma<A, B>` | `tuple` 结构体（`tuple-fst` / `tuple-snd`） | 内部调用自动拆为 `cl:values` 多值 |
+| `Maybe<T>` | `+none+` / `make-bend-some` / `bend-some-p` / `bend-some-value` | Niche 表示：具体类型下 `Some{x}` **0 字节分配** |
+| `Array<T>` | CL `simple-vector` | 2 的幂次可变向量，就地更新 |
+| 无字段 ADT | Fixnum `0 .. K-1` 与 `+<ctor>+` / `<ctor>-p` | 立即数 `(integer 0 K-1)` |
+| 其他 ADT | 冻结 `defstruct` + 单例 + `deftype` 联合 | `sb-ext:freeze-type`（`is Type` 记录支持就地复用） |
+| `IO<...>` | 公开边界自动跳过（仅编译纯核心） | — |
+
+*（注：嵌套在返回结构体或列表内的字符串仍可能是内部切片或 Rope，读取时调用 `bstr->string` 压平即可。）*
+
+### 4. 进阶：在同一个 SBCL 镜像中承载多个核心（`--image`）
+
+单文件模式下每个输出自带一份运行时与 Base。当你需要在同一镜像中加载**几十个共享类型的 Bend 核心**时，用 `--image <manifest> <outdir>` 一次发射整套镜像：
+
+```json
+{
+  "runtime": "bend.runtime",
+  "base": { "package": "bend.base", "file": "base.lisp" },
+  "modules": [
+    { "id": "kit/hash", "package": "bend.kit.hash", "source": "../vendor/bend-kit/hash/hash.bend" },
+    { "id": "turn/loop", "package": "bend.turn.loop", "source": "../packages/turn/loop/core.bend" }
+  ]
+}
+```
+
+- 按加载顺序为每个模块写出独立的 `.lisp` 与包，另写出共享的 `base.lisp`、`runtime.lisp` 与 `NAMES.json`。
+- 所有优化 Pass **跨模块生效**（跨模块 `cl:values` 拆包、游标、辅助函数下沉与内联），不需要维护序列化接口文件。
+- 传入 `--prune-base`（或在 `base` 下设 `"prune": true`）可只保留模块实际可达的 Base 内容，适合打包独立的轻量库。
+- `source` 支持绝对路径、相对清单路径，或 `bend-lib:<path>`（相对于 `BEND_LIB`）。
+
 ---
 
-## CLI 参考
+## 检查优化效果与调试
+
+### 查看优化决策（`--report`）
+
+传入 `--report`（或 `--report pairs,reuse,peel`）可以准确看到热循环上的每个 Pass 是否命中、没命中时被哪条规则拦下：
+
+```sh
+./src/cli.js demos/galaxy/galaxy.bend ./out --report pairs
+# pairs step [$step]: applied, twin $step$s0_1$mv takes p and f apart and returns the result as values
+```
+
+`--report` 不会改变产物内容。支持的 Pass：`pairs`（积类型多值拆包）、`sums`（和类型循环状态拆分）、`reuse`（线性记录就地复用）、`rebuild`（原样重建消除）、`peel`（字符串游标）、`build`（反向字符串缓冲）、`fwd`（前向字符串缓冲）、`frames`（堆帧、前向链表单元与有界栈递归 `$st`）、`loop`（互尾循环合并）、`sink`（小辅助函数下沉）、`pick`（`Bool.pick` → `if`）。
+
+### 调试构建与回溯翻译（`--debug` 与 `backtrace.ts`）
+
+`--debug` 保持全部优化 Pass 一致，只把编译策略切为 `(speed 1) (safety 3) (debug 2)`，完整保留栈帧并在运行时检查每处类型声明。配合 `<stem>.map.json`，用 [`src/backtrace.ts`](./src/backtrace.ts) 可离线把 SBCL 回溯直接翻译回 Bend 函数名与行号：
+
+```sh
+bun src/backtrace.ts out/core.map.json < backtrace.txt       # 翻译所有匹配的符号
+bun src/backtrace.ts --frames out/ < backtrace.txt           # 仅保留错误与生成代码栈帧
+```
+
+---
+
+## CLI 与库 API
 
 ```text
 usage: bend-emit-cl <core.bend> <outdir> [options]
@@ -99,49 +179,18 @@ usage: bend-emit-cl <core.bend> <outdir> [options]
 
 Options:
   --package <pkg>         指定 Lisp 包名（默认 bend.<stem>，core.bend 取父目录名）
-  --image <manifest>      一次发射清单里的全部模块：每个模块写到 <outdir>/<id>.lisp 并有自己的包，
-                          同时写出 Base、运行时（runtime.lisp）和各模块的名字（NAMES.json）
-  --prune-base            配合 --image 使用，仅向 Base 写出清单模块实际可达的数据类型与函数
-                          （也可在清单的 base.prune 中设为 true）
-  --report [<passes>]     写出后逐候选打印优化决策（逗号分隔，默认全部：
-                          pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop, sink, sums）
-  --arena                 对类型允许的公开入口启用 SBCL Arena 执行
-  --debug                 生成可回溯调试版本（safety 3, debug 2, speed 1，其余优化 Pass 不变；
-                          --image 下运行时一并按调试策略写出）
-  -V, --version           输出编译器版本与锁定的 Bend 版本
+  --image <manifest>      一次发射清单里的全部模块（每模块一文件一包，外加 Base、runtime.lisp、NAMES.json）
+  --prune-base            配合 --image 使用，仅写出清单模块实际可达的 Base 类型与函数
+  --report [<passes>]     逐候选打印各 Pass 命中或拒绝原因（逗号分隔，默认全部）
+  --arena                 对符合类型条件的公开入口启用 SBCL Arena（手动开关，见 docs/memory.md）
+  --debug                 按 safety 3, debug 2, speed 1 生成调试版本（Pass 与 .map.json 不变）
+  -V, --version           输出编译器与锁定的 Bend 版本
   -h, --help              显示帮助信息
 ```
 
-环境变量：
+环境变量：`BEND_LIB`（BendHub 包缓存，默认 `~/.bend/lib`）；诊断用开关（设为 `0` 关闭）：`BEND_EMIT_SINK`、`BEND_EMIT_SUMS`、`BEND_EMIT_BOUNDED`。
 
-- `BEND_LIB`：BendHub 包缓存目录（默认 `~/.bend/lib`）。
-- 诊断用 Pass 开关（设为 `0` 关闭）：`BEND_EMIT_SINK`、`BEND_EMIT_SUMS`、`BEND_EMIT_BOUNDED`。
-
-### 优化决策报告（`--report`）
-
-`--report` 不改变生成的 `.lisp` 与 `.map.json` 内容，仅在 `wrote …` 后按固定顺序输出每个候选定义的命中或拒绝明细（未知 Pass 名退出码为 2）：
-
-```text
-<pass> <Bend def> [<Lisp name>]: applied[, <detail>]
-<pass> <Bend def> [<Lisp name>]: declined: <condition>
-```
-
-支持的 Pass：`pairs`（对与 `is Data` 记录拆为多值）、`reuse`（`is Type` 记录就地复用）、`build`（尾循环反向字符串缓冲）、`fwd`（前向字符串写入循环）、`rebuild`（消除原样重建）、`frames`（非尾递归堆帧、前向链接链表单元循环，以及字面量深度 `<= 256` 的栈递归孪生 `<def>$st`）、`pick`（`Bool.pick` 降为 `if`）、`loop`（互尾调用 SCC 合并为单 def 循环）、`sink`（小辅助函数展开并下沉计算实参）、`peel`（字符串就地索引与跨调用游标）、`sums`（和类型循环状态拆为标签与字段槽位）。
-
-### 调试构建（`--debug`）与回溯翻译
-
-`--debug` 仅将文件优化策略从 `(speed 3) (safety 1) (debug 0)` 切为 `(speed 1) (safety 3) (debug 2)`（`--image` 下运行时一并按调试策略写出），保持全部优化 Pass 一致，使栈帧完整保留且声明类型在运行时逐一检查。
-
-使用 [`src/backtrace.ts`](./src/backtrace.ts) 与 `<stem>.map.json` 可直接把 SBCL 回溯翻译回 Bend 源码位置（不向镜像注入额外元数据）：
-
-```sh
-bun src/backtrace.ts out/core.map.json < backtrace.txt       # 翻译所有匹配的符号名
-bun src/backtrace.ts --frames out/ < backtrace.txt           # 仅保留错误与生成代码栈帧
-```
-
----
-
-## 库 API（TypeScript / Bun）
+### TypeScript / Bun API
 
 ```ts
 import { emitCl, emitImage, describe } from "bend-emit-cl";
@@ -152,88 +201,52 @@ const { lispPath, exports, pub, report } = await emitCl("src/core.bend", "dist",
   report: undefined,
 });
 
-const image = await emitImage("IMAGE.json", "dist/image", {
-  pruneBase: false,
-  debug: false,
-  arena: false,
-});
-
+const image = await emitImage("IMAGE.json", "dist/image", { pruneBase: false });
 const info = await describe("src/core.bend");
 ```
 
-- **`emitCl(corePath, outDir, pkgOverride?, opts?)`**：校验 Bend book、检查 `TODO` 洞与非法外部/law 调用，写出 `<stem>.lisp` 与 `<stem>.map.json`，返回 `{ lispPath, exports, pub, report }`。
-- **`emitImage(manifestFile, outDir, opts?)`**：按清单一次发射全部模块、Base、`runtime.lisp` 与 `NAMES.json`，返回 `{ dir, files, report }`。
-- **`describe(corePath)`**：返回 `{ fns, adts }` 元数据（参数/返回类型树、活/擦除元数、计数/大小参数标记与 ADT 构造器/访问器）。
+---
+
+## 使用边界（Good to Know）
+
+- **仅限纯 Bend 核心**：顶层 `IO` 函数不导出；对 FFI/foreign 定义或未实现 `law` 的活调用会在编译期报错。
+- **严格求值，对齐 Bend 原生构建**：表达式在控制流到达时求值，共享 `2^48 - 1` 的 `Nat` 立即数上限（溢出直接报错而非转 bignum）。`match` 未走分支、未调用的 `lambda`、`Bool.and`/`Bool.or` 短路右侧与 `Bool.pick` 未选一侧不会求值。
+- **多线程安全**：拼接字符串（`bstr-cat`）通过 `compare-and-swap` 发布压平缓存，可被宿主多线程安全并发读取。
+- **禁止在 `@unsafe` 中复制非 `Data` 值**：单条路径上多次使用 `is Type` 记录、`Array` 或函数的非 Base `@unsafe` 定义会在编译期被拒绝。
+- **面向 SBCL**：浮点陷阱/位操作/NaN 检查、`freeze-type`、`define-load-time-global`、`compare-and-swap` 与 `--arena` 在 `#+sbcl` 下使用 `sb-*` 扩展；超大型密码学/ML 模块建议配 `--dynamic-space-size 4096`。
 
 ---
 
-## 类型与运行时映射
+## 深入文档导航
 
-| Bend 类型 | 内部 Lisp 表示 | 宿主 / 公开边界 |
-|---|---|---|
-| `Nat` | `(unsigned-byte 48)` fixnum（`bend-nat`，上限 `2^48 - 1`） | 整数 `0 .. 2^53`（经 `nat-in`） |
-| `U32` | `(unsigned-byte 32)`（`bend-u32`，模 `2^32`） | `(unsigned-byte 32)` |
-| `F32` | 立即数非装箱 IEEE-754 `single-float` | `single-float`（配合 `ieee-floats`） |
-| `Char` | `bend-u32` Unicode 标量码点 | fixnum 码点 |
-| `Bool` | `nil`（`False`）/ `t`（`True`） | `boolean` |
-| `String` | 扁平串 / `bstr-slice` / `bstr-cat` Rope | 扁平 `(simple-array character (*))`（经 `str-in` / `bstr->string`） |
-| `List<T>` | 原生 CL `cons` / `nil` | Proper list |
-| `Sigma<A, B>` | 冻结 `tuple` 结构体（内部经 `products` 优先拆为 `cl:values`） | `tuple` 结构体 |
-| `Cmp` | 冻结单例 `+lt+`、`+eq+`、`+gt+`（`bend-cmp`） | `bend-cmp` |
-| `Word` | 冻结 `wnil` / `wcon` 结构体（`bend-word`） | `bend-word` |
-| `Array<T>` | 2 的幂次可变 `simple-vector`（下标掩码） | CL `simple-vector` |
-| `Maybe<T>`（`Base`） | `+none+` 单例 + 无包装 niche `Some`（嵌套/`any` 用 `$some-box`） | `+none+` / `make-bend-some` / `bend-some-p` / `bend-some-value` |
-| 无字段 ADT | Fixnum `0 .. K-1`（`(integer 0 K-1)`） | Fixnum + `+<ctor>+` / `<ctor>-p` / `deftype` |
-| 其他 ADT | 冻结 `defstruct` + 加载期全局单例 + `deftype` 联合（`is Type` 支持就地复用） | 结构体 / 单例 |
-| `IO<...>` | 公开导出边界自动跳过（仅编译纯核心） | — |
-
----
-
-## 适用边界与约束
-
-- **仅限纯 Bend 核心**：顶层 `IO` 函数不导出；对 FFI/foreign 定义或未实现 `law`（如 `Array.atomic.add`）的活调用会在编译期报错。
-- **多线程**：拼接字符串（`bstr-cat`）可被宿主多线程并发读取（压平缓存通过 `compare-and-swap` 发布）；函数值与 Bend 一致至多调用一次。
-- **禁止在 `@unsafe` 代码中复制非 `Data` 值**：单条路径上多次使用非 `Data` 值的非 Base `@unsafe` 定义会在编译期被拒绝（Base 的 `Array.fork` 编译为调用时报错的桩函数）。
-- **`Nat` 立即数上限（`2^48 - 1`）**：超过 `281,474,976,710,655` 会抛出 `"bend: a Nat past the largest immediate 2^48-1"`，避免静默退化为 bignum。
-- **求值边界（值与 Bend 相同；在哪里撞上限可能不同）**：Lisp 在控制流到达表达式时求值，与 Bend 的编译 lane（`IO` `main` 的 JS 与原生 C `bend file.bend -o bin`）一致并共享 `2^48 - 1` 的 `Nat` 上限；`match` 未走分支、未调用的 `lambda`、`Bool.and`/`Bool.or` 短路右侧与 `Bool.pick` 未选一侧不会求值；非 Unicode 标量 `Char` 在 Lisp 字符串中夹紧为 `U+FFFD`。详见 [`test/fixtures/boundary.bend`](./test/fixtures/boundary.bend) 与 [`test/boundary-native.test.ts`](./test/boundary-native.test.ts)。
-- **大模块与深递归**：编译超大型密码学/ML 模块建议使用 `--dynamic-space-size 4096`（或更高）；未能堆帧化的深层非尾递归建议配置 `--control-stack-size 512MB`。
-- **SBCL 专属底层原语**：浮点位操作/陷阱/NaN 检查、`freeze-type`、`define-load-time-global`、`compare-and-swap` 与 `--arena` 在 `#+sbcl` 下使用 `sb-kernel` / `sb-int` / `sb-ext` / `sb-vm`。
-
----
-
-## 文档导航
-
-以下设计文档位于 `docs/`（英文）：
+如果你想进一步了解编译器内部架构、优化技术、实测数据与语言设计权衡，以下设计文档位于 `docs/`（英文）：
 
 | 文档 | 主题 |
 |---|---|
-| [`docs/why-sbcl.md`](./docs/why-sbcl.md) | 项目定位、语言哲学与为什么选 SBCL 而非 Chez Scheme |
-| [`docs/ir-and-pipeline.md`](./docs/ir-and-pipeline.md) | 两阶段带类型 IR、求值语义、Pass 管线顺序、整镜像发射（`--image`）与 `defbend` 布局 |
-| [`docs/optimizations.md`](./docs/optimizations.md) | 数据表示、各优化 Pass、SBCL 硬化与评估后未采用的方案 |
-| [`docs/memory.md`](./docs/memory.md) | 内存模型、SBCL 新生代实测、Arena（`--arena`）、风险与否决方案 |
-| [`docs/influences.md`](./docs/influences.md) | 借鉴自 Coalton、Jai 与 Goose 的思想（含扁平树 SIMD 实验） |
-| [`docs/conformance.md`](./docs/conformance.md) | 验证门禁、对照 Bend 原生构建的差分测试、失败缩减、变体生成与 BendHub 扫描 |
+| [`docs/why-sbcl.md`](./docs/why-sbcl.md) | 为什么选择 SBCL 而非只做 C 或 Chez Scheme |
+| [`docs/ir-and-pipeline.md`](./docs/ir-and-pipeline.md) | 两阶段带类型 IR、求值语义、15 阶段 Pass 管线、`--image` 与 `defbend` 布局 |
+| [`docs/optimizations.md`](./docs/optimizations.md) | 数据表示、全部优化 Pass、SBCL 硬化与评估后未采用的方案 |
+| [`docs/memory.md`](./docs/memory.md) | 内存模型、SBCL 新生代实测、`--arena` 基准与风险、否决方案 |
+| [`docs/influences.md`](./docs/influences.md) | 借鉴自 Coalton、Jai 与 Goose 的设计思想（含 ARM64 NEON 扁平树 SIMD 实验） |
+| [`docs/conformance.md`](./docs/conformance.md) | 对照 Bend 原生构建的差分测试、失败缩减、变体生成与 BendHub 扫描数据 |
 | [`docs/cl-library.md`](./docs/cl-library.md) | 将 Bend 包封装为地道 Common Lisp / ASDF 库的设计说明 |
+| [`demos/falling-sand/`](./demos/falling-sand/README.md) & [`demos/galaxy/`](./demos/galaxy/README.md) | 落沙（SDL3）与粒子星系（Three.js）交互演示源码与脚本 |
 | [`bench/README.md`](./bench/README.md) | 基准套件（`crypto`、`hash`、`regex`、`text`）与记分牌 |
 
 ---
 
-## 验证门禁与 Bend 版本锁定
+## 验证体系与子模块版本
 
-运行完整验证门禁（代码风格检查、TypeScript 类型检查、SBCL 零警告编译、运行时单测、Bend 原生构建 vs SBCL 差分测试与生成变体测试）：
+`bend-emit-cl` 持续对照 Bend 原生构建验证全部夹具、生成模板、74 个生产核心以及 157 个纯 BendHub 包（**559/560** 单元零警告编译通过；**113,307** 例值比对 **0 差异**，详见 [`docs/conformance.md`](./docs/conformance.md)）：
 
 ```sh
-./test.sh                        # 完整门禁（JOBS=N 控制并发度）
-bun test/unit.ts                 # 仅单元与 SBCL 运行时测试（45 秒预算；UNIT_JOBS=1 串行）
+./test.sh                        # 完整门禁：风格检查、类型检查、单测、差分测试、变体测试
+bun test/unit.ts                 # 仅单元与 SBCL 运行时测试（45 秒预算）
 bun test/conformance.ts --repro <record dir>   # 精确复现缩减后的失败记录
-./variants.sh [--seed S] [--count N] [--template untaken,pairs,once,module,build,reuse,rebuild,frames]
+./variants.sh [--seed S] [--count N]           # 随机良类型 Bend 程序模糊测试
 ```
 
-差分测试机制、自动参数界定与 BendHub 扫描数据（编译扫描 559/560 单元零警告通过；值比对 113,307 例零差异）详见 [`docs/conformance.md`](./docs/conformance.md)。
-
-`vendor/bend` 是子模块（`github.com/nohzafk/bend`），克隆后执行 `git submodule update --init`。升级 Bend 版本时，在 `vendor/bend` 切至目标提交，同步更新 `BEND_VERSION` 并提交新 pin。
-
----
+`vendor/bend` 是锁定的 Bend 子模块（`github.com/nohzafk/bend`），克隆后执行 `git submodule update --init`。
 
 ## 许可证
 

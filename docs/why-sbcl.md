@@ -1,6 +1,9 @@
-# Proved in Bend 2. Run Natively in the SBCL Image.
+# bend-emit-cl: Why SBCL?
 
-*What `bend-emit-cl` is, where it sits in the compiler stack, what makes it unusual, why it targets SBCL instead of Chez Scheme, and why pairing Bend 2 with SBCL resolves a classic language-design trade-off.*
+> **Proved core. Native speed. Live code.**\
+> Bend 2 + Common Lisp, one runtime.
+
+*What `bend-emit-cl` is, where it sits in the compiler stack, what makes it unusual, and why it targets SBCL instead of Chez Scheme.*
 
 ---
 
@@ -147,50 +150,12 @@ Because `bend-emit-cl` separates its **value-phase Bend-semantic passes** (`rebu
 
 ---
 
-## 5. The deeper bet: simplicity, quality of life, and expressive power in both directions
-
-Stepping back from individual passes and benchmarks, there is a broader programming-language thesis behind pairing Bend 2 with SBCL.
-
-A great language environment wants three things at once:
-- **Quality of life** (fast iteration, transparent diagnostics, safe recovery);
-- **Simplicity** (small core semantics, legible code, low cognitive overhead);
-- **Expressive power**.
-
-What is often missed is that **expressive power is not just about going *up* in abstraction — it is also about going *down* to the concrete**: memory layout, unboxing, allocation discipline, GC/arena control, register representation, VOPs, and hardware optimization such as SIMD.
-
-Single languages almost always break when forced to carry all of this in one syntax:
-
-- **Rust** chases safety plus *going concrete* inside one language and pays with lifetimes, borrow-checker puzzles, trait-solver complexity, and proc macros — sacrificing simplicity.
-- **Haskell, Idris, and Lean** go *up* in abstraction and proofs, then struggle to go *down* without crossing an opaque C FFI wall.
-- **C and Zig** stay relatively simple and go *down* cleanly, but give up formal proofs, high-level metaprogramming, and live-image quality of life.
-- **Common Lisp (SBCL)** is unusual because it spans **both** directions of expressive power — unmatched metaprogramming going *up* and near-C control going *down* (unboxed modular arithmetic, immediate `single-float`, specialized arrays, arenas, `defknown`/VOPs, live `disassemble`) — yet lacks static verification and simplicity at the language boundary.
-
-Combining **Bend 2 + `bend-emit-cl` + SBCL** resolves that tension by splitting the roles at the *language* level while keeping unity at the *runtime* level:
-
-| Property | Where it lives | Why it works here |
-|---|---|---|
-| **Simplicity & proofs** | **Bend 2** | Small, total, explicit language with no macros, no traits, and no lifetime annotations. Verbose for a human typing by hand — nearly free for a coding agent — while remaining transparent to read and kernel-checked for every input. |
-| **Expressive power (going *up*)** | **Common Lisp / SBCL** | Macros, DSLs, Cordis components, Conditions & Restarts, and live REPL inspection — kept outside the proved cores so metaprogramming never obscures proofs. |
-| **Expressive power (going *down*)** | **`bend-emit-cl` + SBCL** | Bend's static types and linearity (`is Type` vs `is Data`) grant semantic permission to unbox and mutate in place without polluting Bend syntax with lifetimes; `bend-emit-cl` lowers those facts to SBCL, which reaches down to native registers, arenas, specialized vectors, and VOPs. |
-| **Quality of life** | **One shared runtime** | Unlike Python + C or TypeScript + Rust, compiled Bend 2 *is* SBCL — one heap, one GC, one calling convention, one debugger, with `--report`, `compiler-note`, and `backtrace.ts` closing the feedback loop back to Bend source. |
-
-### Keeping Bend simple even when going all the way down
-
-In an agent-assisted workflow, this split also suggests a disciplined two-tier approach to hardware-level optimization:
-
-1. **Automatic concrete lowering with machine-readable feedback.** Most code stays pure, simple Bend. `bend-emit-cl` lowers Bend's types and linearity automatically (`products`, `sums`, `reuse`, `cursor`, `loops`, `--arena`), while `--report`, SBCL's `compiler-note`, and `disassemble` tell both humans and agents *exactly* whether a hot loop actually went concrete.
-2. **Concrete SBCL kernels verified against Bend specifications.** For the small fraction of hot paths where hardware layout truly dominates — single-word `W64` arithmetic, compact byte buffers, custom SBCL VOPs, or SIMD over contiguous flat arrays — there is no need to bloat Bend with pointer syntax or lifetime annotations. The concrete kernel can live in SBCL and be differentially tested (`conformance.ts`) against the simple Bend reference implementation as its executable specification.
-
-In the age of coding agents, Bend's lack of metaprogramming flips from a liability into an asset: agents absorb the verbosity, the kernel guarantees correctness, and SBCL supplies both the upward metaprogramming shell and the downward path to the hardware — inside a single runtime.
-
----
-
-## 6. Summary
+## 5. Summary
 
 `bend-emit-cl` is not a Scheme-vs-Lisp aesthetic preference and not a quick transpiler. It is an optimizing compiler built for a specific, demanding architecture:
 
 - **Bend 2** proves the core decisions for every input and erases the proofs.
-- **`bend-emit-cl`** turns QTT types, linearity, strictness, and string/record structure into zero-dependency, statically typed Common Lisp.
+- **`bend-emit-cl`** turns QTT types, linearity, and string/record structure into zero-dependency, statically typed Common Lisp.
 - **SBCL** compiles those cores to native machine code with immediate `F32`, unboxed modular `U32`/`U64` arithmetic, and a generational GC — and lets dozens of them live natively inside a single inspectable, restartable image.
 
-**Proved in Bend 2. Run natively in the SBCL image.**
+**Proved core. Native speed. Live code.** Bend 2 + Common Lisp, one runtime.
