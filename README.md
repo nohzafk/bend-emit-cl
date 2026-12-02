@@ -118,7 +118,7 @@ All numbers below are single-core runs on an Apple M3 Max (Bend 2.0.40, SBCL 2.6
 
 To ensure `bend-emit-cl` works on real third-party Bend packages — not just toy fixtures — [`tools/hub/hub-sweep.py`](./tools/hub/hub-sweep.py) fetches **every pure package on BendHub** (no native code directly or transitively) and verifies them in two stages:
 
-### 1. Native SBCL compilation sweep (157 packages, 584 units, ~194,400 functions)
+### 1. Native SBCL compilation sweep (563 valid units across 157 pure packages, ~194,400 functions)
 
 | Outcome | Units | Notes |
 |---|---:|---|
@@ -126,7 +126,6 @@ To ensure `bend-emit-cl` works on real third-party Bend packages — not just to
 | Style warning only | **1** | `bend-ml-bpe-tokenizer` (unreachable `Unit{}` branch) |
 | Compiler warnings / errors / emitter failures | **0** | Zero compiler warnings, zero errors, zero crashes |
 | Refused by pure-core policy | 3 | `@unsafe` array duplication (2) or live `Array.atomic.add` (1) |
-| Rejected by Bend 2.0.40 itself upstream | 21 | Invalid source or failing upstream proof |
 
 ### 2. Differential value sweep against Bend's native build (`--run`)
 

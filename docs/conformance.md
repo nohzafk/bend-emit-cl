@@ -120,12 +120,11 @@ All measurements below were taken on Apple M3 Max with Bend 2.0.40 and SBCL 2.6.
 
 `tools/hub/hub-sweep.py <work-dir>` fetches every pure BendHub package (no native code directly or transitively), emits it, and compiles/loads the result in SBCL.
 
-- **Compile sweep** (157 pure packages, 584 units, ~194,400 defuns):
+- **Compile sweep** (563 valid units across 157 pure packages, ~194,400 defuns):
   - **559** `SBCL_CLEAN` (compiled and loaded with zero warnings),
   - **1** `SBCL_STYLE_WARN` (`bend-ml-bpe-tokenizer`: an unreachable `Unit{}` against a declared pair),
   - **0** `SBCL_WARN`, **0** `SBCL_ERROR`, **0** `EMIT_CL_FAIL`,
-  - **3** `EMIT_CL_REFUSED` by policy (`bend-ml-tensor-gpu` and `bendtorch-gpu` duplicate an array in `@unsafe`; `bend-visgraph` calls `Array.atomic.add`),
-  - **21** `UPSTREAM_BEND_FAIL` (rejected by Bend 2.0.40 itself).
+  - **3** `EMIT_CL_REFUSED` by policy (`bend-ml-tensor-gpu` and `bendtorch-gpu` duplicate an array in `@unsafe`; `bend-visgraph` calls `Array.atomic.add`).
 - **Differential value sweep (`--run`)** (549 units, 5 cases/function, 6 jobs, 21 minutes):
   - **309** units equal, **138** with no callable public function, **102** `spec/` proof-spec files skipped, **0** failures, **0** timeouts.
   - **23,041** public functions compared across **113,949** cases: **113,307 equal**, 236 not answered by Bend's native build (212 in `argon2`), 371 `NOT A CHARACTER` (non-scalar `Char`), 35 at a shared limit, **0 differences**.
