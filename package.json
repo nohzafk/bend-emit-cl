@@ -3,7 +3,22 @@
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
-  "description": "Generate standalone, statically typed Common Lisp modules from pure Bend 2 cores.",
+  "description": "Compile pure Bend 2 cores into standalone, zero-dependency, statically typed Common Lisp for SBCL.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nohzafk/bend-emit-cl.git"
+  },
+  "homepage": "https://github.com/nohzafk/bend-emit-cl#readme",
+  "keywords": [
+    "bend",
+    "common-lisp",
+    "sbcl",
+    "compiler",
+    "formal-verification"
+  ],
+  "engines": {
+    "bun": ">=1.2.0"
+  },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
     "@types/bun": "^1.2.0",
@@ -24,7 +39,8 @@
     "BEND_VERSION",
     "LICENSE",
     "README.md",
-    "docs/"
+    "README.zh-CN.md",
+    "docs/*.md"
   ],
   "scripts": {
     "test": "sh test.sh"

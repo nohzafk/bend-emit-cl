@@ -140,48 +140,79 @@ On top of the ecosystem sweep, [`test/conformance.ts`](./test/conformance.ts) an
 
 ---
 
-## Using Bend Packages from Common Lisp
+## Getting Started
 
-### Prerequisites
+### Requirements
 
-- [Bun](https://bun.sh) — runs the `bend-emit-cl` CLI
-- [SBCL](https://www.sbcl.org) — compiles and runs the emitted Lisp (tested on SBCL 2.6.8–2.6.10)
-- `bend` CLI matching [`BEND_VERSION`](./BEND_VERSION) (`$BEND` or on `PATH`) — only needed for proof checking (`bend-check`) and conformance tests (`./test.sh`)
-- [uv](https://docs.astral.sh/uv/) — only needed if running the full `./test.sh` suite
+- **To compile & run**: [Bun](https://bun.sh) (>= 1.2) and [SBCL](https://www.sbcl.org) (tested on SBCL 2.6.8–2.6.10).
+- **Optional**: the `bend` CLI matching [`BEND_VERSION`](./BEND_VERSION) (`$BEND` or on `PATH`) is only needed to run Bend proofs (`bend check`), fetch packages from BendHub, or run the conformance test suite; [uv](https://docs.astral.sh/uv/) is only needed for `./test.sh`.
 
-### 1. Compile and call a Bend file
+### Install
 
-Suppose you have a pure Bend core (`core.bend`):
+`bend-emit-cl` ships as a zero-dependency Bun CLI package (with the pinned Bend 2 frontend bundled in the package):
 
 ```sh
-# Emit a standalone, zero-dependency Common Lisp file into ./dist
-./src/cli.js path/to/core.bend ./dist
+# Run directly without downloading the source repo (once published to npm)
+bunx bend-emit-cl hello.bend ./dist
+
+# Or install the CLI globally
+bun add -g bend-emit-cl
 ```
 
-This writes `dist/core.lisp` (with its own `(defpackage #:bend.core ...)`) and `dist/core.map.json`. Compile it to native machine code and call it from SBCL:
+Or from a local git checkout (no `bun install` needed):
+
+```sh
+git clone --recurse-submodules https://github.com/nohzafk/bend-emit-cl.git
+cd bend-emit-cl && bun link   # puts `bend-emit-cl` on PATH (or run `./src/cli.js` directly)
+```
+
+### Quick Start: Bend to Native SBCL in 30 Seconds
+
+Write a pure Bend file (`hello.bend`):
+
+```bend
+import Base
+
+def sum_list.go(xs: List<&2, Nat>, acc: Nat) -> Nat:
+  match xs:
+    case []: acc
+    case x <> rest: sum_list.go(rest, (acc + x : Nat))
+
+def sum_list(xs: List<&2, Nat>) -> Nat:
+  sum_list.go(xs, 0n)
+```
+
+Compile it to a standalone, zero-dependency Common Lisp file (`dist/hello.lisp` + `dist/hello.map.json`):
+
+```sh
+bend-emit-cl hello.bend ./dist
+```
+
+Compile to native machine code and call it from SBCL with an ordinary Lisp list:
 
 ```sh
 sbcl --noinform --non-interactive \
-  --eval '(compile-file "dist/core.lisp")' \
-  --load dist/core.fasl \
-  --eval '(print (bend.core:my-fn 42))'
+  --eval '(compile-file "dist/hello.lisp")' \
+  --load dist/hello.fasl \
+  --eval "(print (bend.hello:sum-list '(1 2 3 4 5)))"
+# => 15
 ```
 
-There are **no Quicklisp or ASDF dependencies** — the emitted `.lisp` file is completely self-contained.
+There are **no Quicklisp or ASDF dependencies** — `dist/hello.lisp` is completely self-contained.
 
-### 2. Bridge a BendHub package into Common Lisp
+### Bridging a BendHub Package into Common Lisp
 
-You can bring any pure BendHub package (such as `bend-kit-regex`, `bend-kit-json`, `bend-kit-csv`, `bend-kit-hash`, or `element-crypto`) into Common Lisp in three steps:
+To use any pure BendHub library (such as `bend-kit-regex`, `bend-kit-json`, `bend-kit-csv`, `bend-kit-hash`, or `element-crypto`) from Common Lisp:
 
-1. Write a small Bend entry file that imports the package and exposes the functions you want (see [`demos/galaxy/handshake.bend`](./demos/galaxy/handshake.bend) for a real example importing SHA-1 and base64 from BendHub).
-2. Emit it with `./src/cli.js my_bridge.bend ./dist --package my.bridge` (imports resolve from `BEND_LIB`, default `~/.bend/lib`).
-3. `(load (compile-file "dist/my_bridge.lisp"))` in SBCL and call `(my.bridge:...)`.
+1. Write a small Bend entry file that imports the package and exposes the functions you need (see [`demos/galaxy/handshake.bend`](./demos/galaxy/handshake.bend) for a real example importing SHA-1 and base64 from BendHub; `bend` caches fetched packages under `~/.bend/lib` or `$BEND_LIB`).
+2. Emit it with `bend-emit-cl my_bridge.bend ./dist --package my.bridge`.
+3. Load it in SBCL: `(load (compile-file "dist/my_bridge.lisp"))` and call `(my.bridge:...)`.
 
-Public Bend names normalize `_` and `.` to `-` in Lisp (and collide-guarded CL names get a `bend-` prefix, e.g., `bend-find`). For packaging a Bend library with an idiomatic Common Lisp/ASDF wrapper, see [`docs/cl-library.md`](./docs/cl-library.md).
+Public Bend names normalize `_` and `.` to `-` in Lisp, and symbols that collide with `COMMON-LISP` get a `bend-` prefix (e.g., `bend-find`). For wrapping a Bend library as an idiomatic Common Lisp / ASDF library, see [`docs/cl-library.md`](./docs/cl-library.md).
 
-### 3. How Bend types look in Common Lisp
+### How Bend Types Look in Common Lisp
 
-At public function boundaries, `bend-emit-cl` automatically converts host arguments (`host_in`) and flattens returned strings (`host_out`):
+At public boundaries, `bend-emit-cl` automatically validates host inputs (`host_in`) and flattens returned strings (`host_out`):
 
 | Bend Type | What you pass / get in Common Lisp | Under the hood in SBCL |
 |---|---|---|
@@ -201,62 +232,51 @@ At public function boundaries, `bend-emit-cl` automatically converts host argume
 
 *(Note: strings nested inside returned structs or lists may still be internal slices/ropes; call `bstr->string` to flatten them.)*
 
-### 4. Scaling up: many cores in one SBCL image (`--image`)
+---
 
-Standalone emission bundles the runtime and Base into one file. When your SBCL image hosts **many Bend cores that share types**, emit the whole image in one run with `--image <manifest> <outdir>`:
+## Usage & CLI Reference
+
+### Single file vs. multi-module image (`--image`)
+
+- **Single file** (`bend-emit-cl core.bend ./dist`) bundles the runtime, reachable Base definitions, and transitive imports into one self-contained `.lisp` file and package.
+- **Whole image** (`bend-emit-cl --image IMAGE.json ./dist`) emits **many Bend cores into one SBCL image** in a single pass — writing one `.lisp` file and package per module (in load order), one `base.lisp`, a shared `runtime.lisp`, and `NAMES.json`. All optimization passes optimize **across module boundaries** (cross-module `cl:values` unboxing, string cursors, helper sinking, inlining) with no serialized interface files:
 
 ```json
 {
   "runtime": "bend.runtime",
-  "base": { "package": "bend.base", "file": "base.lisp" },
+  "base": { "package": "bend.base", "file": "base.lisp", "prune": true },
   "modules": [
-    { "id": "kit/hash", "package": "bend.kit.hash", "source": "../vendor/bend-kit/hash/hash.bend" },
-    { "id": "turn/loop", "package": "bend.turn.loop", "source": "../packages/turn/loop/core.bend" }
+    { "id": "kit/hash", "package": "bend.kit.hash", "source": "bend-lib:bend-kit-hash@0.3.2.0/hash.bend" },
+    { "id": "app/core", "package": "my.app.core", "source": "./core.bend" }
   ]
 }
 ```
 
-- Writes one `.lisp` file and package per module (in load order), one `base.lisp`, a shared `runtime.lisp`, and `NAMES.json`.
-- Optimizes **across module boundaries** (cross-module `cl:values` unboxing, string cursors, helper sinking, and inlining) with no serialized interface files.
-- Pass `--prune-base` (or `"prune": true` under `base`) to emit only the Base functions and types your modules actually reach — ideal for shipping a compact library.
-- `source` accepts absolute paths, paths relative to the manifest, or `bend-lib:<path>` under `BEND_LIB`.
+Pass `--prune-base` (or `"prune": true` under `base`) to emit only the Base functions and types your modules reach — useful when shipping a compact library. Module `source` accepts absolute paths, paths relative to the manifest, or `bend-lib:<path>` under `$BEND_LIB`.
 
----
+### Inspecting optimizations (`--report`) & debugging (`--debug`, `backtrace`)
 
-## Inspecting Optimizations & Debugging
+- **Check what the optimizer did**: `--report` (or `--report pairs,reuse,peel`) prints why each candidate pass applied or declined without changing the emitted `.lisp` or `.map.json`:
+  ```sh
+  bend-emit-cl demos/galaxy/galaxy.bend ./out --report pairs
+  # pairs step [$step]: applied, twin $step$s0_1$mv takes p and f apart and returns the result as values
+  ```
+  Supported passes: `pairs`, `sums`, `reuse`, `rebuild`, `peel`, `build`, `fwd`, `frames`, `loop`, `sink`, `pick`.
+- **Debug with Bend source locations**: `--debug` emits the exact same passes under `(speed 1) (safety 3) (debug 2)` so SBCL retains frames and checks every declared type at runtime. Translate any SBCL backtrace back to Bend function names and source lines offline using the generated `.map.json`:
+  ```sh
+  bend-emit-cl backtrace out/hello.map.json < backtrace.txt       # annotate every emitted symbol
+  bend-emit-cl backtrace --frames out/ < backtrace.txt            # show error + emitted frames only
+  ```
+  ```text
+  3: (BEND.HELLO::$SUM_LIST_GO [bend: sum_list.go hello:3] (140737488355328 140737488355328) 140737488355328)
+  ```
 
-### Check what the optimizer did (`--report`)
-
-Pass `--report` (or `--report pairs,reuse,peel`) to see exactly which optimizations fired on your hot loop — and if one didn't, why:
-
-```sh
-./src/cli.js demos/galaxy/galaxy.bend ./out --report pairs
-# pairs step [$step]: applied, twin $step$s0_1$mv takes p and f apart and returns the result as values
-```
-
-`--report` never changes the emitted `.lisp` or `.map.json`. Supported pass names:
-`pairs` (product unboxing), `sums` (sum-state splitting), `reuse` (linear record reuse), `rebuild` (redundant rebuild elimination), `peel` (string cursors), `build` (reverse string buffers), `fwd` (forward string buffers), `frames` (heap frames, forward list cells, bounded `$st` twins), `loop` (mutual tail-loop merge), `sink` (small helper sinking), `pick` (`Bool.pick` → `if`).
-
-### Trace runtime errors back to Bend (`--debug` & `backtrace.ts`)
-
-`--debug` emits the exact same code under `(speed 1) (safety 3) (debug 2)` so SBCL retains call frames and checks every declared type at runtime. Translate any SBCL backtrace back to Bend functions and source lines offline using the generated `.map.json`:
-
-```sh
-bun src/backtrace.ts out/core.map.json < backtrace.txt       # annotate every emitted symbol
-bun src/backtrace.ts --frames out/ < backtrace.txt           # show error + emitted frames only
-```
-
-```text
-3: (BEND.BASIC::$SUM_LIST_GO [bend: sum_list.go basic.bend:23] (140737488355328 140737488355328) 140737488355328)
-```
-
----
-
-## CLI & Library API
+### CLI Options & Environment Variables
 
 ```text
 usage: bend-emit-cl <core.bend> <outdir> [options]
        bend-emit-cl --image <manifest> <outdir> [--prune-base] [--report [<passes>]] [--arena] [--debug]
+       bend-emit-cl backtrace [--frames] <map.json|dir>... < backtrace.txt
 
 Options:
   --package <pkg>         Lisp package name (default: bend.<stem> or parent dir for core.bend)
@@ -270,21 +290,24 @@ Options:
   -h, --help              Show this help text
 ```
 
-Environment variables: `BEND_LIB` (BendHub cache, default `~/.bend/lib`); diagnostic pass toggles (`=0` to disable): `BEND_EMIT_SINK`, `BEND_EMIT_SUMS`, `BEND_EMIT_BOUNDED`.
+- `BEND_LIB`: BendHub package cache directory (default `~/.bend/lib`).
+- Diagnostic pass switches (`=0` to disable): `BEND_EMIT_SINK`, `BEND_EMIT_SUMS`, `BEND_EMIT_BOUNDED`.
 
-### TypeScript / Bun API
+### Programmatic API (embedding in a Bun build script)
+
+Most users only need the `bend-emit-cl` CLI. If you are driving emission or generating FFI wrappers from a TypeScript/Bun build script, you can also import `bend-emit-cl` as a library:
 
 ```ts
 import { emitCl, emitImage, describe } from "bend-emit-cl";
 
-const { lispPath, exports, pub, report } = await emitCl("src/core.bend", "dist", "my.core", {
+const { lispPath, exports, pub, report } = await emitCl("hello.bend", "dist", "my.hello", {
   debug: false,
   arena: false,
   report: undefined,
 });
 
-const image = await emitImage("IMAGE.json", "dist/image", { pruneBase: false });
-const info = await describe("src/core.bend");
+const image = await emitImage("IMAGE.json", "dist/image", { pruneBase: true });
+const info = await describe("hello.bend");
 ```
 
 ---

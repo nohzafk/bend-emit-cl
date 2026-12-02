@@ -141,46 +141,79 @@
 
 ---
 
-## 在 Common Lisp 中使用 Bend 包
+## 快速开始
 
-### 环境准备
+### 环境要求
 
-- [Bun](https://bun.sh) — 运行 `bend-emit-cl` CLI
-- [SBCL](https://www.sbcl.org) — 编译与运行生成的 Lisp（已在 SBCL 2.6.8–2.6.10 验证）
-- 与 [`BEND_VERSION`](./BEND_VERSION) 匹配的 `bend` CLI（`$BEND` 或 `PATH` 中）— 仅在运行证明检查或一致性测试（`./test.sh`）时需要
-- [uv](https://docs.astral.sh/uv/) — 仅在运行完整 `./test.sh` 时需要
+- **编译与运行必需**：[Bun](https://bun.sh)（>= 1.2）与 [SBCL](https://www.sbcl.org)（已在 SBCL 2.6.8–2.6.10 验证）。
+- **可选**：与 [`BEND_VERSION`](./BEND_VERSION) 匹配的 `bend` CLI（`$BEND` 或 `PATH` 中）仅在运行 Bend 证明检查、拉取 BendHub 包或跑一致性测试时需要；[uv](https://docs.astral.sh/uv/) 仅在运行 `./test.sh` 时需要。
 
-### 1. 编译并调用单个 Bend 文件
+### 安装
+
+`bend-emit-cl` 是零运行时依赖的独立 Bun CLI 包（内部已打包锁定版本的 Bend 2 前端）：
 
 ```sh
-# 将纯 Bend 核心编译为独立的零依赖 Common Lisp 文件
-./src/cli.js path/to/core.bend ./dist
+# 无需下载源码，直接通过 bunx 运行（发布到 npm 后可用）
+bunx bend-emit-cl hello.bend ./dist
+
+# 或全局安装 CLI
+bun add -g bend-emit-cl
 ```
 
-这会在 `dist/` 下写出 `core.lisp`（独立包 `bend.core`）与 `core.map.json`。用 SBCL 编译为原生 `.fasl` 并调用：
+也可以直接从本地仓库使用（无需 `bun install`）：
+
+```sh
+git clone --recurse-submodules https://github.com/nohzafk/bend-emit-cl.git
+cd bend-emit-cl && bun link   # 将 `bend-emit-cl` 链接到 PATH（或直接运行 `./src/cli.js`）
+```
+
+### 30 秒上手：从 Bend 到原生 SBCL
+
+写一个纯 Bend 文件（`hello.bend`）：
+
+```bend
+import Base
+
+def sum_list.go(xs: List<&2, Nat>, acc: Nat) -> Nat:
+  match xs:
+    case []: acc
+    case x <> rest: sum_list.go(rest, (acc + x : Nat))
+
+def sum_list(xs: List<&2, Nat>) -> Nat:
+  sum_list.go(xs, 0n)
+```
+
+编译为独立的零依赖 Common Lisp 文件（`dist/hello.lisp` 与 `dist/hello.map.json`）：
+
+```sh
+bend-emit-cl hello.bend ./dist
+```
+
+用 SBCL 编译为原生机器码，并直接传入普通 Lisp 列表调用：
 
 ```sh
 sbcl --noinform --non-interactive \
-  --eval '(compile-file "dist/core.lisp")' \
-  --load dist/core.fasl \
-  --eval '(print (bend.core:my-fn 42))'
+  --eval '(compile-file "dist/hello.lisp")' \
+  --load dist/hello.fasl \
+  --eval "(print (bend.hello:sum-list '(1 2 3 4 5)))"
+# => 15
 ```
 
-生成的 `.lisp` **不依赖任何 Quicklisp 或 ASDF 第三方库**，开箱即用。
+生成的 `dist/hello.lisp` **不依赖任何 Quicklisp 或 ASDF 第三方库**，开箱即用。
 
-### 2. 把 BendHub 包桥接到 Common Lisp
+### 将 BendHub 包桥接到 Common Lisp
 
 把 BendHub 上的纯包（如 `bend-kit-regex`、`bend-kit-json`、`bend-kit-csv`、`bend-kit-hash`、`element-crypto`）接入 Common Lisp 只需三步：
 
-1. 写一个很薄的 Bend 入口文件 `import` 该包并暴露你想调用的函数（真实示例见 [`demos/galaxy/handshake.bend`](./demos/galaxy/handshake.bend)，从 BendHub 引入了 SHA-1 和 base64）。
-2. 运行 `./src/cli.js my_bridge.bend ./dist --package my.bridge`（包缓存默认从 `BEND_LIB`，即 `~/.bend/lib` 读取）。
+1. 写一个薄薄的 Bend 入口文件 `import` 该包并暴露需要调用的函数（真实示例见 [`demos/galaxy/handshake.bend`](./demos/galaxy/handshake.bend)，从 BendHub 引入了 SHA-1 与 base64；`bend` 拉取的包缓存在 `~/.bend/lib` 或 `$BEND_LIB`）。
+2. 运行 `bend-emit-cl my_bridge.bend ./dist --package my.bridge`。
 3. 在 SBCL 中 `(load (compile-file "dist/my_bridge.lisp"))` 并调用 `(my.bridge:...)`。
 
-公开函数名中的 `_` 和 `.` 会转为 `-`（与 ANSI `CL` 冲突的符号自动加 `bend-` 前缀，如 `bend-find`）。如果想把 Bend 包进一步封装成地道 Common Lisp / ASDF 库，可参考 [`docs/cl-library.md`](./docs/cl-library.md)。
+公开函数名中的 `_` 和 `.` 会转为 `-`，与 `COMMON-LISP` 冲突的符号自动加 `bend-` 前缀（如 `bend-find`）。如需进一步封装为地道 Common Lisp / ASDF 库，参见 [`docs/cl-library.md`](./docs/cl-library.md)。
 
-### 3. Bend 类型在 Common Lisp 里长什么样
+### Bend 类型在 Common Lisp 里长什么样
 
-公开入口会自动转换宿主入参（`host_in`）并压平返回字符串（`host_out`）：
+公开入口会自动校验宿主入参（`host_in`）并压平返回字符串（`host_out`）：
 
 | Bend 类型 | 在 Common Lisp 中传入 / 拿到什么 | SBCL 内部表示 |
 |---|---|---|
@@ -200,57 +233,48 @@ sbcl --noinform --non-interactive \
 
 *（注：嵌套在返回结构体或列表内的字符串仍可能是内部切片或 Rope，读取时调用 `bstr->string` 压平即可。）*
 
-### 4. 进阶：在同一个 SBCL 镜像中承载多个核心（`--image`）
+---
 
-单文件模式下每个输出自带一份运行时与 Base。当你需要在同一镜像中加载**几十个共享类型的 Bend 核心**时，用 `--image <manifest> <outdir>` 一次发射整套镜像：
+## 用法与 CLI 参考
+
+### 单文件 vs. 整镜像多模块（`--image`）
+
+- **单文件模式**（`bend-emit-cl core.bend ./dist`）：把运行时、可达的 Base 定义与全部导入打包成一个独立 `.lisp` 文件和包。
+- **整镜像模式**（`bend-emit-cl --image IMAGE.json ./dist`）：一次发射**多个共享类型的 Bend 核心**——按加载顺序为每个模块写出独立 `.lisp` 与包，另写出共享的 `base.lisp`、`runtime.lisp` 与 `NAMES.json`。所有优化 Pass **跨模块生效**（跨模块 `cl:values` 拆包、字符串游标、辅助函数下沉与内联），无需维护序列化接口文件：
 
 ```json
 {
   "runtime": "bend.runtime",
-  "base": { "package": "bend.base", "file": "base.lisp" },
+  "base": { "package": "bend.base", "file": "base.lisp", "prune": true },
   "modules": [
-    { "id": "kit/hash", "package": "bend.kit.hash", "source": "../vendor/bend-kit/hash/hash.bend" },
-    { "id": "turn/loop", "package": "bend.turn.loop", "source": "../packages/turn/loop/core.bend" }
+    { "id": "kit/hash", "package": "bend.kit.hash", "source": "bend-lib:bend-kit-hash@0.3.2.0/hash.bend" },
+    { "id": "app/core", "package": "my.app.core", "source": "./core.bend" }
   ]
 }
 ```
 
-- 按加载顺序为每个模块写出独立的 `.lisp` 与包，另写出共享的 `base.lisp`、`runtime.lisp` 与 `NAMES.json`。
-- 所有优化 Pass **跨模块生效**（跨模块 `cl:values` 拆包、游标、辅助函数下沉与内联），不需要维护序列化接口文件。
-- 传入 `--prune-base`（或在 `base` 下设 `"prune": true`）可只保留模块实际可达的 Base 内容，适合打包独立的轻量库。
-- `source` 支持绝对路径、相对清单路径，或 `bend-lib:<path>`（相对于 `BEND_LIB`）。
+传入 `--prune-base`（或在 `base` 下设 `"prune": true`）可只写出模块实际可达的 Base 内容，适合打包轻量库。`source` 支持绝对路径、相对清单路径，或 `bend-lib:<path>`（相对于 `$BEND_LIB`）。
 
----
+### 查看优化报告（`--report`）与调试（`--debug`、`backtrace`）
 
-## 检查优化效果与调试
+- **检查优化决策**：`--report`（或 `--report pairs,reuse,peel`）逐候选打印各 Pass 命中或拒绝原因，不改变生成的 `.lisp` 或 `.map.json`：
+  ```sh
+  bend-emit-cl demos/galaxy/galaxy.bend ./out --report pairs
+  # pairs step [$step]: applied, twin $step$s0_1$mv takes p and f apart and returns the result as values
+  ```
+  支持的 Pass：`pairs`、`sums`、`reuse`、`rebuild`、`peel`、`build`、`fwd`、`frames`、`loop`、`sink`、`pick`。
+- **回溯到 Bend 源码行号**：`--debug` 保持全部优化 Pass 一致，只把编译策略切为 `(speed 1) (safety 3) (debug 2)`，保留栈帧并在运行时校验类型声明。使用 `bend-emit-cl backtrace` 配合 `.map.json` 可离线把 SBCL 回溯翻译回 Bend 函数与行号：
+  ```sh
+  bend-emit-cl backtrace out/hello.map.json < backtrace.txt       # 翻译所有匹配的符号
+  bend-emit-cl backtrace --frames out/ < backtrace.txt            # 仅保留错误与生成代码栈帧
+  ```
 
-### 查看优化决策（`--report`）
-
-传入 `--report`（或 `--report pairs,reuse,peel`）可以准确看到热循环上的每个 Pass 是否命中、没命中时被哪条规则拦下：
-
-```sh
-./src/cli.js demos/galaxy/galaxy.bend ./out --report pairs
-# pairs step [$step]: applied, twin $step$s0_1$mv takes p and f apart and returns the result as values
-```
-
-`--report` 不会改变产物内容。支持的 Pass：`pairs`（积类型多值拆包）、`sums`（和类型循环状态拆分）、`reuse`（线性记录就地复用）、`rebuild`（原样重建消除）、`peel`（字符串游标）、`build`（反向字符串缓冲）、`fwd`（前向字符串缓冲）、`frames`（堆帧、前向链表单元与有界栈递归 `$st`）、`loop`（互尾循环合并）、`sink`（小辅助函数下沉）、`pick`（`Bool.pick` → `if`）。
-
-### 调试构建与回溯翻译（`--debug` 与 `backtrace.ts`）
-
-`--debug` 保持全部优化 Pass 一致，只把编译策略切为 `(speed 1) (safety 3) (debug 2)`，完整保留栈帧并在运行时检查每处类型声明。配合 `<stem>.map.json`，用 [`src/backtrace.ts`](./src/backtrace.ts) 可离线把 SBCL 回溯直接翻译回 Bend 函数名与行号：
-
-```sh
-bun src/backtrace.ts out/core.map.json < backtrace.txt       # 翻译所有匹配的符号
-bun src/backtrace.ts --frames out/ < backtrace.txt           # 仅保留错误与生成代码栈帧
-```
-
----
-
-## CLI 与库 API
+### CLI 选项与环境变量
 
 ```text
 usage: bend-emit-cl <core.bend> <outdir> [options]
        bend-emit-cl --image <manifest> <outdir> [--prune-base] [--report [<passes>]] [--arena] [--debug]
+       bend-emit-cl backtrace [--frames] <map.json|dir>... < backtrace.txt
 
 Options:
   --package <pkg>         指定 Lisp 包名（默认 bend.<stem>，core.bend 取父目录名）
@@ -263,21 +287,24 @@ Options:
   -h, --help              显示帮助信息
 ```
 
-环境变量：`BEND_LIB`（BendHub 包缓存，默认 `~/.bend/lib`）；诊断用开关（设为 `0` 关闭）：`BEND_EMIT_SINK`、`BEND_EMIT_SUMS`、`BEND_EMIT_BOUNDED`。
+- `BEND_LIB`：BendHub 包缓存目录（默认 `~/.bend/lib`）。
+- 诊断用 Pass 开关（设为 `0` 关闭）：`BEND_EMIT_SINK`、`BEND_EMIT_SUMS`、`BEND_EMIT_BOUNDED`。
 
-### TypeScript / Bun API
+### 编程 API（嵌入自定义 Bun 构建脚本）
+
+绝大多数用户只需要使用 `bend-emit-cl` CLI。如果要在 TypeScript / Bun 构建脚本或绑定生成器中直接调用编译器，也可以作为库导入：
 
 ```ts
 import { emitCl, emitImage, describe } from "bend-emit-cl";
 
-const { lispPath, exports, pub, report } = await emitCl("src/core.bend", "dist", "my.core", {
+const { lispPath, exports, pub, report } = await emitCl("hello.bend", "dist", "my.hello", {
   debug: false,
   arena: false,
   report: undefined,
 });
 
-const image = await emitImage("IMAGE.json", "dist/image", { pruneBase: false });
-const info = await describe("src/core.bend");
+const image = await emitImage("IMAGE.json", "dist/image", { pruneBase: true });
+const info = await describe("hello.bend");
 ```
 
 ---

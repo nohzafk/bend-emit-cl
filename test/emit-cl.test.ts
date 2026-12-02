@@ -2331,12 +2331,22 @@ def answer(xs: List<&2, U32>) -> U32:
     const help = await runCmd(["bun", CLI, "--help"]);
     expect(help.code).toBe(0);
     expect(help.out).toContain("--report");
+    expect(help.out).toContain("sums");
+    expect(help.out).toContain("bend-emit-cl backtrace");
 
     const customOut = path.join(tmpDir, "cli_out");
     const custom = await runCmd(["bun", CLI, path.join(FIXTURES, "lazy.bend"), customOut, "--package", "custom.lazy.pkg", "--report", "sink"]);
     expect(custom.code).toBe(0);
     expect(custom.out).toContain("sink lazy_choice [$lazy_choice]: applied, in place of a call: the body of pick_nat");
     expect(fs.readFileSync(path.join(customOut, "lazy.lisp"), "utf8")).toContain("(defpackage #:custom.lazy.pkg");
+
+    const bt = Bun.spawnSync(["bun", CLI, "backtrace", path.join(customOut, "lazy.map.json")], {
+      stdin: new TextEncoder().encode("0: (CUSTOM.LAZY.PKG::$LAZY_CHOICE 1)\n"),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(bt.exitCode).toBe(0);
+    expect(new TextDecoder().decode(bt.stdout)).toContain("[bend: lazy_choice lazy:");
 
     const badBend = path.join(tmpDir, "bad_atomic.bend");
     fs.writeFileSync(badBend, ["import Base", "def bad() -> Nat:", "  0n + 1n"].join("\n"));

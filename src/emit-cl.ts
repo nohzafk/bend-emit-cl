@@ -138,6 +138,7 @@ function cliHelp(): string {
   return [
     "usage: bend-emit-cl <core.bend> <outdir> [options]",
     "       bend-emit-cl --image <manifest> <outdir> [--prune-base] [--report [<passes>]] [--arena] [--debug]",
+    "       bend-emit-cl backtrace [--frames] <map.json|dir>... < backtrace.txt",
     "",
     "Compile a pure Bend 2 core into a standalone, typed Common Lisp file.",
     "",
@@ -148,7 +149,7 @@ function cliHelp(): string {
     "  --prune-base            With --image, emit into Base only the data types and functions reached by the",
     "                          manifest's modules (or set base.prune in the manifest)",
     "  --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;",
-    "                          default: all of pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop, sink):",
+    "                          default: all of pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop, sink, sums):",
     "                          whether the pass applied, or what stopped it",
     "  --arena                 Run each public function in an arena (SBCL), where its types allow it",
     "  --debug                 Compile for tracing a failure back to Bend: safety 3, debug 2, speed 1, every",
