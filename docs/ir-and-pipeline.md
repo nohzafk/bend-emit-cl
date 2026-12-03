@@ -145,7 +145,7 @@ Earlier versions emitted one module at a time using serialized interface files a
   - A def, type, or constructor belongs to the module of its key (or `Base` if unprefixed).
   - A template instance (`~N`, e.g. `List.contains~3`) belongs to the first module in load order (Base first) whose traversal reaches it (`metFrom`), guaranteeing every referenced type is already loaded.
   - A pass-generated twin belongs to its original def's module and is printed immediately after it.
-- **Base pruning (`--prune-base` or `"prune": true`)**: by default an image emits every runnable non-IO Base def and Base ADT so host code can call any Base utility. `--prune-base` emits only Base defs and types transitively reached by the manifest's modules — useful when shipping a standalone library in a private Base package.
+- **Reachable Base by default (`--full-base` or `"full": true` opt-out)**: by default an image emits into `Base` only the Base defs and ADTs transitively reached by the manifest's modules (including ADTs referenced only in public signatures, module ADT fields, and `F32.read`), matching single-file emission. Pass `--full-base` (or `"full": true` under `base`) to emit every runnable non-IO Base def and ADT even if unreferenced.
 - **Cross-module naming (`C.IMAGE` in [`src/codegen/naming.ts`](../src/codegen/naming.ts))**: internally, all defs share flat unique IDs (`name_id("$", key)`). When writing a module, `fnSym`, `ctorName`, and `typeName` emit bare symbols for the current module and `<package>::<sym>` for earlier modules. Thus two modules that both define a record `Out` each keep plain `out` in their own package.
 - **Artifacts written**:
   - `runtime.lisp` (shared runtime in the manifest's runtime package, inheriting `--debug`),

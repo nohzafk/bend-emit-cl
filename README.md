@@ -244,7 +244,7 @@ At public boundaries, `bend-emit-cl` automatically validates host inputs (`host_
 ```json
 {
   "runtime": "bend.runtime",
-  "base": { "package": "bend.base", "file": "base.lisp", "prune": true },
+  "base": { "package": "bend.base", "file": "base.lisp" },
   "modules": [
     { "id": "kit/hash", "package": "bend.kit.hash", "source": "bend-lib:bend-kit-hash@0.3.2.0/hash.bend" },
     { "id": "app/core", "package": "my.app.core", "source": "./core.bend" }
@@ -252,7 +252,7 @@ At public boundaries, `bend-emit-cl` automatically validates host inputs (`host_
 }
 ```
 
-Pass `--prune-base` (or `"prune": true` under `base`) to emit only the Base functions and types your modules reach — useful when shipping a compact library. Module `source` accepts absolute paths, paths relative to the manifest, or `bend-lib:<path>` under `$BEND_LIB`.
+By default, `base.lisp` contains only the Base functions and types reached by your modules (matching single-file mode). Pass `--full-base` (or `"full": true` under `base`) if host Lisp or REPL code needs every runnable Base function even when unreferenced. Module `source` accepts absolute paths, paths relative to the manifest, or `bend-lib:<path>` under `$BEND_LIB`.
 
 ### Inspecting optimizations (`--report`) & debugging (`--debug`, `backtrace`)
 
@@ -275,14 +275,14 @@ Pass `--prune-base` (or `"prune": true` under `base`) to emit only the Base func
 
 ```text
 usage: bend-emit-cl <core.bend> <outdir> [options]
-       bend-emit-cl --image <manifest> <outdir> [--prune-base] [--report [<passes>]] [--arena] [--debug]
+       bend-emit-cl --image <manifest> <outdir> [--full-base] [--report [<passes>]] [--arena] [--debug]
        bend-emit-cl backtrace [--frames] <map.json|dir>... < backtrace.txt
 
 Options:
   --package <pkg>         Lisp package name (default: bend.<stem> or parent dir for core.bend)
   --image <manifest>      Emit every module in the manifest into <outdir>/<id>.lisp in its own package,
-                          with Base, shared runtime.lisp, and NAMES.json
-  --prune-base            With --image, emit only Base types and functions reached by the manifest's modules
+                          with reachable Base, shared runtime.lisp, and NAMES.json
+  --full-base             With --image, emit every runnable Base function and type even if unreferenced
   --report [<passes>]     Print applied/declined lines per candidate (comma-separated, or all passes)
   --arena                 Run eligible public functions inside an SBCL arena (opt-in; see docs/memory.md)
   --debug                 Emit with safety 3, debug 2, speed 1 (same passes and .map.json)
@@ -306,7 +306,7 @@ const { lispPath, exports, pub, report } = await emitCl("hello.bend", "dist", "m
   report: undefined,
 });
 
-const image = await emitImage("IMAGE.json", "dist/image", { pruneBase: true });
+const image = await emitImage("IMAGE.json", "dist/image", { fullBase: false });
 const info = await describe("hello.bend");
 ```
 

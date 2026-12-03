@@ -42,7 +42,7 @@ export function configure(o: { names?: string }): void {
   if (o.names) namesLoad(o.names);
 }
 
-export async function emitCl(corePath: string, outDir: string, pkgOverride?: string, opts?: { arena?: boolean; report?: readonly string[]; debug?: boolean; image?: Manifest; pruneBase?: boolean }): Promise<{ lispPath: string; exports: string[]; pub: Record<Name, string>; report: string[] }> {
+export async function emitCl(corePath: string, outDir: string, pkgOverride?: string, opts?: { arena?: boolean; report?: readonly string[]; debug?: boolean; image?: Manifest; fullBase?: boolean }): Promise<{ lispPath: string; exports: string[]; pub: Record<Name, string>; report: string[] }> {
   C.ARENA = Boolean(opts?.arena);
   C.DEBUG = Boolean(opts?.debug);
   C.ARENA_REPORT = [];
@@ -53,7 +53,7 @@ export async function emitCl(corePath: string, outDir: string, pkgOverride?: str
   const fullPath = path.resolve(corePath);
   // an image: the modules of a manifest, each into its own file (emitImage)
   const image = opts?.image ?? null;
-  const pruneBase = Boolean(image && (opts?.pruneBase || image.base.prune));
+  const pruneBase = Boolean(image && !(opts?.fullBase || image.base.full));
   C.ROOT_DIR = path.dirname(fullPath);
   C.ROOT_FILE = fullPath;
   const book = Bend.book_nil();
@@ -118,7 +118,7 @@ export async function emitCl(corePath: string, outDir: string, pkgOverride?: str
 }
 
 /** Emit every module of the manifest into its own file under outDir, <id>.lisp, and Base into the file the manifest names. */
-export async function emitImage(manifestFile: string, outDir: string, opts?: { report?: readonly string[]; debug?: boolean; arena?: boolean; pruneBase?: boolean }): Promise<{ dir: string; files: number; report: string[] }> {
+export async function emitImage(manifestFile: string, outDir: string, opts?: { report?: readonly string[]; debug?: boolean; arena?: boolean; fullBase?: boolean }): Promise<{ dir: string; files: number; report: string[] }> {
   const image = manifestRead(manifestFile);
   const was = C.RUNTIME_PKG;
   C.RUNTIME_PKG = image.runtime;
@@ -137,7 +137,7 @@ export async function emitImage(manifestFile: string, outDir: string, opts?: { r
 function cliHelp(): string {
   return [
     "usage: bend-emit-cl <core.bend> <outdir> [options]",
-    "       bend-emit-cl --image <manifest> <outdir> [--prune-base] [--report [<passes>]] [--arena] [--debug]",
+    "       bend-emit-cl --image <manifest> <outdir> [--full-base] [--report [<passes>]] [--arena] [--debug]",
     "       bend-emit-cl backtrace [--frames] <map.json|dir>... < backtrace.txt",
     "",
     "Compile a pure Bend 2 core into a standalone, typed Common Lisp file.",
@@ -145,9 +145,9 @@ function cliHelp(): string {
     "Options:",
     "  --package <pkg>         Lisp package name (default: bend.<stem> or parent dir for core.bend)",
     "  --image <manifest>      Emit every module the manifest names in one run, each into <outdir>/<id>.lisp in its own",
-    "                          package, with Base, the runtime (runtime.lisp) and the names of it all (NAMES.json)",
-    "  --prune-base            With --image, emit into Base only the data types and functions reached by the",
-    "                          manifest's modules (or set base.prune in the manifest)",
+    "                          package, with reachable Base, the runtime (runtime.lisp) and NAMES.json",
+    "  --full-base             With --image, emit every runnable Base function and data type even if no manifest",
+    "                          module reaches it (or set base.full in the manifest)",
     "  --report [<passes>]     After writing, print a line per candidate of each pass named (comma-separated;",
     "                          default: all of pairs, reuse, build, fwd, rebuild, frames, pick, peel, loop, sink, sums):",
     "                          whether the pass applied, or what stopped it",
@@ -180,7 +180,7 @@ if (import.meta.main) {
   };
   let arena = false;
   let debug = false;
-  let pruneBase = false;
+  let fullBase = false;
   let imageFile: string | undefined;
   const pos: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -200,8 +200,8 @@ if (import.meta.main) {
     } else if (a === "--image") {
       if (i + 1 >= args.length) die("--image requires a manifest file");
       imageFile = args[++i];
-    } else if (a === "--prune-base") {
-      pruneBase = true;
+    } else if (a === "--full-base") {
+      fullBase = true;
     } else if (a === "--report") {
       // the next argument is the pass list when it is one: names joined by commas, at
       // least one known or more than one; else the core or the output directory
@@ -227,7 +227,7 @@ if (import.meta.main) {
   if (imageFile !== undefined) {
     if (pos.length !== 1 || pkg !== undefined) die("--image <manifest> takes an output directory, and no core or --package");
     try {
-      const res = await emitImage(imageFile, pos[0]!, { debug, arena, pruneBase, report: reportPasses ?? [] });
+      const res = await emitImage(imageFile, pos[0]!, { debug, arena, fullBase, report: reportPasses ?? [] });
       console.log(`wrote ${res.files} files to ${res.dir}`);
       if (arena) {
         console.log(`arena: ${C.ARENA_REPORT.filter(([, why]) => !why).length} of ${C.ARENA_REPORT.length} public functions`);
@@ -240,7 +240,7 @@ if (import.meta.main) {
     }
     process.exit(0);
   }
-  if (pruneBase) die("--prune-base is only for --image (a standalone core already emits only what it reaches)");
+  if (fullBase) die("--full-base is only for --image");
   const [core, out] = pos;
   // one argument too many, the word after --report among them: a pass name misspelt
   if (pos.length === 3 && afterReport !== null && pos.includes(afterReport)) passList(afterReport);

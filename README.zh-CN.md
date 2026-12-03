@@ -245,7 +245,7 @@ sbcl --noinform --non-interactive \
 ```json
 {
   "runtime": "bend.runtime",
-  "base": { "package": "bend.base", "file": "base.lisp", "prune": true },
+  "base": { "package": "bend.base", "file": "base.lisp" },
   "modules": [
     { "id": "kit/hash", "package": "bend.kit.hash", "source": "bend-lib:bend-kit-hash@0.3.2.0/hash.bend" },
     { "id": "app/core", "package": "my.app.core", "source": "./core.bend" }
@@ -253,7 +253,7 @@ sbcl --noinform --non-interactive \
 }
 ```
 
-传入 `--prune-base`（或在 `base` 下设 `"prune": true`）可只写出模块实际可达的 Base 内容，适合打包轻量库。`source` 支持绝对路径、相对清单路径，或 `bend-lib:<path>`（相对于 `$BEND_LIB`）。
+默认情况下，`base.lisp` 只包含模块实际可达的 Base 函数与类型（与单文件模式一致）。若宿主 Lisp 或 REPL 代码需要调用未被模块引用的全部 Base 函数，传入 `--full-base`（或在 `base` 下设 `"full": true`）。`source` 支持绝对路径、相对清单路径，或 `bend-lib:<path>`（相对于 `$BEND_LIB`）。
 
 ### 查看优化报告（`--report`）与调试（`--debug`、`backtrace`）
 
@@ -273,13 +273,13 @@ sbcl --noinform --non-interactive \
 
 ```text
 usage: bend-emit-cl <core.bend> <outdir> [options]
-       bend-emit-cl --image <manifest> <outdir> [--prune-base] [--report [<passes>]] [--arena] [--debug]
+       bend-emit-cl --image <manifest> <outdir> [--full-base] [--report [<passes>]] [--arena] [--debug]
        bend-emit-cl backtrace [--frames] <map.json|dir>... < backtrace.txt
 
 Options:
   --package <pkg>         指定 Lisp 包名（默认 bend.<stem>，core.bend 取父目录名）
-  --image <manifest>      一次发射清单里的全部模块（每模块一文件一包，外加 Base、runtime.lisp、NAMES.json）
-  --prune-base            配合 --image 使用，仅写出清单模块实际可达的 Base 类型与函数
+  --image <manifest>      一次发射清单里的全部模块（每模块一文件一包，外加可达 Base、runtime.lisp、NAMES.json）
+  --full-base             配合 --image 使用，即使未被模块引用也写出全部可运行的 Base 类型与函数
   --report [<passes>]     逐候选打印各 Pass 命中或拒绝原因（逗号分隔，默认全部）
   --arena                 对符合类型条件的公开入口启用 SBCL Arena（手动开关，见 docs/memory.md）
   --debug                 按 safety 3, debug 2, speed 1 生成调试版本（Pass 与 .map.json 不变）
@@ -303,7 +303,7 @@ const { lispPath, exports, pub, report } = await emitCl("hello.bend", "dist", "m
   report: undefined,
 });
 
-const image = await emitImage("IMAGE.json", "dist/image", { pruneBase: true });
+const image = await emitImage("IMAGE.json", "dist/image", { fullBase: false });
 const info = await describe("hello.bend");
 ```
 

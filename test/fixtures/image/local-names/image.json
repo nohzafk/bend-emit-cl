@@ -1,6 +1,6 @@
 {
   "runtime": "bend.runtime",
-  "base": { "package": "bend.base", "file": "base.lisp", "prune": true },
+  "base": { "package": "bend.base", "file": "base.lisp" },
   "modules": [
     { "id": "foreign", "package": "bend.foreign", "source": "foreign.bend" },
     { "id": "tail", "package": "bend.tail", "source": "tail.bend" },
