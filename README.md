@@ -9,7 +9,9 @@ English | [简体中文](./README.zh-CN.md)
 
 Write the critical logic — parsers, state machines, wire codecs, crypto, regex engines, physics kernels — in Bend 2 (or import an existing package from BendHub), prove its invariants with Bend's proof kernel, and call it from Common Lisp with no FFI boundary, no C runtime, and no per-frame garbage.
 
-![Bend 2 + Common Lisp in one SBCL runtime](./docs/images/split-architecture.png)
+<p align="center">
+  <img src="./docs/images/split-architecture.png" alt="Bend 2 + Common Lisp in one SBCL runtime" width="640">
+</p>
 
 ---
 
@@ -17,7 +19,9 @@ Write the critical logic — parsers, state machines, wire codecs, crypto, regex
 
 Programming languages pull in two directions: **UP** toward abstraction (macros, DSLs, live REPL development) and **DOWN** toward the machine (unboxed numbers, zero heap garbage, native speed) — alongside **machine-checked proofs**.
 
-![Language trade-offs: UP vs DOWN and proofs](./docs/images/language-tradeoffs.png)
+<p align="center">
+  <img src="./docs/images/language-tradeoffs.png" alt="Language trade-offs: UP vs DOWN and proofs" width="640">
+</p>
 
 No single syntax holds all three cleanly:
 
@@ -45,23 +49,31 @@ Two interactive demos in [`demos/`](./demos/) show all four pieces working toget
 
 A 512 × 512 world (262,144 cells, 7 materials: sand, water, lava, steam, stone, wall) driven by a single Bend function (`step_block`) with 5 kernel-checked conservation and gravity laws. `bend-emit-cl` unboxes its 2×2 block return into four plain values (`$step_block$mv`), running in a native SDL3 window at **120 FPS with 0 bytes allocated per frame**.
 
-![Falling sand demo running at 121 FPS and 0 bytes/frame](./docs/images/demo-falling-sand.png)
+<p align="center">
+  <img src="./docs/images/demo-falling-sand.png" alt="Falling sand demo running at 121 FPS and 0 bytes/frame" width="720">
+</p>
 
 Press `U` while it runs to toggle between the unboxed multiple-value twin and a boxed struct return — the frame rate holds while allocation jumps from **0 B/frame** to **6.2 MB/frame**:
 
-![Boxed struct return (6.2 MB/frame) vs bend-emit-cl multiple values (0 B/frame)](./docs/images/boxed-vs-values.png)
+<p align="center">
+  <img src="./docs/images/boxed-vs-values.png" alt="Boxed struct return (6.2 MB/frame) vs bend-emit-cl multiple values (0 B/frame)" width="640">
+</p>
 
 ### 2. [Particle Galaxy](./demos/galaxy/README.md) — Live-coded Lisp DSLs around a proved core
 
 50,000–200,000 glowing 3D particles stepped by a Bend-proved `step` core (proved box containment and speed bound for *any* force — even `NaN` or `∞`) at **0 bytes/frame**, streamed over WebSocket from the same SBCL process (whose SHA-1 and base64 handshake also come from BendHub packages compiled by `bend-emit-cl`). Evaluate a `(deffield vortex ...)` macro in Emacs over SLY and the galaxy responds immediately without ever breaking the proved boundary:
 
-![Particle galaxy demo with live-coded vortex force field in Emacs SLY](./docs/images/demo-galaxy-live.png)
+<p align="center">
+  <img src="./docs/images/demo-galaxy-live.png" alt="Particle galaxy demo with live-coded vortex force field in Emacs SLY" width="720">
+</p>
 
 ### 3. One Runtime — When live code fails, park instead of crash
 
 Because the Lisp host and compiled Bend core share one SBCL stack, a bug in an unproved live-coded force field (like `(sqrt (- r 0.5))` returning a complex number) never crashes the process. The simulation **parks on its live stack** in `sly-db`, keeps all 50,000 particles intact, lets you fix the code in Emacs, and picks `RETRY-FRAME` to resume right where it stopped:
 
-![Galaxy parked on live stack in SLY debugger with RETRY-FRAME restart](./docs/images/demo-galaxy-parked.png)
+<p align="center">
+  <img src="./docs/images/demo-galaxy-parked.png" alt="Galaxy parked on live stack in SLY debugger with RETRY-FRAME restart" width="720">
+</p>
 
 ---
 

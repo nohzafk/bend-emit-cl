@@ -7,7 +7,9 @@
 - **One SBCL process, zero Lisp dependencies**: the same SBCL image runs the simulation and serves HTTP + WebSocket frames to Three.js (using SHA-1 and base64 bridged from BendHub packages via `bend-emit-cl`).
 - **Live Lisp DSL & stack parking**: write new 3D force fields and shapes live from Emacs SLY; a bug in a field parks the galaxy on its live stack until you fix it and resume.
 
-![Particle galaxy with live-coded vortex force field in Emacs SLY](../../docs/images/demo-galaxy-live.png)
+<p align="center">
+  <img src="../../docs/images/demo-galaxy-live.png" alt="Particle galaxy with live-coded vortex force field in Emacs SLY" width="720">
+</p>
 
 ---
 
@@ -102,7 +104,9 @@ Evaluate the buggy `ripple` field in [`examples.lisp`](./examples.lisp):
 
 Inside `r = 0.5`, `(sqrt (- r 0.5))` returns a Common Lisp complex number, triggering a `TYPE-ERROR`:
 
-![Galaxy parked on live stack in SLY debugger with RETRY-FRAME restart](../../docs/images/demo-galaxy-parked.png)
+<p align="center">
+  <img src="../../docs/images/demo-galaxy-parked.png" alt="Galaxy parked on live stack in SLY debugger with RETRY-FRAME restart" width="720">
+</p>
 
 1. The galaxy freezes on the exact frame that failed (`PARKED ON LIVE STACK - frame #…`, all 50,000 particles intact; the 3D camera still orbits).
 2. `sly-db` opens on `FIELD-RIPPLE` with restarts: `RETRY-FRAME`, `DROP-FIELD`, `PAUSE`, and `ABORT`.

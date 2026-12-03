@@ -10,7 +10,9 @@
 
 你可以把最关键的核心逻辑——解析器、状态机、协议编解码、密码学、正则引擎、物理内核——写在 Bend 2 里（或直接引入 BendHub 上现成的包），交给 Bend 证明内核验证不变量，然后在 Common Lisp 中直接调用：没有 FFI 墙、没有外部 C 运行时、热循环零垃圾分配。
 
-![同一 SBCL 运行时中的 Bend 2 与 Common Lisp](./docs/images/split-architecture.png)
+<p align="center">
+  <img src="./docs/images/split-architecture.png" alt="同一 SBCL 运行时中的 Bend 2 与 Common Lisp" width="640">
+</p>
 
 ---
 
@@ -18,7 +20,9 @@
 
 编程语言的表达力总在两个方向上拉扯：**向上（UP）**是抽象能力（宏、DSL、活 REPL 交互开发），**向下（DOWN）**是贴近机器（非装箱数值、零堆分配、原生速度）——再加上**机器检验的形式化证明**。
 
-![语言权衡：向上抽象、向下贴近机器与形式化证明](./docs/images/language-tradeoffs.png)
+<p align="center">
+  <img src="./docs/images/language-tradeoffs.png" alt="语言权衡：向上抽象、向下贴近机器与形式化证明" width="640">
+</p>
 
 很难有哪一种单一语法能把三者同时装下：
 
@@ -46,23 +50,31 @@
 
 512 × 512 的 262,144 格世界（沙、水、岩浆、蒸汽、石头、墙等 7 种材质），底层核心只有一个 Bend 函数 `step_block`，带有 5 条内核验证过的质量守恒与重力定律。`bend-emit-cl` 把 2×2 块结果拆成四个普通值返回（`$step_block$mv`），在原生 SDL3 窗口中以 **120 FPS、每帧 0 字节分配**运行。
 
-![落沙演示：121 FPS、每帧 0 字节分配、核心定律已证明](./docs/images/demo-falling-sand.png)
+<p align="center">
+  <img src="./docs/images/demo-falling-sand.png" alt="落沙演示：121 FPS、每帧 0 字节分配、核心定律已证明" width="720">
+</p>
 
 运行中按 `U` 键可实时切换“多值去装箱”与“装箱结构体返回”：帧率不变，但每帧内存分配会从 **0 B/frame** 跳到 **6.2 MB/frame**：
 
-![装箱结构体返回（6.2 MB/帧）对比 bend-emit-cl 多值返回（0 B/帧）](./docs/images/boxed-vs-values.png)
+<p align="center">
+  <img src="./docs/images/boxed-vs-values.png" alt="装箱结构体返回（6.2 MB/帧）对比 bend-emit-cl 多值返回（0 B/帧）" width="640">
+</p>
 
 ### 2. [Particle Galaxy（粒子星系）](./demos/galaxy/README.md) — 围绕经证明核心的实时 Lisp 宏 DSL
 
 5 万至 20 万颗 3D 发光粒子，由 Bend 证明过的 `step` 核心按每帧 **0 字节分配**步进（对*任意*外力——包括 `NaN` 和无穷大——证明了边界约束与速度上限），由同一个 SBCL 进程通过 WebSocket 推送到浏览器渲染（WebSocket 握手用到的 SHA-1 和 base64 同样来自 BendHub 包经 `bend-emit-cl` 编译）。在 Emacs 里通过 SLY 现场求值 `(deffield vortex ...)`，星系立刻起旋并被牢牢挡在经证明的边界内：
 
-![粒子星系演示：在 Emacs SLY 中实时编写 vortex 力场](./docs/images/demo-galaxy-live.png)
+<p align="center">
+  <img src="./docs/images/demo-galaxy-live.png" alt="粒子星系演示：在 Emacs SLY 中实时编写 vortex 力场" width="720">
+</p>
 
 ### 3. 同一运行时 — 活代码出错时不崩溃，而是带栈驻留
 
 因为宿主 Lisp 与编译后的 Bend 核心共用同一个 SBCL 栈，即便你现场写的力场有 Bug（比如对负数开方 `(sqrt (- r 0.5))` 产出复数），进程也不会崩溃：星系会**冻结在当前活栈上**并弹出 `sly-db` 调试器，5 万颗粒子完好无损；在 Emacs 里改好代码后选择 `RETRY-FRAME`，直接从出错那一帧接着飞：
 
-![粒子星系带栈驻留在 SLY 调试器中，修复后选 RETRY-FRAME 原地恢复](./docs/images/demo-galaxy-parked.png)
+<p align="center">
+  <img src="./docs/images/demo-galaxy-parked.png" alt="粒子星系带栈驻留在 SLY 调试器中，修复后选 RETRY-FRAME 原地恢复" width="720">
+</p>
 
 ---
 

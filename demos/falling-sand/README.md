@@ -6,7 +6,9 @@ A 512 × 512 falling-sand simulation (262,144 cells, 7 materials) built around a
 - **Native speed, zero garbage**: `bend-emit-cl` unboxes `step_block` into four plain SBCL multiple values (`$step_block$mv`), stepping the world in a native SDL3 window at **120 FPS and 0 bytes allocated per frame**.
 - **Live Lisp DSL & stack parking**: write shaders, brushes, and scenes live over Emacs SLY; a bug in your Lisp code freezes the world mid-fall on its live stack until you fix it and pick `RETRY-FRAME`.
 
-![Falling sand running at 121 FPS with 0 bytes/frame and proved laws](../../docs/images/demo-falling-sand.png)
+<p align="center">
+  <img src="../../docs/images/demo-falling-sand.png" alt="Falling sand running at 121 FPS with 0 bytes/frame and proved laws" width="720">
+</p>
 
 ---
 
@@ -71,7 +73,9 @@ Press **`U`** while the lakes boil to switch live between the unboxed multiple-v
 | `$step_block$mv` (unboxed values) | 120 | ~1.7 ms | **0 B** |
 | `$step_block` (boxed struct, key `U`) | 120 | ~1.9 ms | **~6.3 MB** |
 
-![Boxed struct return (6.2 MB/frame) vs bend-emit-cl multiple values (0 B/frame)](../../docs/images/boxed-vs-values.png)
+<p align="center">
+  <img src="../../docs/images/boxed-vs-values.png" alt="Boxed struct return (6.2 MB/frame) vs bend-emit-cl multiple values (0 B/frame)" width="640">
+</p>
 
 You can inspect what `bend-emit-cl` and SBCL actually generated:
 
