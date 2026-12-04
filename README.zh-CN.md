@@ -302,7 +302,7 @@ Options:
 ```
 
 - `BEND_LIB`：BendHub 包缓存目录（默认 `~/.bend/lib`）。
-- 诊断用 Pass 开关（设为 `0` 关闭）：`BEND_EMIT_SINK`、`BEND_EMIT_SUMS`、`BEND_EMIT_BOUNDED`。
+- 诊断用 Pass 开关（设为 `0` 关闭）：`BEND_EMIT_SINK`、`BEND_EMIT_SUMS`、`BEND_EMIT_BOUNDED`、`BEND_EMIT_TABLES`。
 
 ### 编程 API（嵌入自定义 Bun 构建脚本）
 

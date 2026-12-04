@@ -92,24 +92,25 @@ The compiler now uses a two-phase typed tree IR in TypeScript ([`src/ir/node.ts`
 
 ## 4. Pass Pipeline & Ordering Rationale
 
-[`src/pipeline.ts`](../src/pipeline.ts) defines `PIPELINE` as a single ordered table of 15 stages:
+[`src/pipeline.ts`](../src/pipeline.ts) defines `PIPELINE` as a single ordered table of 16 stages:
 
 ```text
 1.  lower-values       HTerm -> value-phase IR + rebuild pass (src/pass/rebuild.ts)
-2.  loop               Merge eligible mutual tail-call SCCs into single-def loops (src/pass/merge.ts)
-3.  strictness-budget  Value-phase parameter demand analysis (src/pass/strict.ts)
-4.  sink               Inline small helpers & sink computed args to single reads (src/pass/sink.ts)   [BEND_EMIT_SINK=0]
-5.  pairs              Unbox Sigma pairs & single-ctor Data records via cl:values (src/pass/products.ts)
-6.  peel               Split string walkers/readers into (base, idx, end) cursors (src/pass/cursor.ts)
-7.  sums               Split sum-typed loop states into (tag, slots...) (src/pass/sums.ts)           [BEND_EMIT_SUMS=0]
-8.  frames (bounded)   Generate stack-recursive $st twins for literal fuel <= 256 (src/pass/bounded.ts) [BEND_EMIT_BOUNDED=0]
-9.  inline             Decide global :inline and per-round :kept by IR weight (src/pass/inline.ts)
-10. lower-machine      Value IR -> machine IR, explicit Field reads, f32Work, Bool.pick -> if
-11. check              Validate machine-phase Unit (src/ir/validate.ts)
-12. fwd/build/frames   Form forward string buffers, reverse builders, heap frames & list cell loops (src/pass/loops.ts)
-13. reuse              In-place Fill for linear is Type records + $r maker twins (src/pass/reuse.ts)
-14. tails              Widen ftype result to * on CPS / tail-call cycles (src/pass/tails.ts)
-15. render             Print each Def once via showDef + tidy + print-layout (src/codegen/)
+2.  tables             Turn a binary-search tree of defs over a U32 into vectors its root searches (src/pass/tables.ts) [BEND_EMIT_TABLES=0]
+3.  loop               Merge eligible mutual tail-call SCCs into single-def loops (src/pass/merge.ts)
+4.  strictness-budget  Value-phase parameter demand analysis (src/pass/strict.ts)
+5.  sink               Inline small helpers & sink computed args to single reads (src/pass/sink.ts)   [BEND_EMIT_SINK=0]
+6.  pairs              Unbox Sigma pairs & single-ctor Data records via cl:values (src/pass/products.ts)
+7.  peel               Split string walkers/readers into (base, idx, end) cursors (src/pass/cursor.ts)
+8.  sums               Split sum-typed loop states into (tag, slots...) (src/pass/sums.ts)           [BEND_EMIT_SUMS=0]
+9.  frames (bounded)   Generate stack-recursive $st twins for literal fuel <= 256 (src/pass/bounded.ts) [BEND_EMIT_BOUNDED=0]
+10. inline             Decide global :inline and per-round :kept by IR weight (src/pass/inline.ts)
+11. lower-machine      Value IR -> machine IR, explicit Field reads, f32Work, Bool.pick -> if
+12. check              Validate machine-phase Unit (src/ir/validate.ts)
+13. fwd/build/frames   Form forward string buffers, reverse builders, heap frames & list cell loops (src/pass/loops.ts)
+14. reuse              In-place Fill for linear is Type records + $r maker twins (src/pass/reuse.ts)
+15. tails              Widen ftype result to * on CPS / tail-call cycles (src/pass/tails.ts)
+16. render             Print each Def once via showDef + tidy + print-layout (src/codegen/)
 ```
 
 ### Why the passes are ordered this way

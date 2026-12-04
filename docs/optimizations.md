@@ -62,6 +62,15 @@ Bend code frequently destructures a record and reconstructs an identical copy (e
 - **Safety for non-`Data` (`is Type`) records**: because a non-`Data` record may later be overwritten in place by cell reuse, `v` may stand for at most one `Make` on any path (different `Match` arms are separate paths) and for none inside a `lambda`. `Data` records are immutable and have no path limit.
 - **Cascade**: unread pattern fields are dropped before machine lowering, single-constructor matches whose arm reads no fields collapse to their arm, and heap-frame holes push `v` (1 slot) instead of its fields.
 
+### Trees of Comparisons as Tables (`src/pass/tables.ts`, `BEND_EMIT_TABLES=0`)
+
+Generated lookup tables (BendHub's Unicode tables, bend-kit's case folding) are written as binary-search trees of defs: a node `gc.n7(lt: Bool, +c: U32)` matches on the comparison its caller made, and each arm is a leaf or the call `gc.n3(U32.is_lt(c, K), c)`. Emitted as written, each node is a compiled function, and every one of them stays in a saved core.
+
+- **Rule**: a def whose body is the call of such a node with `U32.is_lt(p, K)`, `p` one of its U32 parameters, and its parameters in order is a root. The tree under it is walked into a sorted list of intervals of `p`, one leaf each, equal neighbours merged, equal leaves numbered once. The root becomes a binary search in a vector of the intervals' starts, which reads the leaf's number from a second vector.
+- **Leaves**: a closed leaf the printer writes as a number, a string, `nil`, `t` or conses of those is read from a third vector (a list there is one list every call returns: no pass writes into a cell it did not make). A leaf that reads the parameters is evaluated as the tree evaluated it, found by halving the leaves' numbers.
+- **Limits**: a call in an arm to a node of the tree's arity that compares another parameter (a tree on another key, as `comp` goes from `b` to `a`) is a leaf; any other call of such a node, with the parameters changed or out of order, leaves the tree as it is. A tree of fewer than 8 intervals stays as it is. A node no def left calls and that has no public entry is not emitted, so the pass shrinks a module only where its nodes have no entries (an `importOnly` module).
+- **Measured effect** (host-app's image, SBCL 2.6.11): Unicode `gc` (4,143 nodes) and regex folding `others` (585 nodes) become 2 searches; the saved core went from 78.1 MB to 73.5 MB.
+
 ### Mutual Tail-Loop Merging (`src/pass/merge.ts`, `--report loop`)
 
 Tarjan SCC analysis (`loop_of`) groups mutually tail-recursive functions into multi-arm loops. When one definition in an SCC can run the loop alone (each jump to another member inlines that member's body, substituting variable arguments directly and non-variable arguments at their single read without duplicating or reordering evaluation), `mergeLoop` folds the SCC into a single-def loop (e.g., Base's `String.starts_with.go` and `.if`). The other definitions remain as thin entries calling the merged loop. This unlocks single-def passes (`pairs`, `peel`, `sums`, `build`).

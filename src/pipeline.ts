@@ -8,13 +8,15 @@ import { die } from "./emit-support.ts";
 import type { Name } from "./emit-cl.ts";
 import { loop_of } from "./frontend/reach.ts";
 import { fun_of, fun_runs, intr_of, term_any, tld_of } from "./frontend/terms.ts";
-import { BINDING_MATCH_ENDS, children, mapEnds } from "./ir/node.ts";
+import { BINDING_MATCH_ENDS, callTargets, children, mapEnds } from "./ir/node.ts";
 import type { Def, Node, Unit, Var } from "./ir/node.ts";
 import type { Ty } from "./ir/types.ts";
 import { dup_check } from "./lower/dup-check.ts";
 import { headOf, headTwin, TWINS, unitCheck, unitReset } from "./lower/heads.ts";
 import { cl_def } from "./lower/machine-def.ts";
 import { P } from "./codegen/templates.ts";
+import { show } from "./codegen/print.ts";
+import { consts_table, lits_table } from "./lower/match.ts";
 import { bare } from "./lower/to-values.ts";
 import { lowerDefValues, rebuildDefValues, valuesOf } from "./lower/value-body.ts";
 import { bounded, BOUNDED_SUFFIX } from "./pass/bounded.ts";
@@ -31,6 +33,7 @@ import { sinkCalls } from "./pass/sink.ts";
 import { STRICT_OPS } from "./pass/strict-ops.ts";
 import { bodyLowered, unreadOnSomePath } from "./pass/strict.ts";
 import { sums } from "./pass/sums.ts";
+import { tables } from "./pass/tables.ts";
 import { tailsCl } from "./pass/tails.ts";
 import { reportNotes } from "./pass/values.ts";
 import { report, reportLocal, reportPicks, reportRef } from "./report.ts";
@@ -51,6 +54,7 @@ interface PipelineState {
   reuseTwins: Map<Name, Name>;
   rawDefTexts: string[];
   textMods: string[]; // in an image, the module of each text
+  pubs: ReadonlySet<Name>; // the defs that may have a public entry
 }
 
 // The @unsafe defs of Base that run as a template:
@@ -58,7 +62,7 @@ interface PipelineState {
 // and reads one element of it; @unsafe is for the index, which the caller promises is in range.
 const UNSAFE_TEMPLATES = new Set(["Array.get_unchecked"]);
 
-export function preparePipeline(pruneBase: boolean): PipelineState {
+export function preparePipeline(pruneBase: boolean, pubs: ReadonlySet<Name> = new Set()): PipelineState {
   // Emit all reachable defs in topological post-order (callees before callers)
   // so SBCL can inline `(declaim (inline ...))` leaf helpers into loops.
   // Visit dependencies of an entire mutual tail-loop SCC together so none of
@@ -153,6 +157,7 @@ export function preparePipeline(pruneBase: boolean): PipelineState {
     reuseTwins: new Map(),
     rawDefTexts: [],
     textMods: [],
+    pubs,
   };
 }
 
@@ -192,6 +197,47 @@ function hasValueBody(k: Name): boolean {
 // refuses stops the run with the IR dump of the defs before it written.
 function lowerValues(s: PipelineState): void {
   for (const [k] of s.reachableDefs) if (hasValueBody(k)) rebuildDefValues(lowerDefValues(k));
+}
+
+// A binary-search tree of defs is a table its root searches (pass/tables.ts). A node def of such a tree that no
+// def left calls and that has no entry is not emitted.
+function tableTrees(s: PipelineState): void {
+  const ins = s.reachableDefs.flatMap(([k]) => (hasValueBody(k) ? [{ id: k, params: headOf(k).params.map((q) => q.v), ret: headOf(k).ret, body: valuesOf(headOf(k)) }] : []));
+  const closed = (n: Node): boolean => (n.$ === "Lit" || n.$ === "Make") && children(n).every(closed);
+  // A constant the vector can hold: a closed leaf the printer writes as a number, a string, nil or t, or as conses
+  // of those. A list in the vector is one list every call gives: no pass writes into a cell it did not make.
+  const constant = (n: Node): string | null => {
+    if (!closed(n)) return null;
+    const t = show(n);
+    if (/^(-?\d+|nil|t|"(?:[^"\\]|\\.)*")$/s.test(t)) return t;
+    if (n.$ !== "Make" || n.args.length !== 2 || !t.startsWith("(cons ")) return null;
+    const head = constant(n.args[0]!);
+    const tail = constant(n.args[1]!);
+    if (head === null || tail === null) return null;
+    return tail === "nil" ? `(${head})` : tail.startsWith("(") ? `(${head} ${tail.slice(1)}` : null;
+  };
+  const r = tables(s.unit, ins, { table: (vals) => lits_table(vals.map(String)), consts: consts_table, constant, at: P.treeAt, aref: P.aref, lt: P.lt, pick: P.if, isLt: "u32_is_lt" });
+  if (process.env.BEND_EMIT_TABLES_LOG) appendFileSync(process.env.BEND_EMIT_TABLES_LOG, r.notes.map((x) => `${name_id("$", x.def)}\t${x.text}\n`).join(""));
+  if (r.bodies.size === 0) return;
+  for (const [id, body] of r.bodies) headOf(id).values = body;
+  const gone = new Set([...r.members].filter((m) => !s.pubs.has(m) && !r.bodies.has(m)));
+  const callees = (k: Name): Name[] => {
+    if (r.bodies.has(k)) return callTargets(r.bodies.get(k)!);
+    const out: Name[] = [];
+    if (fun_runs(tld_of(k))) term_any(fun_of(k).h!, (t) => (t.$ === "Ref" && out.push(t.k), false));
+    return out;
+  };
+  const keep = (k: Name): void => {
+    if (gone.delete(k)) callees(k).forEach(keep);
+  };
+  for (const [k] of s.reachableDefs) if (!gone.has(k)) callees(k).forEach(keep);
+  if (gone.size === 0) return;
+  s.reachableDefs = s.reachableDefs.filter(([k]) => !gone.has(k));
+  s.defPos = new Map(s.reachableDefs.map(([k], i) => [k, i]));
+  for (const k of gone) {
+    s.f32Defs.delete(k);
+    s.unit.defs.delete(k);
+  }
 }
 
 function mergeLoops(s: PipelineState): void {
@@ -540,6 +586,7 @@ function renderDefs(s: PipelineState): void {
 
 export const PIPELINE: readonly { name: string; run: (s: PipelineState) => void; off?: string }[] = [
   { name: "lower-values", run: lowerValues },
+  { name: "tables", run: tableTrees, off: "BEND_EMIT_TABLES" },
   { name: "loop", run: mergeLoops },
   { name: "strictness-budget", run: measureStrictnessBudget },
   { name: "sink", run: sinkArguments, off: "BEND_EMIT_SINK" },

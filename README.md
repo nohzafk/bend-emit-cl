@@ -305,7 +305,7 @@ Options:
 ```
 
 - `BEND_LIB`: BendHub package cache directory (default `~/.bend/lib`).
-- Diagnostic pass switches (`=0` to disable): `BEND_EMIT_SINK`, `BEND_EMIT_SUMS`, `BEND_EMIT_BOUNDED`.
+- Diagnostic pass switches (`=0` to disable): `BEND_EMIT_SINK`, `BEND_EMIT_SUMS`, `BEND_EMIT_BOUNDED`, `BEND_EMIT_TABLES`.
 
 ### Programmatic API (embedding in a Bun build script)
 

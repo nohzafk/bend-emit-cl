@@ -165,6 +165,7 @@ export const P = {
   idxNext: ":idx+1",
   curSlice: ":cur-slice",
   curLen: ":cur-len",
+  treeAt: ":tree-at",
 } as const;
 // The operations that make a pair, as code that ends in values. the: declares the element read.
 export const PAIR_VALUES: Record<string, (the: (x: string) => string) => string> = {
@@ -183,6 +184,9 @@ export const CUR_FORMS: Record<string, string> = {
   [P.curHead]: "(char-code (schar (the bend-str $0) (the fixnum $1)))",
   [P.idxNext]: "(the fixnum (1+ (the fixnum $0)))",
   [P.curLen]: "(the fixnum (max 0 (- (the fixnum $1) (the fixnum $0))))",
+  // the interval of the key $1 in the vector of the intervals' starts $0, which starts at 0 (pass/tables.ts)
+  [P.treeAt]:
+    "(let ((tree-lo 0) (tree-hi (1- (length $0))) (tree-key $1)) (declare (type fixnum tree-lo tree-hi) (type (unsigned-byte 32) tree-key)) (loop (when (>= tree-lo tree-hi) (return tree-lo)) (let ((tree-mid (ash (+ tree-lo tree-hi 1) -1))) (if (<= (aref $0 tree-mid) tree-key) (setf tree-lo tree-mid) (setf tree-hi (1- tree-mid))))))",
   [P.curSlice]: '(let ((cur-i $1)) (declare (type fixnum cur-i)) (if (>= cur-i (the fixnum $2)) "" (make-bstr-slice $0 cur-i $2)))',
 };
 

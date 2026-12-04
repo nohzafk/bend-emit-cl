@@ -213,3 +213,18 @@ export function lits_table(vals: string[]): string {
   C.UNIT.litsTables.set(name, `(sb-ext:defglobal ${name}\n  (make-array ${vals.length} :element-type '(unsigned-byte ${width}) :initial-contents\n    '(${lines.join("\n      ")})))\n` + `(declaim (type (simple-array (unsigned-byte ${width}) (${vals.length})) ${name}))\n`);
   return name;
 }
+
+// A vector of constants written as Lisp (numbers, strings, nil, t, lists of those), a global of the file named by
+// its contents as lits_table's is. A line holds constants up to about 200 bytes: no line nears 2,000 bytes but one
+// constant's own.
+export function consts_table(texts: string[]): string {
+  const hash = crypto.createHash("sha256").update(texts.join("\n")).digest("hex").slice(0, 16);
+  const name = `**consts-${hash}**`;
+  const lines: string[] = [];
+  for (const a of texts) {
+    if (lines.length > 0 && lines[lines.length - 1]!.length + a.length < 200) lines[lines.length - 1] += " " + a;
+    else lines.push(a);
+  }
+  C.UNIT.litsTables.set(name, `(sb-ext:defglobal ${name}\n  #(${lines.join("\n    ")}))\n` + `(declaim (type (simple-vector ${texts.length}) ${name}))\n`);
+  return name;
+}

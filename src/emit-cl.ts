@@ -108,9 +108,10 @@ export async function emitCl(corePath: string, outDir: string, pkgOverride?: str
   }
 
   // Standalone, the file carries only what the entry module's public functions reach.
-  file_book(image ? outs : outs.filter((k) => !k.includes(":")));
+  const entries = image ? outs : outs.filter((k) => !k.includes(":"));
+  file_book(entries);
 
-  const state = preparePipeline(pruneBase);
+  const state = preparePipeline(pruneBase, new Set(entries));
   for (const stage of PIPELINE) {
     if (stage.off !== undefined && process.env[stage.off] === "0") continue;
     stage.run(state);

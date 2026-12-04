@@ -109,7 +109,7 @@ test("origins: pass-made twins name their direct parent", () => {
 });
 
 test("origins: each entry names the line of a def in Base, the fixture, or its import", () => {
-  const imported: Record<string, string> = { carried_user: "carried.bend", module_user: "symbols.bend", rebuild: "rebuild_type.bend" };
+  const imported: Record<string, string> = { carried_user: "carried.bend", module_user: "symbols.bend", rebuild: "rebuild_type.bend", "tables-user": "tables.bend" };
   const texts = new Map<string, string[]>();
   for (const name of NAMES) {
     const files = [BASE_BEND, path.join(FIXTURES, name + ".bend")];
