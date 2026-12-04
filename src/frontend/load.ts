@@ -8,11 +8,16 @@ import { bendLib, resolveSourcePath } from "./source-path.ts";
 // definitions are <id>:<name>, whatever directory its source is in, so a module's keys are the
 // same in every image that holds it. Base's keys have no module, as in a book of one program.
 
-/** One module of an image: its id, the Lisp package it is emitted into, its Bend source. */
+/**
+ * One module of an image: its id, the Lisp package it is emitted into, its Bend source.
+ * importOnly: the module has no public entries, and its file holds only the defs that the
+ * entries of the other modules reach; set it for a module that no host code calls.
+ */
 export interface ManifestModule {
   id: string;
   package: string;
   source: string;
+  importOnly?: boolean;
 }
 /** The modules of an image, each after the modules it imports, and the packages of the runtime and of Base. */
 export interface Manifest {
@@ -57,6 +62,7 @@ export function manifestRead(file: string): Manifest {
     if (!x || !str(x.id) || !str(x.package) || !str(x.source)) fail(`module ${i + 1} is { id, package, source }`);
     if (!ID.test(x.id)) fail(`module id ${x.id}: names of letters, digits, _ . and -, joined by /`);
     if (!PACKAGE.test(x.package)) fail(`module ${x.id}: package ${x.package} is not a lowercase package name`);
+    if ((x as { importOnly?: unknown }).importOnly !== undefined && typeof x.importOnly !== "boolean") fail(`module ${x.id}: importOnly is a boolean`);
     if (ids.has(x.id)) fail(`two modules have the id ${x.id}`);
     if (pkgs.has(x.package)) fail(`two modules have the package ${x.package}`);
     const out = `${x.id}.lisp`.toLowerCase();
@@ -64,7 +70,7 @@ export function manifestRead(file: string): Manifest {
     files.set(out, `module ${x.id}`);
     ids.add(x.id);
     pkgs.add(x.package);
-    return { id: x.id, package: x.package, source: resolveSourcePath(dir, x.source) };
+    return { id: x.id, package: x.package, source: resolveSourcePath(dir, x.source), ...(x.importOnly ? { importOnly: true } : {}) };
   });
   // A file of the image is no directory of another: each .lisp has a map beside it.
   const written = new Map<string, string>();

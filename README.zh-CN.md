@@ -267,6 +267,8 @@ sbcl --noinform --non-interactive \
 
 默认情况下，`base.lisp` 只包含模块实际可达的 Base 函数与类型（与单文件模式一致）。若宿主 Lisp 或 REPL 代码需要调用未被模块引用的全部 Base 函数，传入 `--full-base`（或在 `base` 下设 `"full": true`）。`source` 支持绝对路径、相对清单路径，或 `bend-lib:<path>`（相对于 `$BEND_LIB`）。
 
+宿主 Lisp 从不调用的模块（只被其他模块导入的表或辅助库）可以设 `"importOnly": true`：它没有公开入口，其文件只包含其他模块的入口（经任意多个模块）可达的定义；它的数据类型照常生成。没有该标志的清单生成结果与以前完全相同。适用于镜像只调用其中少数函数的大型库。
+
 ### 查看优化报告（`--report`）与调试（`--debug`、`backtrace`）
 
 - **检查优化决策**：`--report`（或 `--report pairs,reuse,peel`）逐候选打印各 Pass 命中或拒绝原因，不改变生成的 `.lisp` 或 `.map.json`：

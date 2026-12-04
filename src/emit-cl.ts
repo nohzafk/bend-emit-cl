@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as Bend from "../vendor/bend/bend2/bend.ts";
 import { C } from "./context.ts";
-import { BEND_VERSION_FILE, imageNew, isBaseData, namesLoad } from "./codegen/naming.ts";
+import { BEND_VERSION_FILE, imageNew, isBaseData, keyModule, namesLoad } from "./codegen/naming.ts";
 import { writeImageRuntime, writeOutput } from "./codegen/output-files.ts";
 import { die, type Name } from "./emit-support.ts";
 import { imageLoad, manifestRead } from "./frontend/load.ts";
@@ -75,11 +75,13 @@ export async function emitCl(corePath: string, outDir: string, pkgOverride?: str
   C.FL = file_new(book);
   C.IMAGE = image ? imageNew(image.base.package, image.modules) : null;
 
-  // Collect all public non-IO, non-Base definitions
+  // Collect all public non-IO, non-Base definitions; an importOnly module has none
+  const importOnly = new Set(image ? image.modules.filter((m) => m.importOnly).map((m) => m.id) : []);
   const outs = [...new Set(C.FL.book.order)].filter((k) => {
     const t = tld_of(k);
     if (!done_live(t) || t.b || t.x !== 0) return false;
     if (isIOType(t.T)) return false;
+    if (importOnly.has(keyModule(k))) return false;
     return true;
   });
   if (image && !pruneBase) {

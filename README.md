@@ -266,6 +266,8 @@ At public boundaries, `bend-emit-cl` automatically validates host inputs (`host_
 
 By default, `base.lisp` contains only the Base functions and types reached by your modules (matching single-file mode). Pass `--full-base` (or `"full": true` under `base`) if host Lisp or REPL code needs every runnable Base function even when unreferenced. Module `source` accepts absolute paths, paths relative to the manifest, or `bend-lib:<path>` under `$BEND_LIB`.
 
+A module that host Lisp never calls (a table or helper library that only other modules import) can say `"importOnly": true`. It then gets no public entries, and its file holds only the defs that the other modules' entries reach, through any number of modules; its data types are still emitted. A manifest without the flag is emitted exactly as before. Use it for a large library of which an image calls a few functions.
+
 ### Inspecting optimizations (`--report`) & debugging (`--debug`, `backtrace`)
 
 - **Check what the optimizer did**: `--report` (or `--report pairs,reuse,peel`) prints why each candidate pass applied or declined without changing the emitted `.lisp` or `.map.json`:

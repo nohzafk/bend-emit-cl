@@ -653,3 +653,44 @@ test("--full-base without --image and non-boolean base.full are refused", () => 
     }),
   ).toBe("manifest: base.full is a boolean");
 });
+
+test("an importOnly module has no public entries and holds only the defs other modules reach; the other modules are as before", async () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bend-image-import-only-")));
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(FIX, "image.json"), "utf8"));
+    m.modules = m.modules.map((x: { id: string; source: string }) => ({ ...x, source: path.join(FIX, x.source), ...(x.id === "a" ? { importOnly: true } : {}) }));
+    fs.writeFileSync(path.join(tmp, "image.json"), JSON.stringify(m));
+    const outDir = path.join(tmp, "out");
+    const r = run("--image", path.join(tmp, "image.json"), outDir);
+    expect(r.code, r.err).toBe(0);
+    const a = fs.readFileSync(path.join(outDir, "a.lisp"), "utf8");
+    // a's public entries are gone, and so is bump, which only its entry reached
+    for (const pub of ["halve", "pick", "out", "bump", "under", "wrap", "loop-tail"]) expect(hasDef(a, pub)).toBe(false);
+    expect(hasDef(file("a"), "$bump")).toBe(true);
+    expect(hasDef(a, "$bump")).toBe(false);
+    for (const reached of ["$halve", "$out", "$under", "$wrap", "$loop_tail"]) expect(hasDef(a, reached)).toBe(true);
+    expect(a).not.toContain("#:bump");
+    // its data types stay: the other modules' code builds and reads them
+    expect(a).toContain("(defstruct (out (:constructor make-out (n ok))");
+    const names = JSON.parse(fs.readFileSync(path.join(outDir, "NAMES.json"), "utf8"));
+    expect(names.modules.find((x: { id: string }) => x.id === "a").pubs).toEqual({});
+    // the modules without the flag are emitted byte for byte as without it
+    for (const f of ["lib/b", "c", "runtime"]) expect(fs.readFileSync(path.join(outDir, f + ".lisp"), "utf8"), f).toBe(file(f));
+    const { out, err, code } = await evalImage(outDir, ["a", "lib/b", "c"], '(format t "~%RESULT ~s~%" (list (bend.c:total 9) (bend.c:unwrap 7) (bend.c:has 4 3) (bend.lib.b:out-k (bend.lib.b:both 6))))', ["a"]);
+    expect(
+      out.split("\n").find((l) => l.startsWith("RESULT")),
+      err + out.slice(-2000),
+    ).toBe("RESULT (24 7 NIL 7)");
+    expect(code).toBe(0);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test("a module's importOnly is a boolean", () => {
+  expect(
+    refused((m) => {
+      (m.modules[0] as Record<string, unknown>).importOnly = "yes";
+    }),
+  ).toBe("manifest: module a: importOnly is a boolean");
+});
