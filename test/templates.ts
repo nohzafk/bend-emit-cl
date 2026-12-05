@@ -597,7 +597,147 @@ const frames: Template = {
   },
 };
 
-export const TEMPLATES: Template[] = [untaken, pairs, once, mod, build, reuse, rebuild, frames];
+// ---- cursor: a string walker with reader/suffix helpers, default arms, and slice escapes ----
+const cursor: Template = {
+  id: "cursor",
+  about: "a string walker carrying cursors through reader and suffix helpers, default arms, and escapes",
+  settings: [
+    ["helper", ["none", "reader", "suffix"]],
+    ["arm", ["exact", "default"]],
+    ["escape", ["no", "yes"]],
+    ["mod", ["same", "other"]],
+  ],
+  write(s, rnd) {
+    const K = 1 + below(rnd, 15);
+    const other = s.mod === "other";
+    const L = other ? "L." : "";
+    const esc = s.escape === "yes";
+    const RT = esc ? "String & U32" : "U32";
+    const done = esc ? "(s, acc)" : "acc";
+    const lib: string[] = [];
+    if (s.helper === "reader") {
+      lib.push(lines("def head_is(s: String, +c: Char) -> Bool:", "  match s:", "    case SNil{}:", "      False{}", "    case SCon{x, _}:", "      Char.is_eq(x, c)"));
+    } else if (s.helper === "suffix") {
+      lib.push(lines("def skip_k(n: Nat, s: String) -> String:", "  match n:", "    case 0n:", "      s", "    case 1n+p:", "      match s:", "        case SNil{}:", "          SNil{}", "        case SCon{_, t}:", "          skip_k(p, t)"));
+    }
+    const stepBody =
+      s.helper === "none"
+        ? lines("          +add = Bool.pick(U32, Char.is_eq(x, c), 1, 0)", `          walk(p, t, c, ((acc + add : U32) + ${K} : U32))`)
+        : s.helper === "reader"
+          ? lines(`          +hit = Bool.or(Char.is_eq(x, c), ${L}head_is(t, c))`, "          +add = Bool.pick(U32, hit, 1, 0)", `          walk(p, t, c, ((acc + add : U32) + ${K} : U32))`)
+          : lines(`          +rest = ${L}skip_k(1n, t)`, "          +add = Bool.pick(U32, Char.is_eq(x, c), 1, 0)", `          walk(p, rest, c, ((acc + add : U32) + ${K} : U32))`);
+    const matchArms = s.arm === "exact" ? lines("        case SNil{}:", `          ${done}`, "        case SCon{x, +t}:", stepBody) : lines("        case SCon{x, +t}:", stepBody, "        case _:", `          ${done}`);
+    const main = [lines(`def walk(fuel: Nat, +s: String, +c: Char, +acc: U32) -> ${RT}:`, "  match fuel:", "    case 0n:", `      ${done}`, "    case 1n+p:", "      match s:", matchArms), lines(`def run(+s: String, +c: Char) -> ${RT}:`, "  walk(String.length(s), s, c, 0)")];
+    const file = (imports: string[], defs: string[]) => ["import Base", ...imports, "", "# conformance: nat-max 30", "", defs.join("\n\n"), ""].join("\n");
+    const out: Record<string, string> = {};
+    if (other && lib.length > 0) {
+      out["lib.bend"] = file([], lib);
+      out["cursor.bend"] = file(["import ./lib.bend as L"], main);
+    } else {
+      out["cursor.bend"] = file([], [...lib, ...main]);
+    }
+    return out;
+  },
+};
+
+// ---- sums: a loop whose state is a multi-constructor sum type, optionally inside a pair ----
+const sums: Template = {
+  id: "sums",
+  about: "a loop carrying a sum state directly or inside a pair, updated inline or by a helper",
+  settings: [
+    ["ctors", ["2", "3"]],
+    ["step", ["inline", "helper"]],
+    ["wrap", ["plain", "pair"]],
+  ],
+  write(s, rnd) {
+    const M = 2 + below(rnd, 7);
+    const K = 1 + below(rnd, 29);
+    const three = s.ctors === "3";
+    const pair = s.wrap === "pair";
+    const tyDef = three ? lines("type St is Data:", "  SRun{a: U32, b: U32}", "  SSkip{a: U32, s: String}", "  SDone{v: U32}") : lines("type St is Data:", "  SRun{a: U32, b: U32}", "  SDone{v: U32}");
+    const finish = three
+      ? lines("def finish(st: St) -> U32:", "  match st:", "    case SRun{a, b}:", "      (a + b : U32)", "    case SSkip{a, s}:", "      (a + U32.from_nat(String.length(s)) : U32)", "    case SDone{v}:", "      v")
+      : lines("def finish(st: St) -> U32:", "  match st:", "    case SRun{a, b}:", "      (a + b : U32)", "    case SDone{v}:", "      v");
+    const runNext = three
+      ? `Bool.pick(St, U32.is_eq((i % 3 : U32), 0), SSkip{(a + i : U32), "ok"}, Bool.pick(St, U32.is_eq((i % 5 : U32), 0), SDone{(a + b : U32)}, SRun{((a * ${M} : U32) + ${K} : U32), (b + i : U32)}))`
+      : `Bool.pick(St, U32.is_eq((i % 4 : U32), 0), SDone{(a + b : U32)}, SRun{((a * ${M} : U32) + ${K} : U32), (b + i : U32)})`;
+    const nextMatch = (pad: string) =>
+      three
+        ? lines(`${pad}match st:`, `${pad}  case SRun{+a, +b}:`, `${pad}    ${runNext}`, `${pad}  case SSkip{+a, s}:`, `${pad}    SRun{(a + U32.from_nat(String.length(s)) : U32), i}`, `${pad}  case SDone{v}:`, `${pad}    SDone{v}`)
+        : lines(`${pad}match st:`, `${pad}  case SRun{+a, +b}:`, `${pad}    ${runNext}`, `${pad}  case SDone{v}:`, `${pad}    SDone{v}`);
+    const parts: string[] = [tyDef, finish];
+    if (s.step === "helper") parts.push(lines("def next(st: St, +i: U32) -> St:", nextMatch("  ")));
+    if (pair) {
+      if (s.step === "helper") {
+        parts.push(lines("def go(n: Nat, r: St & U32, +i: U32) -> U32:", "  match n:", "    case 0n:", "      (st, +k) = r", "      (finish(st) + k : U32)", "    case 1n+p:", "      (st, +k) = r", "      go(p, (next(st, i), (k + 1 : U32)), (i + 1 : U32))"));
+      } else {
+        const inlineStep = three
+          ? lines(
+              "      (st, +k) = r",
+              "      match st:",
+              "        case SRun{+a, +b}:",
+              `          go(p, (${runNext}, (k + 1 : U32)), (i + 1 : U32))`,
+              "        case SSkip{+a, s}:",
+              "          go(p, (SRun{(a + U32.from_nat(String.length(s)) : U32), i}, (k + 1 : U32)), (i + 1 : U32))",
+              "        case SDone{v}:",
+              "          go(p, (SDone{v}, (k + 1 : U32)), (i + 1 : U32))",
+            )
+          : lines("      (st, +k) = r", "      match st:", "        case SRun{+a, +b}:", `          go(p, (${runNext}, (k + 1 : U32)), (i + 1 : U32))`, "        case SDone{v}:", "          go(p, (SDone{v}, (k + 1 : U32)), (i + 1 : U32))");
+        parts.push(lines("def go(n: Nat, r: St & U32, +i: U32) -> U32:", "  match n:", "    case 0n:", "      (st, +k) = r", "      (finish(st) + k : U32)", "    case 1n+p:", inlineStep));
+      }
+      parts.push(lines("def run(n: Nat, a: U32, b: U32) -> U32:", "  go(n, (SRun{a, b}, 0), 0)"));
+    } else {
+      if (s.step === "helper") {
+        parts.push(lines("def go(n: Nat, st: St, +i: U32) -> U32:", "  match n:", "    case 0n:", "      finish(st)", "    case 1n+p:", "      go(p, next(st, i), (i + 1 : U32))"));
+      } else {
+        const inlineStep = three
+          ? lines("      match st:", "        case SRun{+a, +b}:", `          go(p, ${runNext}, (i + 1 : U32))`, "        case SSkip{+a, s}:", "          go(p, SRun{(a + U32.from_nat(String.length(s)) : U32), i}, (i + 1 : U32))", "        case SDone{v}:", "          go(p, SDone{v}, (i + 1 : U32))")
+          : lines("      match st:", "        case SRun{+a, +b}:", `          go(p, ${runNext}, (i + 1 : U32))`, "        case SDone{v}:", "          go(p, SDone{v}, (i + 1 : U32))");
+        parts.push(lines("def go(n: Nat, st: St, +i: U32) -> U32:", "  match n:", "    case 0n:", "      finish(st)", "    case 1n+p:", inlineStep));
+      }
+      parts.push(lines("def run(n: Nat, a: U32, b: U32) -> U32:", "  go(n, SRun{a, b}, 0)"));
+    }
+    return { "sums.bend": ["import Base", "", "# conformance: nat-max 40", "", parts.join("\n\n"), ""].join("\n") };
+  },
+};
+
+// ---- bounded: non-tail fuel recursion specialized onto the machine stack vs heap frames ----
+const bounded: Template = {
+  id: "bounded",
+  about: "non-tail fuel recursion calling bounded stack twins and frame loops, with U32 or pair results",
+  settings: [
+    ["branch", ["1", "2"]],
+    ["ret", ["u32", "pair"]],
+    ["fuel", ["small", "edge"]],
+  ],
+  write(s, rnd) {
+    const M = 2 + below(rnd, 7);
+    const K = 1 + below(rnd, 29);
+    const two = s.branch === "2";
+    const pair = s.ret === "pair";
+    const RT = pair ? "U32 & U32" : "U32";
+    const parts: string[] = [];
+    if (pair) {
+      parts.push(
+        lines("def combine(r: U32 & U32, +x: U32) -> U32 & U32:", "  (a, b) = r", `  ((a + x : U32), ((b * ${M} : U32) + ${K} : U32))`),
+        ...(two ? [lines("def combine2(r1: U32 & U32, r2: U32 & U32) -> U32 & U32:", "  (a1, b1) = r1", "  (a2, b2) = r2", "  ((a1 + a2 : U32), (b1 .^. b2 : U32))")] : []),
+        lines(`def go(fuel: Nat, +x: U32) -> ${RT}:`, "  match fuel:", "    case 0n:", `      (x, (x + ${K} : U32))`, "    case 1n+(+p):", two ? "      combine2(go(p, (x + 1 : U32)), go(p, (x + 2 : U32)))" : "      combine(go(p, (x + 1 : U32)), x)"),
+      );
+    } else {
+      parts.push(lines("def go(fuel: Nat, +x: U32) -> U32:", "  match fuel:", "    case 0n:", "      x", "    case 1n+(+p):", two ? `      ((go(p, (x + ${K} : U32)) + go(p, (x .^. ${M} : U32)) : U32) + 1 : U32)` : `      ((go(p, (x + ${K} : U32)) * ${M} : U32) + 1 : U32)`));
+    }
+    if (s.fuel === "small") {
+      parts.push(lines(`def run(+x: U32) -> ${RT}:`, "  go(4n, x)"));
+    } else if (two) {
+      parts.push(lines(`def run(b: Bool, n: Nat, +x: U32) -> ${RT}:`, "  match b:", "    case True{}:", "      go(6n, x)", "    case False{}:", "      go(n, x)"));
+    } else {
+      parts.push(lines(`def run(b: Bool, +x: U32) -> ${RT}:`, "  match b:", "    case True{}:", "      go(256n, x)", "    case False{}:", "      go(257n, x)"));
+    }
+    return { "bounded.bend": ["import Base", "", "# conformance: nat-max 8", "", parts.join("\n\n"), ""].join("\n") };
+  },
+};
+
+export const TEMPLATES: Template[] = [untaken, pairs, once, mod, build, reuse, rebuild, frames, cursor, sums, bounded];
 export const templateOf = (id: string): Template => {
   const t = TEMPLATES.find((t) => t.id === id);
   if (!t) throw new Error(`no template ${id}: one of ${TEMPLATES.map((t) => t.id).join(", ")}`);

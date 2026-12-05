@@ -73,6 +73,12 @@ export const FIXED = [
   "frames:depth=2,into=ctor,capture=none:1",
   "frames:depth=1,into=list,capture=two:2",
   "frames:depth=2,into=list,capture=closure:3",
+  "cursor:helper=reader,arm=exact,escape=no,mod=same:1",
+  "cursor:helper=suffix,arm=default,escape=yes,mod=other:2",
+  "sums:ctors=2,step=inline,wrap=plain:1",
+  "sums:ctors=3,step=helper,wrap=pair:2",
+  "bounded:branch=1,ret=u32,fuel=edge:1",
+  "bounded:branch=2,ret=pair,fuel=edge:2",
 ];
 
 // ---- arguments ----
