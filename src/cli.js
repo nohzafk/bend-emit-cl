@@ -11,7 +11,7 @@ if (args[0] === "backtrace") {
 
 const bendEntry = fileURLToPath(new URL("../vendor/bend/bend2/bend.ts", import.meta.url));
 if (!fs.existsSync(bendEntry)) {
-  console.error("bend-emit-cl: vendor/bend is missing; run 'git submodule update --init'");
+  console.error("bend-emit-cl: vendor/bend is missing; run 'tools/fetch-bend.sh'");
   process.exit(1);
 }
 

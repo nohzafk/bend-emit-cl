@@ -6,7 +6,7 @@
 # template (25). Exit 1 if any variant failed. See test/variants.ts.
 set -e
 cd "$(dirname "$0")"
-[ -f vendor/bend/bend2/bend.ts ] || { echo "vendor/bend is not checked out: git submodule update --init"; exit 1; }
+sh tools/fetch-bend.sh
 SBCL=$(./tools/check-sbcl.sh)
 export SBCL
 exec bun test/variants.ts "$@"

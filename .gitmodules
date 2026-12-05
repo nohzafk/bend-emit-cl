@@ -1,4 +1,0 @@
-[submodule "vendor/bend"]
-	path = vendor/bend
-	url = https://github.com/nohzafk/bend.git
-	shallow = true

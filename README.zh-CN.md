@@ -175,8 +175,9 @@ bun add -g bend-emit-cl
 也可以直接从本地仓库使用（无需 `bun install`）：
 
 ```sh
-git clone --recurse-submodules https://github.com/nohzafk/bend-emit-cl.git
-cd bend-emit-cl && bun link   # 将 `bend-emit-cl` 链接到 PATH（或直接运行 `./src/cli.js`）
+git clone https://github.com/nohzafk/bend-emit-cl.git
+cd bend-emit-cl && tools/fetch-bend.sh   # 下载 Bend 源码文件到 vendor/bend
+bun link   # 将 `bend-emit-cl` 链接到 PATH（或直接运行 `./src/cli.js`）
 ```
 
 ### 30 秒上手：从 Bend 到原生 SBCL
@@ -364,7 +365,7 @@ bun test/conformance.ts --repro <record dir>   # 精确复现缩减后的失败�
 tools/hub/hub-sweep.py <work-dir>              # 对全部纯 BendHub 包执行编译扫描
 ```
 
-`vendor/bend` 是锁定的 Bend 子模块（`github.com/nohzafk/bend`），克隆后执行 `git submodule update --init`。
+发射器只读取 Bend 源码（`github.com/bendlang/bend`）中的三个文件：`bend2/bend.ts`、`bend2/base.bend` 和 `LICENSE`。`BEND_SOURCE` 锁定它们：仓库、tag、提交，以及每个文件的 sha256。`tools/fetch-bend.sh` 把它们下载到 `vendor/bend/`（不进 git），逐个校验 sha256，不在别处保留副本；文件已正确时什么也不做。`./test.sh`、`./variants.sh` 和 `bun pm pack`（其 `prepack`）都会运行它。升级到新的 Bend 版本：`tools/fetch-bend.sh --update <tag>` 解析该 tag 的提交，并用新的 sha256 改写 `BEND_SOURCE` 与 `BEND_VERSION`。
 
 ## 许可证
 

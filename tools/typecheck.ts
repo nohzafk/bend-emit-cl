@@ -19,7 +19,7 @@ if (code === 0 && !combined) {
   process.exit(0);
 }
 
-// vendor/bend/bend2/bend.ts is Bend's own source (submodule, pinned to v2.0.40) and carries upstream TS diagnostics.
+// vendor/bend/bend2/bend.ts is Bend's own source (tools/fetch-bend.sh puts it there, at the commit BEND_SOURCE pins) and carries upstream TS diagnostics.
 const lines = combined.split("\n").filter(Boolean);
 const ownDiagnostics: string[] = [];
 let vendorDiagnostics = 0;

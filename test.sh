@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 cd "$(dirname "$0")"
-[ -f vendor/bend/bend2/bend.ts ] || { echo "vendor/bend is not checked out: git submodule update --init"; exit 1; }
+sh tools/fetch-bend.sh
 [ -d node_modules ] || { echo "node_modules is absent: bun install"; exit 1; }
 
 SBCL=$(./tools/check-sbcl.sh)
@@ -30,7 +30,6 @@ bun tools/typecheck.ts
 # SKIP_CONFORMANCE=1 asks to skip it; the last line then says so.
 if [ "$SKIP_CONFORMANCE" = 1 ] || ! { [ -n "$BEND" ] || [ -x "$BEND_TOOLCHAINS/bend-$(cat BEND_VERSION)/bin/bend" ] || command -v bend >/dev/null 2>&1; }; then
   echo "==> unit & SBCL compilation/runtime tests"
-  # ./test only: vendor/bend holds Bend's own tests
   bun test/unit.ts
   echo "==> conformance tests (Bend vs SBCL)"
   if [ "$SKIP_CONFORMANCE" = 1 ]; then
@@ -58,8 +57,7 @@ trap '[ -z "$printer" ] || kill "$printer" 2>/dev/null; rm -rf "$all" "$one" "$o
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# one part: its stdout, its stderr, then its exit code (the file that marks it done);
-# the unit tests are those of ./test only: vendor/bend holds Bend's own tests
+# one part: its stdout, its stderr, then its exit code (the file that marks it done)
 part='d=$1; p=$2
 if [ "$p" = unit ]; then
   bun test/unit.ts

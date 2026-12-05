@@ -1,0 +1,9 @@
+# The files of Bend's source the emitter reads, at one commit of Bend's repository.
+# tools/fetch-bend.sh downloads them into vendor/bend/ and checks each sha256;
+# tools/fetch-bend.sh --update <tag> rewrites this file for another tag.
+repo https://github.com/bendlang/bend
+tag v2.0.40
+commit 624dd9f4607cd29b0871a9b96d413bfb11e92f52
+file bend2/bend.ts 6b86606fd096cc8322b5e3ffc624dbfeef63ef4c6c5e72d78148fb179d0d26b7
+file bend2/base.bend ff90fb27ed19d5c7a6165170f28ad81562bf345b9a9e6134e5c2e326beff9de4
+file LICENSE 0beb288abd3d067e231f3fbe7df1f8ee37344061fc67f22018150a19e4b26c35

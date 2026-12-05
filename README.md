@@ -174,8 +174,9 @@ bun add -g bend-emit-cl
 Or from a local git checkout (no `bun install` needed):
 
 ```sh
-git clone --recurse-submodules https://github.com/nohzafk/bend-emit-cl.git
-cd bend-emit-cl && bun link   # puts `bend-emit-cl` on PATH (or run `./src/cli.js` directly)
+git clone https://github.com/nohzafk/bend-emit-cl.git
+cd bend-emit-cl && tools/fetch-bend.sh   # Bend's source files, into vendor/bend
+bun link   # puts `bend-emit-cl` on PATH (or run `./src/cli.js` directly)
 ```
 
 ### Quick Start: Bend to Native SBCL in 30 Seconds
@@ -367,7 +368,7 @@ bun test/conformance.ts --repro <record dir>   # replay a shrunken failure recor
 tools/hub/hub-sweep.py <work-dir>              # compile-sweep all pure BendHub packages
 ```
 
-Bend's source is pinned in `vendor/bend` (`github.com/nohzafk/bend`): run `git submodule update --init` after cloning.
+The emitter reads three files of Bend's source (`github.com/bendlang/bend`): `bend2/bend.ts`, `bend2/base.bend` and `LICENSE`. `BEND_SOURCE` pins them: the repository, the tag, the commit, and each file's sha256. `tools/fetch-bend.sh` downloads them into `vendor/bend/` (not in git), checks each sha256, and keeps no copy anywhere else; when the files are already right it does nothing. `./test.sh`, `./variants.sh` and `bun pm pack` (its `prepack`) run it. To move to another Bend release, `tools/fetch-bend.sh --update <tag>` resolves the tag's commit and rewrites `BEND_SOURCE` with the new sha256s and `BEND_VERSION`.
 
 ## License
 

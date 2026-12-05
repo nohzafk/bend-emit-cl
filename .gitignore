@@ -1,4 +1,6 @@
 node_modules/
+# Bend's source, put there by tools/fetch-bend.sh as BEND_SOURCE names it
+/vendor/bend/
 *.fasl
 test/dist/
 .bend-tmp/

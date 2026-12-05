@@ -8,7 +8,7 @@ For individual optimization passes and data representations, see [Optimization T
 
 ## 1. Compiling Checked `HTerm` ASTs Directly
 
-Rather than maintaining a parallel Bend parser or translating Bend's JavaScript output back into Lisp, [`src/emit-cl.ts`](../src/emit-cl.ts) invokes Bend 2's own loader (`Bend.book_load` for a standalone core, or `imageLoad` for a whole image) and type checker (`Bend.book_valid`) from the pinned [`vendor/bend/bend2/bend.ts`](../vendor/bend/bend2/bend.ts) submodule, then walks the checked `Book` (`HTerm` AST) directly.
+Rather than maintaining a parallel Bend parser or translating Bend's JavaScript output back into Lisp, [`src/emit-cl.ts`](../src/emit-cl.ts) invokes Bend 2's own loader (`Bend.book_load` for a standalone core, or `imageLoad` for a whole image) and type checker (`Bend.book_valid`) from Bend's own [`vendor/bend/bend2/bend.ts`](../vendor/bend/bend2/bend.ts) (fetched at the commit `BEND_SOURCE` pins), then walks the checked `Book` (`HTerm` AST) directly.
 
 This gives the backend three properties by construction:
 

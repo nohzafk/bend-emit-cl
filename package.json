@@ -43,6 +43,7 @@
     "docs/*.md"
   ],
   "scripts": {
-    "test": "sh test.sh"
+    "test": "sh test.sh",
+    "prepack": "sh tools/fetch-bend.sh"
   }
 }
