@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { C } from "../context.ts";
-import type { Name } from "../emit-support.ts";
-import type { Manifest } from "../frontend/load.ts";
+import { die, type Name } from "../emit-support.ts";
+import { moduleEntries, type Manifest } from "../frontend/load.ts";
 import { portableSourcePath } from "../frontend/source-path.ts";
 import { fun_of, tld_of } from "../frontend/terms.ts";
 import { clTypeOf } from "../lower/emit.ts";
@@ -24,8 +24,11 @@ export function writeOutput(args: { corePath: string; fullPath: string; outDir: 
     const im = C.IMAGE!;
     const files = new Map<string, string>([["", image.base.file.replace(/\.lisp$/, "")], ...image.modules.map((m): [string, string] => [m.id, m.id])]);
     const sources = new Map(image.modules.map((m) => [m.id, m.source]));
-    if (pruneBase) {
-      // Collect every Base ADT needed by compiled defs, public module signatures,
+    // a module with entries keeps the data types it names and those reached, as Base does when pruned
+    const named = moduleEntries(image);
+    const pruned = (k: Name): boolean => named.has(keyModule(k)) && !named.get(keyModule(k))!.has(k.slice(k.indexOf(":") + 1));
+    if (pruneBase || named.size > 0) {
+      // Collect every ADT needed by compiled defs, public module signatures,
       // emitted module ADTs, and transitively by their constructor fields and type arguments.
       for (const ck of C.FL.usedCtrs) {
         const ctr = C.FL.book.ctrs[ck];
@@ -44,7 +47,7 @@ export function writeOutput(args: { corePath: string; fullPath: string; outDir: 
       }
       for (const k of Object.keys(C.FL.book.tlds)) {
         const t = C.FL.book.tlds[k];
-        if (t?.$ === "ADT" && !t.b && t.c.length > 0 && !CL_OPTIMIZED[k] && !WORDS[k]) {
+        if (t?.$ === "ADT" && !t.b && t.c.length > 0 && !CL_OPTIMIZED[k] && !WORDS[k] && !pruned(k)) {
           reachTy({ k: "adt", id: k, args: [] });
         }
       }
@@ -52,11 +55,13 @@ export function writeOutput(args: { corePath: string; fullPath: string; outDir: 
         reachTy({ k: "adt", id: adt, args: [] });
       }
     }
+    const kept = new Map<string, Set<Name>>();
     for (const [id, mod] of im.mods) {
       const adts = Object.keys(C.FL.book.tlds).filter((k) => {
         const t = C.FL.book.tlds[k];
-        return t?.$ === "ADT" && t.c.length > 0 && !CL_OPTIMIZED[k] && !WORDS[k] && (id === "" ? isBaseData(k, "type") && (!pruneBase || C.FL.usedAdts.has(k)) : !t.b && keyModule(k) === id);
+        return t?.$ === "ADT" && t.c.length > 0 && !CL_OPTIMIZED[k] && !WORDS[k] && (id === "" ? isBaseData(k, "type") && (!pruneBase || C.FL.usedAdts.has(k)) : !t.b && keyModule(k) === id && (!pruned(k) || C.FL.usedAdts.has(k)));
       });
+      kept.set(id, new Set(adts));
       out = writeUnit(
         {
           at: id,
@@ -88,6 +93,8 @@ export function writeOutput(args: { corePath: string; fullPath: string; outDir: 
         ),
       });
     }
+    // a data type of a module with entries that the image reaches is in that module's file: none was reached after it was written
+    for (const k of C.FL.usedAdts) if (pruned(k) && !kept.get(keyModule(k))?.has(k) && !CL_OPTIMIZED[k] && !WORDS[k]) die(`${k} is reached after its module's file was written without it`);
     im.at = null;
     fs.writeFileSync(path.join(path.resolve(outDir), NAMES_FILE), JSON.stringify(names, null, 1) + "\n");
   } else {

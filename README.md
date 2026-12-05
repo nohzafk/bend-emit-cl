@@ -269,6 +269,8 @@ By default, `base.lisp` contains only the Base functions and types reached by yo
 
 A module that host Lisp never calls (a table or helper library that only other modules import) can say `"importOnly": true`. It then gets no public entries, and its file holds only the defs that the other modules' entries reach, through any number of modules; its data types are still emitted. A manifest without the flag is emitted exactly as before. Use it for a large library of which an image calls a few functions.
 
+A module that host Lisp calls a few functions of can instead name them: `"entries": ["compile", "find", "Span"]`, the names of defs and data types as the module's source writes them. Its public entries are the defs named, its file holds only the defs that those and the other modules' entries reach, and of its data types only those that emitted code, an emitted signature or a named type reaches; `"entries": []` is `importOnly` with the unreached data types left out too. A name that is no public def or data type of the module is refused.
+
 ### Inspecting optimizations (`--report`) & debugging (`--debug`, `backtrace`)
 
 - **Check what the optimizer did**: `--report` (or `--report pairs,reuse,peel`) prints why each candidate pass applied or declined without changing the emitted `.lisp` or `.map.json`:

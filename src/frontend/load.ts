@@ -12,12 +12,17 @@ import { bendLib, resolveSourcePath } from "./source-path.ts";
  * One module of an image: its id, the Lisp package it is emitted into, its Bend source.
  * importOnly: the module has no public entries, and its file holds only the defs that the
  * entries of the other modules reach; set it for a module that no host code calls.
+ * entries: the names (in the module, as `compile` or `W64`) of the defs and data types that host code uses. Its
+ * public entries are the defs named, its file holds only what they and the other modules' entries reach, and its data
+ * types only those that code, a signature or a named type reaches; set it for a library of which host code calls a few
+ * functions. Without it, every public def of the module is an entry and every data type of it is emitted.
  */
 export interface ManifestModule {
   id: string;
   package: string;
   source: string;
   importOnly?: boolean;
+  entries?: string[];
 }
 /** The modules of an image, each after the modules it imports, and the packages of the runtime and of Base. */
 export interface Manifest {
@@ -63,6 +68,9 @@ export function manifestRead(file: string): Manifest {
     if (!ID.test(x.id)) fail(`module id ${x.id}: names of letters, digits, _ . and -, joined by /`);
     if (!PACKAGE.test(x.package)) fail(`module ${x.id}: package ${x.package} is not a lowercase package name`);
     if ((x as { importOnly?: unknown }).importOnly !== undefined && typeof x.importOnly !== "boolean") fail(`module ${x.id}: importOnly is a boolean`);
+    const entries = (x as { entries?: unknown }).entries;
+    if (entries !== undefined && (!Array.isArray(entries) || !entries.every(str))) fail(`module ${x.id}: entries is a list of names`);
+    if (entries !== undefined && x.importOnly) fail(`module ${x.id}: importOnly and entries do not go together (importOnly is entries [] with every data type kept)`);
     if (ids.has(x.id)) fail(`two modules have the id ${x.id}`);
     if (pkgs.has(x.package)) fail(`two modules have the package ${x.package}`);
     const out = `${x.id}.lisp`.toLowerCase();
@@ -70,7 +78,7 @@ export function manifestRead(file: string): Manifest {
     files.set(out, `module ${x.id}`);
     ids.add(x.id);
     pkgs.add(x.package);
-    return { id: x.id, package: x.package, source: resolveSourcePath(dir, x.source), ...(x.importOnly ? { importOnly: true } : {}) };
+    return { id: x.id, package: x.package, source: resolveSourcePath(dir, x.source), ...(x.importOnly ? { importOnly: true } : {}), ...(entries !== undefined ? { entries: [...(entries as string[])] } : {}) };
   });
   // A file of the image is no directory of another: each .lisp has a map beside it.
   const written = new Map<string, string>();
@@ -86,6 +94,11 @@ export function manifestRead(file: string): Manifest {
     base: { package: m.base.package, file: m.base.file, ...(m.base.full !== undefined ? { full: m.base.full } : {}) },
     modules,
   };
+}
+
+/** The modules of the image that name their entries, each with the names. */
+export function moduleEntries(m: Manifest | null): Map<string, ReadonlySet<string>> {
+  return new Map((m?.modules ?? []).flatMap((x): [string, ReadonlySet<string>][] => (x.entries ? [[x.id, new Set(x.entries)]] : [])));
 }
 
 /**

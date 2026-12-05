@@ -694,3 +694,79 @@ test("a module's importOnly is a boolean", () => {
     }),
   ).toBe("manifest: module a: importOnly is a boolean");
 });
+
+test("a module with entries has those public entries, only the defs reached and only the data types reached; the other modules are as before", async () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bend-image-entries-")));
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(FIX, "image.json"), "utf8"));
+    const entries: Record<string, string[]> = { a: [], c: ["total"] };
+    m.modules = m.modules.map((x: { id: string; source: string }) => ({ ...x, source: path.join(FIX, x.source), ...(entries[x.id] ? { entries: entries[x.id] } : {}) }));
+    fs.writeFileSync(path.join(tmp, "image.json"), JSON.stringify(m));
+    const outDir = path.join(tmp, "out");
+    const r = run("--image", path.join(tmp, "image.json"), outDir);
+    expect(r.code, r.err).toBe(0);
+    const a = fs.readFileSync(path.join(outDir, "a.lisp"), "utf8");
+    // a names no entry: its defs are those the other modules' entries reach; wrap and loop_tail only c's unwrap and run_tail did
+    for (const pub of ["halve", "pick", "out", "bump", "under", "wrap", "loop-tail"]) expect(hasDef(a, pub)).toBe(false);
+    for (const gone of ["$bump", "$wrap", "$loop_tail"]) expect(hasDef(a, gone)).toBe(false);
+    for (const reached of ["$halve", "$out", "$under", "$pick"]) expect(hasDef(a, reached)).toBe(true);
+    // Out is in a field of lib/b's Out; Box only in the signature of bump, which nothing reaches
+    expect(a).toContain("(defstruct (out (:constructor make-out (n ok))");
+    expect(file("a")).toContain("make-box");
+    expect(a).not.toContain("make-box");
+    // c names total: unwrap, has and the run loops are gone, and or_zero, which only unwrap reached
+    const c = fs.readFileSync(path.join(outDir, "c.lisp"), "utf8");
+    expect(hasDef(c, "total")).toBe(true);
+    for (const gone of ["unwrap", "has", "run-tail", "$unwrap", "$or_zero", "$run_tail"]) expect(hasDef(c, gone)).toBe(false);
+    const names = JSON.parse(fs.readFileSync(path.join(outDir, "NAMES.json"), "utf8"));
+    expect(names.modules.find((x: { id: string }) => x.id === "a").pubs).toEqual({});
+    expect(names.modules.find((x: { id: string }) => x.id === "a").types).toEqual({ Out: "out" });
+    expect(names.modules.find((x: { id: string }) => x.id === "c").pubs).toEqual({ total: "total" });
+    // a module without entries is emitted byte for byte as without them
+    for (const f of ["lib/b", "runtime"]) expect(fs.readFileSync(path.join(outDir, f + ".lisp"), "utf8"), f).toBe(file(f));
+    const { out, err, code } = await evalImage(outDir, ["a", "lib/b", "c"], '(format t "~%RESULT ~s~%" (list (bend.c:total 9) (bend.lib.b:out-k (bend.lib.b:both 6))))', ["a", "c"]);
+    expect(
+      out.split("\n").find((l) => l.startsWith("RESULT")),
+      err + out.slice(-2000),
+    ).toBe("RESULT (24 7)");
+    expect(code).toBe(0);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test("a data type named in entries is kept with its constructors, and a def named is a public entry", () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bend-image-entries-")));
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(FIX, "image.json"), "utf8"));
+    m.modules = m.modules.map((x: { id: string; source: string }) => ({ ...x, source: path.join(FIX, x.source), ...(x.id === "a" ? { entries: ["Box", "pick"] } : {}) }));
+    fs.writeFileSync(path.join(tmp, "image.json"), JSON.stringify(m));
+    const outDir = path.join(tmp, "out");
+    const r = run("--image", path.join(tmp, "image.json"), outDir);
+    expect(r.code, r.err).toBe(0);
+    const a = fs.readFileSync(path.join(outDir, "a.lisp"), "utf8");
+    expect(a).toContain("make-box");
+    expect(hasDef(a, "pick")).toBe(true);
+    for (const pub of ["halve", "out", "bump"]) expect(hasDef(a, pub)).toBe(false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("a module's entries are a list of names of its public defs and data types, and not with importOnly", () => {
+  expect(
+    refused((m) => {
+      (m.modules[0] as Record<string, unknown>).entries = "halve";
+    }),
+  ).toBe("manifest: module a: entries is a list of names");
+  expect(
+    refused((m) => {
+      Object.assign(m.modules[0] as Record<string, unknown>, { entries: [], importOnly: true });
+    }),
+  ).toBe("manifest: module a: importOnly and entries do not go together (importOnly is entries [] with every data type kept)");
+  expect(
+    refused((m) => {
+      (m.modules[0] as Record<string, unknown>).entries = ["halve", "nope"];
+    }),
+  ).toBe("bend-emit-cl: module a: entry nope is no public def or data type of it");
+});

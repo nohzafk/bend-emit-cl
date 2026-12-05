@@ -11,7 +11,7 @@ import { C } from "./context.ts";
 import { BEND_VERSION_FILE, imageNew, isBaseData, keyModule, namesLoad } from "./codegen/naming.ts";
 import { writeImageRuntime, writeOutput } from "./codegen/output-files.ts";
 import { die, type Name } from "./emit-support.ts";
-import { imageLoad, manifestRead } from "./frontend/load.ts";
+import { imageLoad, manifestRead, moduleEntries } from "./frontend/load.ts";
 import type { Manifest } from "./frontend/load.ts";
 import { file_book } from "./frontend/reach.ts";
 import { done_live, fun_runs, intr_of, isIOType, tld_of } from "./frontend/terms.ts";
@@ -75,15 +75,29 @@ export async function emitCl(corePath: string, outDir: string, pkgOverride?: str
   C.FL = file_new(book);
   C.IMAGE = image ? imageNew(image.base.package, image.modules) : null;
 
-  // Collect all public non-IO, non-Base definitions; an importOnly module has none
+  // Collect all public non-IO, non-Base definitions; an importOnly module has none, a module with entries those it names
   const importOnly = new Set(image ? image.modules.filter((m) => m.importOnly).map((m) => m.id) : []);
-  const outs = [...new Set(C.FL.book.order)].filter((k) => {
+  const named = moduleEntries(image);
+  const bare = (k: Name): string => k.slice(k.indexOf(":") + 1);
+  const isOut = (k: Name): boolean => {
     const t = tld_of(k);
     if (!done_live(t) || t.b || t.x !== 0) return false;
     if (isIOType(t.T)) return false;
+    return true;
+  };
+  const outs = [...new Set(C.FL.book.order)].filter((k) => {
+    if (!isOut(k)) return false;
     if (importOnly.has(keyModule(k))) return false;
+    if (named.has(keyModule(k)) && !named.get(keyModule(k))!.has(bare(k))) return false;
     return true;
   });
+  // a name in entries is a public def of its module or a data type of it
+  for (const [id, names] of named) {
+    for (const n of names) {
+      const t = C.FL.book.tlds[`${id}:${n}`];
+      if (!(t?.$ === "ADT" && !t.b) && !isOut(`${id}:${n}`)) die(`module ${id}: entry ${n} is no public def or data type of it`);
+    }
+  }
   if (image && !pruneBase) {
     // Base is the image's first module: its data types, and every function of it that runs and the runtime does not have
     const base: Name[] = [];
@@ -95,9 +109,10 @@ export async function emitCl(corePath: string, outDir: string, pkgOverride?: str
     outs.unshift(...base);
   }
 
-  // Also include all constructors of public ADTs declared in the root module
+  // Also include all constructors of public ADTs declared in the root module; of a module with entries, of the types it names
   for (const k of C.FL.book.order) {
     const t = tld_of(k);
+    if (named.has(keyModule(k)) && !named.get(keyModule(k))!.has(bare(k))) continue;
     if (t?.$ === "ADT" && !t.b && (image || !k.includes(":"))) {
       for (const c of t.c) {
         if (!CL_OPTIMIZED[k] && !WORDS[k]) {
