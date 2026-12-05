@@ -566,6 +566,7 @@ function reuseRecords(s: PipelineState): void {
 function markTails(s: PipelineState): void {
   // Reuse twins are machine defs too and must be marked after they are made.
   tailsCl([...s.rawDefKeys, ...s.reuseTwins.values()].map(headOf));
+  unitCheck();
 }
 
 function renderDefs(s: PipelineState): void {
