@@ -133,7 +133,7 @@ describe("sums fixture", () => {
       const c = Bun.spawnSync([...sbclArgs(), "--eval", `(compile-file ${JSON.stringify(lispPath)} :verbose nil :print nil)`], { timeout: 120_000 });
       const text = c.stdout.toString() + c.stderr.toString();
       expect(c.exitCode, text).toBe(0);
-      expect(text, text).not.toMatch(/caught (WARNING|ERROR)/);
+      expect(text, text).not.toMatch(/caught (?:STYLE-)?(?:WARNING|ERROR)/);
       variants[name] = { faslPath: lispPath.replace(/\.lisp$/, ".fasl"), lisp: fs.readFileSync(lispPath, "utf8") };
     }
   }, 300_000);

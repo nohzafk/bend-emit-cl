@@ -8,12 +8,14 @@ import { emitCl } from "../src/emit-cl.ts";
 import { barredCallsIn } from "../src/codegen/print-def.ts";
 import type { Node, Of } from "../src/ir/node.ts";
 import { U32 } from "../src/ir/types.ts";
+import { file_new } from "../src/report.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURE = path.join(import.meta.dir, "fixtures", "rounds.bend");
 
 test("notinline selects real calls in IR order, including loop pieces and frame holes", () => {
-  const prev = { fns: C.INLINE_FNS, all: C.INLINE_ALL, image: C.IMAGE };
+  const prev = { fns: C.INLINE_FNS, all: C.INLINE_ALL, image: C.IMAGE, fl: C.FL };
+  C.FL = file_new({ tlds: {}, ctrs: {}, order: [], hols: 0, tmps: {} });
   C.IMAGE = null;
   C.INLINE_ALL = new Set(["$a", "$b", "$late", "$self", "$saved"]);
   C.INLINE_FNS = new Set(["$a", "$b"]);
@@ -43,6 +45,7 @@ test("notinline selects real calls in IR order, including loop pieces and frame 
     C.INLINE_FNS = prev.fns;
     C.INLINE_ALL = prev.all;
     C.IMAGE = prev.image;
+    C.FL = prev.fl;
   }
 });
 

@@ -261,26 +261,15 @@ test("report: the Lisp and the map are the same with and without --report, for e
     .filter((f) => f.endsWith(".bend") && !f.startsWith("_conform"))
     .map((f) => f.slice(0, -5))
     .sort();
-  const jobs: (() => Promise<void>)[] = [];
-  names.forEach((name) =>
-    jobs.push(async () => {
-      const core = path.join(FIXTURES, `${name}.bend`);
-      const arena = name === "arena" ? ["--arena"] : [];
-      const dirs = [path.join(tmp, "d6", name, "off"), path.join(tmp, "d6", name, "on")];
-      const [off, on] = await Promise.all([cli([core, dirs[0], ...arena]), cli([core, dirs[1], ...arena, "--report"])]);
-      const what = name;
-      expect(off.code, `${what}: ${off.err}`).toBe(0);
-      expect(on.code, `${what}: ${on.err}`).toBe(0);
-      for (const ext of [".lisp", ".map.json"]) {
-        const a = fs.readFileSync(path.join(dirs[0], name + ext), "utf8");
-        const b = fs.readFileSync(path.join(dirs[1], name + ext), "utf8");
-        expect(b === a, `${what}: ${ext} differs with --report`).toBe(true);
-      }
-    }),
-  );
-  let next = 0;
-  const worker = async () => {
-    while (next < jobs.length) await jobs[next++]();
-  };
-  await Promise.all(Array.from({ length: 8 }, worker));
+  for (const name of names) {
+    const core = path.join(FIXTURES, `${name}.bend`);
+    const arena = name === "arena";
+    const off = await emitCl(core, path.join(tmp, "d6", name, "off"), undefined, { arena });
+    const on = await emitCl(core, path.join(tmp, "d6", name, "on"), undefined, { arena, report: [...REPORT_PASSES] });
+    for (const ext of [".lisp", ".map.json"]) {
+      const a = fs.readFileSync(off.lispPath.replace(/\.lisp$/, ext), "utf8");
+      const b = fs.readFileSync(on.lispPath.replace(/\.lisp$/, ext), "utf8");
+      expect(b === a, `${name}: ${ext} differs with --report`).toBe(true);
+    }
+  }
 }, 600_000);

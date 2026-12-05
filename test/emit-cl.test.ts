@@ -73,6 +73,7 @@ const FIXTURE_NAMES = [
   "cursor_spans",
   "cursor_refused",
   "cursor_capture",
+  "cursor_default",
   "symbols",
   "higher_order",
   "module_user",
@@ -140,25 +141,56 @@ async function sbclEval(expr: string, loads: string[] = []): Promise<{ out: stri
 }
 
 testSuite("bend-emit-cl compilation and runtime semantics", () => {
+  test("every fixture on disk is accounted for in test.sh", () => {
+    const onDisk = fs
+      .readdirSync(FIXTURES)
+      .filter((f) => f.endsWith(".bend") && !f.startsWith("_conform"))
+      .map((f) => f.slice(0, -5))
+      .sort();
+    const sh = fs.readFileSync(path.join(ROOT, "test.sh"), "utf8");
+    const list = (name: string) => (sh.match(new RegExp(`^${name}="([^"]*)"`, "m"))?.[1] ?? "").split(/\s+/).filter(Boolean);
+    const conform = list("FIXTURES");
+    const excluded = list("NON_CONFORM_FIXTURES");
+    expect(conform.filter((f) => excluded.includes(f))).toEqual([]);
+    expect([...conform, ...excluded].sort()).toEqual(onDisk);
+  });
+
   test("every fixture compiles cleanly under SBCL with zero warnings and zero style-warnings", async () => {
-    for (const name of FIXTURE_NAMES) {
-      const { lispPath, faslPath } = emitted[name];
-      const expr = [
-        "(handler-case",
-        "  (let ((w-count 0))",
-        "    (handler-bind ((sb-ext:compiler-note #'muffle-warning)",
-        "                   (warning (lambda (c) (declare (ignore c)) (incf w-count))))",
-        `      (multiple-value-bind (o w f) (compile-file ${JSON.stringify(lispPath)} :output-file ${JSON.stringify(faslPath)} :verbose nil :print nil)`,
-        "        (declare (ignore o))",
-        '        (format t "~%WARNINGS=~D W=~A F=~A~%" w-count w f)',
-        "        (when (or (> w-count 0) w f) (sb-ext:exit :code 2)))))",
-        '  (error (e) (format *error-output* "FATAL: ~A~%" e) (sb-ext:exit :code 1)))',
-      ].join("\n");
-      const r = await sbclEval(expr);
-      expect(r.code, `${name} SBCL compile failed:\n${r.out}\n${r.err}`).toBe(0);
-      expect(r.out).toContain("WARNINGS=0 W=NIL F=NIL");
+    const allNames = fs
+      .readdirSync(FIXTURES)
+      .filter((f) => f.endsWith(".bend") && !f.startsWith("_conform"))
+      .map((f) => f.slice(0, -5))
+      .sort();
+    const targets: { name: string; lispPath: string; faslPath: string }[] = [];
+    for (const name of allNames) {
+      if (emitted[name]) {
+        targets.push({ name, lispPath: emitted[name].lispPath, faslPath: emitted[name].faslPath });
+      } else {
+        const res = await emitCl(path.join(FIXTURES, `${name}.bend`), distDir, undefined, ARENA_FIXTURES.has(name) ? { arena: true } : undefined);
+        targets.push({ name, lispPath: res.lispPath, faslPath: res.lispPath.replace(/\.lisp$/, ".fasl") });
+      }
     }
-  }, 60_000);
+    const entries = targets.map(({ name, lispPath, faslPath }) => `(${JSON.stringify(name)} ${JSON.stringify(lispPath)} ${JSON.stringify(faslPath)})`).join(" ");
+    const expr = [
+      "(let ((failed nil))",
+      `  (dolist (entry '(${entries}))`,
+      "    (destructuring-bind (name lisp fasl) entry",
+      "      (handler-case",
+      "        (let ((w-count 0) (notes nil))",
+      "          (handler-bind ((sb-ext:compiler-note #'muffle-warning)",
+      "                         (warning (lambda (c) (incf w-count) (push (princ-to-string c) notes) (muffle-warning c))))",
+      "            (multiple-value-bind (o w f) (compile-file lisp :output-file fasl :verbose nil :print nil)",
+      "              (declare (ignore o))",
+      "              (if (and (= w-count 0) (null w) (null f))",
+      '                (format t "OK ~A~%" name)',
+      '                (progn (push name failed) (format t "FAIL ~A WARNINGS=~D W=~A F=~A~%~{  ~A~%~}" name w-count w f (nreverse notes)))))))',
+      '        (error (e) (push name failed) (format *error-output* "FATAL ~A: ~A~%" name e)))))',
+      "  (when failed (sb-ext:exit :code 2)))",
+    ].join("\n");
+    const r = await sbclEval(expr);
+    expect(r.code, `SBCL compile failed:\n${r.out}\n${r.err}`).toBe(0);
+    for (const { name } of targets) expect(r.out).toContain(`OK ${name}\n`);
+  }, 120_000);
 
   test("closures made in different rounds retain their own parameter values", async () => {
     const { lispPath, faslPath } = emitted.higher_order;
@@ -585,6 +617,29 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(last).toBeGreaterThan(suffix);
     expect(ordered.split("($ddrop$cur1$suf1 ")).toHaveLength(2);
     expect(suffix).toBeGreaterThan(first);
+  });
+
+  test("cursor_default: default match arms over strings still walk cursors and compute Bend's answers", async () => {
+    const lispSrc = fs.readFileSync(emitted.cursor_default.lispPath, "utf8");
+    expect(flatBody(lispSrc, "$trim")).toMatch(/\(bstr-span \S+\) \(\$trim\$cur0 /);
+    expect(flatBody(lispSrc, "$order_go")).toMatch(/\(bstr-span \S+\) .* \(\$order_go\$cur0_1 /);
+    expect(defText(lispSrc, "$order_go$cur0_1")).not.toMatch(cursorSlices);
+    const P = "bend.cursor_default";
+    const r = await sbclEval(
+      [
+        "(progn",
+        `  (assert (string= (${P}:trim "000abc") "abc"))`,
+        `  (assert (string= (${P}:trim "000") ""))`,
+        `  (assert (string= (${P}:trim "abc") "abc"))`,
+        `  (assert (${P}::eq-p (${P}:order "abc" "abc")))`,
+        `  (assert (${P}::lt-p (${P}:order "ab" "abc")))`,
+        `  (assert (${P}::gt-p (${P}:order "abd" "abc")))`,
+        '  (write-line "CURSOR_DEFAULT_OK"))',
+      ].join("\n"),
+      [emitted.cursor_default.faslPath],
+    );
+    expect(r.code, r.err + "\n" + r.out).toBe(0);
+    expect(r.out).toContain("CURSOR_DEFAULT_OK");
   });
 
   test("cursor_spans: a string taken apart for a call or a Jump is evaluated after the arguments before it", async () => {

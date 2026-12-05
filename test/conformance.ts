@@ -2,7 +2,7 @@
 // conform: the emitted Lisp of a core against bend's native build of the same core,
 // on the same generated inputs.
 //
-//   bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--keep] [--timeout S] [--fn-timeout S] [--budget S] [--case-jobs N] [--modules <dir>] [--no-record] [--variant <json>] [--debug]
+//   bun test/conformance.ts <dir/core.bend> [--cases N] [--seed S] [--keep] [--timeout S] [--fn-timeout S] [--budget S] [--case-jobs N] [--modules <dir>] [--no-record] [--variant <json>] [--debug] [--arena]
 //
 // With --modules, the core is tested as emitted in the image at <dir>. NAMES.json
 // gives its package and the files to load, in order through the core itself.
@@ -124,6 +124,7 @@ let REPRO = ""; // a record directory to run again
 let NO_RECORD = false; // name each failure, record none
 let VARIANT: unknown = null; // the generated core's template, settings and seed, kept in its records
 let DEBUG = false; // emit with --debug; a Lisp failure is shown with its backtrace, translated to Bend
+let ARENA = false; // emit with --arena and enable runtime *arena-check* pointer verification
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === "--cases") N = Number(argv[++i]);
@@ -138,10 +139,15 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === "--no-record") NO_RECORD = true;
   else if (a === "--variant") VARIANT = JSON.parse(argv[++i]);
   else if (a === "--debug") DEBUG = true;
+  else if (a === "--arena") ARENA = true;
   else corePath = a;
 }
 if (!Number.isFinite(FN_TIMEOUT) || FN_TIMEOUT < 1 || !Number.isSafeInteger(CASE_JOBS) || CASE_JOBS < 1) {
   console.error("--fn-timeout requires a positive number of seconds (at least 0.001); --case-jobs requires a positive integer");
+  process.exit(2);
+}
+if (ARENA && MODULES) {
+  console.error("--arena cannot be combined with --modules (emit the image with --arena instead)");
   process.exit(2);
 }
 // --repro: the record says the core, the function, its lanes and its case
@@ -861,7 +867,7 @@ function ldesc(t: Ty): string {
 
 // ---- the emitted package ----
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "conform-"));
-const { lispPath, pub } = modulePubs ? { lispPath: "", pub: modulePubs } : DEBUG ? await emitCl(corePath, tmp, PKG, { debug: true }) : await emitCl(corePath, tmp, PKG);
+const { lispPath, pub } = modulePubs ? { lispPath: "", pub: modulePubs } : DEBUG || ARENA ? await emitCl(corePath, tmp, PKG, { debug: DEBUG, arena: ARENA }) : await emitCl(corePath, tmp, PKG);
 // --debug: the origin maps of the Lisp lane, the module directory's with --modules
 const MAPS: OriginMap[] = !DEBUG ? [] : MODULES ? readMaps(MODULES) : [readMap(lispPath.replace(/\.lisp$/, ".map.json"))];
 
@@ -1139,7 +1145,7 @@ const lispSrc = (sel: Sel, compile: boolean, caseSecs: number, retry = false) =>
   })
 (defpackage #:conform (:use #:cl))
 (in-package #:conform)
-(defvar *adts* (make-hash-table :test 'equal))
+${ARENA ? `(setf ${P}*arena-check* t)\n` : ""}(defvar *adts* (make-hash-table :test 'equal))
 (defun str (codes) (map '(simple-array character (*)) #'code-char codes))
 ;; A character as bend's chr_show prints it: its escapes (newline, tab, return,
 ;; NUL, backslash, the quote), then u{hex} for a code below 32, 127 or a

@@ -18,13 +18,10 @@ async function drawn(core: string) {
     fs.writeFileSync(file, `import Base\n\n${core}`);
     fs.writeFileSync(
       bend,
-      `#!${process.execPath}\n` +
-        String.raw`
-import * as fs from "node:fs";
-const [, , file, flag, bin] = process.argv;
-if (flag !== "-o") process.exit(1);
-fs.appendFileSync(process.env.CASE_LOG, fs.readFileSync(file, "utf8"));
-fs.writeFileSync(bin, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      `#!/bin/sh
+[ "$2" = "-o" ] || exit 1
+cat "$1" >> "$CASE_LOG"
+exit 1
 `,
       { mode: 0o755 },
     );

@@ -46,7 +46,10 @@ fi
 # list; each one's output is held in its own file and printed whole, in this order, as soon
 # as it and those before it are done. The conformance runs share test/fixtures: each writes
 # its bend driver there under a name of its own.
-FIXTURES="basic carried_user strings cursor cursor_cap cursor_suffix cursor_refused cursor_capture cursor_literal cursor_pass2_literal symbols module_user nested_pairs frames cells cells_dep rebuild pairs pick loops lazy higher_order pair_slots f32 build fwd eager arena pipe reuse rebuild_type records lits tables tails sink sums bounded merge rounds report report_unsafe report_nomaker report_passes"
+FIXTURES="basic carried_user strings cursor cursor_cap cursor_suffix cursor_refused cursor_capture cursor_default cursor_literal cursor_pass2_literal cursor_spans symbols module_user nested_pairs frames cells cells_dep rebuild pairs pick loops lazy higher_order pair_slots f32 build fwd eager arena pipe reuse rebuild_type records lits tables tails sink sums bounded merge rounds report report_unsafe report_nomaker report_passes"
+# Fixtures intentionally excluded from conformance (checked by dedicated unit tests instead):
+# boundary (boundary-native.test.ts), carried (imported by carried_user), counts/paths/sizes (describe-*.test.ts; contain diverging @unsafe defs), tables-user (an importOnly image module of tables.test.ts), thunk_share (concurrency.test.ts).
+NON_CONFORM_FIXTURES="boundary carried counts paths sizes tables-user thunk_share"
 all=$(mktemp)
 one=$(mktemp)
 out=$(mktemp -d)
@@ -60,6 +63,8 @@ trap 'exit 143' TERM
 part='d=$1; p=$2
 if [ "$p" = unit ]; then
   bun test/unit.ts
+elif [ "$p" = arena ]; then
+  bun test/conformance.ts "test/fixtures/$p.bend" --arena --cases 15 --seed 1
 else
   bun test/conformance.ts "test/fixtures/$p.bend" --cases 15 --seed 1
 fi > "$d/$p.out" 2> "$d/$p.err"
@@ -112,9 +117,21 @@ cat "$one" >> "$all"
 
 echo "==> conformance summary"
 grep '^summary ' "$all"
-# each "<n> <word>" of the summary lines, added up by word
-awk '/^summary /{for(i=2;i<NF;i++) if($i ~ /^[0-9]+$/){k=$(i+1); gsub(/[^a-z]/,"",k); c[k]+=$i}}
-  END{printf "total: %d functions, %d compared, %d skipped; %d cases, %d equal, %d differ, %d not run, %d at a limit\n", c["functions"], c["compared"], c["skipped"], c["cases"], c["equal"], c["differ"], c["not"], c["limit"]}' "$all"
+# Parse each summary line cleanly: separate the skipped-reason parenthetical from case counts,
+# and keep "not run" separate from "not a character".
+awk '/^summary /{
+  sub(/^summary [^:]*: /, "")
+  if (match($0, /; [0-9]+ cases, /)) {
+    left = substr($0, 1, RSTART - 1)
+    right = substr($0, RSTART + 2)
+    sub(/ \(.*$/, "", left)
+    n1 = split(left, a, ", ")
+    for (i = 1; i <= n1; i++) if (match(a[i], /^[0-9]+ /)) c[substr(a[i], RLENGTH + 1)] += substr(a[i], 1, RLENGTH - 1)
+    n2 = split(right, b, ", ")
+    for (i = 1; i <= n2; i++) if (match(b[i], /^[0-9]+ /)) c[substr(b[i], RLENGTH + 1)] += substr(b[i], 1, RLENGTH - 1)
+  }
+}
+END{printf "total: %d functions, %d compared, %d skipped; %d cases, %d equal, %d differ, %d not run, %d at a limit, %d not a character\n", c["functions"], c["compared"], c["skipped"], c["cases"], c["equal"], c["differ"], c["not run"], c["limit"], c["not a character"]}' "$all"
 # time that compared nothing: every run and every Lisp call that ended at its limit, longest first
 awk '/^WAITED /{s+=$2; n++} END{printf "waited: %d s in %d runs that ended at their limit\n", s, n}' "$all"
 grep '^WAITED ' "$all" | sort -k2,2 -rn | head -20 || true

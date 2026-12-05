@@ -5,13 +5,13 @@ import { join } from "node:path";
 
 const tool = join(import.meta.dir, "conformance.ts");
 
-async function conform(core: string, imports: Record<string, string> = {}) {
+async function conform(core: string, imports: Record<string, string> = {}, extraArgs: string[] = []) {
   const dir = mkdtempSync(join(tmpdir(), "conform-results-"));
   try {
     const file = join(dir, "core.bend");
     writeFileSync(file, core);
     for (const [name, src] of Object.entries(imports)) writeFileSync(join(dir, name), src);
-    const p = Bun.spawn([process.execPath, tool, file, "--no-record", "--cases", "1"], {
+    const p = Bun.spawn([process.execPath, tool, file, "--no-record", "--cases", "1", ...extraArgs], {
       stdout: "pipe",
       stderr: "pipe",
       timeout: 60_000,
@@ -43,6 +43,13 @@ test("only differing answers with non-scalar character escapes get their own cla
 
 test("native F32 printing rounds the shortest ties to even", async () => {
   const { out, err, code } = await conform(["import Base", "def ties() -> List<&2, F32>:", "  [3331210.25, F32.neg(3331210.25), 3331210.75, F32.neg(3331210.75), 0.1]"].join("\n") + "\n");
+  expect(err).toBe("");
+  expect(out).toContain("1 cases, 1 equal, 0 differ, 0 not run, 0 limit, 0 not a character");
+  expect(code).toBe(0);
+}, 60_000);
+
+test("--arena emits with arenas and enables *arena-check* during conformance", async () => {
+  const { out, err, code } = await conform(["import Base", "type Box is Data:", "  Box{s: String, n: Nat}", "def build(n: Nat, s: String) -> Box:", '  Box{String.append(s, "!"), (n + 1n : Nat)}'].join("\n") + "\n", {}, ["--arena"]);
   expect(err).toBe("");
   expect(out).toContain("1 cases, 1 equal, 0 differ, 0 not run, 0 limit, 0 not a character");
   expect(code).toBe(0);

@@ -52,7 +52,9 @@ def text(+n: Nat) -> String:
   text.of((n * n : Nat))
 
 # The Jump of the SNil arm gives the loop a new string: sq(m) is evaluated before text(m)
-# is taken apart.
+# is taken apart. Each such round squares m, so m drawn up to 1000 over 12 rounds passes
+# the Nat cap on both lanes, and every case of the def is then built alone.
+# conformance: nat-max 3 jump_walk
 def jump_walk(n: Nat, +m: Nat, s: String) -> Nat:
   match n:
     case 0n:
