@@ -148,7 +148,7 @@ Every compilable unit (549 units, 5 seeded random cases per callable public func
 - **0 differences**, **0 failures**, **0 timeouts**
 - *(Remaining cases: 236 not answered by Bend's native build, 371 documented non-scalar `Char` clamping to `U+FFFD`, and 35 hitting a shared limit; 102 `spec/` proof-specification files and 138 units without callable public functions skipped.)*
 
-On top of the ecosystem sweep, [`test/conformance.ts`](./test/conformance.ts) and [`variants.sh`](./variants.sh) fuzz-test fixtures and 8 randomized well-typed program templates, greedily shrinking any failure into a standalone `--repro` record. See [`docs/conformance.md`](./docs/conformance.md) for details.
+On top of the ecosystem sweep, [`test/conformance.ts`](./test/conformance.ts) and [`variants.sh`](./variants.sh) fuzz-test fixtures and 11 randomized well-typed program templates, greedily shrinking any failure into a standalone `--repro` record. See [`docs/testing.md`](./docs/testing.md) and [`docs/conformance.md`](./docs/conformance.md) for details.
 
 ---
 
@@ -347,6 +347,7 @@ Want to understand the compiler internals, optimization passes, measurements, or
 | [`docs/optimizations.md`](./docs/optimizations.md) | Data representations, every optimization pass, SBCL hardening, and ideas evaluated & declined |
 | [`docs/memory.md`](./docs/memory.md) | Allocation vs. GC findings, SBCL nursery tuning, `--arena` benchmarks & hazards, rejected strategies |
 | [`docs/influences.md`](./docs/influences.md) | Ideas borrowed from Coalton, Jai, and Goose (plus the ARM64 NEON flat-tree SIMD experiment) |
+| [`docs/testing.md`](./docs/testing.md) | The 8-layer testing architecture: style, typecheck, IR validation, SBCL runtime/GC/concurrency, conformance, fuzzing, and sweeps |
 | [`docs/conformance.md`](./docs/conformance.md) | Differential testing against Bend's native build, failure shrinking, template variants, and BendHub sweeps |
 | [`docs/cl-library.md`](./docs/cl-library.md) | Design note for shipping a Bend package as an idiomatic Common Lisp / ASDF library |
 | [`demos/falling-sand/`](./demos/falling-sand/README.md) & [`demos/galaxy/`](./demos/galaxy/README.md) | Interactive SDL3 and Three.js demos with proved Bend cores and live SLY workflows |

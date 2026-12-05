@@ -149,7 +149,7 @@
 - **0 差异**、**0 失败**、**0 超时**
 - *（其余用例：236 例 Bend 原生构建自身未返回，371 例为已记录的非标量 `Char` 夹紧至 `U+FFFD`，35 例共同命中上限；另有 102 个 `spec/` 一元自然数规约文件与 138 个无可调用公开函数的单元自动跳过。）*
 
-此外，[`test/conformance.ts`](./test/conformance.ts) 与 [`variants.sh`](./variants.sh) 还会对全部夹具和 8 类随机生成的良类型程序模板执行差分模糊测试，发现不一致时自动缩减为独立 `--repro` 复现目录。详见 [`docs/conformance.md`](./docs/conformance.md)。
+此外，[`test/conformance.ts`](./test/conformance.ts) 与 [`variants.sh`](./variants.sh) 还会对全部夹具和 11 类随机生成的良类型程序模板执行差分模糊测试，发现不一致时自动缩减为独立 `--repro` 复现目录。详见 [`docs/testing.md`](./docs/testing.md) 与 [`docs/conformance.md`](./docs/conformance.md)。
 
 ---
 
@@ -344,6 +344,7 @@ const info = await describe("hello.bend");
 | [`docs/optimizations.md`](./docs/optimizations.md) | 数据表示、全部优化 Pass、SBCL 硬化与评估后未采用的方案 |
 | [`docs/memory.md`](./docs/memory.md) | 内存模型、SBCL 新生代实测、`--arena` 基准与风险、否决方案 |
 | [`docs/influences.md`](./docs/influences.md) | 借鉴自 Coalton、Jai 与 Goose 的设计思想（含 ARM64 NEON 扁平树 SIMD 实验） |
+| [`docs/testing.md`](./docs/testing.md) | 八层测试与验证体系全景：风格、类型、IR 校验、SBCL 运行时/GC/并发、差分测试、模板模糊与生态扫描 |
 | [`docs/conformance.md`](./docs/conformance.md) | 对照 Bend 原生构建的差分测试、失败缩减、变体生成与 BendHub 扫描数据 |
 | [`docs/cl-library.md`](./docs/cl-library.md) | 将 Bend 包封装为地道 Common Lisp / ASDF 库的设计说明 |
 | [`demos/falling-sand/`](./demos/falling-sand/README.md) & [`demos/galaxy/`](./demos/galaxy/README.md) | 落沙（SDL3）与粒子星系（Three.js）交互演示源码与脚本 |

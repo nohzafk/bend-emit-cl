@@ -1,6 +1,6 @@
 # Verification, Differential Testing & Benchmarks
 
-`bend-emit-cl` is verified by a layered test gate (`./test.sh`), seeded differential fuzzing against Bend 2's native compiler (`test/conformance.ts`), generated program templates (`variants.sh`), and ecosystem-wide sweeps over BendHub (`tools/hub/hub-sweep.py`).
+`bend-emit-cl` is verified by a layered test gate (`./test.sh`), seeded differential fuzzing against Bend 2's native compiler (`test/conformance.ts`), generated program templates (`variants.sh`), and ecosystem-wide sweeps over BendHub (`tools/hub/hub-sweep.py`). For the full eight-layer testing architecture (including IR validation, SBCL zero-warning, allocation/GC, strictness boundary, concurrency, and meta-tests), see [Testing & Verification Architecture](testing.md).
 
 ---
 
@@ -90,10 +90,10 @@ A per-function `nat-max` or `u32-max` directive overrides the automatic cap for 
 
 ## 3. Generated Program Variants (`variants.sh`)
 
-Beyond static fixtures, [`test/templates.ts`](../test/templates.ts) synthesizes well-typed Bend programs across 8 templates (`untaken`, `pairs`, `once`, `module`, `build`, `reuse`, `rebuild`, `frames`) to stress-test pass interactions and cross-module boundaries, shrinking template parameters first and inputs second on failure:
+Beyond static fixtures, [`test/templates.ts`](../test/templates.ts) synthesizes well-typed Bend programs across 11 templates (`untaken`, `pairs`, `once`, `module`, `build`, `reuse`, `rebuild`, `frames`, `cursor`, `sums`, `bounded`) to stress-test pass interactions and cross-module boundaries, shrinking template parameters first and inputs second on failure:
 
 ```sh
-./variants.sh [--seed S] [--count N] [--template untaken,pairs,once,module,build,reuse,rebuild,frames] [--jobs J] [--cases C] [--keep]
+./variants.sh [--seed S] [--count N] [--template untaken,pairs,once,module,build,reuse,rebuild,frames,cursor,sums,bounded] [--jobs J] [--cases C] [--keep]
 ```
 
 ---
