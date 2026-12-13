@@ -33,7 +33,8 @@ test("unit shares discover Bun's files and count the actual footers", async () =
     const run = async (args: string[], fail?: string) => {
       const p = Bun.spawn([process.execPath, ...args], {
         cwd: root,
-        env: { ...process.env, UNIT_JOBS: "2", FAIL_UNIT_PROBE: fail },
+        // GITHUB_ACTIONS makes Bun wrap each file's header in ::group:: lines the file match below does not read.
+        env: { ...process.env, GITHUB_ACTIONS: "", UNIT_JOBS: "2", FAIL_UNIT_PROBE: fail },
         stdout: "pipe",
         stderr: "pipe",
       });

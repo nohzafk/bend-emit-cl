@@ -126,7 +126,8 @@ beforeAll(async () => {
     const faslPath = res.lispPath.replace(/\.lisp$/, ".fasl");
     emitted[name] = { ...res, faslPath };
   }
-});
+  // Emitting every fixture takes longer than Bun's 5 s hook default on a slower machine.
+}, 60_000);
 
 afterAll(() => {
   if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
