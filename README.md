@@ -5,7 +5,7 @@ English | [简体中文](./README.zh-CN.md)
 > **Proved core. Native speed. Live code.**  
 > Bend 2 + Common Lisp, one runtime.
 
-`bend-emit-cl` compiles pure [Bend 2](https://github.com/HigherOrderCO/Bend) packages into **zero-dependency, statically typed Common Lisp** that SBCL turns directly into native machine code inside your running Lisp image.
+`bend-emit-cl` compiles pure [Bend 2](https://github.com/bendlang/bend) packages into **zero-dependency, statically typed Common Lisp** that SBCL turns directly into native machine code inside your running Lisp image.
 
 Write the critical logic — parsers, state machines, wire codecs, crypto, regex engines, physics kernels — in Bend 2 (or import an existing package from BendHub), prove its invariants with Bend's proof kernel, and call it from Common Lisp with no FFI boundary, no C runtime, and no per-frame garbage.
 
@@ -156,7 +156,7 @@ On top of the ecosystem sweep, [`test/conformance.ts`](./test/conformance.ts) an
 
 ### Requirements
 
-- **To compile & run**: [Bun](https://bun.sh) (>= 1.2) and [SBCL](https://www.sbcl.org) (tested on SBCL 2.6.8–2.6.10).
+- **To compile & run**: [Bun](https://bun.sh) (>= 1.4) and [SBCL](https://www.sbcl.org) (tested on SBCL 2.6.8–2.6.11).
 - **Optional**: the `bend` CLI matching [`BEND_VERSION`](./BEND_VERSION) (`$BEND` or on `PATH`) is only needed to run Bend proofs (`bend check`), fetch packages from BendHub, or run the conformance test suite; [uv](https://docs.astral.sh/uv/) is only needed for `./test.sh`.
 
 ### Install
@@ -358,7 +358,7 @@ Want to understand the compiler internals, optimization passes, measurements, or
 
 ---
 
-## Verification & Submodule Pin
+## Verification & Bend Source Pin
 
 Run the local verification gate (style check, TypeScript typecheck, SBCL zero-warning compilation, runtime unit tests, Bend-native-vs-SBCL differential conformance, and randomized template variants):
 

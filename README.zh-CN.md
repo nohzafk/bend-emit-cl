@@ -6,7 +6,7 @@
 > **经证明的核心。原生速度。活代码。**  
 > Bend 2 + Common Lisp，同一运行时。
 
-`bend-emit-cl` 将纯 [Bend 2](https://github.com/HigherOrderCO/Bend) 代码编译为**零外部依赖、静态类型化的 Common Lisp**，由 SBCL 在运行中的 Lisp 镜像内直接生成本地机器码。
+`bend-emit-cl` 将纯 [Bend 2](https://github.com/bendlang/bend) 代码编译为**零外部依赖、静态类型化的 Common Lisp**，由 SBCL 在运行中的 Lisp 镜像内直接生成本地机器码。
 
 你可以把最关键的核心逻辑——解析器、状态机、协议编解码、密码学、正则引擎、物理内核——写在 Bend 2 里（或直接引入 BendHub 上现成的包），交给 Bend 证明内核验证不变量，然后在 Common Lisp 中直接调用：没有 FFI 墙、没有外部 C 运行时、热循环零垃圾分配。
 
@@ -157,7 +157,7 @@
 
 ### 环境要求
 
-- **编译与运行必需**：[Bun](https://bun.sh)（>= 1.2）与 [SBCL](https://www.sbcl.org)（已在 SBCL 2.6.8–2.6.10 验证）。
+- **编译与运行必需**：[Bun](https://bun.sh)（>= 1.4）与 [SBCL](https://www.sbcl.org)（已在 SBCL 2.6.8–2.6.11 验证）。
 - **可选**：与 [`BEND_VERSION`](./BEND_VERSION) 匹配的 `bend` CLI（`$BEND` 或 `PATH` 中）仅在运行 Bend 证明检查、拉取 BendHub 包或跑一致性测试时需要；[uv](https://docs.astral.sh/uv/) 仅在运行 `./test.sh` 时需要。
 
 ### 安装
@@ -355,7 +355,7 @@ const info = await describe("hello.bend");
 
 ---
 
-## 验证体系与子模块版本
+## 验证体系与 Bend 源码锁定
 
 运行本地验证门禁（代码风格检查、TypeScript 类型检查、SBCL 零警告编译、运行时单测、Bend 原生构建 vs SBCL 差分测试与随机模板变体测试）：
 
