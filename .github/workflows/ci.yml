@@ -1,0 +1,73 @@
+name: ci
+
+# The style check, the type check and the unit tests on every push to main and every pull request.
+# The unit tests compare against Bend, so the Bend release BEND_VERSION names is installed; ./test.sh
+# (fixtures against Bend, 10 min) stays local. SBCL is not in Ubuntu's apt at a version this
+# repository targets, so its official binary tarball is unpacked and cached rather than installed.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  SBCL_VERSION: "2.6.11"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          # bun.lock is lockfile version 2, which Bun 1.3 and older cannot read: --frozen-lockfile refuses it.
+          bun-version: "1.4.x"
+
+      - name: install the dev dependencies
+        run: bun install --frozen-lockfile
+
+      - name: fetch Bend's source
+        run: sh tools/fetch-bend.sh
+
+      - name: cache SBCL
+        uses: actions/cache@v6
+        with:
+          path: ~/sbcl-${{ env.SBCL_VERSION }}-x86-64-linux
+          key: sbcl-${{ runner.os }}-${{ env.SBCL_VERSION }}-x86-64-linux
+
+      - name: install SBCL
+        run: |
+          root="$HOME/sbcl-$SBCL_VERSION-x86-64-linux"
+          if [ ! -x "$root/run-sbcl.sh" ]; then
+            url="https://downloads.sourceforge.net/project/sbcl/sbcl/$SBCL_VERSION/sbcl-$SBCL_VERSION-x86-64-linux-binary.tar.bz2"
+            curl -fsSL --retry 2 -o "$RUNNER_TEMP/sbcl.tar.bz2" "$url"
+            mkdir -p "$root"
+            tar -xjf "$RUNNER_TEMP/sbcl.tar.bz2" -C "$root" --strip-components=1
+          fi
+          # The tarball is SBCL built but not installed: run-sbcl.sh runs it where it was unpacked,
+          # and a wrapper named sbcl is what tools/check-sbcl.sh finds on PATH.
+          mkdir -p "$root/bin"
+          printf '#!/bin/sh\nexec "%s/run-sbcl.sh" "$@"\n' "$root" > "$root/bin/sbcl"
+          chmod +x "$root/bin/sbcl"
+          echo "$root/bin" >> "$GITHUB_PATH"
+          "$root/bin/sbcl" --version
+
+      - name: install Bend
+        run: |
+          ver=$(cat BEND_VERSION)
+          curl -fsSL --retry 2 "https://github.com/bendlang/bend/releases/download/v$ver/bend-$ver-linux-x64.tar.gz" | tar -xzf - -C "$RUNNER_TEMP"
+          echo "BEND=$RUNNER_TEMP/bend/bin/bend" >> "$GITHUB_ENV"
+          echo "BEND_NO_TELEMETRY=1" >> "$GITHUB_ENV"
+
+      # one unit test runs the hub sweep's pytest through uv
+      - uses: astral-sh/setup-uv@v10
+
+      - name: style
+        run: bun tools/check-style.ts
+
+      - name: type check
+        run: bun tools/typecheck.ts
+
+      - name: unit tests
+        run: bun test/unit.ts
