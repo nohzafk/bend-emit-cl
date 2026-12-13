@@ -335,7 +335,7 @@ const info = await describe("hello.bend");
 - **Strict evaluation, matching Bend's native build**: expressions evaluate when control reaches them, sharing Bend's `2^48 - 1` immediate `Nat` cap (overflow signals rather than promoting to bignums). Untaken `match` arms, uncalled lambdas, short-circuited `Bool.and`/`Bool.or` operands, and the untaken side of `Bool.pick` are never evaluated.
 - **Thread safety**: concatenated strings (`bstr-cat`) publish flattened caches via `compare-and-swap` and are safe to read concurrently across threads.
 - **No duplicating non-`Data` values in `@unsafe` code**: any non-Base `@unsafe` def that uses a linear `is Type` record, `Array`, or function more than once on a path is refused at emit time.
-- **SBCL target**: float traps/bits/NaN checks, `freeze-type`, `define-load-time-global`, `compare-and-swap`, and `--arena` use `sb-*` extensions under `#+sbcl`. Large crypto/ML modules compile best with `--dynamic-space-size 4096`.
+- **SBCL target**: float traps/bits/NaN checks, `freeze-type`, `define-load-time-global`, `compare-and-swap`, and `--arena` require SBCL extensions. The generated runtime provides no fallback for other Lisp implementations. Large crypto/ML modules compile best with `--dynamic-space-size 4096`.
 
 ---
 

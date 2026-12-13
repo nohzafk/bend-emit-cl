@@ -333,6 +333,11 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(r.out).toContain("F32_OPS_OK");
   });
 
+  test("the emitted F32 runtime has no implicit non-SBCL fallback", () => {
+    const src = fs.readFileSync(emitted.f32.lispPath, "utf8");
+    expect(src).not.toMatch(/#-sbcl/i);
+  });
+
   test("a public function runs under ieee-floats only when it can reach F32 work", () => {
     const src = fs.readFileSync(emitted.f32.lispPath, "utf8");
     expect(defText(src, "un-ops")).toContain("(ieee-floats");

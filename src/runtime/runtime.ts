@@ -270,8 +270,7 @@ export const CL_RUNTIME = `
 ;; give IEEE 754's answers (NaN, inf) as bend does (see F32 Traps in the
 ;; emitter). A public function that can reach F32 work runs under it.
 (defmacro ieee-floats (&body body)
-  #+sbcl \`(sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero) ,@body)
-  #-sbcl \`(progn ,@body))
+  \`(sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero) ,@body))
 
 ;; F32 comparisons, apart from the U32 ones. Bend compares as IEEE 754 does
 ;; with its traps off: with a NaN on either side, quiet or signalling, is_ne
@@ -285,8 +284,7 @@ export const CL_RUNTIME = `
 (declaim (inline f32-nan-p f32-eq f32-ne f32-lt f32-le f32-gt f32-ge))
 (defun f32-nan-p (x)
   (declare (type single-float x))
-  #+sbcl (sb-ext:float-nan-p x)
-  #-sbcl (/= x x))
+  (sb-ext:float-nan-p x))
 (defun f32-eq (a b) (declare (type single-float a b)) (and (not (f32-nan-p a)) (not (f32-nan-p b)) (= a b)))
 (defun f32-ne (a b) (declare (type single-float a b)) (not (and (not (f32-nan-p a)) (not (f32-nan-p b)) (= a b))))
 (defun f32-lt (a b) (declare (type single-float a b)) (and (not (f32-nan-p a)) (not (f32-nan-p b)) (< a b)))
@@ -304,19 +302,16 @@ export const CL_RUNTIME = `
 ;; the compiler sees neither the dividend nor a constant there.
 (defun f32-div (x y)
   (declare (type single-float x y))
-  (/ x #+sbcl (sb-ext:truly-the single-float
-                (sb-kernel:%make-lisp-obj (sb-kernel:get-lisp-obj-address y)))
-       #-sbcl y))
+  (/ x (sb-ext:truly-the single-float
+         (sb-kernel:%make-lisp-obj (sb-kernel:get-lisp-obj-address y)))))
 
 (defun f32-bits (x)
   (declare (type single-float x))
-  #+sbcl (ldb (byte 32 0) (sb-kernel:single-float-bits x))
-  #-sbcl (declare (ignore x)) #-sbcl 0)
+  (ldb (byte 32 0) (sb-kernel:single-float-bits x)))
 
 (defun f32-from-bits (u)
   (declare (type (unsigned-byte 32) u))
-  #+sbcl (sb-kernel:make-single-float (if (logbitp 31 u) (- u #x100000000) u))
-  #-sbcl (coerce u 'single-float))
+  (sb-kernel:make-single-float (if (logbitp 31 u) (- u #x100000000) u)))
 
 ;; F32 operations whose CL function gives no NaN outside its domain, where bend
 ;; gives one: CL's sqrt, log, asin and acos give a complex number there, and
@@ -354,14 +349,12 @@ export const CL_RUNTIME = `
         (t (coerce (expt x y) 'single-float))))
 (defun f32-mod (x y)
   (declare (type single-float x y))
-  #+sbcl
   (cond ((or (f32-nan-p x) (f32-nan-p y)) (+ x y))
         ((or (= y 0.0f0) (sb-ext:float-infinity-p x)) (f32-nan x))
         ((sb-ext:float-infinity-p y) x)
         ;; exact, as fmod is: the remainder of two floats is a float
         (t (let ((r (coerce (rem (rational x) (rational y)) 'single-float)))
-             (if (= r 0.0f0) (float-sign x 0.0f0) r))))
-  #-sbcl (rem x y))
+             (if (= r 0.0f0) (float-sign x 0.0f0) r)))))
 
 (defun f32-read-raw (str)
   (declare (type (simple-array character (*)) str))
@@ -412,11 +405,8 @@ export const CL_RUNTIME = `
                     (exp-part (if has-exp (concatenate 'string "f" es (subseq str e0 e1)) "f0"))
                     (norm (concatenate 'string (if neg "-" "") int-part "." frac-part exp-part))
                     (v (handler-case
-                           #+sbcl
                            (sb-int:with-float-traps-masked (:overflow :underflow :inexact)
                              (the single-float (read-from-string norm)))
-                           #-sbcl
-                           (the single-float (read-from-string norm))
                          (floating-point-overflow ()
                            (f32-from-bits (if neg #xff800000 #x7f800000)))
                          (floating-point-underflow ()
@@ -425,11 +415,8 @@ export const CL_RUNTIME = `
 
 (defun f32-show (x)
   (declare (type single-float x))
-  #+sbcl
   (cond ((sb-ext:float-nan-p x) (return-from f32-show "nan"))
         ((sb-ext:float-infinity-p x) (return-from f32-show (if (< x 0.0f0) "-inf" "inf"))))
-  #-sbcl
-  (when (/= x x) (return-from f32-show "nan"))
   (when (= x 0.0f0)
     (return-from f32-show (if (< (float-sign x) 0.0f0) "-0" "0")))
   (let* ((neg (< x 0.0f0))
