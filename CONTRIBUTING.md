@@ -6,7 +6,7 @@ bend-emit-cl compiles pure Bend 2 cores into standalone, zero-dependency, static
 
 - **Bun** 1.4 or later (`bun.lock` is lockfile version 2, which Bun 1.3 and older cannot read). `bun install` puts the formatter, TypeScript and the type definitions in place.
 - **SBCL 2.6.x**, the compiler the emitted code targets: on `PATH`, or named by `$SBCL`. An older SBCL is not supported.
-- **Bend**, for the conformance checks: the native build of [bendlang/bend](https://github.com/bendlang/bend) at the version `BEND_VERSION` names (`2.0.40`).
+- **Bend**, for the conformance checks: the native build of [bendlang/bend](https://github.com/bendlang/bend) at the version `BEND_VERSION` names (`2.0.41`).
 - **uv**, for the Python tests of `tools/hub/hub-sweep.py`, which `bun test/unit.ts` runs under pytest.
 
 After cloning, run `sh tools/fetch-bend.sh`: it downloads the three files of Bend's source that the emitter reads into `vendor/bend/` (gitignored), at the commit `BEND_SOURCE` pins and each checked against its sha256. Every check needs them.

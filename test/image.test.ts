@@ -33,7 +33,13 @@ afterAll(() => {
 test("image origins use the source module's manifest id, even for a template instance elsewhere", () => {
   const b = file("lib/b");
   expect(requireDef(b, "$has").options).toContainEqual([":from", '"has"', '"lib/b:31"']);
-  expect(requireDef(b, "$list_contains_0").options).toEqual([[":from", '"List.contains"', '"base:1191"']]);
+  const listContainsLine =
+    fs
+      .readFileSync(path.join(ROOT, "vendor/bend/bend2/base.bend"), "utf8")
+      .split("\n")
+      .findIndex((l) => l.startsWith("def List.contains(")) + 1;
+  expect(listContainsLine).toBeGreaterThan(0);
+  expect(requireDef(b, "$list_contains_0").options).toEqual([[":from", '"List.contains"', `"base:${listContainsLine}"`]]);
   expect(requireDef(file("a"), "$out$mv").options).toContainEqual([":twin", "$out", '"record result in values"']);
 });
 

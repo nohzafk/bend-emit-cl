@@ -2390,7 +2390,8 @@ def answer(xs: List<&2, U32>) -> U32:
   test("CLI flags (--version, --help, --package, --report) and structured error handling", async () => {
     const ver = await runCmd(["bun", CLI, "--version"]);
     expect(ver.code).toBe(0);
-    expect(ver.out.trim()).toMatch(/^bend-emit-cl \d+\.\d+\.\d+ \(bend 2\.0\.40\)$/);
+    const bendVer = fs.readFileSync(path.join(ROOT, "BEND_VERSION"), "utf8").trim();
+    expect(ver.out.trim()).toMatch(new RegExp(`^bend-emit-cl \\d+\\.\\d+\\.\\d+ \\(bend ${bendVer.replaceAll(".", "\\.")}\\)$`));
 
     const help = await runCmd(["bun", CLI, "--help"]);
     expect(help.code).toBe(0);
