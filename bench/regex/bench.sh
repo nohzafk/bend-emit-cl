@@ -6,7 +6,9 @@
 #
 # REGEX_SRC     a directory whose regex.bend and fold.bend are used, in place of
 #               the BendHub package at the version rx.bend imports
-# BEND          the bend binary (default: as run.sh)
+# BEND          the bend binary (set it to pin one; unset, tools/bend-binary.sh
+#               finds the version BEND_VERSION names under $BEND_TOOLCHAINS,
+#               else bend on PATH)
 # BEND_EMIT_CL  a bend-emit-cl checkout (default: the one this directory is in)
 # CL_LIBS       a .qlot directory holding cl-ppcre
 #               (default: bench/.qlot, which `qlot install` in bench/ fills)
@@ -15,8 +17,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 OUT=$HERE/bench-out
 export BEND_NO_TELEMETRY=1
-pinned=$BEND_TOOLCHAINS/bend-$(cat "$ROOT/BEND_VERSION" 2>/dev/null)/bin/bend
-if [ -n "${BEND:-}" ]; then bend=$BEND; elif [ -x "$pinned" ]; then bend=$pinned; else bend=bend; fi
+bend=$(sh "$ROOT/tools/bend-binary.sh") || bend=bend
 
 seed=1 reps=5 creps=3 short=20000 medium=5000
 while [ $# -gt 0 ]; do
@@ -25,7 +26,7 @@ while [ $# -gt 0 ]; do
     --case-reps) creps=$2; shift 2 ;;
     --short) short=$2; shift 2 ;;
     --medium) medium=$2; shift 2 ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) seed=$1; shift ;;
   esac

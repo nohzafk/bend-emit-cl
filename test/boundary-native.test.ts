@@ -1,9 +1,9 @@
 import "./setup-env.ts";
 import { expect, test } from "bun:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { emitCl } from "../src/emit-cl.ts";
+import { findBend } from "../tools/bend-binary.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const ROW_TIMEOUT = 30_000;
@@ -61,13 +61,6 @@ const rows: Row[] = [
   ["past_or.of", [false, 3], 7, 7],
   ["past_or.of", [false, 60], "CAP", "CAP"],
 ];
-
-function findBend() {
-  if (process.env.BEND) return Bun.which(process.env.BEND);
-  const version = fs.readFileSync(path.join(ROOT, "BEND_VERSION"), "utf8").trim();
-  const toolchain = path.join(os.homedir(), `projects/.toolchains/bend-${version}/bin/bend`);
-  return Bun.which(toolchain) ?? Bun.which("bend");
-}
 
 function findSbcl() {
   const available = (process.env.SBCL && Bun.which(process.env.SBCL)) || Bun.which("sbcl");

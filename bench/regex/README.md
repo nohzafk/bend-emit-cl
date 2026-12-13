@@ -96,7 +96,7 @@ holds the table's rows with each lane's answers.
 | | default | override |
 |---|---|---|
 | regex package | `bend-kit-regex@0.9.0.0` from BendHub, as imported by `rx.bend` | `REGEX_SRC=<directory holding regex.bend and fold.bend>` |
-| bend | `$BEND_TOOLCHAINS/bend-<v>/bin/bend` for the version in this repository's `BEND_VERSION`, else `bend` on `PATH`; 2.0.40 or later (the driver reads stdin with `File.read_line`) | `BEND=<binary>` |
+| bend | `$BEND` if set; else `$BEND_TOOLCHAINS/bend-<v>/bin/bend`, `<v>` from this repository's `BEND_VERSION`; else `bend` on `PATH`; 2.0.40 or later (the driver reads stdin with `File.read_line`) | `BEND=<binary>` pins one binary; `BEND_TOOLCHAINS=<dir>` names the directory of `bend-<v>` builds |
 | emitter (cl lane) | the bend-emit-cl checkout containing `bench/` | `BEND_EMIT_CL=<checkout>` |
 
 The native lane needs bend and Go 1.27 or later (its Unicode tables are 17.0, as `fold.bend`'s are);

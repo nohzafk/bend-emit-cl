@@ -12,6 +12,7 @@ import { U32 } from "../src/ir/types.ts";
 import { P } from "../src/codegen/templates.ts";
 import { mergeLoop, mostReads, MOST } from "../src/pass/merge.ts";
 import type { MergeIn } from "../src/pass/merge.ts";
+import { findBend } from "../tools/bend-binary.ts";
 
 const ops = { pick: (n: Node) => n.$ === "Prim" && n.op === P.if };
 const lit = (value: number): Node => ({ $: "Lit", value, ty: U32 });
@@ -163,9 +164,7 @@ describe("merge fixture", () => {
 
   test("an overflowing argument is evaluated only on the arm that reads it", () => {
     expect(report).toContain("loop need.go [$need_go]: applied, it runs alone the loop it was in with need.step");
-    const version = fs.readFileSync(path.join(ROOT, "BEND_VERSION"), "utf8").trim();
-    const toolchain = path.join(os.homedir(), "projects/.toolchains/bend-" + version, "bin/bend");
-    const bend = process.env.BEND ?? (fs.existsSync(toolchain) ? toolchain : "bend");
+    const bend = findBend() ?? "bend";
     const sbcl = run(["sh", path.join(ROOT, "tools/check-sbcl.sh")]);
     const bendResult = run([bend, FIXTURE]);
     expect(bendResult).toBe("7n");

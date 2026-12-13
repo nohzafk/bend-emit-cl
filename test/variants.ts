@@ -29,17 +29,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { TEMPLATES, generate, nameOf, parseName, randomVariant, rng, templateOf, type Variant } from "./templates.ts";
+import { requireBend } from "../tools/bend-binary.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
-const BEND = (() => {
-  if (process.env.BEND) return process.env.BEND;
-  const ver = fs.readFileSync(path.join(ROOT, "BEND_VERSION"), "utf8").trim();
-  const toolchain = path.join(os.homedir(), `projects/.toolchains/bend-${ver}/bin/bend`);
-  if (fs.existsSync(toolchain)) return toolchain;
-  const onPath = Bun.which("bend");
-  if (onPath) return onPath;
-  throw new Error(`bend not found (set BEND or install bend ${ver})`);
-})();
+const BEND = requireBend();
 const SBCL = (() => {
   if (process.env.SBCL) return process.env.SBCL;
   const r = Bun.spawnSync(["sh", path.join(ROOT, "tools", "check-sbcl.sh")], { stderr: "inherit" });

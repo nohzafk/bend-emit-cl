@@ -1,15 +1,13 @@
 import "./setup-env.ts";
 import { expect, test } from "bun:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { findBend } from "../tools/bend-binary.ts";
 
 // A type holding a list (or a pair in a list) of itself: its printer and its list printer
 // call each other, and bend has no mutual recursion in checked defs.
 const ROOT = path.resolve(import.meta.dir, "..");
-const version = fs.readFileSync(path.join(ROOT, "BEND_VERSION"), "utf8").trim();
-const toolchain = path.join(os.homedir(), `projects/.toolchains/bend-${version}/bin/bend`);
-const bend = process.env.BEND ? Bun.which(process.env.BEND) : (Bun.which(toolchain) ?? Bun.which("bend"));
+const bend = findBend();
 
 test.skipIf(!bend)(
   "a type that holds a list, or a pair in a list, of itself is printed and compared",

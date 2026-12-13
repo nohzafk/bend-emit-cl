@@ -60,19 +60,11 @@ import * as path from "node:path";
 import "./setup-env.ts";
 import { NAMES_FILE, configure, describe, emitCl, resolveSourcePath, type AdtD, type CtorD, type FnD, type Names, type Ty } from "../src/emit-cl.ts";
 import { emittedFrames, readMap, readMaps, type OriginMap } from "../src/backtrace.ts";
+import { requireBend } from "../tools/bend-binary.ts";
 import * as Bend from "../vendor/bend/bend2/bend.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
-// bend: $BEND, else the toolchain of the version in BEND_VERSION, else bend on PATH
-const BEND = (() => {
-  if (process.env.BEND) return process.env.BEND;
-  const ver = fs.readFileSync(path.join(ROOT, "BEND_VERSION"), "utf8").trim();
-  const toolchain = path.join(os.homedir(), `projects/.toolchains/bend-${ver}/bin/bend`);
-  if (fs.existsSync(toolchain)) return toolchain;
-  const onPath = Bun.which("bend");
-  if (onPath) return onPath;
-  throw new Error(`bend not found (set BEND or install bend ${ver})`);
-})();
+const BEND = requireBend();
 const SBCL = (() => {
   const r = Bun.spawnSync(["sh", path.join(ROOT, "tools", "check-sbcl.sh")], { stderr: "inherit" });
   if (r.exitCode !== 0) process.exit(1);

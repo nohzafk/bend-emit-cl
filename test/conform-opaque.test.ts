@@ -1,13 +1,11 @@
 import "./setup-env.ts";
 import { expect, test } from "bun:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { findBend } from "../tools/bend-binary.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
-const version = fs.readFileSync(path.join(ROOT, "BEND_VERSION"), "utf8").trim();
-const toolchain = path.join(os.homedir(), `projects/.toolchains/bend-${version}/bin/bend`);
-const bend = process.env.BEND ? Bun.which(process.env.BEND) : (Bun.which(toolchain) ?? Bun.which("bend"));
+const bend = findBend();
 
 test.skipIf(!bend)(
   "native comparison executes the strict argument of a call with runtime inputs",

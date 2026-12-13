@@ -5,8 +5,9 @@
 #
 # REGEX_SRC     a directory whose regex.bend and fold.bend are used, in place of
 #               the BendHub package at the version rx.bend imports
-# BEND          the bend binary, 2.0.40 or later (default: the toolchain of the
-#               version in BEND_VERSION, else bend on PATH)
+# BEND          the bend binary, 2.0.40 or later (set it to pin one; unset,
+#               tools/bend-binary.sh finds the version BEND_VERSION names under
+#               $BEND_TOOLCHAINS, else bend on PATH)
 # BEND_EMIT_CL  a bend-emit-cl checkout for the Common Lisp lane (default: the one
 #               this directory is in); --no-cl leaves the lane out
 set -euo pipefail
@@ -14,8 +15,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 OUT=$HERE/out
 export BEND_NO_TELEMETRY=1
-pinned=$BEND_TOOLCHAINS/bend-$(cat "$ROOT/BEND_VERSION" 2>/dev/null)/bin/bend
-if [ -n "${BEND:-}" ]; then bend=$BEND; elif [ -x "$pinned" ]; then bend=$pinned; else bend=bend; fi
+bend=$(sh "$ROOT/tools/bend-binary.sh") || bend=bend
 
 seed=1 short=20000 medium=20000 long=3000 cl=1
 while [ $# -gt 0 ]; do
@@ -24,7 +24,7 @@ while [ $# -gt 0 ]; do
     --medium) medium=$2; shift 2 ;;
     --long) long=$2; shift 2 ;;
     --no-cl) cl=; shift ;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) seed=$1; shift ;;
   esac

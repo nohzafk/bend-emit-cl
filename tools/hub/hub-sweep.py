@@ -45,7 +45,8 @@ then removes the copies. Delete run/ to compare units again without re-emitting 
 Repeat --unit PACKAGE FILE for an exact replay against this index. Fresh results go under
 <work-dir>/replay-*/. The exit status reflects the compile sweep in either mode.
 
-BEND   the bend binary (default: the one BEND_VERSION names under $BEND_TOOLCHAINS,
+BEND   the bend binary (default: $BEND if set; else $BEND_TOOLCHAINS/bend-<v>/bin/bend,
+       <v> from the --emitter checkout's BEND_VERSION, when that file is executable;
        else bend on PATH)
 SBCL   the sbcl binary (default: sbcl on PATH)
 """
@@ -117,6 +118,20 @@ LISP = r"""
 def read(path: str) -> str:
     with open(path) as f:
         return f.read()
+
+
+def find_bend(root: str) -> str | None:
+    """The bend binary: $BEND if set; else $BEND_TOOLCHAINS/bend-<root's BEND_VERSION>/bin/bend,
+    when that file is executable; else bend on PATH."""
+    if os.environ.get("BEND"):
+        return os.environ["BEND"]
+    toolchains = os.environ.get("BEND_TOOLCHAINS")
+    if toolchains:
+        version = read(os.path.join(root, "BEND_VERSION")).strip()
+        pinned = os.path.join(toolchains, f"bend-{version}", "bin", "bend")
+        if os.access(pinned, os.X_OK):
+            return pinned
+    return shutil.which("bend")
 
 
 def get(url: str) -> bytes:
@@ -397,10 +412,7 @@ def main() -> int:
     if not os.path.exists(emit):
         print(f"no {emit}: --emitter is not a bend-emit-cl checkout", file=sys.stderr)
         return 2
-    pinned = os.path.expanduser(
-        f"$BEND_TOOLCHAINS/bend-{read(os.path.join(a.emitter, 'BEND_VERSION')).strip()}/bin/bend"
-    )
-    bend = os.environ.get("BEND") or (pinned if os.path.exists(pinned) else "bend")
+    bend = find_bend(a.emitter) or "bend"
     sbcl = os.environ.get("SBCL", "sbcl")
 
     meta, pure = catalog(work, a.refresh)

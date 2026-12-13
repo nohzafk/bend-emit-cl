@@ -5,8 +5,9 @@
 # --arena emits the Common Lisp lane with the emitter's --arena.
 # KIT           a bend-kit checkout whose packages are measured, in place of the
 #               BendHub packages at the versions each core.bend imports
-# BEND          bend binary (default: the one BEND_VERSION names under
-#               $BEND_TOOLCHAINS, else bend on PATH)
+# BEND          bend binary (set it to pin one; unset, tools/bend-binary.sh
+#               finds the version BEND_VERSION names under $BEND_TOOLCHAINS,
+#               else bend on PATH)
 # BEND_EMIT_CL  bend-emit-cl checkout (default: the one this directory is in)
 set -euo pipefail
 trap 'exit 2' ERR
@@ -14,8 +15,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 OUT=$HERE/bench-out
 export BEND_NO_TELEMETRY=1
-pinned=$BEND_TOOLCHAINS/bend-$(cat "$ROOT/BEND_VERSION" 2>/dev/null)/bin/bend
-if [ -n "${BEND:-}" ]; then bend=$BEND; elif [ -x "$pinned" ]; then bend=$pinned; else bend=bend; fi
+bend=$(sh "$ROOT/tools/bend-binary.sh") || bend=bend
 
 fail() { echo "$*" >&2; exit 2; }
 reps=7 only=() mode=heap arena=()
@@ -23,7 +23,7 @@ while [ $# -gt 0 ]; do
   case $1 in
     --reps) [ $# -ge 2 ] || fail "--reps needs a positive integer"; reps=$2; shift 2 ;;
     --arena) mode=arena; arena=(--arena); shift ;;
-    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
     -*) fail "unknown argument $1" ;;
     *) only+=("$1"); shift ;;
   esac

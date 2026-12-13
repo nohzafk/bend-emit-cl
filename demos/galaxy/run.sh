@@ -2,7 +2,13 @@
 # Emit the core and the handshake, run the proof gate, serve the page.
 set -e
 cd "$(dirname "$0")"
-export PATH="$BEND_TOOLCHAINS/bend-$(cat ../../BEND_VERSION)/bin:$PATH" BEND_NO_TELEMETRY=1
+# the bend binary, by tools/bend-binary.sh; its directory comes first on PATH, so that
+# `bend`, and `bend-check` which runs it, find it
+bend=$(sh ../../tools/bend-binary.sh) || bend=
+case $bend in
+  */*) PATH=$(dirname "$bend"):$PATH ;;
+esac
+export PATH BEND_NO_TELEMETRY=1
 [ -d node_modules/three ] || bun install
 bun ../../src/cli.js galaxy.bend out >/dev/null
 bun ../../src/cli.js handshake.bend out >/dev/null

@@ -28,7 +28,7 @@ bun tools/typecheck.ts
 
 # bend's native build is the reference: without bend the comparison has not run, which fails, unless
 # SKIP_CONFORMANCE=1 asks to skip it; the last line then says so.
-if [ "$SKIP_CONFORMANCE" = 1 ] || ! { [ -n "$BEND" ] || [ -x "$BEND_TOOLCHAINS/bend-$(cat BEND_VERSION)/bin/bend" ] || command -v bend >/dev/null 2>&1; }; then
+if [ "$SKIP_CONFORMANCE" = 1 ] || ! sh tools/bend-binary.sh > /dev/null; then
   echo "==> unit & SBCL compilation/runtime tests"
   bun test/unit.ts
   echo "==> conformance tests (Bend vs SBCL)"
@@ -37,7 +37,7 @@ if [ "$SKIP_CONFORMANCE" = 1 ] || ! { [ -n "$BEND" ] || [ -x "$BEND_TOOLCHAINS/b
     echo "==> checks passed; conformance NOT RUN"
     exit 0
   fi
-  echo "bend not found: set BEND or install bend $(cat BEND_VERSION); SKIP_CONFORMANCE=1 skips the comparison"
+  echo "bend not found: set BEND, set BEND_TOOLCHAINS to a directory holding bend-$(cat BEND_VERSION), or install bend; SKIP_CONFORMANCE=1 skips the comparison"
   exit 1
 fi
 

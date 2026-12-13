@@ -6,8 +6,9 @@
 #
 # KIT           a bend-kit checkout whose hash/hash.bend is measured, in place of
 #               the BendHub package at the version hx.bend imports
-# BEND          the bend binary (default: the one BEND_VERSION names under
-#               $BEND_TOOLCHAINS, else bend on PATH)
+# BEND          the bend binary (set it to pin one; unset, tools/bend-binary.sh
+#               finds the version BEND_VERSION names under $BEND_TOOLCHAINS,
+#               else bend on PATH)
 # BEND_EMIT_CL  a bend-emit-cl checkout (default: the one this directory is in)
 # CL_LIBS       a .qlot directory holding Ironclad and what it depends on
 #               (default: bench/.qlot, which `qlot install` in bench/ fills)
@@ -16,8 +17,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 OUT=$HERE/bench-out
 export BEND_NO_TELEMETRY=1
-pinned=$BEND_TOOLCHAINS/bend-$(cat "$ROOT/BEND_VERSION" 2>/dev/null)/bin/bend
-if [ -n "${BEND:-}" ]; then bend=$BEND; elif [ -x "$pinned" ]; then bend=$pinned; else bend=bend; fi
+bend=$(sh "$ROOT/tools/bend-binary.sh") || bend=bend
 
 reps=7
 while [ $# -gt 0 ]; do

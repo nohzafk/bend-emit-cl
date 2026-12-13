@@ -69,7 +69,7 @@ SipHash uses 64-bit arithmetic.
 | | default | override |
 |---|---|---|
 | hash package | `bend-kit-hash@0.3.2.0` from BendHub, as imported by `hx.bend` | `KIT=<bend-kit checkout>` |
-| bend | `$BEND_TOOLCHAINS/bend-<v>/bin/bend` for the version in this repository's `BEND_VERSION`, else `bend` on `PATH` | `BEND=<binary>` |
+| bend | `$BEND` if set; else `$BEND_TOOLCHAINS/bend-<v>/bin/bend`, `<v>` from this repository's `BEND_VERSION`; else `bend` on `PATH` | `BEND=<binary>` pins one binary; `BEND_TOOLCHAINS=<dir>` names the directory of `bend-<v>` builds |
 | emitter | the bend-emit-cl checkout containing `bench/` | `BEND_EMIT_CL=<checkout>` |
 | Ironclad and its dependencies | `bench/.qlot`, from the Quicklisp dist pinned by `bench/qlfile.lock` | `CL_LIBS=<a .qlot directory>` |
 

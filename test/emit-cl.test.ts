@@ -23,6 +23,7 @@ const cursorTwins = (text: string) =>
 import type { Form } from "../src/codegen/def-text.ts";
 import { sx_parse, sx_unreadable } from "../src/codegen/lisp-forms.ts";
 import { C } from "../src/context.ts";
+import { findBend } from "../tools/bend-binary.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const FIXTURES = path.join(ROOT, "test/fixtures");
@@ -1580,9 +1581,7 @@ def answer(xs: List<&2, U32>) -> U32:
     const c = await sbclEval(compile);
     expect(c.code, c.err + "\n" + c.out).toBe(0);
     expect(c.out).toContain("WARNINGS=0 W=NIL F=NIL");
-    const version = fs.readFileSync(path.join(ROOT, "BEND_VERSION"), "utf8").trim();
-    const toolchain = path.join(os.homedir(), "projects/.toolchains/bend-" + version, "bin/bend");
-    const bend = process.env.BEND ?? (fs.existsSync(toolchain) ? toolchain : "bend");
+    const bend = findBend() ?? "bend";
     const b = await runCmd([bend, path.join(FIXTURES, "cells_dep.bend")]);
     expect(b.code, b.err + "\n" + b.out).toBe(0);
     expect(b.out.trim()).toBe("5718072");

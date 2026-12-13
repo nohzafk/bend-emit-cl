@@ -29,9 +29,9 @@ lane's clock. To measure another released version, change the package import in
 both `core.bend` and `bench.bend`. `KIT=<bend-kit checkout>` instead copies the
 checkout's package files into the build directory and rewrites both imports there.
 
-The default Bend binary is `$BEND_TOOLCHAINS/bend-<v>/bin/bend` for the
-version in this repository's `BEND_VERSION`, else `bend` on `PATH`. Set
-`BEND=<binary>` to override it. The emitter defaults to the bend-emit-cl checkout
+`BEND=<binary>` pins the Bend binary. Without it, `BEND_TOOLCHAINS=<dir>` names a
+directory of `bend-<v>` builds, and the one for this repository's `BEND_VERSION` is
+used; with neither, `bend` on `PATH` runs. The emitter defaults to the bend-emit-cl checkout
 containing `bench/`; `BEND_EMIT_CL=<checkout>` measures another checkout, one run at a time. The tool also needs
 Bun, SBCL, and Python 3. Build and run output stays under the ignored `bench-out/`
 directory.

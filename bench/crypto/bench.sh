@@ -8,8 +8,9 @@
 #
 # COLLECTIONS   a copy of bend-collections whose src/ is measured, in place of
 #               the BendHub package at the version cx.bend imports
-# BEND          the bend binary (default: the one BEND_VERSION names under
-#               $BEND_TOOLCHAINS, else bend on PATH)
+# BEND          the bend binary (set it to pin one; unset, tools/bend-binary.sh
+#               finds the version BEND_VERSION names under $BEND_TOOLCHAINS,
+#               else bend on PATH)
 # BEND_EMIT_CL  a bend-emit-cl checkout (default: the one this directory is in)
 # CL_LIBS       a .qlot directory holding Ironclad and what it depends on
 #               (default: bench/.qlot, which `qlot install` in bench/ fills)
@@ -18,8 +19,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 OUT=$HERE/bench-out
 export BEND_NO_TELEMETRY=1
-pinned=$BEND_TOOLCHAINS/bend-$(cat "$ROOT/BEND_VERSION" 2>/dev/null)/bin/bend
-if [ -n "${BEND:-}" ]; then bend=$BEND; elif [ -x "$pinned" ]; then bend=$pinned; else bend=bend; fi
+bend=$(sh "$ROOT/tools/bend-binary.sh") || bend=bend
 case $bend in
   */*) bend=$(cd "$(dirname "$bend")" && pwd)/$(basename "$bend") ;;
 esac
@@ -29,7 +29,7 @@ reps=7 only=()
 while [ $# -gt 0 ]; do
   case $1 in
     --reps) [ $# -ge 2 ] || fail "--reps needs a positive integer"; reps=$2; shift 2 ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     -*) fail "unknown argument $1" ;;
     *) only+=("$1"); shift ;;
   esac
