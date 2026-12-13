@@ -34,7 +34,7 @@ export interface Limits {
   round: number; // the most weight, with the inline defs it calls put in, of a def a loop expands in its rounds
   states: number; // the fewest arms of a match on a word that make its arms rounds of their own
 }
-// Chosen on host-app's image against the limits in characters of the printed body that these replace
+// Chosen on a host application's 81-module image against the limits in characters of the printed body that these replace
 // (400, 1200, 30000, 8000): the lowest size at which no workload of the scoreboard is slower.
 // round: at 60 bend-kit's SipHash round stays a call (its hash of 16 MB: 14.9 ms); at 120 it is expanded (9.8 ms).
 export const LIMITS: Limits = { size: 24, exp: 96, caller: 1800, huge: 480, round: 120, states: 3 };

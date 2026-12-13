@@ -16,11 +16,11 @@ Instead of targeting `Bend -> Coalton -> CL -> SBCL`, we treated Coalton as a re
 2. **No `is Type` linear cell reuse**: Coalton ADTs are immutable/shared, losing in-place record reuse (`src/pass/reuse.ts`).
 3. **No `cl:values` multi-value unboxing**: Coalton functions return single values and wrap curried functions in `FUNCTION-ENTRY` objects, whereas `bend-emit-cl`'s `products`, `sums`, and `cursor` passes rely on SBCL multiple values for 0-byte allocation.
 4. **No Bend-specific control-flow passes**: `loops` (heap frames, forward list cells, string buffers), `sink`, and `tails` (CPS `ftype` widening) are specific to Bend's semantics and runtime.
-5. **Compile-time overhead**: running Coalton's type checker over ~38,000 generated functions in `host-app` would duplicate frontend checking Bend 2 already completed.
+5. **Compile-time overhead**: running Coalton's type checker over ~38,000 generated functions in a host application's 81-module image would duplicate frontend checking Bend 2 already completed.
 
-### Step 0 census across `host-app`, benchmarks, and BendHub
+### Step 0 census across a host image, benchmarks, and BendHub
 
-Before writing any code, [`tools/coalton-step0.ts`](../tools/coalton-step0.ts) surveyed the post-pass Value IR across `host-app`'s 81-module image, all 6 local benchmarks, and 158 pure BendHub packages (549 valid units, 616 non-`spec` files):
+Before writing any code, a past survey script (`tools/coalton-step0.ts`, since removed) surveyed the post-pass Value IR across a host application's 81-module image, all 6 local benchmarks, and 158 pure BendHub packages (549 valid units, 616 non-`spec` files):
 
 | Target | Live defs | Live HOF calls (`Apply`) | Poly calls (`concrete`) | `Some` Makes (`concrete` / `any`) | Fieldless Enum Matches | Param ADT Makes |
 |---|---:|---:|---:|---:|---:|---:|
@@ -38,7 +38,7 @@ Before writing any code, [`tools/coalton-step0.ts`](../tools/coalton-step0.ts) s
    - `None` stays a frozen empty `defstruct` singleton `+none+`. Whenever static IR type `T` cannot inhabit `none` or `$some-box`, `Some{x}` emits `x` directly (**0 bytes allocated**); nested `Maybe` and `any` wrap `none`/`$some-box` in an internal frozen `$some-box`. `(deftype bend-some () '(not none))` and inline helpers preserve host compatibility.
    - **Measured result**: eliminated **182.7 MB** (`-14.6%`) on `regex` 20,000 short cases (wall time `-7.4%`, 280.8 -> 259.9 ms) and **96.6 MB** (`-14.4%`) on 5,000 medium cases (`-6.5%`), while shrinking whole-image FASLs by **359 KB (`-1.18%`)** with zero new compiler notes.
 2. **Fieldless sums as fixnums (`0 .. K-1`)**:
-   - All pure fieldless ADTs lower to immediate fixnums `0 .. K-1` in declaration order (71 ADTs in `host-app`), testing `(eql x <k>)` and declaring `:type <adt>` slots with default `0`, while keeping `+<ctor>+`, `<ctor>-p`, `make-<ctor>`, and `(deftype <ctor> () '(eql <k>))` for host code.
+   - All pure fieldless ADTs lower to immediate fixnums `0 .. K-1` in declaration order (71 ADTs in the host image), testing `(eql x <k>)` and declaring `:type <adt>` slots with default `0`, while keeping `+<ctor>+`, `<ctor>-p`, `make-<ctor>`, and `(deftype <ctor> () '(eql <k>))` for host code.
 3. **Struct sealing (`sb-ext:freeze-type`) & load-time globals (`sb-ext:define-load-time-global`)**:
    - Every emitted `defstruct` and runtime struct is sealed with `sb-ext:freeze-type` (including under `--debug` so debug builds keep identical layout/checks). Nullary singletons and runtime constants use typed `define-load-time-global` (not `defglobal`, which evaluates at compile time before the file's structs exist).
    - **Combined result (fixnum enums + sealing + load-time globals)**: whole-image FASL size dropped by **1.91 MB (`-6.36%`)**, SBCL build time improved across every round, `toml parse` dropped from **8.50 ms to 6.61 ms (`0.78x`)**, `regex` 20k short dropped to **255.5 ms**, and `wire` dropped from 0.56 to 0.50 ms.

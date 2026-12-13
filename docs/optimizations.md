@@ -69,7 +69,7 @@ Generated lookup tables (BendHub's Unicode tables, bend-kit's case folding) are 
 - **Rule**: a def whose body is the call of such a node with `U32.is_lt(p, K)`, `p` one of its U32 parameters, and its parameters in order is a root. The tree under it is walked into a sorted list of intervals of `p`, one leaf each, equal neighbours merged, equal leaves numbered once. The root becomes a binary search in a vector of the intervals' starts, which reads the leaf's number from a second vector.
 - **Leaves**: a closed leaf the printer writes as a number, a string, `nil`, `t` or conses of those is read from a third vector (a list there is one list every call returns: no pass writes into a cell it did not make). A leaf that reads the parameters is evaluated as the tree evaluated it, found by halving the leaves' numbers.
 - **Limits**: a call in an arm to a node of the tree's arity that compares another parameter (a tree on another key, as `comp` goes from `b` to `a`) is a leaf; any other call of such a node, with the parameters changed or out of order, leaves the tree as it is. A tree of fewer than 8 intervals stays as it is. A node no def left calls and that has no public entry is not emitted, so the pass shrinks a module only where its nodes have no entries (an `importOnly` module).
-- **Measured effect** (host-app's image, SBCL 2.6.11): Unicode `gc` (4,143 nodes) and regex folding `others` (585 nodes) become 2 searches; the saved core went from 78.1 MB to 73.5 MB.
+- **Measured effect** (the host image, SBCL 2.6.11): Unicode `gc` (4,143 nodes) and regex folding `others` (585 nodes) become 2 searches; the saved core went from 78.1 MB to 73.5 MB.
 
 ### Mutual Tail-Loop Merging (`src/pass/merge.ts`, `--report loop`)
 
@@ -84,7 +84,7 @@ Bend expresses conditionals via `match`, so idioms like `find.pick(String.eq(n, 
   - arguments read on every path are bound ahead of the body in argument order (allowing a self-call like `join(walk(right), walk(left))` to become a heap frame later);
   - arguments read on some paths are placed at their single read (declined if read twice on a path or inside a lambda).
 - If a sunk helper immediately calls a literal lambda argument (`List.any.if(u => ..., f(h))`), `applied` beta-reduces it with zero closure allocation.
-- Up to 16 helper expansions per definition. On `host-app`'s 81-module image, `sink` applies to 271 defs, turning 44 into tail loops.
+- Up to 16 helper expansions per definition. On a host application's 81-module image, `sink` applies to 271 defs, turning 44 into tail loops.
 
 ### Product Unboxing (`src/pass/products.ts`, `--report pairs`)
 
@@ -109,7 +109,7 @@ Pure Bend state machines often carry a sum-typed state across loop rounds, alloc
 - Gives the loop a twin taking `(tag, slot_0, ..., slot_k)` as separate parameters, where `tag` is the constructor's integer index and fields share slots by kind (`Nat`, `U32`, `Char` each have dedicated typed slots; other fields share slots typed with their common type if every constructor fills them, or `t` otherwise; unused slots carry `0`).
 - Helper defs returning the next state get `$mv`-style twins returning `(values tag slots...)`.
 - **Limits**: at most 6 field slots besides `tag`, 4 twins per def, 12 restart attempts. Only splits a parameter that at least one round constructs anew (walk-only loops are untouched), and never splits a sum that escapes whole, enters another constructor, or is captured by a closure. `Maybe` and `List` are excluded.
-- **Measured effect** (SBCL 2.6.10, M3 Max): JSON `parse.bytes` dropped from 7.95 ms / 35.4 MB to 7.29 ms / 16.8 MB (matching a hand-written loop's 16.7 MB); JSON `encode.bytes` allocation dropped 6.3 -> 4.1 MB; CSV `parse` 21.6 -> 20.3 MB; 17 loops split in `host-app`'s image (+0.68% FASL).
+- **Measured effect** (SBCL 2.6.10, M3 Max): JSON `parse.bytes` dropped from 7.95 ms / 35.4 MB to 7.29 ms / 16.8 MB (matching a hand-written loop's 16.7 MB); JSON `encode.bytes` allocation dropped 6.3 -> 4.1 MB; CSV `parse` 21.6 -> 20.3 MB; 17 loops split in the host image (+0.68% FASL).
 
 ### Bounded Stack Recursion (`src/pass/bounded.ts`, `--report frames`, `BEND_EMIT_BOUNDED=0`)
 
@@ -117,7 +117,7 @@ A non-tail self-recursive def that matches on a `Nat` fuel parameter and passes 
 
 - Emits a stack-recursive twin `<def>$st` allocating zero heap frames, while the original def remains a heap-frame loop for computed/large fuels and external callers.
 - **Safety guard**: generated only when the body is `<= 200` nodes and no reachable def applies a closure, calls the def again, or calls another `$st` twin — guaranteeing bounded stack nesting (worst-case body measured at 1.5 KB/level, 2.9 KB under `--debug`).
-- **Measured effect**: regex 20,000 short cases dropped from 286 ms / 1,446 MB to 274 ms / 1,253 MB; 5,000 medium cases from 150 ms to 138 ms (+0.03% FASL on `host-app`).
+- **Measured effect**: regex 20,000 short cases dropped from 286 ms / 1,446 MB to 274 ms / 1,253 MB; 5,000 medium cases from 150 ms to 138 ms (+0.03% FASL on the host image).
 
 ### IR-Weighted & Per-Round Inlining (`src/pass/inline.ts`)
 
@@ -143,7 +143,7 @@ Decides SBCL inline proclamations from post-specialization value-phase IR weight
 `loopsCl` transforms eligible single-def machine bodies in priority order:
 
 1. **Forward string buffer loops (`--report fwd`, `buffer-loop`)**: a def whose recursive ends prepend characters or strings onto a single self-call writes pieces in output order into a growable buffer (`bfwd-con` / `bfwd-cat` in [`src/codegen/forward-string-runtime.ts`](../src/codegen/forward-string-runtime.ts)) and appends the base case at exit. Runs Markdown `to_html` (35 KB) in ~4 ms on a 1 MiB control stack.
-2. **Forward-linked `List` cell loops (`--report frames`, `collect-loop`)**: a single-value `List`-returning def whose every non-tail self-call has only a `cons` cell in front of it (`x <> f(t)` with `x` free of self-calls and no rest-of-round continuation) allocates `(cons x nil)` on each round and links it onto the tail pointer — zero heap frames. On `bench/crypto` Poly1305 (1 MiB), this cut runtime from ~290 ms / 2,096 MB to 105.5 ms / 785 MB, and converted 107 defs in `host-app`.
+2. **Forward-linked `List` cell loops (`--report frames`, `collect-loop`)**: a single-value `List`-returning def whose every non-tail self-call has only a `cons` cell in front of it (`x <> f(t)` with `x` free of self-calls and no rest-of-round continuation) allocates `(cons x nil)` on each round and links it onto the tail pointer — zero heap frames. On `bench/crypto` Poly1305 (1 MiB), this cut runtime from ~290 ms / 2,096 MB to 105.5 ms / 785 MB, and converted 107 defs in the host image.
 3. **Heap-frame loops (`--report frames`, `frame-loop`)**: remaining non-tail self-calls along always-evaluated paths (including `let`-bound self-calls like `b = f(right)` followed by a continuation) push only their continuation's free variables onto a heap frame list `$k`, jump to `:loop`, and unwind in reverse order on return. Handles multiple return values and multi-site continuations.
 4. **Reverse string builder loops (`toBuilder`, `--report build`)**: a plain tail loop whose jumps prepend characters onto an accumulator via `(bstr-con c acc)` (read nowhere else until return) switches to a back-filled growable buffer (`bsb-con` / `bsb-done`), starting at `""` (0 bytes if unused) and preserving evaluation order and `bstr-store` retention bounds. Cut JSON `to_string` + flatten from 15.6 ms to 1.9 ms.
 
@@ -162,11 +162,11 @@ At `safety 1`, SBCL checks the return value of a tail call whenever the caller's
 
 - `tailsCl` marks any def that ends in a closure call, a call to a marked def, or a call on a tail-call cycle whose callee has a different declared return type.
 - Marked defs emit `*` as their `defbend` return type (note: `(values t &optional)` still emits a single-value count check) and strip outer `(the ...)` wrappers from tail calls; non-tail callers wrap calls to marked defs in `(the <ty> ...)`. Public entries keep their full `ftype`.
-- Keeps CPS programs (`test/fixtures/tails.bend`, 1,000,000 continuations) in O(1) stack. Marks 80 defs in `host-app` (+0.03% FASL, 1.00x median time).
+- Keeps CPS programs (`test/fixtures/tails.bend`, 1,000,000 continuations) in O(1) stack. Marks 80 defs in the host image (+0.03% FASL, 1.00x median time).
 
 ### Field-Read Typing & SBCL Hardening
 
-- **`readTy` annotations**: SBCL cannot infer element types from `car`, `cdr`, `svref`, pair accessors, untyped struct slots, frame-loop saved vars, or `:shared-slots` mutual loop slots. Wrapping those reads in `(the <readTy> ...)` for scalars, lists, vectors, pairs, functions, fixnum enums, and single-constructor structs dropped `host-app`'s `speed 3` compiler notes from **1,460 to 257** (+0.15% FASL).
+- **`readTy` annotations**: SBCL cannot infer element types from `car`, `cdr`, `svref`, pair accessors, untyped struct slots, frame-loop saved vars, or `:shared-slots` mutual loop slots. Wrapping those reads in `(the <readTy> ...)` for scalars, lists, vectors, pairs, functions, fixnum enums, and single-constructor structs dropped the host image's `speed 3` compiler notes from **1,460 to 257** (+0.15% FASL).
 - **Per-file optimization policy**: every emitted file carries its own `(declaim (optimize ...))` because SBCL scopes `declaim optimize` to the compilation unit.
 
 ---
@@ -177,15 +177,15 @@ The following optimizations were analyzed or prototyped with measurements and in
 
 | Idea | What was measured / found | Why not built |
 |---|---|---|
-| **Monomorphization & HOF specialization (`mono.ts`)** | Census on `host-app` (`1cd4930`): 43 HOF calls (mostly `:inline` wrappers SBCL already opens), 84 concrete poly calls (mostly one-time table builds + 13 `W64` helpers); 0 HOF calls in `regex`/`json`/`csv`/`hash`/`crypto`. Real targets live in untimed BendHub packages (`gralha-text-scan`, `stelliferous`). | No timed workload can show a gain; see [Influences — Coalton](influences.md#1-coalton-static-compiler-techniques-on-top-of-sbcl). |
+| **Monomorphization & HOF specialization (`mono.ts`)** | Census on the host image (`1cd4930`): 43 HOF calls (mostly `:inline` wrappers SBCL already opens), 84 concrete poly calls (mostly one-time table builds + 13 `W64` helpers); 0 HOF calls in `regex`/`json`/`csv`/`hash`/`crypto`. Real targets live in untimed BendHub packages (`gralha-text-scan`, `stelliferous`). | No timed workload can show a gain; see [Influences — Coalton](influences.md#1-coalton-static-compiler-techniques-on-top-of-sbcl). |
 | **`W64` as a single `(unsigned-byte 64)`** | FNV-1a 64 over 16.7 MB (SBCL 2.6.10): current two-`U32` `cl:values` = 66.3 ms / 0 B; single `U64` fully inlined = 16.8–18.4 ms / 0 B; single `U64` across a non-inlined call = **107.6 ms / 402 MB** (boxed to bignum past 62 bits); two-`U32` with native 64-bit multiply = 34.3–41.6 ms / 0 B. | Crossing any non-inlined boundary boxes 64-bit words to bignums, and special-casing `bend-kit-hash` defs breaks the rule of only knowing `Base` intrinsics. |
 | **Unboxed `Array<U32>` as `(simple-array (unsigned-byte 32) (*))`** | Hand-edited hot paths: regex 20k short = 268 -> 267 ms (1,255 -> 1,168 MB); crypto hashes = ±1%; `xxh32` +6–13%, `siphash13` +6%, others ±2%. | Requires propagating array element types through records/tuples/twins/runtime/arenas for small, narrow gains. |
-| **`sb-ext:truly-the` instead of checked `the`** | `host-app` image benchmark: median 1.00 / 0.99, FASL -0.6% to -0.85%, same compiler notes. | Negligible gain while dropping runtime safety checks against malformed host inputs. |
+| **`sb-ext:truly-the` instead of checked `the`** | Host image benchmark: median 1.00 / 0.99, FASL -0.6% to -0.85%, same compiler notes. | Negligible gain while dropping runtime safety checks against malformed host inputs. |
 | **Literal-argument specialization** | Census: 142 non-inline branch-deciding sites in `image`, 0 unread calls left after `sink`; hand-specialized regex state-machine literals gave median 1.002x across 40 rows. | `sink` and SBCL inlining already fold the profitable cases; state-machine first-round literals barely move runtime. |
 | **Direct jump to literal tag in split-sum loops** | Hand-edited regex `bfind`/`dfab` jumping directly to known state arm instead of loop-head dispatch: 0.92–0.96x on 3 rows (+0.2% FASL), a few percent on batches. | Small gain (~20 ns/round already) vs extra `Loop` complexity; SBCL already compiles `(= tag k)` chains to jump tables. |
 | **List fusion (deforestation)** | Hand-fused Poly1305 (1 MiB) on top of cell loops: 106 -> 55 ms, 785 -> 376 MB. Strict producer->single-consumer count: 31 sites in `image`, 205 in BendHub. | Open future candidate if a crypto/streaming workload warrants cross-def fusion complexity. |
 | **Reverse-accumulated lists linked forward** | Counted on reachable value IR (`image` / BendHub / `bench/text`): 0 / 32 / 0 plain loop accumulators; 3 / 31 / 8 record fields (JSON/TOML/Markdown parsers, ~5% of JSON parse time and 1 MB of 16.8 MB). | Record-field case requires whole-program alias/read analysis across defs for ~5% gain. |
 | **Flat-tree SIMD fold (`sb-simd-neon`)** | Prebuilt flat `U32` sum is ~5x faster than scalar scan, but packing an existing struct tree into a flat array costs **2x more than the original recursive fold** (4.02 ms vs 1.99 ms). | See [Influences — Goose & SIMD](influences.md#flat-tree-simd-fold-experiment). |
 | **Remaining regex gap vs `cl-ppcre`** | 20,000 short cases: 255 ms emitted Lisp vs ~205 ms `cl-ppcre` (vs ~720 ms Bend native). 58% of time is pattern compilation in `bend-kit`'s persistent binary trie (332 MB nodes) and 1,024-entry DFA table allocation. | Algorithmic/data-structure cost inside the Bend regex package itself, not the emitter. |
-| **Loop-converted makers in cell reuse** | `loopsCl` runs before `reuseCells`, so a maker converted into a loop loses its `$r` twin. Checked on `host-app`: 0 twins lost (8 applied, 2 declined before and after). | Supporting it would thread `$cell` through loop slots for 0 observed hits. |
+| **Loop-converted makers in cell reuse** | `loopsCl` runs before `reuseCells`, so a maker converted into a loop loses its `$r` twin. Checked on the host image: 0 twins lost (8 applied, 2 declined before and after). | Supporting it would thread `$cell` through loop slots for 0 observed hits. |
 | **Open minor polish** | Non-word split-sum slots that some constructor leaves empty stay typed `t` (needs per-type dummy value); `sums` does not yet inspect jumps inside `Bool.pick` arms; `collect-loop` for non-`List` constructors requires writable slots. | Low priority; no workload bottleneck observed. |

@@ -6,7 +6,7 @@ This document consolidates `bend-emit-cl`'s memory-management model, what was me
 
 ## 1. Core Finding: Allocation Volume Dominates GC Mechanics
 
-Across real Bend packages (`bend-kit-json`, `bend-kit-markdown`, `bend-kit-csv`, `bend-kit-regex`, and `host-app`'s 81-module image) on ARM64 SBCL 2.6.9–2.6.10, one empirical rule decided almost every memory optimization:
+Across real Bend packages (`bend-kit-json`, `bend-kit-markdown`, `bend-kit-csv`, `bend-kit-regex`, and a host application's 81-module image) on ARM64 SBCL 2.6.9–2.6.10, one empirical rule decided almost every memory optimization:
 
 > **The cost is the bytes a core allocates, not how they are freed.**
 
@@ -40,7 +40,7 @@ Because `@unsafe` definitions can bypass Bend's affine checks, `dup_check` rejec
 
 ### Decision
 
-- **`--arena` stays an opt-in manual flag.** It is off by default and `host-app` does not use it.
+- **`--arena` stays an opt-in manual flag.** It is off by default and the measured host image does not use it.
 - **No automatic arena selection (`--arena=auto`).** Static types can soundly prove where an arena *cannot* pay, but where types admit one, the measured gain on thunk-free code is only **0–8%**, and a 4x larger nursery beats it on every measured workload without changing generated code or risking fatal arena overflow.
 
 ### What `--arena` does
@@ -113,7 +113,7 @@ Takeaways:
 
 - **Fatal process exit on ARM64**: outgrowing `*arena-extensions*` or entering an arena while one is active kills the SBCL process.
 - **Conditions & handlers**: any condition or object allocated by a `handler-bind` handler or debugger inside an arena call lives in that arena and must not survive `arena-reclaim` (allocate them inside `sb-vm:without-arena` if needed).
-- **Pointer-checker hang**: `*arena-check*` checks `sb-vm:c-find-heap->arena` before rewind (it sees nothing after rewind), is too slow for benchmarks, and hangs in `host-app`'s multithreaded harness (root cause unknown).
+- **Pointer-checker hang**: `*arena-check*` checks `sb-vm:c-find-heap->arena` before rewind (it sees nothing after rewind), is too slow for benchmarks, and hangs in a host application's multithreaded harness (root cause unknown).
 - **Heap-to-arena caches**: any side-effecting cache on a heap object (like caching a flattened `bstr-cat` rope) must switch out of the arena before allocating.
 
 ---

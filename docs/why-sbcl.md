@@ -11,7 +11,7 @@
 
 Suppose you are building a long-lived system whose core decisions must be right for *every* input, not just the inputs your test suite happened to cover: turn state machines, tool-vetting and permission logic, streaming wire codecs, regular-expression engines, context folding, and component activation/undo laws.
 
-[Bend 2](https://github.com/HigherOrderCO/Bend) is unusually well suited for writing those decisions. It has dependent types, kernel-checked proofs, termination checking, and Quantitative Type Theory (QTT) erasure so proofs and type parameters vanish at compile time.
+[Bend 2](https://github.com/bendlang/bend) is unusually well suited for writing those decisions. It has dependent types, kernel-checked proofs, termination checking, and Quantitative Type Theory (QTT) erasure so proofs and type parameters vanish at compile time.
 
 Bend 2 already ships two execution paths:
 

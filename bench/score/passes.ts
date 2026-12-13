@@ -3,7 +3,7 @@
 // <id>.report for each module, the lines the emitter prints with --report:
 //   <pass> <Bend def> [<Lisp name>]: applied[, <detail>]
 //   <pass> <Bend def> [<Lisp name>]: declined: <condition>
-// (host-app's harness/gen/emit-all.ts --report <dir> writes such a directory.)
+// (a host's generator that runs the emitter with --report <dir> writes such a directory.)
 // Prints a table, tab-separated:
 //   (no flag)     pass  applied  declined            one row per pass, and a TOTAL
 //   --by-module   module  pass  applied  declined    one row per module and pass that has lines

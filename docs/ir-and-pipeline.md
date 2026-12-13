@@ -130,7 +130,7 @@ The pass family split — **calling-convention specialization (`P`: `pairs`, `pe
 
 Standalone emission (`bend-emit-cl core.bend outdir`) bundles the runtime, reachable Base definitions, and every transitive import into one self-contained `.lisp` file and package.
 
-For systems embedding dozens of proved Bend cores in one SBCL image (such as `host-app`, which hosts 81 modules), `bend-emit-cl --image <manifest> <outdir>` compiles the entire image in one run while emitting one `.lisp` file and Lisp package per Bend module, one file for `Base`, and a shared `runtime.lisp`.
+For a host program that embeds dozens of proved Bend cores in one SBCL image (81 modules in the measured case), `bend-emit-cl --image <manifest> <outdir>` compiles the entire image in one run while emitting one `.lisp` file and Lisp package per Bend module, one file for `Base`, and a shared `runtime.lisp`.
 
 ### Why whole-image analysis replaced per-module interfaces (`--iface`)
 
@@ -158,7 +158,7 @@ Earlier versions emitted one module at a time using serialized interface files a
 
 ### Whole-image emission cost
 
-Measured on `host-app`'s 81-module image (~36,000 defs) with Bun 1.4.5 on Apple M3 Max (36 GB RAM):
+Measured on a host application's 81-module image (~36,000 defs) with Bun 1.4.5 on Apple M3 Max (36 GB RAM):
 - **Wall time**: ~7.3 s without `--report`, ~8.4 s with `--report`.
 - **Live memory**: ~1.5 GB total (0.5 GB checked Bend book, 0.8 GB flattened terms, 0.2 GB two-phase IR); peak RSS is 4.4–4.8 GB due to JavaScriptCore heap headroom (`BUN_JSC_forceRAMSize` can cap peak RSS to ~2.6 GB at ~30% extra time).
 
@@ -168,7 +168,7 @@ Measured on `host-app`'s 81-module image (~36,000 defs) with Bun 1.4.5 on Apple 
 
 ### `defbend` and loop macros
 
-Every emitted function is a single `defbend` macro form (defined in [`src/runtime/runtime.ts`](../src/runtime/runtime.ts)) rather than separate `declaim ftype`, comment, `defun`, and `declare type` forms. This reduced `host-app`'s emitted Lisp text from 19.0 MB to 14.5 MB while expanding to the exact same SBCL declarations:
+Every emitted function is a single `defbend` macro form (defined in [`src/runtime/runtime.ts`](../src/runtime/runtime.ts)) rather than separate `declaim ftype`, comment, `defun`, and `declare type` forms. This reduced a host application's emitted Lisp text from 19.0 MB to 14.5 MB while expanding to the exact same SBCL declarations:
 
 ```lisp
 (defbend ($without (:from "without" "agenda:163")) ((_k_0 bend-nat) (_items_0 list)) list

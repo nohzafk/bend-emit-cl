@@ -30,7 +30,7 @@ package:
 | `bend.hub.0x6326….bytes` | bend-kit-bytes | 159 KB |
 | `bend.hub.0x4eed….int` | bend-kit-int | 176 KB |
 
-Calling it looks like this (from host-app's check Z1):
+Calling it looks like this (from a host application's check Z1):
 
 ```lisp
 (let* ((re (bend.kit.regex.regex:bend-compile "(?i)(\\p{Lu}+)k-(\\d+)"))
