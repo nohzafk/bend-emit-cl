@@ -61,7 +61,7 @@ jobs:
           echo "BEND_NO_TELEMETRY=1" >> "$GITHUB_ENV"
 
       # one unit test runs the hub sweep's pytest through uv
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
 
       - name: style
         run: bun tools/check-style.ts
