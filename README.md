@@ -164,7 +164,7 @@ On top of the ecosystem sweep, [`test/conformance.ts`](./test/conformance.ts) an
 `bend-emit-cl` ships as a zero-dependency Bun CLI package (with the pinned Bend 2 frontend bundled in the package):
 
 ```sh
-# Run directly without downloading the source repo (once published to npm)
+# Run directly without downloading the source repo
 bunx bend-emit-cl hello.bend ./dist
 
 # Or install the CLI globally

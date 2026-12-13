@@ -165,7 +165,7 @@
 `bend-emit-cl` 是零运行时依赖的独立 Bun CLI 包（内部已打包锁定版本的 Bend 2 前端）：
 
 ```sh
-# 无需下载源码，直接通过 bunx 运行（发布到 npm 后可用）
+# 无需下载源码，直接通过 bunx 运行
 bunx bend-emit-cl hello.bend ./dist
 
 # 或全局安装 CLI
