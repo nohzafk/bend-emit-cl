@@ -308,10 +308,14 @@ def walk(n: Nat, a: Nat) -> Nat:
     // aarch64-darwin). "nan" marks a NaN whose sign or payload comes from the C library
     // (asin of a number below -1 is 0xffc00000 there, acos of a NaN flips its sign) or from bend's C
     // compiler (-0 + x and 1 * x of a signalling NaN x give x itself when it folds them): only NaN is checked.
+    // On any other platform its libm and FPU pick other NaN signs (sin of inf is 0xffc00000 on
+    // x86-64 Linux), so there every expected NaN is checked only as a NaN.
+    const exact = process.platform === "darwin" && process.arch === "arm64";
     const lst = (xs: (number | "nan")[]) => `(${xs.map((x) => (x === "nan" ? ":nan" : String(x))).join(" ")})`;
     const script = [
-      "(flet ((fb (u) (bend.f32:from-bits u))",
-      "       (same (e g) (if (eq e :nan) (sb-ext:float-nan-p (bend.f32:from-bits g)) (= e g))))",
+      "(labels ((fb (u) (bend.f32:from-bits u))",
+      `       (nanp (e) (or (eq e :nan) (and ${exact ? "nil" : "t"} (= (ldb (byte 8 23) e) 255) (/= (ldb (byte 23 0) e) 0))))`,
+      "       (same (e g) (if (nanp e) (sb-ext:float-nan-p (bend.f32:from-bits g)) (= e g))))",
       `  (dolist (c '(${F32_UN.map(([a, e]) => `(${a} ${lst(e)})`).join(" ")}))`,
       "    (let ((got (bend.f32:un-ops (fb (first c)))))",
       '      (assert (every #\'same (second c) got) () "un-ops ~a: ~a, bend ~a" (first c) got (second c))))',
