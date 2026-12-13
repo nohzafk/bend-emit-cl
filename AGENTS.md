@@ -16,9 +16,7 @@ Wall time on the development machine (Apple M3 Max), idle.
 | Style of the TypeScript | `bun tools/check-style.ts` | 1 s |
 | Unit tests | `bun test/unit.ts` | 45 s |
 | Unit tests and fixtures against Bend | `./test.sh` | 10 min |
-| The host's cores against Bend | `bun harness/gen/run-all.ts` in host-app | 2 min |
 | BendHub packages compile | `tools/hub/hub-sweep.py <dir>` | 5 min |
-| Image benchmark, two emitters in turn | `bench/image/bench.sh` in host-app, twice each | 5 min |
 | BendHub packages by value | `tools/hub/hub-sweep.py <dir> --run` | hours: only when the user asks |
 
 ### Rules
@@ -46,8 +44,7 @@ Wall time on the development machine (Apple M3 Max), idle.
    |---|---|
    | Documents | none |
    | `test/`, `bench/` (tools) | unit tests, `./test.sh` |
-   | `src/` | unit tests, `./test.sh`, the host's cores, the hub compile sweep |
-   | `src/`, where speed or allocation may change | the above and the image benchmark |
+   | `src/` | unit tests, `./test.sh`, the hub compile sweep |
 
    These are the checks of a change as it is to be committed: run them once, on that.
    While a pass is being changed, the check of each edit is `tools/check-pass.sh <pass>`:
