@@ -12,3 +12,9 @@ bench/.qlot/
 
 # python caches of the bench and test scripts
 __pycache__/
+
+# macOS and local tool state, not part of the tree
+.DS_Store
+.agents/
+.worktrees/
+.pytest_cache/
