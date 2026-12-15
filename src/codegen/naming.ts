@@ -190,7 +190,7 @@ export const CL_RUNTIME_SYMBOLS = new Set([
   "bstr-flatten", "bstr-norm", "+ascii-strings+", "+bstr-link-min+",
   "bchar", "str-in", "bstr-empty-p", "bstr-head", "bstr-tail", "bstr-slice-tail", "bstr->string", "bstr-span",
   "bstr-store", "bstr-length", "bstr-con", "bstr-append", "bstr-eq", "bstr-contains", "bsb-con", "bsb-done",
-  "array-new", "array-node", "array-set", "array-get", "array-swap", "array-get-as", "array-swap-as",
+  "array-new", "array-new-too-big", "array-node", "array-set", "array-get", "array-swap", "array-get-as", "array-swap-as",
   "*use-arena*", "*arena-size*", "*arena-growth*", "*arena-extensions*",
   "arena-idle-p", "arena-obj-p", "arena-out-string", "arena-out", "arena-call", "arena-reclaim",
 ]);

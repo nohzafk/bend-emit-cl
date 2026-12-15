@@ -746,14 +746,19 @@ export const CL_RUNTIME = `
 ;; d is compared first, so a huge d never builds 2^d itself.
 ;; An Array is a simple-vector everywhere (its declared type in every ftype); new and set are inline
 ;; and say so, so a write is an indexed store and no call.
+;; Cold path kept out of line so inlined array-new sites do not box (sb-ext:dynamic-space-size)
+;; or duplicate the error formatting.
+(defun array-new-too-big (d)
+  (error "bend: Array.new of depth ~d asks for 2^~d slots, more than this Lisp can allocate (~d bytes of dynamic space)"
+         d d (sb-ext:dynamic-space-size)))
+
 (declaim (inline array-new))
 (defun array-new (d v)
   (declare (type (integer 0 #.most-positive-fixnum) d))
   (when (or (>= d (integer-length array-total-size-limit))
             (>= (ash 1 d) array-total-size-limit)
             (> (* (ash 1 d) sb-vm:n-word-bytes) (sb-ext:dynamic-space-size)))
-    (error "bend: Array.new of depth ~d asks for 2^~d slots, more than this Lisp can allocate (~d bytes of dynamic space)"
-           d d (sb-ext:dynamic-space-size)))
+    (array-new-too-big d))
   (make-array (the (integer 1 (#.array-total-size-limit)) (ash 1 d)) :initial-element v))
 
 (defun array-node (a b)
