@@ -6,7 +6,7 @@ import { loop_of } from "../frontend/reach.ts";
 import { ctr_doms, ctr_live, fun_of, tele_fill, tele_unbind, tld_of, ty_adt, ty_erased_wnf, ty_wnf } from "../frontend/terms.ts";
 import { fresh, unitNew } from "../ir/node.ts";
 import type { CtorD, Def, TypeD } from "../ir/node.ts";
-import { ANY, tyShow } from "../ir/types.ts";
+import { ANY, arrayClType, tyShow } from "../ir/types.ts";
 import { validate } from "../ir/validate.ts";
 import type { Ty } from "../ir/types.ts";
 import { CL_OPTIMIZED } from "../codegen/templates.ts";
@@ -218,7 +218,7 @@ export function clTy(ty: Ty): string {
     case "string":
       return "bend-string-val";
     case "array":
-      return "simple-vector";
+      return arrayClType(ty.e);
     case "pair":
       return "tuple";
     case "fn":

@@ -5,7 +5,7 @@ import { call_eta, ctr_adt, ctr_doms, ctr_flds, ctr_live, def_foreign, fun_live,
 import { pickSeen } from "../report.ts";
 import { fresh, ref } from "../ir/node.ts";
 import type { Def, Node, Pat, Var } from "../ir/node.ts";
-import { ANY, CHAR, NAT, STRING, U32, tyEq } from "../ir/types.ts";
+import { ANY, CHAR, NAT, STRING, U32, arrayElemCl, tyEq } from "../ir/types.ts";
 import type { Ty } from "../ir/types.ts";
 import { tyOf } from "./heads.ts";
 import { arrayElemType, clTypeOf, js_text, term_ty, ty_data } from "./emit.ts";
@@ -238,8 +238,19 @@ function call(k: Name, args: HTerm[], all: HTerm[] | undefined, live: boolean[] 
   if (k === CLO_APPLY) return { $: "Apply", f: expr(args[0]!, null, env), args: [expr(args[1]!, null, env)], ty: ANY };
   const xs = args.map((a) => mark(expr(a, null, env), a));
   if (intr) {
-    const elem = arrayElemType(all, live);
-    return elem && (op === "array_get" || op === "array_get_unchecked" || op === "array_swap") ? { $: "Prim", op, args: xs, ty: retTy(k, all), elem } : { $: "Prim", op, args: xs, ty: retTy(k, all) };
+    const ty = retTy(k, all);
+    let elem: string | undefined;
+    if (op === "array_new") {
+      elem = arrayElemType(all, live) ?? arrayElemCl(ty.k === "array" ? ty.e : null) ?? undefined;
+    } else if (op === "array_get" || op === "array_get_unchecked" || op === "array_set" || op === "array_swap") {
+      const direct = arrayElemType(all, live);
+      if (direct) elem = direct;
+      else {
+        const at = xs[0]!.ty;
+        if (at.k === "array" && at.e.k !== "any") elem = arrayElemCl(at.e) ?? "simple-vector";
+      }
+    }
+    return elem ? { $: "Prim", op, args: xs, ty, elem } : { $: "Prim", op, args: xs, ty };
   }
   if (!fun_runs(tld)) die((def_foreign(tld) ? "a live call into foreign def " : "a live call into the law ") + Bend.name_key(k));
   return poly({ $: "Call", def: k, args: xs, ty: retTy(k, all) }, k, all);

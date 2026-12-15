@@ -744,55 +744,269 @@ export const CL_RUNTIME = `
 ;; 2^d slots of one word each: a depth whose slots pass array-total-size-limit or
 ;; whose bytes pass the whole dynamic space signals before anything is allocated.
 ;; d is compared first, so a huge d never builds 2^d itself.
-;; An Array is a simple-vector everywhere (its declared type in every ftype); new and set are inline
-;; and say so, so a write is an indexed store and no call.
+;; An Array<T> is a simple-vector unless T is U32/Char/F32, where it is an unboxed
+;; (simple-array (unsigned-byte 32) (*)) or (simple-array single-float (*)). The
+;; declared Lisp type of every Array is the union of the possibilities; the typed
+;; array macros dispatch over the representations and the polymorphic operations
+;; below dispatch over all three.
 ;; Cold path kept out of line so inlined array-new sites do not box (sb-ext:dynamic-space-size)
 ;; or duplicate the error formatting.
 (defun array-new-too-big (d)
   (error "bend: Array.new of depth ~d asks for 2^~d slots, more than this Lisp can allocate (~d bytes of dynamic space)"
          d d (sb-ext:dynamic-space-size)))
 
-(declaim (inline array-new))
-(defun array-new (d v)
+(declaim (inline array-new-check))
+(defun array-new-check (d)
   (declare (type (integer 0 #.most-positive-fixnum) d))
   (when (or (>= d (integer-length array-total-size-limit))
             (>= (ash 1 d) array-total-size-limit)
             (> (* (ash 1 d) sb-vm:n-word-bytes) (sb-ext:dynamic-space-size)))
     (array-new-too-big d))
-  (make-array (the (integer 1 (#.array-total-size-limit)) (ash 1 d)) :initial-element v))
+  (the (integer 1 (#.array-total-size-limit)) (ash 1 d)))
+
+(declaim (inline array-new))
+(defun array-new (d v)
+  (declare (type (integer 0 #.most-positive-fixnum) d))
+  (make-array (array-new-check d) :initial-element v))
+
+(defmacro array-new-as (type d v)
+  (let ((dv (gensym)) (vv (gensym)))
+    \`(let* ((,dv ,d) (,vv ,v))
+       (declare (type (integer 0 #.most-positive-fixnum) ,dv)
+                (type ,type ,vv))
+       (make-array (array-new-check ,dv) :element-type ',type :initial-element ,vv))))
+
+(defmacro array-leaf-as (type x)
+  (let ((xv (gensym)))
+    \`(let ((,xv ,x))
+       (declare (type ,type ,xv))
+       (make-array 1 :element-type ',type :initial-element ,xv))))
 
 (defun array-node (a b)
-  (concatenate 'vector a b))
+  (declare (type (or simple-vector (simple-array (unsigned-byte 32) (*)) (simple-array single-float (*))) a b))
+  (let* ((la (length a))
+         (lb (length b))
+         (r (make-array (+ la lb) :element-type (array-element-type a))))
+    (cl:replace r a :start1 0)
+    (cl:replace r b :start1 la)
+    r))
 
-(declaim (inline array-set))
+;; The array operations on an array whose element type the emitter does not know:
+;; each dispatches over the three representations. They are not inlined, so SBCL
+;; compiles the dispatch once and never warns where a caller knows the type.
 (defun array-set (a i v)
+  (declare (type (integer 0 #.most-positive-fixnum) i)
+           (type (or simple-vector (simple-array (unsigned-byte 32) (*)) (simple-array single-float (*))) a))
+  (let ((idx (logand i (1- (length a)))))
+    (declare (type (integer 0 #.most-positive-fixnum) idx))
+    (etypecase a
+      (simple-vector (setf (svref a idx) v))
+      ((simple-array (unsigned-byte 32) (*)) (setf (aref a idx) v))
+      ((simple-array single-float (*)) (setf (aref a idx) v)))
+    a))
+
+(defun array-ref (a i)
+  (declare (type (integer 0 #.most-positive-fixnum) i)
+           (type (or simple-vector (simple-array (unsigned-byte 32) (*)) (simple-array single-float (*))) a))
+  (etypecase a
+    (simple-vector (svref a i))
+    ((simple-array (unsigned-byte 32) (*)) (aref a i))
+    ((simple-array single-float (*)) (aref a i))))
+
+(defun array-get (a i)
+  (declare (type (integer 0 #.most-positive-fixnum) i)
+           (type (or simple-vector (simple-array (unsigned-byte 32) (*)) (simple-array single-float (*))) a))
+  (let ((idx (logand i (1- (length a)))))
+    (declare (type (integer 0 #.most-positive-fixnum) idx))
+    (make-tuple a
+                (etypecase a
+                  (simple-vector (svref a idx))
+                  ((simple-array (unsigned-byte 32) (*)) (aref a idx))
+                  ((simple-array single-float (*)) (aref a idx))))))
+
+(defun array-get-values (a i)
+  (declare (type (integer 0 #.most-positive-fixnum) i)
+           (type (or simple-vector (simple-array (unsigned-byte 32) (*)) (simple-array single-float (*))) a))
+  (let ((idx (logand i (1- (length a)))))
+    (declare (type (integer 0 #.most-positive-fixnum) idx))
+    (values a
+            (etypecase a
+              (simple-vector (svref a idx))
+              ((simple-array (unsigned-byte 32) (*)) (aref a idx))
+              ((simple-array single-float (*)) (aref a idx))))))
+
+(defun array-get-unchecked (a i)
+  (declare (type (integer 0 #.most-positive-fixnum) i)
+           (type (or simple-vector (simple-array (unsigned-byte 32) (*)) (simple-array single-float (*))) a))
+  (make-tuple a
+              (etypecase a
+                (simple-vector (svref a i))
+                ((simple-array (unsigned-byte 32) (*)) (aref a i))
+                ((simple-array single-float (*)) (aref a i)))))
+
+(defun array-get-unchecked-values (a i)
+  (declare (type (integer 0 #.most-positive-fixnum) i)
+           (type (or simple-vector (simple-array (unsigned-byte 32) (*)) (simple-array single-float (*))) a))
+  (values a
+          (etypecase a
+            (simple-vector (svref a i))
+            ((simple-array (unsigned-byte 32) (*)) (aref a i))
+            ((simple-array single-float (*)) (aref a i)))))
+
+(defun array-swap (a i v)
+  (declare (type (integer 0 #.most-positive-fixnum) i)
+           (type (or simple-vector (simple-array (unsigned-byte 32) (*)) (simple-array single-float (*))) a))
+  (let ((idx (logand i (1- (length a)))))
+    (declare (type (integer 0 #.most-positive-fixnum) idx))
+    (make-tuple a
+                (etypecase a
+                  (simple-vector
+                   (let ((old (svref a idx)))
+                     (setf (svref a idx) v)
+                     old))
+                  ((simple-array (unsigned-byte 32) (*))
+                   (let ((old (aref a idx)))
+                     (setf (aref a idx) v)
+                     old))
+                  ((simple-array single-float (*))
+                   (let ((old (aref a idx)))
+                     (setf (aref a idx) v)
+                     old))))))
+
+(defun array-swap-values (a i v)
+  (declare (type (integer 0 #.most-positive-fixnum) i)
+           (type (or simple-vector (simple-array (unsigned-byte 32) (*)) (simple-array single-float (*))) a))
+  (let ((idx (logand i (1- (length a)))))
+    (declare (type (integer 0 #.most-positive-fixnum) idx))
+    (values a
+            (etypecase a
+              (simple-vector
+               (let ((old (svref a idx)))
+                 (setf (svref a idx) v)
+                 old))
+              ((simple-array (unsigned-byte 32) (*))
+               (let ((old (aref a idx)))
+                 (setf (aref a idx) v)
+                 old))
+              ((simple-array single-float (*))
+               (let ((old (aref a idx)))
+                 (setf (aref a idx) v)
+                 old))))))
+
+;; Typed array macros: the element type is known and the array may still be a
+;; simple-vector when polymorphism made it. Two arms keep SBCL quiet in callers.
+(defmacro array-set-as (type a i v)
+  (let ((av (gensym)) (iv (gensym)) (vv (gensym)) (xv (gensym)))
+    \`(let* ((,av ,a) (,iv ,i) (,vv ,v) (,xv (logand ,iv (1- (length ,av)))))
+       (declare (type (integer 0 #.most-positive-fixnum) ,xv)
+                (type ,type ,vv))
+       (etypecase ,av
+         (simple-vector (setf (svref ,av ,xv) ,vv))
+         ((simple-array ,type (*)) (setf (aref ,av ,xv) ,vv)))
+       ,av)))
+
+(defmacro array-ref-as (type a i)
+  (let ((av (gensym)) (iv (gensym)))
+    \`(let* ((,av ,a) (,iv ,i))
+       (declare (type (integer 0 #.most-positive-fixnum) ,iv))
+       (etypecase ,av
+         (simple-vector (the ,type (svref ,av ,iv)))
+         ((simple-array ,type (*)) (the ,type (aref ,av ,iv)))))))
+
+(defmacro array-get-as (type a i)
+  (let ((av (gensym)) (iv (gensym)) (xv (gensym)))
+    \`(let* ((,av ,a) (,iv ,i) (,xv (logand ,iv (1- (length ,av)))))
+       (declare (type (integer 0 #.most-positive-fixnum) ,xv))
+       (make-tuple ,av (array-ref-as ,type ,av ,xv)))))
+
+(defmacro array-get-values-as (type a i)
+  (let ((av (gensym)) (iv (gensym)) (xv (gensym)))
+    \`(let* ((,av ,a) (,iv ,i) (,xv (logand ,iv (1- (length ,av)))))
+       (declare (type (integer 0 #.most-positive-fixnum) ,xv))
+       (values ,av (array-ref-as ,type ,av ,xv)))))
+
+(defmacro array-get-unchecked-as (type a i)
+  (let ((av (gensym)) (iv (gensym)))
+    \`(let* ((,av ,a) (,iv ,i))
+       (declare (type (integer 0 #.most-positive-fixnum) ,iv))
+       (make-tuple ,av (array-ref-as ,type ,av ,iv)))))
+
+(defmacro array-get-unchecked-values-as (type a i)
+  (let ((av (gensym)) (iv (gensym)))
+    \`(let* ((,av ,a) (,iv ,i))
+       (declare (type (integer 0 #.most-positive-fixnum) ,iv))
+       (values ,av (array-ref-as ,type ,av ,iv)))))
+
+(defmacro array-swap-as (type a i v)
+  (let ((av (gensym)) (iv (gensym)) (vv (gensym)) (xv (gensym)) (ov (gensym)))
+    \`(let* ((,av ,a) (,iv ,i) (,vv ,v) (,xv (logand ,iv (1- (length ,av)))))
+       (declare (type (integer 0 #.most-positive-fixnum) ,xv)
+                (type ,type ,vv))
+       (make-tuple ,av
+                   (etypecase ,av
+                     (simple-vector
+                      (let ((,ov (the ,type (svref ,av ,xv))))
+                        (setf (svref ,av ,xv) ,vv)
+                        ,ov))
+                     ((simple-array ,type (*))
+                      (let ((,ov (the ,type (aref ,av ,xv))))
+                        (setf (aref ,av ,xv) ,vv)
+                        ,ov)))))))
+
+(defmacro array-swap-values-as (type a i v)
+  (let ((av (gensym)) (iv (gensym)) (vv (gensym)) (xv (gensym)) (ov (gensym)))
+    \`(let* ((,av ,a) (,iv ,i) (,vv ,v) (,xv (logand ,iv (1- (length ,av)))))
+       (declare (type (integer 0 #.most-positive-fixnum) ,xv)
+                (type ,type ,vv))
+       (values ,av
+               (etypecase ,av
+                 (simple-vector
+                  (let ((,ov (the ,type (svref ,av ,xv))))
+                    (setf (svref ,av ,xv) ,vv)
+                    ,ov))
+                 ((simple-array ,type (*))
+                  (let ((,ov (the ,type (aref ,av ,xv))))
+                    (setf (aref ,av ,xv) ,vv)
+                    ,ov)))))))
+
+;; Concrete simple-vector operations: the emitter knows the array is a simple-vector.
+(declaim (inline array-set-sv array-get-sv array-get-values-sv array-get-unchecked-sv array-get-unchecked-values-sv array-swap-sv array-swap-values-sv))
+(defun array-set-sv (a i v)
   (declare (type simple-vector a) (type (integer 0 #.most-positive-fixnum) i))
   (setf (svref a (logand i (1- (length a)))) v)
   a)
 
-(defun array-get (a i)
-  (make-tuple a (aref a (logand i (1- (length a))))))
+(defun array-get-sv (a i)
+  (declare (type simple-vector a) (type (integer 0 #.most-positive-fixnum) i))
+  (make-tuple a (svref a (logand i (1- (length a))))))
 
-(defun array-swap (a i v)
+(defun array-get-values-sv (a i)
+  (declare (type simple-vector a) (type (integer 0 #.most-positive-fixnum) i))
+  (values a (svref a (logand i (1- (length a))))))
+
+(defun array-get-unchecked-sv (a i)
+  (declare (type simple-vector a) (type (integer 0 #.most-positive-fixnum) i))
+  (make-tuple a (svref a i)))
+
+(defun array-get-unchecked-values-sv (a i)
+  (declare (type simple-vector a) (type (integer 0 #.most-positive-fixnum) i))
+  (values a (svref a i)))
+
+(defun array-swap-sv (a i v)
+  (declare (type simple-vector a) (type (integer 0 #.most-positive-fixnum) i))
   (let* ((idx (logand i (1- (length a))))
-         (old (aref a idx)))
-    (setf (aref a idx) v)
+         (old (svref a idx)))
+    (declare (type (integer 0 #.most-positive-fixnum) idx))
+    (setf (svref a idx) v)
     (make-tuple a old)))
 
-;; array-get and array-swap on an array whose element type the emitter knows:
-;; the element read is declared that type
-(defmacro array-get-as (type a i)
-  (let ((av (gensym)) (iv (gensym)))
-    \`(let* ((,av ,a) (,iv ,i))
-       (make-tuple ,av (the ,type (aref ,av (logand ,iv (1- (length ,av)))))))))
-
-(defmacro array-swap-as (type a i v)
-  (let ((av (gensym)) (iv (gensym)) (vv (gensym)) (xv (gensym)) (ov (gensym)))
-    \`(let* ((,av ,a) (,iv ,i) (,vv ,v)
-            (,xv (logand ,iv (1- (length ,av))))
-            (,ov (the ,type (aref ,av ,xv))))
-       (setf (aref ,av ,xv) ,vv)
-       (make-tuple ,av ,ov))))
+(defun array-swap-values-sv (a i v)
+  (declare (type simple-vector a) (type (integer 0 #.most-positive-fixnum) i))
+  (let* ((idx (logand i (1- (length a))))
+         (old (svref a idx)))
+    (declare (type (integer 0 #.most-positive-fixnum) idx))
+    (setf (svref a idx) v)
+    (values a old)))
 
 ;; ---- Arena: a public function emitted with --arena runs in an arena ----
 ;; Everything the call allocates goes into a block of memory that the collector
@@ -887,6 +1101,10 @@ export const CL_RUNTIME = `
                       (queue (setf (gethash v seen) (copy-structure v)) nil))
                      ((simple-vector-p v)
                       (queue (setf (gethash v seen) (copy-seq v)) nil))
+                     ((typep v '(simple-array (unsigned-byte 32) (*)))
+                      (setf (gethash v seen) (copy-seq v)))
+                     ((typep v '(simple-array single-float (*)))
+                      (setf (gethash v seen) (copy-seq v)))
                      ((functionp v) (error "bend arena: a function in a result"))
                      (t (error "bend arena: a ~a in a result" (type-of v))))))
       (let ((root (out x)))

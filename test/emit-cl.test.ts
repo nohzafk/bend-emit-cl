@@ -799,7 +799,7 @@ def walk(n: Nat, a: Nat) -> Nat:
   test("pairs: a pair returned and taken apart at once is two values, not a tuple", async () => {
     const lispSrc = fs.readFileSync(emitted.pairs.lispPath, "utf8");
     // Array.get's pair goes straight into the loop's split parameter
-    expect(flatBody(lispSrc, "$array_sum")).toMatch(/\(multiple-value-bind \(_t_0 _t_1\).*\(values \$ga .*\(\$sum_go\$s1 _k_0 _t_0 _t_1 0 0\)/);
+    expect(flatBody(lispSrc, "$array_sum")).toMatch(/\(multiple-value-bind \(_t_0 _t_1\) \(array-get-values-as bend-u32 .*\(\$sum_go\$s1 _k_0 _t_0 _t_1 0 0\)/);
     expect(flatBody(lispSrc, "$array_sum")).not.toContain("make-tuple");
     expect(flatBody(lispSrc, "$sum_go$s1")).not.toContain("make-tuple");
     // a function returning a pair has a twin returning two values, for the split parameter of its caller
@@ -814,17 +814,18 @@ def walk(n: Nat, a: Nat) -> Nat:
     for (const f of ["$spread", "$min_max$mv", "$spread_of$s0", "$lazy_go$s2"]) {
       expect(flatBody(lispSrc, f), f).not.toContain("make-tuple");
     }
-    // an element read from an Array<U32> is declared bend-u32, and so are the
-    // components of a pair taken apart or returned as two values
-    expect(lispSrc).toContain("(values $ga (the bend-u32 (aref $ga (logand $gi (1- (length $ga))))))");
-    expect(lispSrc).toContain("(the bend-u32 (aref $ga $gx))");
+    // an element read from an Array<U32> dispatches over the union representations
+    // and declares the element bend-u32
+    expect(lispSrc).toContain("(array-get-values-as bend-u32");
+    expect(lispSrc).toContain("(array-get-unchecked-values-as bend-u32");
+    expect(lispSrc).toContain("(array-swap-values-as bend-u32");
     expect(
       defs(lispSrc)
         .flatMap((d) => d.body.map(printForm))
         .join(" "),
-    ).toContain("(let* (($ga _b_0) ($gi 3)) (values $ga (the bend-u32 (aref $ga $gi))))");
-    expect(defFtype(lispSrc, "$peek_of$s1")).toBe("(function (bend-u32 simple-vector bend-u32) (values tuple &optional))");
-    expect(defFtype(lispSrc, "$peek_of$s1$mv")).toBe("(function (bend-u32 simple-vector bend-u32) (values simple-vector bend-u32 &optional))");
+    ).toContain("(array-get-unchecked-values-as bend-u32 _b_0 3)");
+    expect(defFtype(lispSrc, "$peek_of$s1")).toBe("(function (bend-u32 (or simple-vector (simple-array (unsigned-byte 32) (*))) bend-u32) (values tuple &optional))");
+    expect(defFtype(lispSrc, "$peek_of$s1$mv")).toBe("(function (bend-u32 (or simple-vector (simple-array (unsigned-byte 32) (*))) bend-u32) (values (or simple-vector (simple-array (unsigned-byte 32) (*))) bend-u32 &optional))");
 
     const fasl = emitted.pairs.faslPath;
     const script = [
@@ -864,7 +865,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     expect(scan).toContain("(again _h_0 _t_2 _t_3 _t_4 ");
     expect(scan).not.toContain("make-tuple");
     // the leaves are declared with the types of the triple's components
-    expect(defFtype(lispSrc, "$cls$s0$mvs")).toBe("(function (simple-vector bend-u32) (values simple-vector bend-u32 boolean &optional))");
+    expect(defFtype(lispSrc, "$cls$s0$mvs")).toBe("(function ((or simple-vector (simple-array (unsigned-byte 32) (*))) bend-u32) (values (or simple-vector (simple-array (unsigned-byte 32) (*))) bend-u32 boolean &optional))");
     // a triple returned and taken apart by the caller
     expect(
       defs(lispSrc)
@@ -954,7 +955,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     ).toContain("(let* ((_x_0 (the bend-u32 (car _xs_0))) (_t_0 (the list (cdr _xs_0))))");
     expect(text("lazy")).toContain("(_a_0 (the bend-u32 (tuple-fst _p_0)))");
     // a slot that holds a vector or a record has no declared type
-    expect(text("reuse")).toContain("(_buf_0 (the simple-vector (c-buf _o_0)))");
+    expect(text("reuse")).toContain("(_buf_0 (the (or simple-vector (simple-array (unsigned-byte 32) (*))) (c-buf _o_0)))");
     expect(text("rebuild")).toContain("(_t_0 (the p (box-p-slot _o_0)))");
     // a slot declared with its type is read as it is
     expect(text("reuse")).not.toMatch(/\(the bend-u32 \(c-[a-z0-9]+ /);
@@ -1129,7 +1130,7 @@ def walk(n: Nat, a: Nat) -> Nat:
     // two lets with the same text that are not Data are two values
     expect(body("$two")).toContain("(_y_0 ($mk _k_0))");
     expect(body("$two_ctr")).toContain("(_y_0 (make-e _k_0 0))");
-    expect(body("$two_arr")).toContain("(_y_0 (array-new 2 _k_0))");
+    expect(body("$two_arr")).toContain("(_y_0 (array-new-as bend-u32 2 _k_0))");
     // a maker that fills in its own parameter: its twin fills in the cell it is given
     expect(body("$e_add$r")).toContain("(setf (e-n $cell)");
     // ftypes name the type F, the struct is its constructor Mk

@@ -5,6 +5,7 @@ import type { LoopArm, Node } from "../ir/node.ts";
 import { clF32, clQuoteString, identSet, ignorableBinds } from "../lower/emit.ts";
 import { cl_lits_cond } from "../lower/match.ts";
 import { clTy, directMaybeElem, enumCtorTag, isBaseSome, isEnumAdt, maybeElemTy, readTy } from "../lower/heads.ts";
+import { arrayElemCl } from "../ir/types.ts";
 import { READS_ANY, clSlotSym, ctorName, fnSym, slotDeclared } from "./naming.ts";
 import { CL_OPERATIONS, CL_OPTIMIZED, CUR_FORMS, P, PAIR_VALUES, arrayElemTemplate, spliceText } from "./templates.ts";
 // ---- The Printer ----
@@ -134,7 +135,7 @@ function print(n: Node, sub: (n: Node) => string = show): string {
       if (CUR_FORMS[n.op]) return spliceText(CUR_FORMS[n.op]!, xs);
       const elem = n.elem;
       // an operation that makes a pair, giving its two parts as values
-      if (n.ty.k === "values" && PAIR_VALUES[n.op]) return spliceText(PAIR_VALUES[n.op]!(elem ? (x) => `(the ${elem} ${x})` : (x) => x), xs);
+      if (n.ty.k === "values" && PAIR_VALUES[n.op]) return spliceText(PAIR_VALUES[n.op]!(elem), xs);
       if (elem) return spliceText(arrayElemTemplate(n.op, elem), xs);
       return spliceText(CL_OPERATIONS[n.op]!, xs);
     }
@@ -155,7 +156,13 @@ function print(n: Node, sub: (n: Node) => string = show): string {
       if (enumTag !== null) return String(enumTag);
       if (isBaseSome(n.ctor) && (directMaybeElem(n.args[0]!.ty) || directMaybeElem(maybeElemTy(n.ty)))) return xs[0]!;
       const native = CL_OPTIMIZED[C.FL.book.ctrs[n.ctor]!.f];
-      if (native) return spliceText(native[n.ctor]!.intr, xs);
+      if (native) {
+        if (n.ctor === "ALeaf") {
+          const elem = arrayElemCl(n.ty.k === "array" ? n.ty.e : null);
+          if (elem) return spliceText(`(array-leaf-as ${elem} $0)`, xs);
+        }
+        return spliceText(native[n.ctor]!.intr, xs);
+      }
       return xs.length === 0 ? ctorName(n.ctor, (s) => `+${s}+`) : `(${ctorName(n.ctor, (s) => `make-${s}`)} ${xs.join(" ")})`;
     }
     case "Fill": {

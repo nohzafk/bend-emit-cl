@@ -238,12 +238,17 @@ At public boundaries, `bend-emit-cl` automatically validates host inputs (`host_
 | `List<T>` | Ordinary CL proper list (`cons` / `nil`) | Native `cons` lists + forward-linked cell loops |
 | `Sigma<A, B>` | `tuple` struct (`tuple-fst`, `tuple-snd`) | Unboxed into `cl:values` across internal calls |
 | `Maybe<T>` | `+none+` / `make-bend-some` / `bend-some-p` / `bend-some-value` | Niche representation: `Some{x}` allocates **0 bytes** for concrete `T` |
-| `Array<T>` | CL `simple-vector` | Power-of-two mutable vector updated in place |
+| `Array<U32>`, `Array<Char>` | `simple-vector` or `(simple-array (unsigned-byte 32) (*))` | `(or simple-vector (simple-array (unsigned-byte 32) (*)))`: a monomorphic `Array.new`/`ALeaf` allocates the unboxed `(simple-array (unsigned-byte 32) (*))`, while an array a polymorphic constructor made stays a `simple-vector` |
+| `Array<F32>` | `simple-vector` or `(simple-array single-float (*))` | `(or simple-vector (simple-array single-float (*)))`: monomorphic allocations produce the unboxed `(simple-array single-float (*))` |
+| `Array<A>` (polymorphic `A`) | `simple-vector` or either unboxed array | `(or simple-vector (simple-array (unsigned-byte 32) (*)) (simple-array single-float (*)))` |
+| `Array<T>` (any other `T`) | CL `simple-vector` | Power-of-two mutable vector updated in place |
 | Fieldless ADTs | Fixnum `0 .. K-1` + `+<ctor>+` / `<ctor>-p` | Immediate `(integer 0 K-1)` |
 | Other ADTs | Frozen `defstruct` + `+<ctor>+` singletons + `deftype` union | `sb-ext:freeze-type` (`is Type` records reused in place) |
 | `IO<...>` | Omitted (pure cores only) | — |
 
 *(Note: strings nested inside returned structs or lists may still be internal slices/ropes; call `bstr->string` to flatten them.)*
+
+An `Array<U32>`, `Array<Char>`, `Array<F32>` or polymorphic `Array<A>` is a union of Lisp array types, so read a returned array with `aref` and test it with `vectorp` or `typep` — not `svref` or `simple-vector-p`, which miss the unboxed arrays (`svref` signals a `TYPE-ERROR` on one). Passing a `simple-vector` in where `Array<U32>`, `Array<Char>` or `Array<F32>` is expected still works: the elements are read and written in place and the same object comes back (`eq`), with no copy. Passing a `simple-array` of the other specialized element type — say `single-float` where `Array<U32>` is expected — signals a `TYPE-ERROR`.
 
 ---
 

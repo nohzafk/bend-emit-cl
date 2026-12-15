@@ -49,6 +49,23 @@ export function tyEq(a: Ty, b: Ty): boolean {
   return tyShow(a) === tyShow(b);
 }
 
+/** The Lisp type of an element of an unboxed array, or null when the element is boxed. */
+export function arrayElemCl(e: Ty | null | undefined): "bend-u32" | "single-float" | null {
+  if (!e) return null;
+  if (e.k === "u32" || e.k === "char") return "bend-u32";
+  if (e.k === "f32") return "single-float";
+  return null;
+}
+
+/** The Lisp type of an Array whose element type is e: the union of its possible representations. */
+export function arrayClType(e: Ty | null | undefined): string {
+  const unboxed = arrayElemCl(e);
+  if (unboxed === "bend-u32") return "(or simple-vector (simple-array (unsigned-byte 32) (*)))";
+  if (unboxed === "single-float") return "(or simple-vector (simple-array single-float (*)))";
+  if (!e || e.k === "any") return "(or simple-vector (simple-array (unsigned-byte 32) (*)) (simple-array single-float (*)))";
+  return "simple-vector";
+}
+
 /** A value of type a may stand where one of type b is wanted, as far as both show: any fits anything, at any depth. */
 export function tyFits(a: Ty, b: Ty): boolean {
   if (a.k === "any" || b.k === "any") return true;

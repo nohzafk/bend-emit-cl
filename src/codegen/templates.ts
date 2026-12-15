@@ -90,7 +90,7 @@ export const CL_OPERATIONS: Record<string, string> = Object.setPrototypeOf(
     array_new: "(array-new $0 $1)",
     array_set: "(array-set $0 $1 $2)",
     array_get: "(array-get $0 $1)",
-    array_get_unchecked: "(make-tuple $0 (aref $0 $1))",
+    array_get_unchecked: "(array-get-unchecked $0 $1)",
     array_swap: "(array-swap $0 $1 $2)",
     array_size: "(make-tuple $0 (length $0))",
     array_clone: "(make-tuple $0 (copy-seq $0))",
@@ -118,7 +118,7 @@ export const CL_OPTIMIZED: Record<Name, Native> = Object.setPrototypeOf(
     Array: {
       ALeaf: {
         intr: "(vector $0)",
-        elim: ["(aref $0 0)"],
+        elim: ["(array-ref $0 0)"],
         cond: "(= (length $0) 1)",
       },
       ANode: {
@@ -167,11 +167,11 @@ export const P = {
   curLen: ":cur-len",
   treeAt: ":tree-at",
 } as const;
-// The operations that make a pair, as code that ends in values. the: declares the element read.
-export const PAIR_VALUES: Record<string, (the: (x: string) => string) => string> = {
-  array_get: (the) => `(let* (($ga $0) ($gi $1)) (values $ga ${the("(aref $ga (logand $gi (1- (length $ga))))")}))`,
-  array_get_unchecked: (the) => `(let* (($ga $0) ($gi $1)) (values $ga ${the("(aref $ga $gi)")}))`,
-  array_swap: (the) => `(let* (($ga $0) ($gi $1) ($gv $2) ($gx (logand $gi (1- (length $ga)))) ($go ${the("(aref $ga $gx)")})) (setf (aref $ga $gx) $gv) (values $ga $go))`,
+// The operations that make a pair, as code that ends in values.
+export const PAIR_VALUES: Record<string, (elem: string | undefined) => string> = {
+  array_get: (elem) => (elem === "simple-vector" ? "(array-get-values-sv $0 $1)" : elem ? `(array-get-values-as ${elem} $0 $1)` : "(array-get-values $0 $1)"),
+  array_get_unchecked: (elem) => (elem === "simple-vector" ? "(array-get-unchecked-values-sv $0 $1)" : elem ? `(array-get-unchecked-values-as ${elem} $0 $1)` : "(array-get-unchecked-values $0 $1)"),
+  array_swap: (elem) => (elem === "simple-vector" ? "(array-swap-values-sv $0 $1 $2)" : elem ? `(array-swap-values-as ${elem} $0 $1 $2)` : "(array-swap-values $0 $1 $2)"),
   nat_divmod: () => "(let (($ga $0) ($gb $1)) (declare (type integer $ga $gb)) (if (= $gb 0) (values 0 $ga) (truncate $ga $gb)))",
 };
 // The Lisp of the operations on a cursor (pass/cursor.ts): its string $0, an index, its end.
@@ -191,7 +191,20 @@ export const CUR_FORMS: Record<string, string> = {
 };
 
 export function arrayElemTemplate(op: string, elem: string): string {
-  return op === "array_get" ? `(array-get-as ${elem} $0 $1)` : op === "array_swap" ? `(array-swap-as ${elem} $0 $1 $2)` : `(make-tuple $0 (the ${elem} (aref $0 $1)))`;
+  switch (op) {
+    case "array_new":
+      return elem === "simple-vector" ? "(array-new $0 $1)" : `(array-new-as ${elem} $0 $1)`;
+    case "array_set":
+      return elem === "simple-vector" ? "(array-set-sv $0 $1 $2)" : `(array-set-as ${elem} $0 $1 $2)`;
+    case "array_get":
+      return elem === "simple-vector" ? "(array-get-sv $0 $1)" : `(array-get-as ${elem} $0 $1)`;
+    case "array_get_unchecked":
+      return elem === "simple-vector" ? "(array-get-unchecked-sv $0 $1)" : `(array-get-unchecked-as ${elem} $0 $1)`;
+    case "array_swap":
+      return elem === "simple-vector" ? "(array-swap-sv $0 $1 $2)" : `(array-swap-as ${elem} $0 $1 $2)`;
+    default:
+      return CL_OPERATIONS[op]!;
+  }
 }
 
 const HOLE = /\$\d/;

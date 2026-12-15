@@ -239,12 +239,17 @@ sbcl --noinform --non-interactive \
 | `List<T>` | 普通 CL 列表（`cons` / `nil`） | 原生 `cons` 与前向链接单元循环 |
 | `Sigma<A, B>` | `tuple` 结构体（`tuple-fst` / `tuple-snd`） | 内部调用自动拆为 `cl:values` 多值 |
 | `Maybe<T>` | `+none+` / `make-bend-some` / `bend-some-p` / `bend-some-value` | Niche 表示：具体类型下 `Some{x}` **0 字节分配** |
-| `Array<T>` | CL `simple-vector` | 2 的幂次可变向量，就地更新 |
+| `Array<U32>`、`Array<Char>` | `simple-vector` 或 `(simple-array (unsigned-byte 32) (*))` | `(or simple-vector (simple-array (unsigned-byte 32) (*)))`：单态 `Array.new`/`ALeaf` 分配非装箱的 `(simple-array (unsigned-byte 32) (*))`，由多态构造器得到的数组仍是 `simple-vector` |
+| `Array<F32>` | `simple-vector` 或 `(simple-array single-float (*))` | `(or simple-vector (simple-array single-float (*)))`：单态分配产出非装箱的 `(simple-array single-float (*))` |
+| `Array<A>`（多态 `A`） | `simple-vector` 或两种非装箱数组之一 | `(or simple-vector (simple-array (unsigned-byte 32) (*)) (simple-array single-float (*)))` |
+| `Array<T>`（其他 `T`） | CL `simple-vector` | 2 的幂次可变向量，就地更新 |
 | 无字段 ADT | Fixnum `0 .. K-1` 与 `+<ctor>+` / `<ctor>-p` | 立即数 `(integer 0 K-1)` |
 | 其他 ADT | 冻结 `defstruct` + 单例 + `deftype` 联合 | `sb-ext:freeze-type`（`is Type` 记录支持就地复用） |
 | `IO<...>` | 公开边界自动跳过（仅编译纯核心） | — |
 
 *（注：嵌套在返回结构体或列表内的字符串仍可能是内部切片或 Rope，读取时调用 `bstr->string` 压平即可。）*
+
+`Array<U32>`、`Array<Char>`、`Array<F32>` 以及多态 `Array<A>` 是若干 Lisp 数组类型的联合，因此读取返回的数组请用 `aref`，判断类型请用 `vectorp` 或 `typep`——不要用 `svref` 或 `simple-vector-p`，它们认不出非装箱数组（`svref` 会对其抛 `TYPE-ERROR`）。向期望 `Array<U32>`、`Array<Char>` 或 `Array<F32>` 的位置传入 `simple-vector` 依然可行：元素就地读写，返回的就是同一个对象（`eq`），不会复制。若传入另一种特化元素类型的 `simple-array`（例如在要求 `Array<U32>` 处传 `single-float` 数组），则会抛 `TYPE-ERROR`。
 
 ---
 

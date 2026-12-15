@@ -57,8 +57,16 @@ export function tidyDef(form: Form[], onRewrite?: (rule: Rule) => void): Form[] 
       case "resume":
       case "the":
       case "cl:the":
+      case "array-new-as":
+      case "array-leaf-as":
+      case "array-set-as":
+      case "array-ref-as":
       case "array-get-as":
+      case "array-get-values-as":
+      case "array-get-unchecked-as":
+      case "array-get-unchecked-values-as":
       case "array-swap-as":
+      case "array-swap-values-as":
       case "block":
       case "cl:block":
       case "return-from":

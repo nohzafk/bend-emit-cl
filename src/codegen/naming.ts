@@ -190,7 +190,12 @@ export const CL_RUNTIME_SYMBOLS = new Set([
   "bstr-flatten", "bstr-norm", "+ascii-strings+", "+bstr-link-min+",
   "bchar", "str-in", "bstr-empty-p", "bstr-head", "bstr-tail", "bstr-slice-tail", "bstr->string", "bstr-span",
   "bstr-store", "bstr-length", "bstr-con", "bstr-append", "bstr-eq", "bstr-contains", "bsb-con", "bsb-done",
-  "array-new", "array-new-too-big", "array-node", "array-set", "array-get", "array-swap", "array-get-as", "array-swap-as",
+  "array-new", "array-new-too-big", "array-new-check", "array-new-as", "array-leaf-as", "array-node",
+  "array-set", "array-set-sv", "array-set-as", "array-ref", "array-ref-as",
+  "array-get", "array-get-sv", "array-get-as", "array-get-values", "array-get-values-sv", "array-get-values-as",
+  "array-get-unchecked", "array-get-unchecked-sv", "array-get-unchecked-as",
+  "array-get-unchecked-values", "array-get-unchecked-values-sv", "array-get-unchecked-values-as",
+  "array-swap", "array-swap-sv", "array-swap-as", "array-swap-values", "array-swap-values-sv", "array-swap-values-as",
   "*use-arena*", "*arena-size*", "*arena-growth*", "*arena-extensions*",
   "arena-idle-p", "arena-obj-p", "arena-out-string", "arena-out", "arena-call", "arena-reclaim",
 ]);
@@ -396,4 +401,4 @@ export function slotDeclared(ty: string): boolean {
 }
 
 /** A native field read whose result SBCL knows nothing of: the cell or the vector holds anything. */
-export const READS_ANY = /^\((?:car|cdr|aref|svref|tuple-fst|tuple-snd) /;
+export const READS_ANY = /^\((?:car|cdr|aref|svref|array-ref|tuple-fst|tuple-snd) /;

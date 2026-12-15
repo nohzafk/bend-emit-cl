@@ -1,6 +1,7 @@
 import { C } from "../context.ts";
 import type { Node } from "../ir/node.ts";
 import { clTy, directMaybeElem, enumCtorTag, isBaseSome, isEnumAdt, maybeElemTy, readTy } from "../lower/heads.ts";
+import { arrayElemCl } from "../ir/types.ts";
 import { frameLoopForm } from "./frame-loop-form.ts";
 import { sx_parse, type Sx } from "./lisp-forms.ts";
 import { READS_ANY, clSlotSym, ctorName, fnSym, slotDeclared } from "./naming.ts";
@@ -61,7 +62,7 @@ function form(n: Node): Sx {
       }
       if (CUR_FORMS[n.op]) return spliceForm(CUR_FORMS[n.op]!, xs);
       const elem = n.elem;
-      if (n.ty.k === "values" && PAIR_VALUES[n.op]) return spliceForm(PAIR_VALUES[n.op]!(elem ? (x) => `(the ${elem} ${x})` : (x) => x), xs);
+      if (n.ty.k === "values" && PAIR_VALUES[n.op]) return spliceForm(PAIR_VALUES[n.op]!(elem), xs);
       if (elem) return spliceForm(arrayElemTemplate(n.op, elem), xs);
       return spliceForm(CL_OPERATIONS[n.op]!, xs);
     }
@@ -77,7 +78,13 @@ function form(n: Node): Sx {
       if (enumTag !== null) return String(enumTag);
       if (isBaseSome(n.ctor) && (directMaybeElem(n.args[0]!.ty) || directMaybeElem(maybeElemTy(n.ty)))) return xs[0]!;
       const native = CL_OPTIMIZED[C.FL.book.ctrs[n.ctor]!.f];
-      if (native) return spliceForm(native[n.ctor]!.intr, xs);
+      if (native) {
+        if (n.ctor === "ALeaf") {
+          const elem = arrayElemCl(n.ty.k === "array" ? n.ty.e : null);
+          if (elem) return spliceForm(`(array-leaf-as ${elem} $0)`, xs);
+        }
+        return spliceForm(native[n.ctor]!.intr, xs);
+      }
       return xs.length === 0 ? ctorName(n.ctor, (s) => `+${s}+`) : [ctorName(n.ctor, (s) => `make-${s}`), ...xs];
     }
     case "Fill": {

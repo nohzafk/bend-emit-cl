@@ -125,8 +125,16 @@ function expr(form: Form, isResume = false): Layout {
     case "save":
       return flat(form);
     case "the":
+    case "array-new-as":
+    case "array-leaf-as":
+    case "array-set-as":
+    case "array-ref-as":
     case "array-get-as":
+    case "array-get-values-as":
+    case "array-get-unchecked-as":
+    case "array-get-unchecked-values-as":
     case "array-swap-as":
+    case "array-swap-values-as":
     case "destructuring-bind":
       operand = (item, i) => (i === 1 ? flat(item) : expr(item));
     // fall through

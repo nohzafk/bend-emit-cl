@@ -4,6 +4,8 @@ import type { HTerm, Scope } from "../emit-cl.ts";
 import { ctr_live, tele_fill, tele_unbind, term_force, term_spine, tld_of, ty_adt, ty_erased_wnf, ty_wnf } from "../frontend/terms.ts";
 import { CL_OPTIMIZED } from "../codegen/templates.ts";
 import { RUNTIME_BUILTINS, WORDS } from "./intrinsics.ts";
+import { arrayClType } from "../ir/types.ts";
+import { tyOf } from "./heads.ts";
 import type { Sx } from "../codegen/lisp-forms.ts";
 import { reportRef } from "../report.ts";
 import * as Bend from "../../vendor/bend/bend2/bend.ts";
@@ -127,7 +129,7 @@ const CHEAP_OPS = new Set([
   "make-tuple", "tuple-fst", "tuple-snd", "cons", "car", "cdr", "eq-p", "lt-p", "gt-p", "cmp-new",
   "u32-to-word", "word-to-u32",
   // Every array has 2^d >= 1 slots and the index is masked, so a read ends without an error.
-  "array-get", "array-get-as",
+  "array-get", "array-get-as", "array-get-sv", "array-get-values", "array-get-values-as", "array-get-values-sv",
 ]);
 const NOT_CHEAP_MAKERS = new Set(["make-string", "make-array", "make-list", "make-sequence", "make-hash-table"]);
 function accessorSyms(): Set<string> {
@@ -219,7 +221,7 @@ export function clTypeOf(A: HTerm | null, publicBoundary: boolean): string {
       case "String":
         return publicBoundary ? "string" : "bend-string-val";
       case "Array":
-        return "simple-vector";
+        return arrayClType(tyOf(adt.x.at(-1) ?? null));
       case "Sigma":
         return "tuple";
       case "Cmp":
